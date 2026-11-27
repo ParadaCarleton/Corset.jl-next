@@ -8,6 +8,9 @@ Reports package method that reads input no argument passes:
 Default RNG read passes when caller controls RNG: package method of same function takes RNG argument beside same
 arguments (`f(rng, x)` beside convenience method `f(x) = f(default_rng(), x)`), or method takes RNG keyword
 (`f(x; rng::AbstractRNG = default_rng())`). Method that takes RNG and draws without it gets finding.
+Method that only returns call of own function passes too, when each method that call reaches takes any RNG at value
+body computes: `f(x) = f(default_rng(), x)`, or `f(x)` that `f(x, n = 10, rng = nothing)` defines. Caller makes same
+call with own values there, though each RNG method covers part of calls.
 Draw inside dependency code labels dependency line. Fix reports it upstream, or passes RNG where dependency offers RNG method.
 Read through call to package method that reads same input passes: callee gets finding.
 Method that writes global it reads passes: `bang-convention` covers it.
@@ -29,6 +32,8 @@ jitter(x::Float64) = jitter(Random.default_rng(), x)
 ## Limitations
 RNG keyword that keyword body reads passes, even when body draws default RNG too: facts leave out generated methods.
 Untyped RNG argument or keyword counts for none: declare `rng::AbstractRNG`.
+Wrapper that passes keywords, or whose body does more than compute arguments of call, passes only through RNG method
+that covers every call. Default RNG after splat in wrapper gets finding: count of splat sets its position.
 Sibling that only seeds its RNG argument counts as drawing from it: facts give one kind to every RNG access.
 Global no package method writes passes: lookup table stays constant. Write in `__init__` sets state once, so it passes too.
 Cache write passes: cache read is invisible to caller.
@@ -167,27 +172,9 @@ function draws_from(reads::AbstractVector{Access}, position::Integer)::Bool
 end
 
 """
-Whether lowered body of `method` only computes default values and returns call to own function (slot 1) with own
-arguments first, as each method that default positional arguments make does: `f(x)` returns `f(x, 10^6, nothing)`.
+Whether statement `id` of straight-line lowered `source` reads each earlier statement, directly or through others: body
+only computes arguments of that statement.
 """
-function fills_defaults(method::Method)::Bool
-    (Base.hasgenerator(method) || isnothing(method.source)) && return false
-    source = Base.uncompressed_ast(method)
-    code = source.code
-    returned = last(code)
-    returned isa Core.ReturnNode || return false
-    isdefined(returned, :val) || return false
-    position = returned.val
-    position isa Core.SSAValue || return false
-    position.id == length(code) - 1 || return false
-    call = code[position.id]
-    call isa Expr || return false
-    (call.head === :call && length(call.args) > method.nargs) || return false
-    all(slot -> call.args[slot] == Core.SlotNumber(slot), 1:method.nargs) || return false
-    return reads_all_before(source, position.id)
-end
-
-"""Whether statement `id` of straight-line lowered `source` reads each earlier statement, directly or through others."""
 function reads_all_before(source::Core.CodeInfo, id::Integer)::Bool
     code = source.code
     used = falses(id)
@@ -203,39 +190,200 @@ function reads_all_before(source::Core.CodeInfo, id::Integer)::Bool
     return all(used)
 end
 
+"""Argument of wrapped call: argument `slot` of method, splatted when `splat`."""
+struct Forwarded
+    slot::Int
+    splat::Bool
+end
+
+"""Value body computes for wrapped call, of `type`; `rng` when value is default RNG."""
+struct Computed
+    type::Any
+    rng::Bool
+end
+
+"""Argument of wrapped call: argument of method or value body computes."""
+const Passed = Union{Forwarded, Computed}
+
+"""Call of own function with `arguments`."""
+struct Wrapped
+    arguments::Vector{Passed}
+end
+
+"""Argument that lowered `meaning` passes: constant gives `Computed` of its type; tuple or call result gives `Any`."""
+function passed(@nospecialize(meaning::Any))::Passed
+    meaning isa Passed && return meaning
+    meaning isa Some && return Computed(Core.Typeof(something(meaning)), false)
+    return Computed(Any, false)
+end
+
 """
-Argument types of `method` from its signature `parameters` (callee first): first `count` arguments, without argument
-`position` (1 is first after callee); `0` drops none.
+Meaning of lowered `value` in method of function type `own`, with meanings of earlier statements `meanings`: constant
+(`Some`), `Forwarded` argument, `Computed` value, tuple of arguments, or `Wrapped` call of own function.
 """
-kept_arguments(method::Method, parameters::Core.SimpleVector, count::Integer, position::Integer)::Type =
-    Base.rewrap_unionall(Tuple{(parameters[index] for index in 2:(count + 1) if index != position + 1)...}, method.sig)
+function lowered_meaning(@nospecialize(value::Any), meanings::AbstractVector{Any}, own::Type)::Any
+    value isa Core.SSAValue && return meanings[value.id]
+    value isa Core.SlotNumber && return Forwarded(value.id, false)
+    value isa QuoteNode && return Some{Any}(value.value)
+    value isa GlobalRef && return isconst(value.mod, value.name) ? Some{Any}(getglobal(value.mod, value.name)) : Computed(Any, false)
+    value isa Expr || return Some{Any}(value)
+    value.head === :call || return Computed(Any, false)
+    callee, arguments... = value.args
+    target = lowered_meaning(callee, meanings, own)
+    parts = Any[lowered_meaning(argument, meanings, own) for argument in arguments]
+    # Slot 1 holds own function: methods that default positional arguments make call it.
+    target == Forwarded(1, false) && return Wrapped(Passed[passed(part) for part in parts])
+    target isa Some || return Computed(Any, false)
+    return call_meaning(something(target), parts, own)
+end
+
+"""
+Meaning of call of constant `callee` on argument meanings `parts` in method of function type `own`: module property,
+default RNG, tuple of arguments, or `Wrapped` call of own function, with splatted tuples spread; else `Computed`.
+"""
+function call_meaning(@nospecialize(callee::Any), parts::AbstractVector{Any}, own::Type)::Any
+    if callee === Base.getproperty
+        (length(parts) == 2 && all(part -> part isa Some, parts)) || return Computed(Any, false)
+        holder, name = map(something, parts)
+        return holder isa Module && name isa Symbol && isconst(holder, name) ? Some{Any}(getglobal(holder, name)) : Computed(Any, false)
+    end
+    rng = default_rng_type(callee)
+    isnothing(rng) || return isempty(parts) ? Computed(rng, true) : Computed(Any, false)
+    callee === Core.tuple && return Passed[passed(part) for part in parts]
+    callee isa own && return Wrapped(Passed[passed(part) for part in parts])
+    callee === Core._apply_iterate || return Computed(Any, false)
+    length(parts) >= 2 || return Computed(Any, false)
+    iterator, target, splatted... = parts
+    iterator isa Some || return Computed(Any, false)
+    target isa Some || return Computed(Any, false)
+    (something(iterator) === Base.iterate && something(target) isa own) || return Computed(Any, false)
+    arguments = Passed[]
+    for part in splatted
+        if part isa Vector{Passed}
+            append!(arguments, part)
+        elseif part isa Forwarded
+            push!(arguments, Forwarded(part.slot, true))
+        elseif part isa Some && something(part) isa Tuple
+            append!(arguments, Passed[Computed(Core.Typeof(element), false) for element in something(part)])
+        else
+            push!(arguments, Computed(Vararg{Any}, false))
+        end
+    end
+    return Wrapped(arguments)
+end
+
+"""
+Call of own function that body of `method` returns, as in `f(x) = f(default_rng(), x)` or `f(x) = f(x, nothing)` of
+default positional argument: each earlier statement computes argument of that call (`reads_all_before`). `nothing` for
+other body.
+"""
+function wrapped_call(method::Method)::Union{Nothing, Wrapped}
+    (Base.hasgenerator(method) || isnothing(method.source)) && return nothing
+    source = Base.uncompressed_ast(method)
+    code = source.code
+    returned = last(code)
+    returned isa Core.ReturnNode || return nothing
+    isdefined(returned, :val) || return nothing
+    position = returned.val
+    position isa Core.SSAValue || return nothing
+    position.id == length(code) - 1 || return nothing
+    reads_all_before(source, position.id) || return nothing
+    own = Base.rewrap_unionall(first(tuple_parameters(method.sig)), method.sig)
+    meanings = Vector{Any}(nothing, position.id)
+    for index in 1:position.id
+        meanings[index] = lowered_meaning(code[index], meanings, own)
+    end
+    call = last(meanings)
+    call isa Wrapped || return nothing
+    # Lowered body reads local slot only after statement that assigns it, which call does not read.
+    return all(argument -> argument isa Computed || argument.slot <= method.nargs, call.arguments) ? call : nothing
+end
+
+"""Whether `argument` of wrapped call passes values of open count: splatted argument of method, or splatted value."""
+splatted(argument::Passed)::Bool = argument isa Forwarded ? argument.splat : argument.type isa Core.TypeofVararg
+
+"""
+Types that splat of value of declared `type` passes: element types of tuple, else any count of any type. Rule runs no
+`eltype` method of package, which can throw: wider type reaches more methods, so it only keeps findings.
+"""
+function splat_types(@nospecialize(type::Any))::Vector{Any}
+    unwrapped = Base.unwrap_unionall(type)
+    return unwrapped isa DataType && unwrapped <: Tuple ? collect(Any, unwrapped.parameters) : Any[Vararg{Any}]
+end
+
+"""
+Argument types of wrapped `call` in `method`, own function first: computed type, declared type of argument, and types
+that splat of argument passes (`splat_types`). Open count before other argument widens to one `Vararg` of later types.
+"""
+function forwarded_types(method::Method, call::Wrapped)::Type
+    parameters = tuple_parameters(method.sig)
+    types, tuples = Any[first(parameters)], Any[]
+    for argument in call.arguments
+        if argument isa Computed
+            push!(types, argument.type)
+            continue
+        end
+        declared = parameters[argument.slot]
+        # Signature declares vararg as `Vararg`: splat passes it as is, plain use passes one tuple.
+        if declared isa Core.TypeofVararg
+            push!(types, argument.splat ? declared : Tuple{declared})
+        elseif argument.splat
+            append!(types, splat_types(declared))
+            push!(tuples, declared)
+        else
+            push!(types, declared)
+        end
+    end
+    # Tuple type takes `Vararg` only last.
+    open = findfirst(type -> type isa Core.TypeofVararg, types)
+    if !isnothing(open) && open < length(types)
+        types = Any[first(types, open - 1); Vararg{Union{(Base.unwrapva(type) for type in Iterators.drop(types, open - 1))...}}]
+    end
+    return Base.rewrap_unionall(foldl((wrapped, tuple) -> Base.rewrap_unionall(wrapped, tuple), tuples; init = Tuple{types...}), method.sig)
+end
+
+"""
+Whether `method` wraps own function (`wrapped_call`) so caller can make same call with own values where body computes
+them: each method that call can reach in `world` takes any RNG at one computed value before first splat, and at each
+default RNG.
+"""
+function wraps_rng(method::Method, world::UInt)::Bool
+    call = wrapped_call(method)
+    isnothing(call) && return false
+    # Splat moves later arguments by its length: only values before first splat have fixed positions.
+    fixed = something(findfirst(splatted, call.arguments), length(call.arguments) + 1) - 1
+    positions = findall(argument -> argument isa Computed, first(call.arguments, fixed))
+    reached = matching_methods(forwarded_types(method, call), world)
+    isempty(reached) && return false
+    takers = filter(position -> all(other -> takes_every_rng(other, position), reached), positions)
+    rngs = findall(argument -> argument isa Computed && argument.rng, call.arguments)
+    return !isempty(takers) && issubset(rngs, takers)
+end
+
+"""
+Argument types of `method` from its signature `parameters` (callee first), without argument `position` (1 is first
+after callee); `0` drops none.
+"""
+kept_arguments(method::Method, parameters::Core.SimpleVector, position::Integer)::Type =
+    Base.rewrap_unionall(Tuple{(parameters[index] for index in 2:length(parameters) if index != position + 1)...}, method.sig)
 
 """
 Whether caller of `method` can pass RNG instead: `method` takes no RNG argument, and takes RNG keyword (`rng_keyword`),
-or package method of same function in `methods` takes RNG at position where caller of `method` can pass one. Sibling
-must draw from that RNG argument (`draws_from`) and, without it, accept every call of `method`; `nothing` in place of
-RNG argument counts as no argument. Method that same definition makes with more default positional arguments
-(`fills_defaults`) needs RNG among them: full method that ignores RNG reports own finding. Keyword bodies come from
-package `world`.
+wraps own function that takes any RNG where caller can pass one (`wraps_rng`), or package method of same function in
+`methods` draws from its RNG argument (`draws_from`) and, without it, accepts every call of `method`. `nothing` in place
+of RNG argument counts as no argument. Keyword bodies and wrapped methods come from package `world`.
 """
 function chooses_rng(method::Method, methods::AbstractVector{MethodEffects}, world::UInt)::Bool
     isempty(rng_positions(method)) || return false
-    rng_keyword(method, false, world) && return true
+    (rng_keyword(method, false, world) || wraps_rng(method, world)) && return true
     parameters = tuple_parameters(method.sig)
-    count = length(parameters) - 1
     for other in methods
         sibling = other.site.method
         others = tuple_parameters(sibling.sig)
         others[1] == parameters[1] || continue
-        # Default positional arguments make one method per arity at line of definition.
-        defaults = sibling.file == method.file && sibling.line == method.line && length(others) > length(parameters) && fills_defaults(method)
         for position in rng_positions(sibling)
-            if defaults
-                position > count && kept_arguments(method, parameters, count, 0) <: kept_arguments(sibling, others, count, 0) && return true
-            else
-                own = length(others) == length(parameters) && parameters[position + 1] === Nothing ? position : 0
-                kept_arguments(method, parameters, count, own) <: kept_arguments(sibling, others, length(others) - 1, position) && draws_from(other.reads, position) && return true
-            end
+            own = length(others) == length(parameters) && parameters[position + 1] === Nothing ? position : 0
+            kept_arguments(method, parameters, own) <: kept_arguments(sibling, others, position) && draws_from(other.reads, position) && return true
         end
     end
     return false

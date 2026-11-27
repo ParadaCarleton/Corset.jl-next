@@ -63,6 +63,61 @@ tail_draw(x::Float64, rng::AbstractRNG = Random.default_rng()) = x + randn(rng)
 keyword_draw(n::Int; rng::AbstractRNG = Random.default_rng()) = rand(rng, n)
 scaled_draw(n::Int; scale::Float64 = 1.0, rng::AbstractRNG = Random.default_rng()) = scale * rand(rng, n)
 
+# Forwarder passes default RNG to own function: caller makes same call with own RNG, though each RNG method covers part.
+abstract type Coin end
+struct Fair <: Coin end
+struct Bent <: Coin end
+spin(rng::AbstractRNG, ::Fair) = rand(rng, Bool)
+spin(rng::AbstractRNG, ::Bent) = rand(rng) < 0.9
+spin(coin::Coin) = spin(Random.default_rng(), coin)
+
+# Vararg passes as one tuple: caller writes `whole(rng, dims)`.
+whole(rng::AbstractRNG, dims::Tuple{Vararg{Int}}) = rand(rng, dims)
+whole(dims::Int...) = whole(Random.default_rng(), dims)
+
+# Wrapper reorders arguments: caller writes `swap(rng, coin, count)`.
+swap(rng::AbstractRNG, ::Fair, count::Int) = rand(rng, count)
+swap(rng::AbstractRNG, ::Bent, count::Int) = rand(rng, count) .< 0.9
+swap(count::Int, coin::Coin) = swap(Random.default_rng(), coin, count)
+
+# Splat of `Vector` passes any count of values after RNG: caller writes `scatter(rng, values...)`.
+scatter(rng::AbstractRNG, values::Int...) = rand(rng, values)
+scatter(values::Vector{Int}) = scatter(Random.default_rng(), values...)
+# Rule runs no `eltype` of package iterator, which throws here: caller writes `hop(rng, steps...)`.
+struct Steps end
+Base.iterate(::Steps, state::Int = 1) = state > 3 ? nothing : (state, state + 1)
+Base.eltype(::Type{Steps}) = error("element type of `Steps` is unknown")
+Base.IteratorSize(::Type{Steps}) = Base.SizeUnknown()
+hop(rng::AbstractRNG, values::Int...) = rand(rng, values)
+hop(steps::Steps) = hop(Random.default_rng(), steps...)
+
+# Splat before other argument widens to any count of `Int`: caller writes `tile(rng, dims..., count)`.
+tile(rng::AbstractRNG, values::Int...) = rand(rng, values)
+tile(dims::Dims, count::Int) = tile(Random.default_rng(), dims..., count)
+
+# Splat of value body computes: caller writes `rows(rng, size(grid)...)`.
+rows(rng::AbstractRNG, height::Int, width::Int) = rand(rng, 1:height, width)
+rows(grid::Matrix{Int}) = rows(Random.default_rng(), size(grid)...)
+
+# Tuple that body builds: caller writes `framed(x, (0, 1), rng)`.
+framed(x::Int, bounds::Tuple{Int, Int}, rng::AbstractRNG) = clamp(x + rand(rng, -1:1), bounds...)
+framed(x::Int) = framed(x, (0, 1), Random.default_rng())
+
+# Default RNG at two places that each take any RNG: caller writes `twice(rng, rng)`.
+twice(rng::AbstractRNG, other::AbstractRNG) = rand(rng) + rand(other)
+twice() = twice(Random.default_rng(), Random.default_rng())
+
+# Splat of constant tuple computes arguments, as default value does: caller writes `sized(rng, 2, 3, label)`.
+const SIZES = (2, 3)
+sized(rng::AbstractRNG, rows::Int, columns::Int, label::String) = rand(rng, rows:columns) * length(label)
+sized(label::String) = sized(Random.default_rng(), SIZES..., label)
+
+# Splat after RNG keeps RNG first: caller writes `tint(rng, shade, dims...)`.
+abstract type Shade end
+tint(rng::AbstractRNG, ::Shade, count::Int, more::Int...) = rand(rng, count, more...)
+tint(shade::Shade, dims::Int...) = tint(Random.default_rng(), shade, dims...)
+tint(shade::Shade, dims::Dims) = tint(Random.default_rng(), shade, dims...)
+
 # Sibling draws through open call on its RNG argument.
 struct Mix
     means::Vector{Float64}

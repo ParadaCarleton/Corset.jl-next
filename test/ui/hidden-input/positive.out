@@ -197,53 +197,54 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:93:1
+  --> src/HiddenInputPositive.jl:98:20
    |
-93 | untyped_draw(n::Int; rng = Random.default_rng()) = rand(rng, n)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
-   | --------------------------------------------------------------- takes no RNG argument
-   |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
-   = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
-   = docs: corset explain hidden-input
-
-error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:96:1
-   |
-96 | unread_keyword(n::Int; rng::AbstractRNG = Random.default_rng()) = rand(n)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
-   | ------------------------------------------------------------------------- takes no RNG argument
+98 | roll(coin::Coin) = spin(Random.default_rng(), coin)
+   | --------------------------------------------------- takes no RNG argument
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
    |
    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:99:65
-   |
-99 | gauge(count::Int, rng::Union{AbstractRNG, Nothing} = nothing) = rand(count)
-   | --------------------------------------------------------------------------- takes RNG argument but draws without it
-   |                                                                 ^^^^^^^^^^^ reads default RNG
-   |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
-   = fix: pass RNG argument to each draw   [manual]
-   = docs: corset explain hidden-input
-
-error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:102:31
+   --> src/HiddenInputPositive.jl:102:25
     |
-102 | toss(::Nothing, count::Int) = rand(count)
-    | ----------------------------------------- takes no RNG argument
-    |                               ^^^^^^^^^^^ reads default RNG
+102 | stretch(dims::Int...) = stretch(dims..., Random.default_rng())
+    | -------------------------------------------------------------- takes no RNG argument
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = confidence: possible
+    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:107:21
+    |
+107 | flip(coin::Coin) = (rand(); flip(Random.default_rng(), coin))
+    | ------------------------------------------------------------- takes no RNG argument
+    |                     ^^^^^^ reads default RNG
     |
     = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:106:1
+   --> src/HiddenInputPositive.jl:115:22
     |
-106 | bump(x::Int) = rand() + x; bump(x::Int, rng::AbstractRNG) = 0.0
+115 | glow(shade::Shade) = glow(Random.default_rng(), shade)
+    | ------------------------------------------------------ takes no RNG argument
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:120:1
+    |
+120 | untyped_draw(n::Int; rng = Random.default_rng()) = rand(rng, n)
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
@@ -252,9 +253,53 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:109:1
+   --> src/HiddenInputPositive.jl:123:1
     |
-109 | jolt(x::Int) = (rand(); jolt(x, nothing)); jolt(x::Int, rng::Union{AbstractRNG, Nothing}) = 0.0
+123 | unread_keyword(n::Int; rng::AbstractRNG = Random.default_rng()) = rand(n)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
+    | ------------------------------------------------------------------------- takes no RNG argument
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:126:65
+    |
+126 | gauge(count::Int, rng::Union{AbstractRNG, Nothing} = nothing) = rand(count)
+    | --------------------------------------------------------------------------- takes RNG argument but draws without it
+    |                                                                 ^^^^^^^^^^^ reads default RNG
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = fix: pass RNG argument to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:129:31
+    |
+129 | toss(::Nothing, count::Int) = rand(count)
+    | ----------------------------------------- takes no RNG argument
+    |                               ^^^^^^^^^^^ reads default RNG
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:133:1
+    |
+133 | bump(x::Int) = rand() + x; bump(x::Int, rng::AbstractRNG) = 0.0
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
+    | --------------------------------------------------------------- takes no RNG argument
+    |
+    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+    = docs: corset explain hidden-input
+
+error[hidden-input]: method draws from default RNG
+   --> src/HiddenInputPositive.jl:136:1
+    |
+136 | jolt(x::Int) = (rand(); jolt(x, nothing)); jolt(x::Int, rng::Union{AbstractRNG, Nothing}) = 0.0
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ----------------------------------------------------------------------------------------------- takes no RNG argument
     |
@@ -263,9 +308,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:112:1
+   --> src/HiddenInputPositive.jl:139:1
     |
-112 | spawned() = fetch(Threads.@spawn rand())
+139 | spawned() = fetch(Threads.@spawn rand())
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ---------------------------------------- takes no RNG argument
     |
@@ -274,9 +319,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:115:1
+   --> src/HiddenInputPositive.jl:142:1
     |
-115 | late_seed(seed::Int) = fetch(Threads.@spawn (drawn = rand(); Random.seed!(seed); drawn))
+142 | late_seed(seed::Int) = fetch(Threads.@spawn (drawn = rand(); Random.seed!(seed); drawn))
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ---------------------------------------------------------------------------------------- takes no RNG argument
     |
@@ -285,9 +330,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:118:1
+   --> src/HiddenInputPositive.jl:145:1
     |
-118 | entropy_seed() = fetch(Threads.@spawn (Random.seed!(); rand()))
+145 | entropy_seed() = fetch(Threads.@spawn (Random.seed!(); rand()))
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
