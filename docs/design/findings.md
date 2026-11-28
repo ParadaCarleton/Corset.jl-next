@@ -116,6 +116,8 @@ warning[vague-type]: `acc` changes type inside loop
 ```
 
 - Header names level as rustc does: `error` for `deny`, `warning` for `warn`. Note line says where level was set, once per rule per run.
+- Text output prints package file relative to package root. Dependency file prints absolute, home as `~`: `~/.julia/packages/Dep/x1/src/dep.jl`.
+- JSON and SARIF keep every path relative to package root: tools resolve it there.
 - Same structure feeds SARIF: related locations and fixes.
 - `corset explain <rule>` prints footgun, example and fix offline.
 - Opt-out hint names exact comment, once per rule per run: `# corset: allow vague-type -- <reason>`.

@@ -86,6 +86,12 @@ end
     # Cause in other file gets own snippet, with its own lines; once drew on primary file text.
     elsewhere = render(sample_finding(13:17; causes = [Label(Span("g.jl", 7, 7, Precision.exact), "there"), Label(Span("f.jl", 1, 1, Precision.exact), "here")]))
     @test occursin(" --> f.jl:3:1\n  |\n1 | a = 1\n  | - here\n2 | b = 2\n3 | c = 3\n  | ^^^^^ primary\n  |\n ::: g.jl:2:1\n  |\n2 | y = 2\n  | - there\n  |\n  = why", elsewhere)
+    # File outside root prints from home: `../` chain read only from root.
+    package = joinpath(homedir(), "work", "Package")
+    @test Corset.Render.shown_path(joinpath(package, "src", "a.jl"), package) == joinpath("src", "a.jl")
+    @test Corset.Render.shown_path(joinpath(homedir(), "depot", "Dep", "dep.jl"), package) == joinpath("~", "depot", "Dep", "dep.jl")
+    @test Corset.Render.shown_path(joinpath(package, "..notes", "b.jl"), package) == joinpath("..notes", "b.jl")
+    @test Corset.Render.shown_path("/opt/elsewhere/c.jl", package) == "/opt/elsewhere/c.jl"
     @test Corset.Render.line_text("x\r\n", [1, 4], 1) == "x"
     tabbed = "\ty = 1\n"
     @test occursin("1 |     y = 1\n  |     ^ primary", sprint(io -> Corset.Render.render(io, Diagnostic(sample_finding(2:2), Level.warn, "test"), Dict("f.jl" => tabbed), ".", false)))

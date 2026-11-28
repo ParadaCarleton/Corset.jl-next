@@ -5,7 +5,7 @@ error[hidden-input]: method draws from default RNG
   | -------------------------------------------------------------- takes no RNG argument
   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
   |
- ::: ../../../effects/DrawCases/src/DrawCases.jl:8:5
+ ::: $TEST/effects/DrawCases/src/DrawCases.jl:8:5
   |
 8 |     length(values) > limit && return Random.rand!(values)
   |     ----------------------------------------------------- dependency draws without RNG
@@ -23,7 +23,7 @@ error[hidden-input]: method draws from default RNG
    | ----------------------------------------------------------- takes no RNG argument
    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
    |
-  ::: ../../../effects/DrawCases/src/DrawCases.jl:17:1
+  ::: $TEST/effects/DrawCases/src/DrawCases.jl:17:1
    |
 17 | shuffled(values::Vector{Float64})::Vector{Float64} = Random.shuffle(values)
    | --------------------------------------------------------------------------- dependency draws without RNG
