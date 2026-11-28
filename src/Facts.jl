@@ -13,7 +13,7 @@ using ReadOnlyArrays: ReadOnlyVector
 
 export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, Weak, Exit, EffectKind
 export Span, Label, Edit, Fix, Finding, BlindSpot, RuleEntry
-export SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, RESIZE_FUNCTIONS, PackageFacts, FailingCall, EndlessCycle, Disruption, HardArray, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, MethodArrays, LifecycleFacts, Callee, callee_name, callee_methods, place_text, place_root, place_steps, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
+export SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, RESIZE_FUNCTIONS, PackageFacts, matching_methods, invoked_method, binding_owner, FailingCall, EndlessCycle, Disruption, HardArray, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, MethodArrays, LifecycleFacts, Callee, callee_name, callee_methods, place_text, place_root, place_steps, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
 export @pattern, matches, binding, span, source, all_nodes, forms, leaves, children_of, kind_name
 export name_span, tuple_parameters, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
@@ -794,10 +794,13 @@ function subject_position(method::Method)::Union{Nothing, Int}
     return nothing
 end
 
-"""Return type inference finds for `trait(x)` over values `x` of struct `type`: `Base.HasLength` for `Base.IteratorSize`."""
-function trait_type(trait::Type, type::Type)::Type
+"""
+Return type inference finds in `world` for `trait(x)` over values `x` of struct `type`: `Base.HasLength` for
+`Base.IteratorSize`.
+"""
+function trait_type(trait::Type, type::Type, world::UInt)::Type
     arguments = Base.rewrap_unionall(Tuple{Base.unwrap_unionall(type)}, type)
-    return Base.infer_return_type(trait, arguments)  # corset: allow inference-dependent -- rules read inference; wide trait passes
+    return Base.infer_return_type(trait, arguments; world)  # corset: allow inference-dependent -- rules read inference; wide trait passes
 end
 
 """Call of `name` with argument types of tuple type `signature` after callee, as call writes it: `area(::Int64, ::T) where T<:Real`."""

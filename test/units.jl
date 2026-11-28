@@ -738,3 +738,23 @@ end
     facts = Corset.Package.package_facts([UseCases], [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)])
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
 end
+
+module WorldCases
+    struct Point end
+    shown(::Point) = 1
+end
+
+@testset "dispatch lookups at package world" begin
+    facts = Corset.Package.package_facts([WorldCases], Facts.SyntaxFile[])
+    signature = Tuple{typeof(WorldCases.shown), Vararg{Any}}
+    loaded = Facts.matching_methods(signature, facts.world)
+    @test loaded == collect(Base.methods(WorldCases.shown))
+    # Definitions after package load stay out of package world.
+    Core.eval(WorldCases, :(shown(::Int) = 2))
+    @test Facts.matching_methods(signature, facts.world) == loaded && length(Base.methods(WorldCases.shown)) == 2
+    @test Facts.invoked_method(Tuple{typeof(WorldCases.shown), WorldCases.Point}, facts.world) === only(loaded)
+    @test_throws ErrorException Facts.invoked_method(Tuple{typeof(WorldCases.shown), Int}, facts.world)
+    # Lookup in world past latest finds nothing: fails loud.
+    @test_throws ErrorException Facts.matching_methods(signature, typemax(UInt))
+    @test Facts.binding_owner(WorldCases, :Point) === WorldCases && Facts.binding_owner(WorldCases, :println) === Base && isnothing(Facts.binding_owner(WorldCases, :absent))
+end

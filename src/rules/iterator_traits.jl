@@ -44,12 +44,16 @@ function iterated(method::Method, modules::AbstractSet{Module})::Union{Nothing, 
     return body isa DataType && !isabstracttype(body) && parentmodule(body) in modules ? type : nothing
 end
 
-"""Whether method of `trait` other than Base defaults covers every value `x` of `type`, as `trait(typeof(x))` or `trait(x)`."""
-function own_method(trait::Union{Function, Type}, type::Type)::Bool
-    defaults = (which(trait, Tuple{Type}), which(trait, Tuple{Any}))
-    body, head = Base.unwrap_unionall(type), Core.Typeof(trait)
+"""
+Whether method of `trait` in `world` other than Base defaults covers every value `x` of `type`, as `trait(typeof(x))` or
+`trait(x)`.
+"""
+function own_method(trait::Union{Function, Type}, type::Type, world::UInt)::Bool
+    head = Core.Typeof(trait)
+    defaults = (invoked_method(Tuple{head, Type}, world), invoked_method(Tuple{head, Any}, world))
+    body = Base.unwrap_unionall(type)
     calls = (Base.rewrap_unionall(Tuple{head, Type{body}}, type), Base.rewrap_unionall(Tuple{head, body}, type))
-    return any(method -> !(method in defaults) && any(call -> call <: method.sig, calls), methods(trait))
+    return any(method -> !(method in defaults) && any(call -> call <: method.sig, calls), matching_methods(Tuple{head, Vararg{Any}}, world))
 end
 
 """Finding for iterator `type` whose first `iterate` method is at `site`."""
@@ -74,8 +78,8 @@ function findings(facts::FactSet)::Vector{Finding}
         type = iterated(site.method, modules)
         isnothing(type) || get!(iterators, Base.unwrap_unionall(type).name, (type, site))
     end
-    trusted = type -> (trait = trait_type(Base.IteratorEltype, type); trait !== Union{} && trait <: Base.HasEltype)
-    return [untyped_finding(type, site) for (type, site) in values(iterators) if !own_method(Base.eltype, type) && trusted(type)]
+    trusted = type -> (trait = trait_type(Base.IteratorEltype, type, package.world); trait !== Union{} && trait <: Base.HasEltype)
+    return [untyped_finding(type, site) for (type, site) in values(iterators) if !own_method(Base.eltype, type, package.world) && trusted(type)]
 end
 
 const ENTRY = RuleEntry(NAME, Group.performance, [93], Stage.package, findings)

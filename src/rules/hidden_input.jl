@@ -215,11 +215,12 @@ Whether caller of `method` can pass RNG instead: `method` takes no RNG argument,
 or package method of same function in `methods` takes RNG at position where caller of `method` can pass one. Sibling
 must draw from that RNG argument (`draws_from`) and, without it, accept every call of `method`; `nothing` in place of
 RNG argument counts as no argument. Method that same definition makes with more default positional arguments
-(`fills_defaults`) needs RNG among them: full method that ignores RNG reports own finding.
+(`fills_defaults`) needs RNG among them: full method that ignores RNG reports own finding. Keyword bodies come from
+package `world`.
 """
-function chooses_rng(method::Method, methods::AbstractVector{MethodEffects})::Bool
+function chooses_rng(method::Method, methods::AbstractVector{MethodEffects}, world::UInt)::Bool
     isempty(rng_positions(method)) || return false
-    rng_keyword(method, false) && return true
+    rng_keyword(method, false, world) && return true
     parameters = tuple_parameters(method.sig)
     count = length(parameters) - 1
     for other in methods
@@ -254,14 +255,14 @@ end
 
 """
 Reads of `method` that take hidden input, certain read first: default RNG caller cannot replace (`chooses_rng`), or
-global memory other method writes (`writer`) and method itself does not.
+global memory other method writes (`writer`) and method itself does not. RNG choice reads package `world`.
 """
-function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFacts, modules::AbstractVector{Module})::Vector{Hidden}
+function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFacts, modules::AbstractVector{Module}, world::UInt)::Vector{Hidden}
     found, chooses = Hidden[], nothing
     for access in sort(method.reads; by = access -> access.confidence)
         read = input(access, modules)
         if read isa Symbol
-            isnothing(chooses) && (chooses = chooses_rng(method.site.method, effects.methods))
+            isnothing(chooses) && (chooses = chooses_rng(method.site.method, effects.methods, world))
             chooses || push!(found, (read, access, nothing))
         elseif read isa GlobalRef && all(write -> isnothing(overlap(access, write)), method.writes)
             match = writer(written, access)
@@ -277,7 +278,7 @@ function findings(facts::FactSet)::Vector{Finding}
     (isnothing(effects) || isnothing(package)) && return Finding[]
     modules, found = package.modules, Finding[]
     written = writers(effects, modules)
-    reads = [hidden_reads(method, written, effects, modules) for method in effects.methods]
+    reads = [hidden_reads(method, written, effects, modules, package.world) for method in effects.methods]
     # Callee that reads same hidden input reports it.
     hides = IdDict{Method, Set{Union{Symbol, GlobalRef}}}()
     for (method, entries) in zip(effects.methods, reads), entry in entries

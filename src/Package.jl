@@ -615,7 +615,7 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     bodies = lowered_bodies(methods)
     sited = Base.IdSet{Method}(site.method for site in sites)
     return PackageFacts(
-        modules, public_values(modules), sites, keyword_body_sites(sites), overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_body_sites(sites), overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end

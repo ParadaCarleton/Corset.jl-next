@@ -61,8 +61,9 @@ const CONTRACT = (==, isequal, hash, isless)
 """Package method sites on `CONTRACT` functions for one type, by function name."""
 const Sites = Dict{Symbol, Vector{MethodSite}}
 
-"""Base fallbacks: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
-fallbacks()::NTuple{3, Method} = (which(==, Tuple{Any, Any}), which(isequal, Tuple{Any, Any}), which(hash, Tuple{Any, UInt}))
+"""Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
+fallbacks(world::UInt)::NTuple{3, Method} =
+    (invoked_method(Tuple{typeof(==), Any, Any}, world), invoked_method(Tuple{typeof(isequal), Any, Any}, world), invoked_method(Tuple{typeof(hash), Any, UInt}, world))
 
 """Function type of `method`: `typeof(==)` for method of `==`."""
 function_type(method::Method)::Any = tuple_parameters(method.sig)[1]
@@ -77,10 +78,10 @@ function compared_type(method::Method, modules::AbstractSet{Module})::Union{Noth
     return nothing
 end
 
-"""Method of `callee` other than Base `fallbacks` that covers every call with `arguments`; `nothing` when none does."""
-function covering(callee::Function, arguments::Tuple, skipped::NTuple{3, Method})::Union{Nothing, Method}
+"""Method of `callee` in `world` other than Base `fallbacks` that covers every call with `arguments`; `nothing` when none does."""
+function covering(callee::Function, arguments::Tuple, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
     signature = Tuple{typeof(callee), arguments...}
-    candidates = collect(methods(callee, Tuple{arguments...}))
+    candidates = matching_methods(signature, world)
     index = findfirst(method -> !(method in skipped) && signature <: method.sig, candidates)
     return isnothing(index) ? nothing : candidates[index]
 end
@@ -92,10 +93,10 @@ names_type(method::Method, position::Integer, name::Core.TypeName)::Bool = (argu
 Method `isequal` reaches for two values of `type`: `isequal`, else `==`, other than Base fallbacks; `nothing` when values
 compare by `===`. Diagonal package method (`a::Point{T}, b::Point{T}`) covers no mixed pair, so it counts from `sites`.
 """
-function equality(type::Type, sites::Sites, skipped::NTuple{3, Method})::Union{Nothing, Method}
+function equality(type::Type, sites::Sites, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
     name = Base.unwrap_unionall(type).name
     for compare in (isequal, ==)
-        own = covering(compare, (type, type), skipped)
+        own = covering(compare, (type, type), skipped, world)
         isnothing(own) || return own
         candidates = get(sites, nameof(compare), MethodSite[])
         index = findfirst(site -> names_type(site.method, 1, name) && names_type(site.method, 2, name), candidates)
@@ -265,19 +266,19 @@ function order_finding(type::Type, site::MethodSite, ordered::AbstractSet{Symbol
 end
 
 """Findings for package type `type` from its methods `sites` on `CONTRACT` functions, by function."""
-function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method})::Vector{Finding}
+function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method}, world::UInt)::Vector{Finding}
     found = Finding[]
     for site in get(sites, :hash, MethodSite[])
         site.method.nargs == 2 && push!(found, seed_finding(type, site))
     end
     equals = [get(sites, :(==), MethodSite[]); get(sites, :isequal, MethodSite[])]
-    compared = equality(type, sites, skipped)
+    compared = equality(type, sites, skipped, world)
     compared_site = isnothing(compared) ? nothing : site_of(compared, all_sites)
     equal = isnothing(compared_site) ? nothing : read_fields(compared, type)
     # `==` without own `isequal` is what `isequal` reaches; fields it compares decide float check.
     by_eq = !isnothing(compared_site) && compared.name === :(==)
     floats = by_eq ? fields_float(type, something(equal, struct_fields(type))) : nothing
-    hashed = covering(hash, (type, UInt), skipped)
+    hashed = covering(hash, (type, UInt), skipped, world)
     hash_site = isnothing(hashed) ? nothing : site_of(hashed, all_sites)
     hashed_fields = isnothing(hash_site) ? nothing : read_fields(hashed, type)
     if isnothing(hashed)
@@ -304,7 +305,7 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     isnothing(package) && return Finding[]
     modules = Set(package.modules)
-    skipped = fallbacks()
+    skipped = fallbacks(package.world)
     found = Finding[]
     types = Dict{Core.TypeName, Tuple{Type, Sites}}()
     for site in package.methods
@@ -319,7 +320,7 @@ function findings(facts::FactSet)::Vector{Finding}
         push!(get!(last(entry), nameof(CONTRACT[contract]), MethodSite[]), site)
     end
     for (type, sites) in values(types)
-        append!(found, contract_findings(type, sites, package.methods, skipped))
+        append!(found, contract_findings(type, sites, package.methods, skipped, package.world))
     end
     return found
 end

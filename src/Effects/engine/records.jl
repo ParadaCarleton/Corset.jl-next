@@ -162,9 +162,8 @@ function offers_rng(signature::Type, world::UInt)::Bool
     first(types) === typeof(Core.kwcall) && return offers_rng(Base.rewrap_unionall(Tuple{types[3:end]...}, signature), world)
     # Added argument goes before trailing varargs.
     added = Base.isvarargtype(last(types)) ? length(types) - 1 : length(types)
-    for found in Base._methods_by_ftype(Base.rewrap_unionall(Tuple{first(types), Vararg{Any}}, signature), -1, world)::Vector
-        method = (found::Core.MethodMatch).method
-        signature <: method.sig && rng_keyword(method, true) && return true
+    for method in matching_methods(Base.rewrap_unionall(Tuple{first(types), Vararg{Any}}, signature), world)
+        signature <: method.sig && rng_keyword(method, true, world) && return true
         for position in rng_positions(method)
             reads_argument(method, position) || continue
             passed = position < length(types) && types[position + 1] === Random.TaskLocalRNG

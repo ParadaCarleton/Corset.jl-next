@@ -57,9 +57,10 @@ function lazy_fix(files::AbstractDict{String, SyntaxFile}, site::Span, mod::Modu
     call = first(calls)
     lazy = LAZY[something(call_head(call))]
     swap = Edit(span(file, callee_node(call)), lazy)
-    if isdefined(mod, Symbol(lazy))
+    owner = binding_owner(mod, Symbol(lazy))
+    if !isnothing(owner)
         # Package type of same name would take swapped call.
-        nameof(which(mod, Symbol(lazy))) == :FillArrays || return manual
+        nameof(owner) == :FillArrays || return manual
         return Fix("replace with FillArrays.jl `$lazy`", [swap], Tier.likely)
     end
     imported = module_top_insertion(file, site.first_byte, "using FillArrays: $lazy")

@@ -114,6 +114,7 @@ Main goal of rewrite: clean structure. Legacy implemented each rule on its own, 
 
 - Each stage computes facts once per run: syntax index, array def-use, scopes, module facts, typed IR, effect facts.
 - Rule is one pure function: facts in, findings out. Rule code imports only facts API; test enforces it.
+- Rule reads dispatch only at package world (`PackageFacts.world`), through Facts lookups; test enforces it. Later definitions stay out.
 - Rule that needs new information adds fact to its analysis. Long rule signals missing fact.
 - Registry is data: name, group, footguns, stage, fix tier. Docs page per rule comes from footgun table.
 
