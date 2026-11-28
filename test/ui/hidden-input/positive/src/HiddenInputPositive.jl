@@ -89,6 +89,33 @@ function spread(rng::AbstractRNG, shapes::Vector{Shape})
 end
 spread(shapes::Vector{Shape}) = rand() * length(shapes)
 
+# Default RNG goes to other function: `roll` has no RNG method for caller.
+abstract type Coin end
+struct Fair <: Coin end
+struct Bent <: Coin end
+spin(rng::AbstractRNG, ::Fair) = rand(rng, Bool)
+spin(rng::AbstractRNG, ::Bent) = rand(rng) < 0.9
+roll(coin::Coin) = spin(Random.default_rng(), coin)
+
+# Default RNG after splat: count of `dims` sets its position, which rule cannot match to RNG argument.
+stretch(count::Int, rng::AbstractRNG) = rand(rng, count)
+stretch(dims::Int...) = stretch(dims..., Random.default_rng())
+
+# Forwarder draws before call: caller RNG cannot reach first draw.
+flip(rng::AbstractRNG, ::Fair) = rand(rng, Bool)
+flip(rng::AbstractRNG, ::Bent) = rand(rng) < 0.9
+flip(coin::Coin) = (rand(); flip(Random.default_rng(), coin))
+
+# Forwarder needs RNG method that takes any RNG for each argument type: `glow(Xoshiro(1), Gray())` has no method.
+abstract type Shade end
+struct Red <: Shade end
+struct Gray <: Shade end
+glow(rng::AbstractRNG, ::Red) = rand(rng)
+glow(::Random.TaskLocalRNG, ::Gray) = 0.5
+glow(shade::Shade) = glow(Random.default_rng(), shade)
+
+
+
 # Untyped RNG keyword counts for none: declare `rng::AbstractRNG`.
 untyped_draw(n::Int; rng = Random.default_rng()) = rand(rng, n)
 
