@@ -1797,6 +1797,7 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <ul>
 <li>Each stage computes facts once per run: syntax index, array def-use, scopes, module facts, typed IR, effect facts.</li>
 <li>Rule is one pure function: facts in, findings out. Rule code imports only facts API; test enforces it.</li>
+<li>Rule reads dispatch only at package world (<code>PackageFacts.world</code>), through Facts lookups; test enforces it. Later definitions stay out.</li>
 <li>Rule that needs new information adds fact to its analysis. Long rule signals missing fact.</li>
 <li>Registry is data: name, group, footguns, stage, fix tier. Docs page per rule comes from footgun table.</li>
 </ul>

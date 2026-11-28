@@ -41,7 +41,7 @@ const NAME = Symbol("shadowed-base")
 """Whether binding `name` of `mod` holds function `mod` created under name of exported Base function."""
 function shadows(mod::Module, name::Symbol)::Bool
     Base.isexported(Base, name) && isdefined(Base, name) && isdefined(mod, name) || return false
-    Base.binding_module(mod, name) === mod || return false
+    binding_owner(mod, name) === mod || return false
     created, base = getglobal(mod, name), getglobal(Base, name)
     return created isa Function && base isa Function && created !== base && parentmodule(created) === mod
 end

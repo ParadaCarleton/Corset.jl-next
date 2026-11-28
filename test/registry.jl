@@ -55,6 +55,17 @@ end
     end
 end
 
+@testset "rule files read dispatch at package world" begin
+    # Live lookups read current world: definitions after package load would change findings.
+    live = Set(["methods", "which", "_which", "_methods_by_ftype", "hasmethod", "applicable", "get_world_counter", "invokelatest", "binding_module", "infer_return_type", "return_types", "code_typed"])
+    directory = joinpath(dirname(@__DIR__), "src", "rules")
+    for name in filter(endswith(".jl"), readdir(directory))
+        path = joinpath(directory, name)
+        file = Corset.Syntax.parse_file(path, read(path, String), Role.package)
+        @test isempty([Corset.Facts.source(file, node) for node in Corset.Facts.forms(file, "call") if Corset.Facts.call_head(node) in live])
+    end
+end
+
 @testset "rule docs follow Clippy sections" begin
     for entry in Corset.Rules.REGISTRY
         doc = Corset.CLI.module_doc(parentmodule(entry.run))

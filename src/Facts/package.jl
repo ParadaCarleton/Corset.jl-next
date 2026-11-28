@@ -44,8 +44,11 @@ public names reach, and sites of methods and structs package modules define in a
 `uses`: arguments of package methods, by position, whose uses need declared container type (`ArgumentUse`).
 `keyword_bodies`: keyword body (`#f#1`) of each method in `methods` with keywords, at site of its definition. Code of
 method with keywords runs there; `methods` keeps wrapper that fills defaults.
+`world`: world age after package load. Rules look up dispatch and infer there (`matching_methods`, `invoked_method`,
+`trait_type`), so methods that later stages define stay out.
 """
 struct PackageFacts
+    world::UInt
     modules::Vector{Module}
     public::Base.IdSet{Any}
     methods::Vector{MethodSite}
@@ -55,3 +58,19 @@ struct PackageFacts
     probed::Base.IdSet{Any}
     uses::IdDict{Method, Dict{Int, ArgumentUse}}
 end
+
+"""Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
+function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{Method}
+    matches = Base._methods_by_ftype(signature, -1, world)
+    matches isa Vector || error("method lookup of $signature in world $world failed")
+    return Method[(match::Core.MethodMatch).method for match in matches]
+end
+
+"""Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
+invoked_method(@nospecialize(signature::Type), world::UInt)::Method = Base._which(signature; world).method
+
+"""
+Module that creates binding `name` of `mod`, as `which(mod, name)` gives; `nothing` when `name` is undefined. Reads latest
+world: Julia backdates constants, so package world shows later constants too.
+"""
+binding_owner(mod::Module, name::Symbol)::Union{Nothing, Module} = isdefined(mod, name) ? Base.binding_module(mod, name) : nothing

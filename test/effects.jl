@@ -220,7 +220,8 @@ end
     @test !Summaries.offers_rng(Tuple{typeof(CASES.draw_ignored), Vector{Float64}}, world)
     @test !Summaries.offers_rng(Tuple{typeof(Core.kwcall), @NamedTuple{token::Random.TaskLocalRNG}, typeof(CASES.draw_token), Vector{Float64}}, world)
     # Rule takes keyword that holds `TaskLocalRNG` only; engine needs keyword of every RNG.
-    @test Facts.rng_keyword(which(CASES.draw_token, (AbstractVector,)), false) && !Facts.rng_keyword(which(CASES.draw_token, (AbstractVector,)), true)
+    world = Base.get_world_counter()
+    @test Facts.rng_keyword(which(CASES.draw_token, (AbstractVector,)), false, world) && !Facts.rng_keyword(which(CASES.draw_token, (AbstractVector,)), true, world)
     # Root access at call of dependency takes span of its line, offered when callee offers RNG.
     span_at(line::LineNumberNode)::Span = (file = string(line.file); start = Facts.line_starts(read(file, String))[line.line]; Span(file, start, start, Precision.line))
     function root_sites(root::Function)::Vector{Union{Nothing, DrawSite}}

@@ -226,13 +226,14 @@ end
 """
 Whether keyword body of `method` declares keyword whose type can hold `AbstractRNG` (`rng_positions`), and reads it
 (`reads_argument`): caller passes own RNG by name. With `every`, keyword type must take every RNG (`takes_every_rng`).
+Keyword body methods come from `world`.
 """
-function rng_keyword(method::Method, every::Bool)::Bool
+function rng_keyword(method::Method, every::Bool, world::UInt)::Bool
     keywords = length(Base.kwarg_decl(method))
     keywords == 0 && return false
     body = Base.bodyfunction(method)
     isnothing(body) && return false
-    for other in Base.methods(body)
+    for other in matching_methods(Base.signature_type(body, Tuple), world)
         # Keyword body takes keywords first, before callee and positional arguments.
         any(position -> position <= keywords && (!every || takes_every_rng(other, position)) && reads_argument(other, position), rng_positions(other)) && return true
     end
