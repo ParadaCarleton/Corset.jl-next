@@ -68,7 +68,16 @@ function write_lines(io::IO, text::String, starts::AbstractVector{<:Integer}, ma
 end
 
 """
-Write `diagnostic` to `io` with source text from `sources` by path; paths print relative to `root`.
+Path of `file` as text output prints it: relative to package `root` inside it, else absolute with home as `~`, so
+dependency file reads from any folder.
+"""
+function shown_path(file::String, root::String)::String
+    relative = relpath(file, root)
+    return first(splitpath(relative)) == ".." ? Base.Filesystem.contractuser(abspath(file)) : relative
+end
+
+"""
+Write `diagnostic` to `io` with source text from `sources` by path; paths print as `shown_path` gives.
 Primary file comes first (`-->`); labels in other files follow, one snippet per file (`:::`), as in rustc.
 `note` adds lines saying where level was set and how to opt out.
 """
@@ -84,7 +93,7 @@ function render(io::IO, diagnostic::Diagnostic, sources::AbstractDict{String, St
     println(io, HEADER[diagnostic.level], "[", finding.rule, "]: ", finding.message)
     for (index, file) in enumerate(files)
         line, col = marked[file][1][1], marked[file][1][2]
-        println(io, gutter, index == 1 ? "--> " : "::: ", relpath(file, root), ":", line, ":", col)
+        println(io, gutter, index == 1 ? "--> " : "::: ", shown_path(file, root), ":", line, ":", col)
         println(io, gutter, " |")
         write_lines(io, sources[file], line_starts(sources[file]), marked[file], gutter)
         println(io, gutter, " |")
@@ -136,7 +145,7 @@ function render_coverage(io::IO, report::Report)::Nothing
         spots = by_cause[cause]
         for spot in first(spots, LISTED)
             line, column = line_column(report.sources[spot.span.file], spot.span.first_byte)
-            println(io, "  - ", relpath(spot.span.file, report.root), ":", line, ":", column, ": ", cause)
+            println(io, "  - ", shown_path(spot.span.file, report.root), ":", line, ":", column, ": ", cause)
         end
         length(spots) > LISTED && println(io, "  - ", length(spots) - LISTED, " more: ", cause)
     end

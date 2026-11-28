@@ -552,6 +552,8 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 </code></pre>
 <ul>
 <li>Header names level as rustc does: <code>error</code> for <code>deny</code>, <code>warning</code> for <code>warn</code>. Note line says where level was set, once per rule per run.</li>
+<li>Text output prints package file relative to package root. Dependency file prints absolute, home as <code>~</code>: <code>~/.julia/packages/Dep/x1/src/dep.jl</code>.</li>
+<li>JSON and SARIF keep every path relative to package root: tools resolve it there.</li>
 <li>Same structure feeds SARIF: related locations and fixes.</li>
 <li><code>corset explain &lt;rule&gt;</code> prints footgun, example and fix offline.</li>
 <li>Opt-out hint names exact comment, once per rule per run: <code># corset: allow vague-type -- &lt;reason&gt;</code>.</li>
