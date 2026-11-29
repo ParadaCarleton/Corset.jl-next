@@ -242,8 +242,11 @@ function run_command(command::String, path::String, options::AbstractDict{String
         # Fix writes files and checks again, so it always runs in relaunched process.
         stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Launch.load_path(env)), timings, "cache lookup")
         isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
+        timed(() -> Launch.build_images(env, target, err), timings, "package images")
         code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
         code == EXIT_RECHECK || return code
+        # Fix edited package, so its image is stale again.
+        timed(() -> Launch.build_images(env, target, err), timings, "package images")
         return exit_code(timed(() -> Launch.supervise(env, recheck_arguments(args), cache, out, err, Launch.CRASHES), timings, "check process"))
     end
     stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Base.load_path()), timings, "cache lookup")
