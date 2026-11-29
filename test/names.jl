@@ -645,6 +645,17 @@ end
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
     @test isnothing(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0)))
+    # Decode on threads gives each stored unit record of serial decode, in unit order.
+    frames = [Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site))) for typed in UNITS.typed]
+    stored = [
+        Corset.Inference.StoredUnit(typed.site, typed.signature, something(record_bytes(record, verdict, frame)), frame, position)
+            for (position, (typed, record, verdict, frame)) in enumerate(zip(UNITS.typed, RECORDS, VERDICTS, frames))
+    ]
+    first_typed = first(UNITS.typed)
+    pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames)), first(frames), 0))
+    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = something(record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame))
+    @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter()), stored)] == [unit.effects for unit in stored]
+    @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter()))
 end
 
 """State of fixture argument `argument` that writes change."""
