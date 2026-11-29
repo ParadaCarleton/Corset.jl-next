@@ -22,6 +22,9 @@ const SARIF_SCHEMA = JSONSchema.Schema(JSON.parsefile(joinpath(@__DIR__, "fixtur
         @test first(corset(args...)) == 2
     end
     @test first(corset("check", joinpath(@__DIR__, "config", "missing-kind"))) == 2
+    # `--kind` gives kind that config lacks, and beats config: script preset turns performance group off.
+    @test occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"))[3]) && !occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"), "--kind", "library")[3])
+    @test occursin("corset: 2 errors, 0 warnings", corset("check", LIBRARY, "--kind", "script")[2]) && first(corset("check", LIBRARY, "--kind", "binary")) == 2
     @test first(redirect_stdout(() -> corset("--help"), devnull)) == 0
     @test redirect_stdout(() -> Corset.main(["explain", "baseline"]), devnull) == 0
 end
