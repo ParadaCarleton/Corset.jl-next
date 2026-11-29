@@ -55,6 +55,15 @@ end
 """Wraps samples; field type `Vector{Float64}` needs argument type, though `Float64` alone widens."""
 wrap_samples(samples::Vector{Float64}) = Samples(samples)
 
+"""Names or flag; result annotation converts argument, and `Union` converts no member to `Vector{Symbol}`."""
+names_or_flag(names::Union{Vector{Symbol}, Bool})::Union{Vector{Symbol}, Bool} = names
+
+"""Copy of names; `convert` to `Vector{Symbol}` needs argument type."""
+copied_names(names::Vector{Symbol}) = convert(Vector{Symbol}, names)
+
+"""Names through `names_or_flag`, whose parameter type needs argument type."""
+forwarded_names(names::Vector{Symbol}) = names_or_flag(names)
+
 """First item; rule reads no `where` inside annotation."""
 first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
 

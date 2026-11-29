@@ -184,6 +184,13 @@ function use_steps(code::AbstractVector{Any}, method::Method, targets::Function,
         types = Type[operand_type(code, method, operand, origins) for (operand, origins) in zip(operands, held)]
         callee === Core.kwcall && length(operands) >= 2 && ((callee, head, operands, held, types) = (lowered_value(code, operands[2]), operands[2], operands[3:end], held[3:end], types[3:end]))
         push_field_uses!(fixed, callee, held, modules)
+        # Result annotation lowers to `convert` to constant type: argument there must fit, as in field store.
+        target = callee === convert && length(operands) == 2 ? constant_value(code, locals, operands[1]) : nothing
+        if !isnothing(target) && something(target) isa Type
+            for origin in held[2]
+                push!(fixed, (origin, ArgumentUse(Any[something(target)])))
+            end
+        end
         constant = constant_value(code, locals, head)
         # Open callee and splat hide callee or its positions (`ArgumentUse` blind spots).
         (isnothing(constant) || splat_call(code, index)) && continue
