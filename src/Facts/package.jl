@@ -20,8 +20,8 @@ end
 
 """
 Use of package method argument that needs declared container type (`package` stage fact): body stores argument into
-struct field of type in `stored`. Use is direct, through closure that captures argument, or through argument of package
-callee. Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
+struct field, or converts it (`convert`, result annotation), to type in `stored`. Use is direct, through closure that
+captures argument, or through argument of package callee. Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
 """
 struct ArgumentUse

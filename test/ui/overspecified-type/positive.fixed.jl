@@ -110,6 +110,9 @@ const doubler = Scaler(2)
 doubled(x) = applicable(doubler, x) ? doubler(x) : 0
 
 
+"""Count as float; result annotation converts number by value, so `Real` caller fits."""
+as_float(count::Real)::Float64 = count
+
 """Appends one; resized argument widens container and element type."""
 appended(items::AbstractVector{<:Real}) = push!(items, 1.0)
 
