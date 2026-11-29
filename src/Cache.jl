@@ -277,8 +277,11 @@ end
 """Relative `path` with `/` between parts on every platform."""
 portable_path(path::String)::String = join(splitpath(path), '/')
 
-"""Text that library entry holds in place of depot that holds package file (`portable_file`)."""
-const DEPOT_MARK = "\0corset depot\0"
+"""
+Text that library entry holds in place of depot that holds package file (`portable_file`). File name is `Symbol`, which
+rejects NUL: mark starts with `<`, which starts no absolute path.
+"""
+const DEPOT_MARK = "<corset depot>"
 
 """
 `file` for library entry: file below `packages` directory of one of `depots` becomes `DEPOT_MARK/packages/` and its
