@@ -7,7 +7,7 @@ using Corset.Signatures: Provenance
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, CallSummary, BlindAccess, UnitVerdict, Library, cached_effects, Doubt, Level, Sources, BLIND, level_of, sources_of, NO_DOUBT, CODE_DOUBT, BLIND_DOUBT, OPAQUE, INHERENT, LAST_PARAMETER, parameter_source, least, Effect, Summary, Node, Nodes, Origin, Targets, Operand, Outcome, Code, Flow, start_run, solve!, dispatch, body!,
     library_body!, journal_key!, stronger, most, same, empty_summary, open_summary, referent!, field_step, backing_field, slot_type,
-    element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
+    element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst, text_order,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
     special_kind, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
@@ -1492,6 +1492,10 @@ four_way(x::Symbol) = x
     @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing)])) == 2
     # Callback mark stays apart too: definite write of callable argument never hides `possible` own write.
     @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing)])) == 2
+    # Sort key runs once per item: `repr` key at every comparison cost seconds on large packages.
+    keyed = Ref(0)
+    @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
+    @test text_order(Symbol[], repr) == Symbol[]
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""

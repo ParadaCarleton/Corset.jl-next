@@ -133,6 +133,15 @@ end
 place_key(place::Place.Type, below::Bool, kind::EffectKind.T)::Tuple{String, Bool, EffectKind.T} = (repr(place), below, kind)
 
 """
+`items` sorted by `key`, each key computed once; equal keys keep input order. `sort!(items; by = key)` runs `key` at
+every comparison, and `repr` of place allocates each time. Type parameter `F` makes Julia specialize on `key`, so key
+vector is concrete: abstract one leaves `sortperm` open to invalidation.
+"""
+function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
+    return items[sortperm(map(key, items))]
+end
+
+"""
 Worst access per place, coverage, kind and callback mark over `accesses` of all units: definite beats possible; first
 cause stays.
 """
@@ -143,11 +152,11 @@ function worst(accesses::AbstractVector{Access})::Vector{Access}
         old = get(found, key, nothing)
         (isnothing(old) || access.confidence < old.confidence) && (found[key] = access)
     end
-    return sort!(collect(values(found)); by = access -> place_key(access.place, access.below, access.kind))
+    return text_order(collect(values(found)), access -> place_key(access.place, access.below, access.kind))
 end
 
 """Blind accesses of all units, each once, by place."""
-blind_order(accesses::AbstractVector{BlindAccess})::Vector{BlindAccess} = sort!(unique(accesses); by = access -> place_key(access.place, access.below, access.kind))
+blind_order(accesses::AbstractVector{BlindAccess})::Vector{BlindAccess} = text_order(unique(accesses), access -> place_key(access.place, access.below, access.kind))
 
 """Blind spot cause of method whose verdict writes nothing on path stand-ins cut (`engine.md`, Stand-in cuts)."""
 const CUT = "stand-in cuts path"
@@ -307,7 +316,7 @@ function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, re
         writes, reads, blind_writes, blind_reads, aliases, unguarded, calls = found[site.method]
         complete = !(site.method in incomplete) && !haskey(cuts, site.method)
         verdict = MethodVerdict(
-            site, worst(writes), worst(reads), blind_order(blind_writes), blind_order(blind_reads), sort!(unique!(aliases); by = repr), sort!(unique!(unguarded); by = repr),
+            site, worst(writes), worst(reads), blind_order(blind_writes), blind_order(blind_reads), text_order(unique!(aliases), repr), text_order(unique!(unguarded), repr),
             call_order(calls), complete, closed[site.method],
         )
         push!(verdicts, verdict)
