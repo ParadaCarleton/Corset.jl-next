@@ -342,7 +342,20 @@ function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, String}, instanc
         helper!(run, instance, callee) == verdict || return nothing
     end
     push!(run.cache.hits, something(key))
-    return entry.value::T
+    return with_site_file(entry.value, Cache.local_file)::T
+end
+
+"""
+`value` with file of its default RNG site (`DefaultRng`) changed by `relocate` under `DEPOT_PATH` (`Cache.portable_file`,
+`Cache.local_file`): library entry names depot file on any machine. Site holds only path of entry, since summary with
+callback record, whose method instances name files, stays out of cache.
+"""
+function with_site_file(value::Union{Summary, Set{Int}, Bool}, relocate::Function)::Union{Summary, Set{Int}, Bool}
+    value isa Summary || return value
+    site = value.rng.site
+    isnothing(site) && return value
+    rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))))
+    return Summary((name === :rng ? rng : getfield(value, name) for name in fieldnames(Summary))...)
 end
 
 """Whether library cache lists instance key of `instance` (`instance_key!`): only then can entry key of it match."""
@@ -453,7 +466,8 @@ function add_entry!(entries::Library, run::Run, state::Closure, key::Union{Nothi
     (isnothing(key) || haskey(run.cache.library.entries, something(key))) && return nothing
     helpers = Pair{Any, Bool}[callee => first(run.helpers[callee]) for callee in state.helpers[instance_node(run, instance)]]
     listing = instance_key!(run, instance)
-    entries.entries[something(key)] = Cache.Stamped(listing, serialized(LibraryEntry(value, helpers)), time())
+    portable = with_site_file(value, Cache.portable_file)
+    entries.entries[something(key)] = Cache.Stamped(listing, serialized(LibraryEntry(portable, helpers)), time())
     push!(entries.instances, listing)
     return nothing
 end
