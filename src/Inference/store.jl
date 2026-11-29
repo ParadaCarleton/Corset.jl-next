@@ -465,7 +465,7 @@ end
 First statement of module code in `file` on line that starts at byte `start`: child of innermost `module` body that
 holds line, else top-level statement. `nothing` when no statement touches line.
 """
-function statement_at(file::SyntaxFile, start::Int)::Union{Nothing, SyntaxNode}
+function statement_at(file::SyntaxFile, start::Integer)::Union{Nothing, SyntaxNode}
     stop = something(findnext(==(UInt8('\n')), codeunits(file.text), start), ncodeunits(file.text) + 1) - 1
     touches(node::SyntaxNode)::Bool = JS.first_byte(node) <= stop && start <= JS.last_byte(node)
     modules = filter(touches, Facts.forms(file, "module"))
@@ -475,7 +475,7 @@ function statement_at(file::SyntaxFile, start::Int)::Union{Nothing, SyntaxNode}
 end
 
 """Digest of `bytes` of `text`."""
-text_digest(text::String, bytes::UnitRange{Int})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
+text_digest(text::String, bytes::UnitRange{<:Integer})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
 
 """Whether entry `source` holds for method `site`: same file, and text in scope keeps its digest (file `hashes` by path)."""
 function holds(source::Source, site::MethodSite, hashes::AbstractDict{String, String})::Bool

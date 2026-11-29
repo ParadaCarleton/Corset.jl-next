@@ -469,7 +469,7 @@ end
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
-it write spans from frame start and read them back at it; `outside` records span that write found outside frame.
+it write spans from frame start and read them back at it; span outside frame throws `OutsideFrame`.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -481,19 +481,21 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     from::P
     to::String
     frame::Union{Nothing, Frame}
-    outside::Bool
 end
+
+"""Span that framed write meets outside its frame: bytes would not survive edit outside frame."""
+struct OutsideFrame <: Exception end
 
 """`CacheSerializer` that replaces project root in strings."""
 const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, false)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing)
 
 """`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`."""
 CacheSerializer(io::IO, frame::Union{Nothing, Frame})::CacheSerializer{<:IO, Nothing} =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, false)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame)
 
 """
 Name of intrinsic function in cache bytes. Serialization writes no `IntrinsicFunction` value, and Mooncake signatures
@@ -530,8 +532,13 @@ function framed(@nospecialize(data::Any), frame::Frame)::Union{Nothing, Vector{U
     buffer = IOBuffer()
     serializer = CacheSerializer(buffer, frame)
     Serialization.writeheader(serializer)
-    serialize(serializer, data)
-    return serializer.outside ? nothing : take!(buffer)
+    try
+        serialize(serializer, data)
+    catch error
+        error isa OutsideFrame || rethrow()
+        return nothing
+    end
+    return take!(buffer)
 end
 
 """Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`."""
@@ -543,11 +550,10 @@ function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothi
     frame = serializer.frame
     isnothing(frame) && return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, span)
     inside = span.file == frame.path && first(frame.bytes) <= span.first_byte && span.last_byte <= last(frame.bytes)
-    inside || (serializer.outside = true)
+    inside || throw(OutsideFrame())
     shift = first(frame.bytes) - 1
     # Offset span names no file: frame holds path, so read in moved or copied project names file there.
-    offset = inside ? Span("", span.first_byte - shift, span.last_byte - shift, span.precision) : span
-    return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, offset)
+    return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, Span("", span.first_byte - shift, span.last_byte - shift, span.precision))
 end
 
 function Serialization.deserialize(serializer::CacheSerializer, type::Type{Span})::Span
