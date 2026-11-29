@@ -199,11 +199,12 @@ Stage times go to `timings` unless `nothing`.
 function analyze(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{FactSet, Analysis}
     loaded = timed(() -> load_package(sources, settings), timings, "package load")
     # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
-    return Base.invokelatest(analyze_loaded, path, settings, loaded.sources, cache, journal, timings, loaded)::Tuple{FactSet, Analysis}
+    return Base.invokelatest(analyze_loaded, path, settings, cache, journal, timings, loaded)::Tuple{FactSet, Analysis}
 end
 
-"""Facts and analysis of `analyze` once package of `sources` is `loaded`; runs in world that sees package methods."""
-function analyze_loaded(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, loaded::Package.Loaded)::Tuple{FactSet, Analysis}
+"""Facts and analysis of `analyze` once package of its sources is `loaded`; runs in world that sees package methods."""
+function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, loaded::Package.Loaded)::Tuple{FactSet, Analysis}
+    sources = loaded.sources
     shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, shipped, journal, timings)
     inference, inference_spots, effects, effects_spots, lifecycle = stages

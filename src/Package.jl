@@ -346,6 +346,11 @@ struct Loaded
     facts::Union{Nothing, PackageFacts}
     errors::Vector{Finding}
     blind_spots::Vector{BlindSpot}
+    function Loaded(sources::Sources, facts::Union{Nothing, PackageFacts}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+        # `external` stage reads entry of project; script run has neither project nor package facts.
+        isnothing(facts) || !isnothing(sources.project) || throw(ArgumentError("package facts need project of sources"))
+        return new(sources, facts, errors, blind_spots)
+    end
 end
 
 """
