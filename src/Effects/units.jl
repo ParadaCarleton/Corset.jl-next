@@ -321,7 +321,7 @@ function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothi
     fresh, edges = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
     kept = timed(timings, "effects records") do
         lookup = Summaries.MethodLookup(world)
-        Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}[unit_record!(unit.effects, lookup) for unit in units.stored]
+        Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}[unit_record!(unit.effects, lookup, unit.frame) for unit in units.stored]
     end::Vector{Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}}
     stored = Union{Nothing, UnitEffects}[isnothing(pair) ? nothing : first(pair) for pair in kept]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(package, units, Union{Nothing, Summaries.UnitVerdict}[isnothing(pair) ? nothing : last(pair) for pair in kept], journal, library; timings)
@@ -342,10 +342,13 @@ function with_records(used::Inference.Store, units::Inference.Units, run::StageR
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
         isnothing(record) && haskey(bytes, key) && continue
-        bytes[key], read[key] = record_bytes(record, verdict), unit_edges
+        entry = get(used, key, nothing)
+        isnothing(entry) && continue
+        # Record with span outside entry scope stays out: next `effects` run infers its unit again.
+        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(entry.source, typed.site)), UInt8[]), unit_edges
     end
-    none, by_path, memo = record_bytes(nothing, nothing), Dict(file.path => file for file in files), Inference.StoreMemo(package, IdDict{Method, String}())
-    filled(key::String, entry::Inference.Entry)::Union{Nothing, Inference.Entry} = Inference.with_edges!(memo, Inference.Entry(entry.file, entry.methods, entry.staged, entry.names, entry.inferred, get(bytes, key, none)), get(read, key, Any[]), by_path, journal)
+    none, by_path, memo = Summaries.codeless_record(), Dict(file.path => file for file in files), Inference.StoreMemo(package, IdDict{Method, String}())
+    filled(key::String, entry::Inference.Entry)::Union{Nothing, Inference.Entry} = Inference.with_edges!(memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, get(bytes, key, none)), get(read, key, Any[]), by_path, journal)
     store = Inference.Store()
     for (key, entry) in used
         kept = isempty(entry.effects) ? filled(key, entry) : entry

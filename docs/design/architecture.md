@@ -148,7 +148,10 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - `inference` stage keeps method store per checked path beside analysis entry. Store holds one entry per inferred method and signature: reached signatures, stage facts and blind spots.
 - `effects` run adds effects record of unit to each entry (`effects.md`, Units and IR).
 - Entry holds plain data: spans, names, call signatures. Typed code stays inside stage, so no rule reads data that store leaves out.
-- Entry depends on content hash of file of its method, since spans hold byte offsets.
+- Entry depends on text of lines of its method definition. Store writes spans as offsets from first byte of these lines.
+- So comment or blank line outside method moves its spans and keeps entry. Edit inside its lines invalidates it.
+- Entry with span outside its method lines (macro output from other lines) depends on text of whole file.
+- Code digest drops line table: line numbers move with edits outside method; spans come from source.
 - Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and `@eval` code.
 - Code digest also holds each package binding that lowered code reads: global reference, `Sub.C`, `getglobal(Sub, :C)`. Inference folds their values.
 - Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.
@@ -168,9 +171,9 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Type counts by layout: field names and types. Struct that edit redefines serializes as before.
 - Limit: callee code call that matches too many methods leaves no edge. New package method under such call can leave entry result wider than fresh one.
 - Limit: module that code computes (`parentmodule(f)`) counts by name only.
-- Run checks each entry against file hash, names, lowered code and generated code; infers only invalid ones; writes store with entries this run used.
+- Run checks each entry against its source text, names, lowered code and generated code; infers only invalid ones; writes store with entries this run used.
 - Result stays serialized until entry proves valid: it can name closure type that edit removed.
-- Edit of one method invalidates entries of its file and entries that read its code.
+- Edit of one method invalidates its entries and entries that read its code.
 - Later, engine runs on Salsa.jl (julia-vscode, MIT; JuliaWorkspaces.jl uses it): inputs are file texts and Project.toml; derived queries are parse trees, facts and findings. Edit recomputes only dependents; early cutoff stops at unchanged facts. Salsa keeps tables in memory only; disk cache starts new process warm.
 - Inference runs inside compiler, outside Salsa tracking: typed dependencies come from compiler edges between methods.
 - Later: warm daemon keeps Salsa tables and loaded package, so edit costs only its dependents.

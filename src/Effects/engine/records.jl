@@ -259,20 +259,26 @@ with_callee(fact::CallSummary, callee::Callee.Type)::CallSummary = CallSummary((
 """Call facts of unit as method store keeps them: fact with open callee, and its callee (`stored_callee`)."""
 const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallSummary, Any}}
 
-"""Bytes of unit `record` for method store entry (`Inference.Entry`); `nothing` marks unit without code."""
-function record_bytes(record::Union{Nothing, UnitVerdict})::Vector{UInt8}
-    isnothing(record) && return serialized(nothing)
+"""Record bytes of unit without code (`record_bytes`): name tier and engine both keep `nothing`."""
+codeless_record()::Vector{UInt8} = serialized(nothing)
+
+"""
+Bytes of unit `record` for method store entry (`Inference.Entry`), spans counted from `frame` (`Cache.framed`);
+`nothing` marks unit without code. Span outside frame gives `nothing`: entry cannot keep record.
+"""
+function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame)::Union{Nothing, Vector{UInt8}}
+    isnothing(record) && return codeless_record()
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return serialized((with_calls(record, UnitCalls()), calls))
+    return Cache.framed((with_calls(record, UnitCalls()), calls), frame)
 end
 
 """
-Unit record that method store entry keeps in `bytes` (`record_bytes`); `lookup` finds its callees. `nothing` for unit
-without code. Entry without record throws: `effects` run infers such unit instead.
+Unit record that method store entry keeps in `bytes` (`record_bytes`), spans back at `frame`; `lookup` finds its
+callees. `nothing` for unit without code. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup)::Union{Nothing, UnitVerdict}
+function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes))
+    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame)
     isnothing(stored) && return nothing
     record, calls = stored
     return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))

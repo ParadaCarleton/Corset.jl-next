@@ -12,6 +12,7 @@ using Serialization: Serialization, AbstractSerializer, serialize, deserialize
 using SHA: SHA, sha256
 using Scratch: get_scratch!
 using TOML: TOML
+using ..Facts: Span
 """Root directory of Corset package this process runs."""
 corset_root()::String = pkgdir(Base.moduleroot(@__MODULE__))
 
@@ -456,9 +457,19 @@ cold(directory::String, name::String)::Bool = !isfile(entry(directory, name))
 const ROOT_MARK = "\0corset root\0"
 
 """
+Byte range `bytes` of file `path` that spans count from (`framed`): write gives span inside range offset from range
+start, read gives offset span back at new range start. Edit elsewhere in file then keeps entry bytes valid.
+"""
+struct Frame
+    path::String
+    bytes::UnitRange{Int}
+end
+
+"""
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
-and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale.
+and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
+it write spans from frame start and read them back at it; span outside frame throws `OutsideFrame`.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -469,18 +480,22 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     version::Int
     from::P
     to::String
+    frame::Union{Nothing, Frame}
 end
+
+"""Span that framed write meets outside its frame: bytes would not survive edit outside frame."""
+struct OutsideFrame <: Exception end
 
 """`CacheSerializer` that replaces project root in strings."""
 const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing)
 
-"""`CacheSerializer` of `io` that keeps strings."""
-CacheSerializer(io::IO)::CacheSerializer{<:IO, Nothing} =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "")
+"""`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`."""
+CacheSerializer(io::IO, frame::Union{Nothing, Frame})::CacheSerializer{<:IO, Nothing} =
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame)
 
 """
 Name of intrinsic function in cache bytes. Serialization writes no `IntrinsicFunction` value, and Mooncake signatures
@@ -500,7 +515,7 @@ Serialization.deserialize(serializer::CacheSerializer, ::Type{IntrinsicName})::C
 
 """Write `data` to `io` through `CacheSerializer`, header first."""
 function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
-    serializer = CacheSerializer(io)
+    serializer = CacheSerializer(io, nothing)
     Serialization.writeheader(serializer)
     serialize(serializer, data)
     return nothing
@@ -509,9 +524,44 @@ end
 """Bytes that `write_serialized` writes for `data`: store entries, library entries and digests."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
-"""Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`)."""
-function deserialized(::Type{T}, io::IO)::T where {T}
-    return deserialize(CacheSerializer(io))::T
+"""
+Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame: such
+bytes would not survive edit outside frame.
+"""
+function framed(@nospecialize(data::Any), frame::Frame)::Union{Nothing, Vector{UInt8}}
+    buffer = IOBuffer()
+    serializer = CacheSerializer(buffer, frame)
+    Serialization.writeheader(serializer)
+    try
+        serialize(serializer, data)
+    catch error
+        error isa OutsideFrame || rethrow()
+        return nothing
+    end
+    return take!(buffer)
+end
+
+"""Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`."""
+function deserialized(::Type{T}, io::IO, frame::Union{Nothing, Frame} = nothing)::T where {T}
+    return deserialize(CacheSerializer(io, frame))::T
+end
+
+function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothing
+    frame = serializer.frame
+    isnothing(frame) && return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, span)
+    inside = span.file == frame.path && first(frame.bytes) <= span.first_byte && span.last_byte <= last(frame.bytes)
+    inside || throw(OutsideFrame())
+    shift = first(frame.bytes) - 1
+    # Offset span names no file: frame holds path, so read in moved or copied project names file there.
+    return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, Span("", span.first_byte - shift, span.last_byte - shift, span.precision))
+end
+
+function Serialization.deserialize(serializer::CacheSerializer, type::Type{Span})::Span
+    span = invoke(deserialize, Tuple{AbstractSerializer, DataType}, serializer, type)::Span
+    frame = serializer.frame
+    isnothing(frame) && return span
+    shift = first(frame.bytes) - 1
+    return Span(frame.path, span.first_byte + shift, span.last_byte + shift, span.precision)
 end
 
 Serialization.serialize(serializer::Relocating, text::String)::Nothing =
@@ -558,7 +608,7 @@ function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root:
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing
-    return deserialize(isnothing(root) ? CacheSerializer(io) : CacheSerializer(io, ROOT_MARK, something(root)))::T
+    return deserialize(isnothing(root) ? CacheSerializer(io, nothing) : CacheSerializer(io, ROOT_MARK, something(root)))::T
 end
 
 """
@@ -567,7 +617,7 @@ none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entr
 """
 function store!(directory::String, name::String, key::String, value::T; root::Union{Nothing, String})::Nothing where {T}
     buffer = IOBuffer()
-    serializer = isnothing(root) ? CacheSerializer(buffer) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
+    serializer = isnothing(root) ? CacheSerializer(buffer, nothing) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
     Serialization.writeheader(serializer)
     serialize(serializer, value)
     bytes = take!(buffer)
