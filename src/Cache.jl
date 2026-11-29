@@ -7,6 +7,7 @@ checked path and environment shares.
 """
 module Cache
 
+using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
 using SHA: SHA, sha256
 using Scratch: get_scratch!
@@ -364,6 +365,9 @@ preferences stay out: they hold checked project's config.
 """
 partition_key(julia::String, machine::String)::String = digest([julia, machine, repr(Base.CacheFlags()), producer_digest()], String[])
 
+"""Partition key of library file of this process (`partition_key`)."""
+library_partition()::String = partition_key(string(VERSION), Sys.MACHINE)
+
 """
 Library cache entry: instance key of instance it describes (`Effects.Summaries.instance_key!`), serialized value, and time of
 last write or hit, which prune order reads.
@@ -382,6 +386,25 @@ const LIBRARY_BYTES = 128 * 2^20
 
 """Entries of library file of `partition` in library `directory`; none when file is missing or has other key."""
 read_library(directory::String, partition::String)::Dict{String, Stamped} = something(lookup(Dict{String, Stamped}, directory, partition, partition; root = nothing), Dict{String, Stamped}())
+
+"""Artifact of shipped library summaries: library directory with one library file, which `Artifacts.toml` of Corset binds."""
+const SHIPPED = "library_summaries"
+
+"""
+Entries of library file of `partition` in `SHIPPED` artifact that `artifacts` file binds for this platform. Without
+binding or file of `partition`, none: Corset code changed since build. Bound artifact that is not installed throws.
+"""
+function shipped_library(artifacts::String, partition::String)::Dict{String, Stamped}
+    hash = isfile(artifacts) ? artifact_hash(SHIPPED, artifacts) : nothing
+    isnothing(hash) && return Dict{String, Stamped}()
+    artifact_exists(hash) || error("library summaries $(bytes2hex(hash.bytes)) that $artifacts binds are not installed; run `Pkg.instantiate()`")
+    file = entry(artifact_path(hash), partition)
+    # Read skips `lookup`: hit would touch artifact file, which other users of depot can share.
+    return isfile(file) ? something(entry_value(Dict{String, Stamped}, read(file), partition, nothing), Dict{String, Stamped}()) : Dict{String, Stamped}()
+end
+
+"""Entries of shipped library file of this process: `shipped_library` of `Artifacts.toml` of Corset."""
+shipped_library()::Dict{String, Stamped} = shipped_library(joinpath(corset_root(), "Artifacts.toml"), library_partition())
 
 """
 Merge `found` entries into library file of `partition` in library `directory`, read again just before write. Found
@@ -472,15 +495,20 @@ function lookup(::Type{T}, directory::String, name::String, key::String; root::U
         rethrow()
     end
     try
-        io = IOBuffer(read(handle))
-        # Key line comes first, so entry from other Julia or Corset version is never deserialized.
-        readline(io) == key || return nothing
-        found = (isnothing(root) ? deserialize(io) : deserialize(Relocating(io, ROOT_MARK, root)))::T
-        touch(handle)
+        found = entry_value(T, read(handle), key, root)
+        isnothing(found) || touch(handle)
         return found
     finally
         close(handle)
     end
+end
+
+"""Value in entry `bytes` when their key line is `key`, paths below `root` relocated as `lookup` does; else `nothing`."""
+function entry_value(::Type{T}, bytes::Vector{UInt8}, key::String, root::Union{Nothing, String})::Union{Nothing, T} where {T}
+    io = IOBuffer(bytes)
+    # Key line comes first, so entry from other Julia or Corset version is never deserialized.
+    readline(io) == key || return nothing
+    return (isnothing(root) ? deserialize(io) : deserialize(Relocating(io, ROOT_MARK, root)))::T
 end
 
 """

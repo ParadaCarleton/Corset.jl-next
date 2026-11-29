@@ -5,6 +5,7 @@ include("helpers.jl")
 using Corset: Corset
 using Corset.Cache: Cache
 using Corset.Config: Flags
+using Pkg: Pkg
 using Test: @test, @testset, @test_throws
 using Random: RandomDevice
 
@@ -322,6 +323,32 @@ end
                 Cache.keep_library!(directory, "partition $position", Dict("x" => stamped(1)), Set{String}(), 100)
             end
             @test !isfile(file) && isfile(staging) && all(position -> isfile(Cache.entry(directory, "partition $position")), 1:Cache.LIBRARY_FILES)
+        end
+    end
+
+    @testset "shipped library" begin
+        mktempdir(@__DIR__; prefix = ".jl_") do scratch
+            artifacts, partition = joinpath(scratch, "Artifacts.toml"), "partition"
+            entries = Dict("a" => Cache.Stamped("instance", UInt8[1, 2], 1.0))
+            @test isempty(Cache.shipped_library(artifacts, partition))
+            pushfirst!(DEPOT_PATH, joinpath(scratch, "depot"))
+            try
+                hash = Pkg.Artifacts.create_artifact(directory -> Cache.store!(directory, partition, partition, entries; root = nothing))
+                file = Cache.entry(Pkg.Artifacts.artifact_path(hash), partition)
+                before = mtime(file)
+                Pkg.Artifacts.bind_artifact!(artifacts, Cache.SHIPPED, hash)
+                found = Cache.shipped_library(artifacts, partition)
+                # Read leaves artifact file untouched; other Corset code reads none.
+                @test only(keys(found)) == "a" && found["a"].bytes == UInt8[1, 2] && mtime(file) == before
+                @test isempty(Cache.shipped_library(artifacts, "other"))
+                other = joinpath(scratch, "Other.toml")
+                Pkg.Artifacts.bind_artifact!(other, Cache.SHIPPED, hash; platform = Base.BinaryPlatforms.Platform(Sys.ARCH === :x86_64 ? "aarch64" : "x86_64", "linux"))
+                @test isempty(Cache.shipped_library(other, partition))
+                Pkg.Artifacts.remove_artifact(hash)
+                @test_throws "are not installed" Cache.shipped_library(artifacts, partition)
+            finally
+                popfirst!(DEPOT_PATH)
+            end
         end
     end
 

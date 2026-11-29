@@ -377,6 +377,10 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Library file lists instance key of each entry. Lookup walks closure only for listed instance.
 - Write reads file again, merges new entries, and stamps hits. Entries go newest first within 128 MiB.
 - Write goes to staging file, then rename. Concurrent writer can lose entries; file stays whole. Directory keeps newest 4 library files.
+- Shipped library: `library_summaries` artifact of Corset, library directory with file of one partition. Its entries sit below local entries.
+- Hit on shipped entry stamps nothing, so local file never copies shipped entries. Read never touches artifact: users of depot can share it.
+- Shipped file of other partition reads as none: Corset code changed since build. Bound artifact that is not installed throws.
+- `--no-cache` turns shipped library off too. Run without effects stage reads none.
 - Run that skipped crashed instance stores nothing: its blind spot holds for that run only.
 - Package summary: method store entry keeps effects record of unit beside `Inferred`, with same invalidation.
 - Record: accesses with spans, holds, call facts, blind spots and cuts. Call fact names callee methods by signature, since deserialized `Method` is new object.
