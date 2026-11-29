@@ -17,7 +17,7 @@ Compile of Corset code in new process is separate work: precompile coverage and 
 ### Inputs
 
 Run sets every input at start (`set_input!`) from source or loaded package. Equal value keeps its revision (Salsa early exit).
-Corset declares no lazy input: save drops lazy inputs, so after load each one invalidates every reader.
+Corset declares no lazy input: verification of `report()` reads every input, so a lazy callback saves no work.
 
 | Input | Value |
 |---|---|
@@ -55,10 +55,10 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 
 ### Fork changes
 
-- Disk storage: `Salsa.save` and `Salsa.load` (julia-vscode/Salsa.jl#72, branch `storage-save-load`). Lazy inputs stay unsaved; load bumps revision.
+- Disk storage: `Salsa.save` and `Salsa.load` (julia-vscode/Salsa.jl#72, branch `storage-save-load`). Load bumps revision.
 - Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.
-- Sweep: drop saved values that run did not verify. Build on `evict_derived!` (upstream branch `sp/evict-derived`).
-- Lazy input check: save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.
+- Lazy input check (in #72): save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.
+- Sweep: `Salsa.sweep!` drops saved values that run did not verify (fork branch `storage-sweep`). Run sweeps before save.
 - Values and keys hold plain data: strings, digests, spans, numbers. `Method`, `MethodInstance` and types stay out.
 - Each change gets tests in fork. Upstream PR only after owner approval.
 
@@ -76,7 +76,7 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 ### Migration
 
 One stage per PR; each PR deletes hand-written cache code it replaces.
-1. Fork on `storage-save-load`: sweep, lazy input check.
+1. Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.
 2. Inference: `unit_summary` replaces method store.
 3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
 4. External checks per module, when bench shows their work grows with package.

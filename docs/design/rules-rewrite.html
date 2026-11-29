@@ -1896,7 +1896,7 @@ Compile of Corset code in new process is separate work: precompile coverage and 
 </ul>
 </div><div class="decision"><h3>Inputs</h3>
 <p>Run sets every input at start (<code>set_input!</code>) from source or loaded package. Equal value keeps its revision (Salsa early exit).
-Corset declares no lazy input: save drops lazy inputs, so after load each one invalidates every reader.</p>
+Corset declares no lazy input: verification of <code>report()</code> reads every input, so a lazy callback saves no work.</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -2009,10 +2009,10 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </ul>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
-<li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Lazy inputs stay unsaved; load bumps revision.</li>
+<li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Load bumps revision.</li>
 <li>Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
-<li>Sweep: drop saved values that run did not verify. Build on <code>evict_derived!</code> (upstream branch <code>sp/evict-derived</code>).</li>
-<li>Lazy input check: save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.</li>
+<li>Lazy input check (in #72): save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.</li>
+<li>Sweep: <code>Salsa.sweep!</code> drops saved values that run did not verify (fork branch <code>storage-sweep</code>). Run sweeps before save.</li>
 <li>Values and keys hold plain data: strings, digests, spans, numbers. <code>Method</code>, <code>MethodInstance</code> and types stay out.</li>
 <li>Each change gets tests in fork. Upstream PR only after owner approval.</li>
 </ul>
@@ -2030,7 +2030,7 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </div><div class="decision"><h3>Migration</h3>
 <p>One stage per PR; each PR deletes hand-written cache code it replaces.</p>
 <ol>
-<li>Fork on <code>storage-save-load</code>: sweep, lazy input check.</li>
+<li>Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.</li>
 <li>Inference: <code>unit_summary</code> replaces method store.</li>
 <li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
 <li>External checks per module, when bench shows their work grows with package.</li>
