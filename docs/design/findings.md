@@ -55,7 +55,7 @@ Clippy model: each group and each rule has level `allow`, `warn` or `deny`; rule
 
 Modeled on Rust lint attributes. `# corset: allow <rule>, <rule> -- <reason>`; reason is required. After code, comment covers that line. On own line, it covers next statement: function, struct, block or expression. `# corset: allow-file <rule> -- <reason>` before first code covers file, like Rust inner attribute `#![allow]`.
 
-Malformed comment, unknown rule, late `allow-file`, and opt-out that suppresses nothing are errors; they always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
+Malformed comment, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses nothing are errors; they always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
 
 ### Parse errors
 
