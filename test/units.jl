@@ -350,6 +350,9 @@ end
             write(joinpath(package, "Project.toml"), read(joinpath(package, "Project.toml"), String) * triggers)
             loaded = Corset.Package.load(Corset.Discovery.discover(package; environment = nothing))
             @test isempty(loaded.errors)
+            # Package facts without project would throw in `external` stage; constructor rejects them first.
+            projectless = Corset.Discovery.Sources(loaded.sources.files, loaded.sources.blind_spots, loaded.sources.entries, nothing)
+            @test_throws ArgumentError Corset.Package.Loaded(projectless, loaded.facts, loaded.errors, loaded.blind_spots)
             @test sort!([relpath(file.path, package) for file in loaded.sources.files]) == ["ext/LoopsExt.jl", "ext/x.jl", "src/Loops.jl", "src/a.jl", "src/b.jl", "src/c.jl", "src/e.jl"]
             line(span::Span)::Int = count(==(UInt8('\n')), codeunits(read(span.file, String))[1:(span.first_byte - 1)]) + 1
             spots = [(relpath(spot.span.file, package), line(spot.span), spot.cause) for spot in loaded.sources.blind_spots]

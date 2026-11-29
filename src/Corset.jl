@@ -115,7 +115,7 @@ function package_workload()::Nothing
         sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
         settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
         loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[])
-        facts, _ = Engine.analyze_loaded(path, settings, sources, cache, mktempdir(), nothing, loaded)
+        facts, _ = Engine.analyze_loaded(path, settings, cache, mktempdir(), nothing, loaded)
         isnothing(facts.effects) && error("precompile workload: package analysis ran no effects stage")
         # Fresh units read library summaries, as check of other package does.
         _, _, units, _ = Inference.infer_package(package, files, nothing, nothing)
