@@ -33,6 +33,12 @@ version = "0.4.2"
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 version = "1.11.0"
 
+[[deps.AutoHashEquals]]
+git-tree-sha1 = "46bad943adcedc54532f4f7c9febd23cfd393b32"
+registries = "General"
+uuid = "15f4f7f2-30c1-5605-9d31-71845cf9641f"
+version = "2.3.0"
+
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 version = "1.11.0"
@@ -68,7 +74,7 @@ uuid = "5218b696-f38b-4ac9-8b61-a12ec717816d"
 version = "0.17.8"
 
 [[deps.Corset]]
-deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
+deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
 path = ".."
 uuid = "09bf9df1-bea6-4267-acd1-e930da7492cc"
 version = "0.6.0-DEV"

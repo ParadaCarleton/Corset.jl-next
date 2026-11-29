@@ -62,7 +62,8 @@ const STOCK_SERIALIZERS = (Serialization.serialize, Serialization.deserialize)
 
 """Whether lowered `statement` names stock serializer function, as global or as module property, at any depth."""
 function names_stock_serializer(statement::Any)::Bool
-    statement isa GlobalRef && return isdefined(statement.mod, statement.name) && getglobal(statement.mod, statement.name) in STOCK_SERIALIZERS
+    # Identity, since `in` calls `==`: global `missing` (`@auto_hash_equals` output) gives `missing`.
+    statement isa GlobalRef && return isdefined(statement.mod, statement.name) && any(serializer -> getglobal(statement.mod, statement.name) === serializer, STOCK_SERIALIZERS)
     statement isa Expr || return false
     statement.head === :call && statement.args[1] == GlobalRef(Base, :getproperty) && last(statement.args) in (QuoteNode(:serialize), QuoteNode(:deserialize)) && return true
     return any(names_stock_serializer, statement.args)
@@ -96,6 +97,7 @@ end
     @test names_stock_serializer(Expr(:call, GlobalRef(Serialization, :serialize), :x))
     @test names_stock_serializer(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Main, :Serialization), QuoteNode(:deserialize)))
     @test !names_stock_serializer(Expr(:call, GlobalRef(Corset.Cache, :serialized), :x))
+    @test !names_stock_serializer(GlobalRef(Base, :missing))
     # `Cache` wraps stock serializer; every other module goes through it.
     @test !isempty(stock_serializer_methods([Corset.Cache]))
     @test isempty(stock_serializer_methods(setdiff(modules_of(Corset), [Corset.Cache])))
