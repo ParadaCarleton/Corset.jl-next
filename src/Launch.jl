@@ -197,7 +197,7 @@ function build!(env::String, project::ProjectFacts, tiers::AbstractVector{<:Abst
         write_env!(env, preferences, deps, uuids)
         preserve = preserve_level(deps, uuids)
         try
-            # Relaunched process precompiles what it loads. Pkg's task-local switch leaves process environment alone.
+            # Each run builds package images before relaunch (`build_images`). Pkg's task-local switch leaves process environment alone.
             # Barriers: method that target adds (`promote_rule`) invalidates Pkg internals, and would take caller too.
             @with Pkg._autoprecompilation_enabled_scoped => false Pkg.activate(env) do
                 Base.inferencebarrier(Pkg.develop)(develop; preserve, io = devnull)
@@ -284,6 +284,21 @@ loading only from `env` and `@stdlib`.
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
     command = `$(threaded(untracked(Base.julia_cmd()))) --startup-file=no --project=$env -e $(child(cache, journal)) -- $args`
     return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
+end
+
+"""
+Build stale package images of what relaunched process in `env` loads for `project`: package, Corset and extension
+triggers. Relaunched process would build them itself, but there Corset dependencies invalidate Julia's precompile
+driver, which compiles again for seconds. Failed build stays for relaunched process to report.
+"""
+function build_images(env::String, project::ProjectFacts, err::IO)::Nothing
+    ids = unique!([package_id(project); Base.PkgId(Base.moduleroot(@__MODULE__)); [trigger for extension in project.extensions for trigger in extension.triggers]])
+    # `show` of `PkgId` does not parse, so spell constructor.
+    requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
+    script = "try Base.Precompilation.precompilepkgs(Base.PkgId[$requested]) catch error; error isa Base.Precompilation.PkgPrecompileError || rethrow() end"
+    command = `$(untracked(Base.julia_cmd())) --startup-file=no --project=$env -e $script`
+    run(pipeline(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH); stdout = err, stderr = err))
+    return nothing
 end
 
 """Most crashes one run survives; each costs one more package load."""
