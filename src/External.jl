@@ -102,13 +102,23 @@ function internal_accesses!(analyses::Analyses, package::PackageFacts, entry::St
     # Extension reaching parent package is access to own package.
     own = Set{Module}(package.modules)
     found = InternalAccess[]
-    for (_, rows) in ExplicitImports.improper_qualified_accesses(root, entry; file_analysis = analyses), row in rows
+    # Barriers: ExplicitImports.jl code calls methods that packages add (`*` on `Any`), so its invalidation stays out of
+    # Corset callers.
+    qualified_accesses!(found, Base.inferencebarrier(ExplicitImports.improper_qualified_accesses)(root, entry; file_analysis = analyses), own, by_path)
+    explicit_accesses!(found, Base.inferencebarrier(ExplicitImports.improper_explicit_imports)(root, entry; file_analysis = analyses), by_path)
+    return merged(found, by_path)
+end
+
+"""
+Push accesses to internal names onto `found` from `qualified`, ExplicitImports.jl rows of qualified accesses by module.
+Access from `own` module or of module to itself passes.
+"""
+function qualified_accesses!(found::AbstractVector{InternalAccess}, qualified::AbstractVector{<:Pair{Module}}, own::AbstractSet{Module}, by_path::AbstractDict{String, SyntaxFile})::Nothing
+    for (_, rows) in qualified, row in rows
         span = location_span(row.location, string(row.name), by_path)
         row.self_qualified || row.accessing_from in own || isnothing(span) || push!(found, InternalAccess(row.accessing_from, string(row.name), span, false))
     end
-    # Base `unique!` inside this call infers abstract `Set` calls; barrier keeps their invalidation out of Corset callers.
-    explicit_accesses!(found, Base.inferencebarrier(ExplicitImports.improper_explicit_imports)(root, entry; file_analysis = analyses), by_path)
-    return merged(found, by_path)
+    return nothing
 end
 
 """Push accesses to internal names onto `found` from `explicit`, ExplicitImports.jl rows of explicit imports by module."""
@@ -173,9 +183,15 @@ package pass. Statement outside analyzed `files`, and module ExplicitImports.jl 
 """
 function bare_usings!(analyses::Analyses, package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile}, uses::Uses)::Vector{BareUsing}
     root, by_path = first(package.modules), Dict(file.path => file for file in files)
-    analysis = analyses[entry]
+    # Barrier, as in `internal_accesses!`.
+    imports = Base.inferencebarrier(ExplicitImports.explicit_imports)(root, entry; file_analysis = analyses)
+    return bare_usings_in(imports, analyses[entry], by_path, uses)
+end
+
+"""`bare_usings!` of `imports`, ExplicitImports.jl rows of explicit imports by module of package `analysis`."""
+function bare_usings_in(imports::AbstractVector{<:Pair{Module}}, analysis::ExplicitImports.FileAnalysis, by_path::AbstractDict{String, SyntaxFile}, uses::Uses)::Vector{BareUsing}
     found = BareUsing[]
-    for (mod, rows) in ExplicitImports.explicit_imports(root, entry; file_analysis = analyses)
+    for (mod, rows) in imports
         isnothing(rows) && continue
         for exporter in unique(reduce(vcat, (row.exporters for row in rows); init = Module[]))
             statement = bare_statement(mod, exporter, analysis, by_path)
@@ -223,7 +239,8 @@ end
 
 """External facts of loaded `package` with module file `entry` and analyzed `files`."""
 function external_facts(package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile})::ExternalFacts
-    analyses = Analyses(entry => ExplicitImports.get_names_used(entry))
+    # Barrier, as in `internal_accesses!`.
+    analyses = Analyses(entry => Base.inferencebarrier(ExplicitImports.get_names_used)(entry)::ExplicitImports.FileAnalysis)
     uses = global_uses(analyses[entry])
     return ExternalFacts(
         ambiguities(package), piracies(package), internal_accesses!(analyses, package, entry, files),
