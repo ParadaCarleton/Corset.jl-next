@@ -216,7 +216,8 @@ function replacement(@nospecialize(value::Any))::Union{Nothing, Some{Any}}
     end
     value isa Real || return nothing
     return try
-        Some{Any}(convert(FloatStandIn, value))
+        # Barrier: `convert` of abstract `Real` reads methods that packages add (SparseConnectivityTracer `Dual`).
+        Some{Any}(Base.inferencebarrier(convert)(FloatStandIn, value))
     catch error
         # Package number type without `Float32` conversion cannot take input type.
         error isa MethodError || rethrow()
