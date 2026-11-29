@@ -10,7 +10,7 @@ imported names; access inside package passes. One ExplicitImports.jl parse serve
 module External
 
 using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsing, ExplicitImport, SyntaxFile, SyntaxNode, Span, Precision
-using ..Facts: children_of, descendants, forms, kind_name, span, line_starts
+using ..Facts: children_of, descendants, forms, kind_name, span
 using Aqua: Aqua
 using ExplicitImports: ExplicitImports
 using Test: Test
@@ -62,7 +62,7 @@ function location_span(location::String, name::String, files::AbstractDict{Strin
     path, line, column = rsplit(location, ':'; limit = 3)
     file = get(files, path, nothing)
     isnothing(file) && return nothing
-    start = nextind(file.text, line_starts(file.text)[parse(Int, line)] - 1, parse(Int, column))
+    start = nextind(file.text, file.starts[parse(Int, line)] - 1, parse(Int, column))
     macro_call = startswith(name, '@') && startswith(SubString(file.text, start), SubString(name, 2))
     written = macro_call || !startswith(name, '@') ? name : replace(name[2:end], r"_(str|cmd)$" => "")
     start -= macro_call

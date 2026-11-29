@@ -123,6 +123,7 @@ end
 
 """
 Parsed source file (`syntax` stage facts): role, lossless tree, comment byte ranges, and code nodes indexed by kind.
+`starts` holds byte where each line starts (`line_starts`), computed once at parse, so line lookups scan no text.
 Index keeps forms (inner nodes) apart from leaves, since quoted operators like `:(=)` are leaves of form kinds.
 Index skips quoted code outside interpolation and macro arguments with `{}` (`Syntax.walk`); tree walks see both.
 `groups` maps node to bytes of grouping parentheses that wrap only it (`Syntax.groups`).
@@ -132,6 +133,7 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
 struct SyntaxFile
     path::String
     text::String
+    starts::Vector{Int}
     role::Role.T
     tree::SyntaxNode
     forms::Dict{Kind, Vector{SyntaxNode}}

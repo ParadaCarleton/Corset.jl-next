@@ -138,6 +138,11 @@ end
     @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set([:f, :g])
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
+    # Parse keeps line starts, so line lookup scans no text: ExplicitImports.jl row once scanned whole file.
+    long = Corset.Syntax.parse_file("long.jl", "x = 1\n"^1000, Role.package)
+    rows = Dict("long.jl" => long)
+    @test long.starts == Facts.line_starts(long.text) && Corset.External.location_span("long.jl:501:1", "x", rows) == Span("long.jl", 3001, 3001, Precision.exact)
+    @test @allocated(Corset.External.location_span("long.jl:501:1", "x", rows)) < 2000
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
     text = "a = :(b = 1)\nc = :(f(\$(d = 2)))\n@dsl {e} = 3\n@test (g = 4)\nquote quote \$(h = 5) end end\n"
