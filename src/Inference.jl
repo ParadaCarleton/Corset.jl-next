@@ -204,9 +204,17 @@ end
 
 """
 Output of `infer`: method instance, unoptimized typed code, result type, compiler edges (callees result depends on),
-control flow with variable types per block, and inference frame.
+control flow with variable types per block, and inference frame. Struct has one concrete type for every result type, so
+callers compile once; tuple of these took concrete type of each result (`DataType`, `UnionAll`, `Union`).
 """
-const Output = Tuple{Core.MethodInstance, Core.CodeInfo, Type, Vector{Any}, Narrowing.Flow, CC.InferenceState}
+struct Output
+    instance::Core.MethodInstance
+    code::Core.CodeInfo
+    returned::Type
+    edges::Vector{Any}
+    flow::Narrowing.Flow
+    frame::CC.InferenceState
+end
 
 """Output of inference of `method` on `signature`; `nothing` when inference gives none."""
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
@@ -214,7 +222,7 @@ function infer(method::Method, signature::Type)::Union{Nothing, Output}
     isnothing(specialized) && return nothing
     frame = CC.typeinf_frame(CC.NativeInterpreter(), specialized, false)
     isnothing(frame) && return nothing
-    return specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame
+    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
 end
 
 """
@@ -799,16 +807,28 @@ function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict
 end
 
 """
+Inference `output` of wave job with verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
+(`endless_verdict`), each with compiler edges. Struct has one concrete type with or without `endless` verdict.
+"""
+struct JobOutput
+    output::Output
+    verdicts::Vector{CallVerdict}
+    verdict_edges::Vector{Any}
+    endless::Union{Nothing, Confidence.T}
+    endless_edges::Vector{Any}
+end
+
+"""
 `infer` of each `(method, signature, key)` in `jobs`, in order, with verdicts on its calls that never return
 (`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
 Others run on all threads at once; `helpers` caches throw-helper verdicts across them (`HelperVerdicts`), and package `files` decide own calls.
 """
-function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{Union{Nothing, Tuple{Output, Vector{CallVerdict}, Vector{Any}, Union{Nothing, Confidence.T}, Vector{Any}}}}
+function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{Union{Nothing, JobOutput}}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
-    single = Dict(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
+    single = Dict{Int, Union{Nothing, JobOutput}}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
     shared = Dict(position => Threads.@spawn(journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
-    return Union{Nothing, Tuple{Output, Vector{CallVerdict}, Vector{Any}, Union{Nothing, Confidence.T}, Vector{Any}}}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
+    return Union{Nothing, JobOutput}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
 end
 
 """
@@ -816,10 +836,10 @@ end
 (`endless_verdict`), between start and
 finish records of store `key` in crash `journal`; `alone` when no other inference runs beside it.
 """
-function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::Union{Nothing, Tuple{Output, Vector{CallVerdict}, Vector{Any}, Union{Nothing, Confidence.T}, Vector{Any}}}
+function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::Union{Nothing, JobOutput}
     isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
     result = infer(method, signature)
-    verdicts = isnothing(result) ? nothing : (result, call_verdicts!(helpers, method, signature, result, files)..., endless_verdict(method, signature, result)...)
+    verdicts = isnothing(result) ? nothing : JobOutput(result, call_verdicts!(helpers, method, signature, result, files)..., endless_verdict(method, signature, result)...)
     isnothing(journal) || record!(journal, finish_record(key, nothing))
     return verdicts
 end
@@ -880,8 +900,9 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 inferred = if isnothing(result)
                     Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
                 else
-                    (instance, code, returned, frame_edges, flow, frame), verdicts, verdict_edges, endless, endless_edges = result
-                    append!(edges, frame_edges, call_signatures(code, instance))
+                    (; output, verdicts, verdict_edges, endless, endless_edges) = result
+                    (; instance, code, returned, flow, frame) = output
+                    append!(edges, output.edges, call_signatures(code, instance))
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
                     opted = [position for position in 1:(site.method.nargs - 1) if explicit_any(site, code.slotnames[position + 1])]
                     provenance = argument_provenance(site.method, call_signature, stand_in, opted)
@@ -894,9 +915,9 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     constructions, array_branch = HardArrays.changes!(edges, instance, code)
                     lost = narrowings(last(typed), nodes, Narrowing.losses(code, flow, CC.sptypes_from_meth_instance(instance)))
                     called = package_calls(code, instance, modules, by_path)
-                    stuck = isnothing(endless) ? Pair{Span, Type}[] : [last(typed).spans[index] => signature for (index, signature, result) in called if result === Union{}]
+                    stuck = isnothing(endless) ? Pair{Span, Type}[] : Pair{Span, Type}[last(typed).spans[index] => signature for (index, signature, result) in called if result === Union{}]
                     Inferred(
-                        returned, [(signature, result) for (_, signature, result) in called], reached(code, instance), failures, endless, stuck, true,
+                        returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(code, instance), failures, endless, stuck, true,
                         Widening.type_branch(code, CC.sptypes_from_meth_instance(instance)), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
                     )

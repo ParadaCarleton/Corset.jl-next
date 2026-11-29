@@ -42,7 +42,7 @@ end
 
 """Losses in `f` on argument types `arguments`, as (variable, narrowed type, found type)."""
 function scanned(f::Function, arguments::Type...)::Vector{Tuple{Symbol, Type, Type}}
-    instance, code, _, _, flow = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    (; instance, code, flow) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
     return [(code.slotnames[loss.slot], loss.narrowed, loss.found) for loss in losses(code, flow, Core.Compiler.sptypes_from_meth_instance(instance))]
 end
 
@@ -73,7 +73,7 @@ end
         @test meet(nothing, right) === right && meet(left, nothing) === left
     end
     @testset "graph must cover code" begin
-        instance, code, _, _, flow = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
+        (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
         short = Flow(flow.graph, flow.tables[1:(end - 1)])
         @test_throws "control flow graph does not cover typed code" losses(code, short, Core.Compiler.sptypes_from_meth_instance(instance))
     end

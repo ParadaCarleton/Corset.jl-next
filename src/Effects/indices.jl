@@ -885,7 +885,7 @@ function offset_inference(typed::TypedCode, signature::Type, journal::Union{Noth
     isnothing(journal) || Inference.record!(journal, Inference.start_record(key, Inference.method_label(method) * " with offset stand-in", alone))
     inferred = Inference.infer(method, signature)
     # Spans of unit fit offset code only when both lower alike; generator runs again, so journal covers check.
-    mapped = isnothing(inferred) || !Base.hasgenerator(method) || same_lowered(typed.frame.linfo, first(inferred), world)
+    mapped = isnothing(inferred) || !Base.hasgenerator(method) || same_lowered(typed.frame.linfo, inferred.instance, world)
     isnothing(journal) || Inference.record!(journal, Inference.finish_record(key, nothing))
     isnothing(inferred) && return OFFSET_UNINFERRED
     return mapped ? inferred : OFFSET_UNMAPPED
@@ -912,7 +912,7 @@ function unit_indices(typed::TypedCode, walk::Walk, interpreter::CC.NativeInterp
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
     # Failed offset inference leaves its callees unknown, so store cannot check record: no edges.
     inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
-    offset_walk, lines = frame_walk(last(inferred), method, walk.modules, interpreter, walk.world)
+    offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, method, lines, typed.spans, typed.site.file)..., inferred[4]
+    return index_facts(offset_walk, method, lines, typed.spans, typed.site.file)..., inferred.edges
 end
