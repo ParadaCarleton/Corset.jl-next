@@ -58,9 +58,9 @@ Rule names scope its findings read: `method`, `file` or `package`.
 
 ### Fork changes
 
-- Disk storage: save inputs, saved queries, their reads and revisions at run end; load at run start.
+- Disk storage: `Salsa.save` and `Salsa.load` (julia-vscode/Salsa.jl#72, branch `storage-save-load`). Lazy inputs stay unsaved; load bumps revision.
 - Transparent query (Rust salsa precedent): no memo; its reads count as reads of caller. Saved query never reads value that cannot be saved.
-- Sweep: drop saved values that run did not verify, so storage holds only reachable entries.
+- Sweep: drop saved values that run did not verify. Build on `evict_derived!` (upstream branch `sp/evict-derived`).
 - Values and keys hold plain data: strings, digests, spans, numbers. `Method`, `MethodInstance` and types stay out.
 - Each change gets tests in fork. Upstream PR only after owner approval.
 
@@ -78,7 +78,7 @@ Rule names scope its findings read: `method`, `file` or `package`.
 ### Migration
 
 One stage per PR; each PR deletes hand-written cache code it replaces.
-1. Fork: disk storage, transparent query, sweep.
+1. Fork on `storage-save-load`: transparent query, sweep.
 2. Inference: `unit_summary` replaces method store.
 3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
 4. Rule scope and `scope_findings`; external checks per module.

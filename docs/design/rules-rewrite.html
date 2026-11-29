@@ -2016,9 +2016,9 @@ Package load and inference of edited code are outside this goal.</p>
 </ul>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
-<li>Disk storage: save inputs, saved queries, their reads and revisions at run end; load at run start.</li>
+<li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Lazy inputs stay unsaved; load bumps revision.</li>
 <li>Transparent query (Rust salsa precedent): no memo; its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
-<li>Sweep: drop saved values that run did not verify, so storage holds only reachable entries.</li>
+<li>Sweep: drop saved values that run did not verify. Build on <code>evict_derived!</code> (upstream branch <code>sp/evict-derived</code>).</li>
 <li>Values and keys hold plain data: strings, digests, spans, numbers. <code>Method</code>, <code>MethodInstance</code> and types stay out.</li>
 <li>Each change gets tests in fork. Upstream PR only after owner approval.</li>
 </ul>
@@ -2036,7 +2036,7 @@ Package load and inference of edited code are outside this goal.</p>
 </div><div class="decision"><h3>Migration</h3>
 <p>One stage per PR; each PR deletes hand-written cache code it replaces.</p>
 <ol>
-<li>Fork: disk storage, transparent query, sweep.</li>
+<li>Fork on <code>storage-save-load</code>: transparent query, sweep.</li>
 <li>Inference: <code>unit_summary</code> replaces method store.</li>
 <li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
 <li>Rule scope and <code>scope_findings</code>; external checks per module.</li>
