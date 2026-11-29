@@ -216,7 +216,7 @@ end
 """Add `callees` missing from `found` by identity."""
 function add_callees!(found::AbstractVector{Any}, callees::AbstractVector{Any})::Nothing
     for callee in callees
-        any(known -> known === callee, found) || push!(found, callee)
+        any(@nospecialize(known) -> known === callee, found) || push!(found, callee)
     end
     return nothing
 end

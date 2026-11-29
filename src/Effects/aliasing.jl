@@ -89,8 +89,14 @@ end
 
 """Whether `operand` shares memory with value of `sources` (its `origins`): common origin, or origins at one place."""
 function shares_memory(walk::Walk, sources::Base.IdSet{Any}, @nospecialize(operand::Any))::Bool
-    others = origins(walk, operand)
-    return any(origin -> origin in sources || any(source -> same_place(walk, source, origin), sources), others)
+    # Loops: closure over origin compiled once per origin type, and constants of each package bring new types.
+    for origin in origins(walk, operand)
+        origin in sources && return true
+        for source in sources
+            same_place(walk, source, origin) && return true
+        end
+    end
+    return false
 end
 
 """

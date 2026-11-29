@@ -117,7 +117,7 @@ function reaches_default_rng(run::Run, code::Code, index::Integer)::Bool
     end
     isnothing(outcome) && return false
     return @match something(outcome) begin
-        Outcome.Builtin(_, operands) => any(operand -> operand_type(code.ir, operand) <: Task, operands)
+        Outcome.Builtin(_, operands) => any(@nospecialize(operand) -> operand_type(code.ir, operand) <: Task, operands)
         _ => false
     end
 end

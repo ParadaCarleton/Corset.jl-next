@@ -186,7 +186,7 @@ function view_call(walk::Walk, @nospecialize(callee::Any), operands::AbstractVec
     callee in ALIAS_FUNCTIONS && return true
     (callee in DOT_VIEWS && !isempty(operands)) || return false
     typeintersect(operand_type(walk, first(operands)), AbstractArray) === Union{} && return false
-    return !all(operand -> operand_type(walk, operand) <: Union{Number, Base.AbstractCartesianIndex}, @view(operands[2:end]))
+    return !all(@nospecialize(operand) -> operand_type(walk, operand) <: Union{Number, Base.AbstractCartesianIndex}, @view(operands[2:end]))
 end
 
 """
@@ -234,7 +234,7 @@ conversion can give new object, so literal holds untracked objects too.
 """
 function literal_value(walk::Walk, elements::AbstractVector{Any}, @nospecialize(type::Any))::Value
     holder = holding_value(walk, elements)
-    exact = type isa DataType && type <: AbstractArray && all(element -> operand_type(walk, element) <: element_type(type), elements)
+    exact = type isa DataType && type <: AbstractArray && all(@nospecialize(element) -> operand_type(walk, element) <: element_type(type), elements)
     return Value(holder.places, holder.inner, holder.fresh, holder.untracked || !exact)
 end
 
@@ -287,7 +287,7 @@ function call_value(walk::Walk, call::Expr, @nospecialize(type::Any))::Value
         # Result can hold several operands at once (`zip(a, b)`): fresh operand leaves certainty of caller operand.
         values = Value[operand_value(walk, operand) for operand in aliased_operands(walk, callee, operands)]
         places, inner = reduce(union, (value.places for value in values); init = Set{Place.Type}()), reduce(union, (value.inner for value in values); init = Set{Place.Type}())
-        indexing && foreach(operand -> union!(inner, held(operand_value(walk, operand))), @view(operands[2:end]))
+        indexing && foreach(@nospecialize(operand) -> union!(inner, held(operand_value(walk, operand))), @view(operands[2:end]))
         return Value(places, inner, any(value -> value.fresh && !isempty(value.places), values), any(value -> value.untracked, values))
     end
     # Iteration result: tuple of element and state.
@@ -491,7 +491,7 @@ table entry. `nothing` when none is left.
 function written_position(walk::Walk, @nospecialize(callee::Any), operands::AbstractVector{Any})::Union{Nothing, Int}
     table = get(WRITE_POSITION, (nameof(callee), length(operands)), nothing)
     !isnothing(table) && library_owner(callee) === :LinearAlgebra && return table
-    filled = fill_call(callee, FILL_HELPER_OWNERS) ? findfirst(operand -> operand_type(walk, operand) <: AbstractArray, operands) : nothing
+    filled = fill_call(callee, FILL_HELPER_OWNERS) ? findfirst(@nospecialize(operand) -> operand_type(walk, operand) <: AbstractArray, operands) : nothing
     return isnothing(filled) ? next_subject(walk, operands, 1) : something(filled)
 end
 
@@ -725,16 +725,17 @@ function exception_events(walk::Walk, @nospecialize(callee::Any), operands::Abst
     Base.require_one_based_indexing(operands)
     found = Event[]
     if callee in IO_FUNCTIONS
-        streams = [operands[position] for position in stream_positions(callee, length(operands)) if io_operand(walk, operands[position])]
+        # Typed: untyped comprehension widens its element type once per operand type.
+        streams = Any[operands[position] for position in stream_positions(callee, length(operands)) if io_operand(walk, operands[position])]
         for operand in streams
             append!(found, value_events(walk, operand_value(walk, operand), EffectKind.io, true, true))
         end
         isempty(streams) && callee in STDOUT_FUNCTIONS && push!(found, Event(STDOUT_PLACE, true, EffectKind.io, Confidence.definite, true))
     elseif callee in SYNC_FUNCTIONS
-        resource = findfirst(operand -> !callable(walk, operand), operands)
+        resource = findfirst(@nospecialize(operand) -> !callable(walk, operand), operands)
         isnothing(resource) || append!(found, value_events(walk, operand_value(walk, operands[resource]), EffectKind.synchronization, true, false))
     elseif callee in RNG_FUNCTIONS
-        generators = [operand for operand in operands if rng_operand(walk, operand)]
+        generators = filter(@nospecialize(operand) -> rng_operand(walk, operand), operands)
         for operand in generators
             append!(found, value_events(walk, operand_value(walk, operand), EffectKind.rng_argument, true, false))
         end
@@ -747,7 +748,9 @@ function exception_events(walk::Walk, @nospecialize(callee::Any), operands::Abst
         certainty = isempty(writes) ? nothing : isempty_start(walk, operand_type(walk, operands[1]))
         isnothing(certainty) || append!(found, (Event(write.place, write.below, write.kind, max(write.confidence, certainty), true) for write in writes))
     elseif callee in CONSUMING_FUNCTIONS || callee === first || callee === only
-        foreach(operand -> append!(found, consumed_events(walk, operand)), operands)
+        for operand in operands
+            append!(found, consumed_events(walk, operand))
+        end
     end
     return found
 end
@@ -756,15 +759,16 @@ end
 Memory writes of iterating IR `operand` in `walk`: stateful value whole, but only stateful parts of `zip` or product
 that unit builds. Part that restarts, as caller vector, takes no write. `seen` visits shared part of `zip(z, z)` once.
 """
-consumed_events(walk::Walk, @nospecialize(operand::Any))::Vector{Event} = consumed_events!(Set{Any}(), walk, operand)
+consumed_events(walk::Walk, @nospecialize(operand::Any))::Vector{Event} = consumed_events!(Base.IdSet{Any}(), walk, operand)
 
-"""`consumed_events` that adds visited operands to `seen`."""
+"""`consumed_events` that adds visited operands to `seen`, by identity: hash set compiles once per operand type."""
 function consumed_events!(seen::AbstractSet{Any}, walk::Walk, @nospecialize(operand::Any))::Vector{Event}
     key = underlying(walk, operand)
     key in seen && return Event[]
     push!(seen, key)
     parts = joint_operands(walk, operand)
-    isnothing(parts) || return Event[event for part in parts for event in consumed_events!(seen, walk, part)]
+    # Positions: generator closure over part would compile once per part type.
+    isnothing(parts) || return Event[event for position in eachindex(parts) for event in consumed_events!(seen, walk, parts[position])]
     stateful_iterator(operand_type(walk, operand)) || return Event[]
     return value_events(walk, operand_value(walk, operand), EffectKind.memory, true, true)
 end

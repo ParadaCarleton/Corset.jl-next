@@ -140,6 +140,47 @@ end
             @test specializations(Corset, Base) == before
         end
     end
+    @testset "effects compile once for any constant type" begin
+        # Closures and hash tables over IR operands compiled again for each constant type: Distributions closures,
+        # stand-ins and types cost seconds on each warm run. Loop over constant tuple folds `(TOKEN, 2)` state.
+        mktempdir(@__DIR__; prefix = ".jl_") do directory
+            stages = map(1:2) do batch
+                source = """
+                struct Token$batch
+                    id::Int
+                end
+                mutable struct Cell$batch
+                    items::Vector{Int}
+                end
+                const TOKEN = Token$batch(1)
+                const CELL = Cell$batch([1, 2])
+                shown(io::IO) = print(io, TOKEN)
+                locked(guard::ReentrantLock) = lock(() -> TOKEN.id, guard)
+                consumed(items::Vector{Int}) = first(Iterators.map(item -> item + TOKEN.id, items))
+                stored(index::Int) = (CELL.items[index] = TOKEN.id; CELL)
+                copied(items::Vector{Int}) = copyto!(items, CELL.items)
+                looped(x::Vector{Any}) = (for item in (TOKEN, CELL); push!(x, item); end; x)
+                """
+                path = joinpath(directory, "Constants$batch.jl")
+                write(path, source)
+                mod = Module(Symbol(:Constants, batch))
+                Base.include(mod, path)
+                files = [Corset.Syntax.parse_file(path, source, Role.package)]
+                # `names` in running function misses bindings `include` adds later; newest world sees them.
+                package, units = Base.invokelatest() do
+                    package = Corset.Package.package_facts([mod], files)
+                    return package, Corset.Inference.infer_package(package, files, nothing, nothing)[3]
+                end
+                return () -> Base.invokelatest(Corset.Effects.effects_facts, package, units, nothing, Corset.Effects.Summaries.Library())
+            end
+            # Unpack first: count keeps only machine code, and `last` would compile at its first call.
+            warm, measured = stages
+            warm()
+            before = Base.IdSet{Core.MethodInstance}(compiled_specializations(Corset, Base))
+            measured()
+            @test filter(instance -> !(instance in before), compiled_specializations(Corset, Base)) == Core.MethodInstance[]
+        end
+    end
     @testset "package rules compile independent of struct count" begin
         RULES = [Symbol("missing-interface"), Symbol("shadowed-base")]
         # Closure over type value compiles once per value: missing-interface and shadowed-base compiled again for each type.
