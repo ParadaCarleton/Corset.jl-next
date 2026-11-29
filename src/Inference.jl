@@ -885,7 +885,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
                     opted = [position for position in 1:(site.method.nargs - 1) if explicit_any(site, code.slotnames[position + 1])]
                     provenance = argument_provenance(site.method, call_signature, stand_in, opted)
-                    push!(typed, TypedCode(site, call_signature, code, returned, spans(code, instance, site, lines[site.file.path].starts, nodes)..., frame, provenance, Int[]))
+                    push!(typed, TypedCode(site, call_signature, code, returned, spans(code, instance, site, site.file.starts, nodes)..., frame, provenance, Int[]))
                     # Failures need unit spans; cuts need failures.
                     failures, stand_in_only = call_failures(last(typed), verdicts)
                     append!(edges, verdict_edges, endless_edges)
