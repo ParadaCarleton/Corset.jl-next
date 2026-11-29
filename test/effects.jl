@@ -2145,6 +2145,8 @@ version_of(m::Module) = pkgversion(m)
 set_origin(id::Base.PkgId, path::String) = Base.set_pkgorigin_version_path(id, path)
 include_into(m::Module, path::String) = Base.include(m, path)
 scratch_folder(key::String) = Scratch.get_scratch!(Corset, key)
+"""Whether artifact `hash` is installed: Artifacts stdlib reads its override file once into `ARTIFACT_OVERRIDES`."""
+installed(hash::Base.SHA1)::Bool = Corset.Cache.artifact_exists(hash)
 write_text(s::Serialization.Serializer{IOBuffer}, text::String) = Serialization.serialize(s, text)
 """Serialized bytes of `type`: stream numbering of type names writes Serialization globals."""
 type_bytes(type::DataType)::Vector{UInt8} = (stream = IOBuffer(); Serialization.serialize(stream, type); take!(stream))
@@ -2292,6 +2294,7 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
             (frame_color, (Module,), [GlobalRef(Base, :STACKTRACE_FIXEDCOLORS), GlobalRef(Base, :STACKTRACE_MODULECOLORS)], EffectKind.lazy_init),
             (version_of, (Module,), [GlobalRef(Base, :pkgorigins)], EffectKind.lazy_init),
             (scratch_folder, (String,), [GlobalRef(Scratch, :scratch_access_timers)], io),
+            (installed, (Base.SHA1,), [GlobalRef(parentmodule(Corset.Cache.artifact_exists), :ARTIFACT_OVERRIDES)], EffectKind.lazy_init),
             (type_bytes, (DataType,), [GlobalRef(Serialization, :object_numbers), GlobalRef(Serialization, :obj_number_salt)], io),
         )
         writes = summary_of(f, types...).writes

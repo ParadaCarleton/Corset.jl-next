@@ -270,7 +270,7 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Widening keeps old site; summary without draw has none.
 - `ScopedValue` read: read of `ScopedValue` object or of current task scope, its dictionary included (`ScopedValues.get` of `ScopedValue`; package subtype runs own default).
 - Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.
-- Lazy init and audited internal state come from audited table of Base types and methods only:
+- Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods only:
   - Table keys holder type and field, global binding, or method. Listed entry sets kind before path types.
   - Method entry can require argument types: audit must not cover package code that method runs.
   - Method entry lists kinds it takes over, mostly memory. `seed!` turns seed record bookkeeping into default RNG write.
@@ -278,7 +278,7 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Audited global sets kind only in methods of its own package. Caller that writes `Dict` from `parsed_toml` writes memory.
   - `Regex` compile cache, `LazyString`; Base logging, PCRE contexts, lock profiling switch of `@time` and `@timed`.
   - IO bookkeeping: temporary path cleanup (`mktempdir`), libuv handles kept alive (`preserve_handle`).
-  - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors.
+  - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (`Artifacts.load_overrides`).
   - Synchronization: Base task queues (`Workqueues`, `Partr.heaps`) that `wait`, `yield` and `schedule` change.
   - Scheduler fields of `Task` that Base methods change (`sticky`, `queue`, `result` handoff): audited internal state.
   - Logging `JULIA_DEBUG` cache (`env_override_minlevel`) and frame lookup of deprecation (`_depwarn`): unknown objects they write.

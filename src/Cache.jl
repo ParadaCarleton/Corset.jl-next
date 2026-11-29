@@ -507,7 +507,7 @@ function lookup(::Type{T}, directory::String, name::String, key::String; root::U
 end
 
 """Value in entry `bytes` when their key line is `key`, paths below `root` relocated as `lookup` does; else `nothing`."""
-function entry_value(::Type{T}, bytes::Vector{UInt8}, key::String, root::Union{Nothing, String})::Union{Nothing, T} where {T}
+function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root::Union{Nothing, String})::Union{Nothing, T} where {T}
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing

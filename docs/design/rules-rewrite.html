@@ -1332,7 +1332,7 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 </li>
 <li><code>ScopedValue</code> read: read of <code>ScopedValue</code> object or of current task scope, its dictionary included (<code>ScopedValues.get</code> of <code>ScopedValue</code>; package subtype runs own default).</li>
 <li>Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.</li>
-<li>Lazy init and audited internal state come from audited table of Base types and methods only:
+<li>Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods only:
 <ul>
 <li>Table keys holder type and field, global binding, or method. Listed entry sets kind before path types.</li>
 <li>Method entry can require argument types: audit must not cover package code that method runs.</li>
@@ -1341,7 +1341,7 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li>Audited global sets kind only in methods of its own package. Caller that writes <code>Dict</code> from <code>parsed_toml</code> writes memory.</li>
 <li><code>Regex</code> compile cache, <code>LazyString</code>; Base logging, PCRE contexts, lock profiling switch of <code>@time</code> and <code>@timed</code>.</li>
 <li>IO bookkeeping: temporary path cleanup (<code>mktempdir</code>), libuv handles kept alive (<code>preserve_handle</code>).</li>
-<li>Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors.</li>
+<li>Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (<code>Artifacts.load_overrides</code>).</li>
 <li>Synchronization: Base task queues (<code>Workqueues</code>, <code>Partr.heaps</code>) that <code>wait</code>, <code>yield</code> and <code>schedule</code> change.</li>
 <li>Scheduler fields of <code>Task</code> that Base methods change (<code>sticky</code>, <code>queue</code>, <code>result</code> handoff): audited internal state.</li>
 <li>Logging <code>JULIA_DEBUG</code> cache (<code>env_override_minlevel</code>) and frame lookup of deprecation (<code>_depwarn</code>): unknown objects they write.</li>
