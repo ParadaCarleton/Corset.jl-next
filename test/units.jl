@@ -116,9 +116,19 @@ end
     @test isnothing(IndexedPattern(@pattern {x}).roots)
     @test isnothing(IndexedPattern(@pattern ~or(f({x}), {y})).roots)
     mixed = IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x})))
-    @test mixed.roots[Corset.Syntax.JS.K"call"] === nothing
+    @test mixed.roots[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
+    # Root keys on last written name, so module path keeps filter: `Dates.now()` alternative once tried every call.
+    stamped = IndexedPattern(@pattern ~or(now(), Dates.now(), ENV[{_}], Sys.CPU_THREADS, Turing.@addlogprob!({_}...), raw"x"))
+    @test stamped.roots == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
+    @test IndexedPattern(@pattern {f}(1)).roots[Corset.Syntax.JS.K"call"] === nothing && IndexedPattern(@pattern {a}.{b}).roots[Corset.Syntax.JS.K"."] === nothing
+    # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
+    code = Corset.Syntax.parse_file("t.jl", "using ..Facts: x\nimport .A\nDates.now()\nnow()\nMine.later()\nENV[\"a\"]\nx[1]\nSys.CPU_THREADS\nTuring.@addlogprob!(1)\nraw\"x\"\n" * "f(1)\n"^1000, Role.package)
+    dated = IndexedPattern(@pattern Dates.now())
+    @test length(Facts.matches(code, stamped)) == 6 && length(Facts.matches(code, dated)) == 1
+    # Unrelated calls cost no match attempt: 1000 Argus matches allocate megabytes.
+    @test @allocated(Facts.matches(code, dated)) < 10_000
     @test mixed.roots[Corset.Syntax.JS.K"vect"] === nothing
-    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set(["f", "g"])
+    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set([:f, :g])
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
