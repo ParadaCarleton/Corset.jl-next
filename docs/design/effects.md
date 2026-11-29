@@ -17,6 +17,7 @@
     </div>
 
 - Known memo forms: `@memoize` (Memoize.jl, Memoization.jl), `@cached` (Caching.jl), `get!` on LRUCache.jl `LRU`.
+- Known dependency caches: Mooncake interpreter of each mode with its inference caches (`GLOBAL_INTERPRETERS`).
 - Other caches need opt-out comment with reason. Do not invest in deep invisibility proofs.
 - Same cache exemption applies to `hidden-input`: cache read is invisible to caller.
 - Callee name is write evidence (Name trust). Argument order tells which argument changes.
