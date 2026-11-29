@@ -223,12 +223,12 @@ records native inference of instances outside units. Flow past `work_limit` stop
 """
 function cached_effects(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library; work_limit::Integer = WORK_LIMIT, timings::Union{Nothing, Sink} = nothing)::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}, Vector{Union{Nothing, UnitVerdict}}, Library, Set{String}}
     run, typed_of = solved_run(package, units, stored, journal, library, work_limit, timings)
-    fresh = timed(timings, "effects verdicts") do
-        unit_verdicts!(run, units.typed, typed_of)
-    end::Vector{Union{Nothing, UnitVerdict}}
-    verdicts, spots = method_facts(package, units.incomplete, ordered_records(units, fresh, stored))
+    fresh, verdicts, spots = timed(timings, "effects verdicts") do
+        made = unit_verdicts!(run, units.typed, typed_of)
+        (made, method_facts(package, units.incomplete, ordered_records(units, made, stored))...)
+    end::Tuple{Vector{Union{Nothing, UnitVerdict}}, Vector{MethodVerdict}, Vector{BlindSpot}}
     crashed = !isnothing(journal) && !isempty(journal.crashed)
-    return verdicts, spots, fresh, crashed ? Library() : library_entries!(run), run.cache.hits
+    return verdicts, spots, fresh, crashed ? Library() : timed(() -> library_entries!(run), timings, "effects library")::Library, run.cache.hits
 end
 
 """
@@ -236,19 +236,7 @@ Run of `cached_effects` after solve, and first typed unit of each instance: root
 """
 function solved_run(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer, timings::Union{Nothing, Sink})::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
     length(stored) == length(units.stored) || throw(ArgumentError("$(length(stored)) stored verdicts for $(length(units.stored)) stored units"))
-    run = start_run(journal, package.modules, library; work_limit)
-    typed_of = IdDict{Core.MethodInstance, TypedCode}()
-    for typed in units.typed
-        haskey(typed_of, typed.frame.linfo) && continue
-        typed_of[typed.frame.linfo] = typed
-        run.cuts[typed.frame.linfo] = !isempty(typed.cuts)
-    end
-    # Stored unit keeps cut of own code and unit body, so callers solve as in run that inferred it.
-    for (unit, record) in zip(units.stored, stored)
-        isnothing(record) && continue
-        instance = something(Inference.instance(unit.site.method, unit.signature))
-        haskey(typed_of, instance) || (run.cuts[instance] = record.own_cut; push!(run.cache.stored, instance))
-    end
+    run, typed_of = timed(() -> started_run(package, units, stored, journal, library, work_limit), timings, "effects start")::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
     roots = Variant[(typed.frame.linfo, Pair{Int, Any}[]) for typed in units.typed if typed_of[typed.frame.linfo] === typed]
     # Every unit cut is known before first shortcut check walks callees; unit order keeps first callers fixed.
     timed(timings, "effects bodies") do
@@ -257,6 +245,26 @@ function solved_run(package::PackageFacts, units::Units, stored::AbstractVector{
         end
     end
     solve!(run, roots; timings)
+    return run, typed_of
+end
+
+"""
+Run of `solved_run` before unit bodies, and first typed unit of each instance. Stored unit with record keeps cut of own
+code and unit body, so callers solve as in run that inferred it.
+"""
+function started_run(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer)::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
+    run = start_run(journal, package.modules, library; work_limit)
+    typed_of = IdDict{Core.MethodInstance, TypedCode}()
+    for typed in units.typed
+        haskey(typed_of, typed.frame.linfo) && continue
+        typed_of[typed.frame.linfo] = typed
+        run.cuts[typed.frame.linfo] = !isempty(typed.cuts)
+    end
+    for (unit, record) in zip(units.stored, stored)
+        isnothing(record) && continue
+        instance = something(Inference.instance(unit.site.method, unit.signature))
+        haskey(typed_of, instance) || (run.cuts[instance] = record.own_cut; push!(run.cache.stored, instance))
+    end
     return run, typed_of
 end
 

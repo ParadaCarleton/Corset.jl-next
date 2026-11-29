@@ -305,12 +305,12 @@ end
 end
 
 @testset "timings lines" begin
-    # Sub-second stage keeps milliseconds, so fast lookups stay apart.
-    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0, 0.0004), Corset.Timings.Timing("method store update", 275.81, 6.8, 21.84)]
+    # Sub-second stage keeps milliseconds, so fast lookups stay apart; allocation keeps tenths of mebibyte.
+    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 6.8, 21.84, 5 * 2^30)]
     printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io), timing), timings))
     lines = [
-        "corset: stage cache lookup             0.012 s wall     0.000 s compile     0.000 s gc",
-        "corset: stage method store update    275.810 s wall     6.800 s compile    21.840 s gc",
+        "corset: stage cache lookup             0.012 s wall     0.000 s compile     0.000 s gc       0.1 MiB alloc",
+        "corset: stage method store update    275.810 s wall     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
