@@ -230,7 +230,7 @@ function stored_callee(callee::Callee.Type)::Any
 end
 
 """
-Methods of `world` by signature, as `method_of` finds them. Stored records name callees by signature, and units share
+Methods of `world` by signature, as `method_of!` finds them. Stored records name callees by signature, and units share
 callees, so one lookup serves every record of run.
 """
 struct MethodLookup
@@ -242,10 +242,10 @@ end
 MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, Dict{Type, Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
-loaded_callee(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of(signature, lookup) for signature in stored]) : stored::Callee.Type
+loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
 
 """Method of world of `lookup` whose signature is `signature`; other method or none throws."""
-function method_of(signature::Type, lookup::MethodLookup)::Method
+function method_of!(signature::Type, lookup::MethodLookup)::Method
     found = get(lookup.methods, signature, nothing)
     isnothing(found) || return found
     method = Base._which(signature; lookup.world).method
@@ -270,12 +270,12 @@ end
 Unit record that method store entry keeps in `bytes` (`record_bytes`); `lookup` finds its callees. `nothing` for unit
 without code. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record(bytes::AbstractVector{UInt8}, lookup::MethodLookup)::Union{Nothing, UnitVerdict}
+function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
     stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes))
     isnothing(stored) && return nothing
     record, calls = stored
-    return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee(callee, lookup)) for (key, fact, callee) in calls]))
+    return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))
 end
 
 """

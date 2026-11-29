@@ -8,7 +8,7 @@ using Corset.Inference: Inference, infer_package, Store, entry_key, edge_instanc
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, root_summary!, same, cached_effects,
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
-    record_bytes, unit_record, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, WORK_LIMIT
+    record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, WORK_LIMIT
 using EvilArrays: EvilArray
 using Moshi.Match: @match
 using Random: RandomDevice
@@ -358,10 +358,10 @@ end
     @testset "unit records" begin
         # One lookup serves every record: each callee signature costs one method table search per run.
         lookup = MethodLookup(Base.get_world_counter())
-        @test all(record -> repr(unit_record(record_bytes(record), lookup)) == repr(record), RECORDS)
+        @test all(record -> repr(unit_record!(record_bytes(record), lookup)) == repr(record), RECORDS)
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in something(callee_methods(fact.callee), Method[]))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach(record -> unit_record(record_bytes(record), lookup), RECORDS)
+        decode_all(lookup::MethodLookup)::Nothing = foreach(record -> unit_record!(record_bytes(record), lookup), RECORDS)
         decode_all(lookup)
         @info "warm record decode" bytes = @allocated(decode_all(lookup)) cold = @allocated(decode_all(MethodLookup(lookup.world)))
         # Verdicts on all threads match serial verdicts of fresh solve, and serial rerun on same run.
@@ -379,8 +379,8 @@ end
         callees = [callee_methods(fact.callee) for fact in calls]
         @test any(found -> !isnothing(found) && !isempty(found), callees) && any(found -> !isnothing(found) && isempty(found), callees)
         @test any(fact -> intrinsic_callee(fact.callee), calls)
-        @test isnothing(unit_record(record_bytes(nothing), lookup))
-        @test_throws ArgumentError unit_record(UInt8[], lookup)
+        @test isnothing(unit_record!(record_bytes(nothing), lookup))
+        @test_throws ArgumentError unit_record!(UInt8[], lookup)
     end
 
     @testset "stored units" begin

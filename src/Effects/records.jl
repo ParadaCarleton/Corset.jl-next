@@ -51,11 +51,11 @@ end
 Unit record and engine verdict that method store entry keeps in `bytes` (`record_bytes`); `lookup` finds their callees.
 `nothing` for unit without record. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record(bytes::AbstractVector{UInt8}, lookup::Summaries.MethodLookup)::Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}
+function unit_record!(bytes::AbstractVector{UInt8}, lookup::Summaries.MethodLookup)::Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
     stored = deserialized(Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}, IOBuffer(bytes))
     isnothing(stored) && return nothing
     record, calls, verdict = stored
-    loaded = with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee(callee, lookup)) for (key, fact, callee) in calls]))
-    return loaded, something(Summaries.unit_record(verdict, lookup))
+    loaded = with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))
+    return loaded, something(Summaries.unit_record!(verdict, lookup))
 end
