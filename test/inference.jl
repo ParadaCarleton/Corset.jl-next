@@ -299,7 +299,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
     end
     @testset "calls of one callee map in evaluation order" begin
         code = typed("twice", FloatStandIn)
-        instance = first(infer(code.site.method, code.signature))
+        instance = something(infer(code.site.method, code.signature)).instance
         mapped = mappings(code.code, instance, code.site)
         calls = findall(statement -> (call = statement_call(statement); !isnothing(call) && callee_name(code.code, call) === :abs), code.code.code)
         @test text.(code.spans[calls]) == ["abs(x)", "abs(-x)"]
@@ -666,6 +666,14 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test settled(ArrayStandIn{<:Any, 1}) && settled(view_type) && settled(Int) && settled(Vector{<:Real})
         @test !settled(AbstractVector) && !settled(NTuple{N, Int} where {N}) && !settled(Any) && !settled(Tuple{T} where {T})
         @test settled(NamedTuple{names, T} where {names, T <: Tuple}) && !settled(Type{T} where {T}) && !settled(Union{Int, String})
+    end
+    @testset "output type" begin
+        # Result types `DataType`, `UnionAll`, `Union` and `Union{}` give one output type, so its callers compile once.
+        kinds = Function[flag::Bool -> 1, flag::Bool -> Base.inferencebarrier(Int[])::Vector, flag::Bool -> flag ? 1 : nothing, flag::Bool -> error("never returns")]
+        outputs = [something(infer(only(methods(f)), Tuple{typeof(f), Bool})) for f in kinds]
+        @test [typeof(output.returned) for output in outputs] == [DataType, UnionAll, Union, Core.TypeofBottom]
+        @test allequal(typeof, outputs)
+        @test isconcretetype(Corset.Inference.JobOutput)
     end
     @testset "nested library tuple" begin
         # `argextype` asserted on nested library tuple of `cglobal` (FFTW corpus run).
