@@ -87,6 +87,7 @@ Rules read per-unit statement events and must-alias pairs.
   - Restart: second start of same object on one path. Loop re-entry counts; `zip(itr, itr)` starts `itr` twice where code consumes or returns it.
   - Value that loop body defines is new object on each pass: path through its definition makes no pair.
   - Load of unchanged container and key (`groups[1]` in loop) can give same iterator again: `possible`.
+  - Dot call result: `possible`. Broadcast gives container, or one function result when every operand is scalar.
   - Escape after start, or start after escape: return, store into object or global, operand of package call.
   - Escape counts for tuple, `new` or constructor result that holds iterator: `(head, itr)` lets `itr` escape.
   - Generic `isempty` starts only when `isdone` gives `missing`. `EachLine` and `Stateful` define `isdone`.

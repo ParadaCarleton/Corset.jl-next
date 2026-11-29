@@ -2207,6 +2207,7 @@ Measure on corpus: <code>effects</code> stage time against <code>inference</code
 <li>Restart: second start of same object on one path. Loop re-entry counts; <code>zip(itr, itr)</code> starts <code>itr</code> twice where code consumes or returns it.</li>
 <li>Value that loop body defines is new object on each pass: path through its definition makes no pair.</li>
 <li>Load of unchanged container and key (<code>groups[1]</code> in loop) can give same iterator again: <code>possible</code>.</li>
+<li>Dot call result: <code>possible</code>. Broadcast gives container, or one function result when every operand is scalar.</li>
 <li>Escape after start, or start after escape: return, store into object or global, operand of package call.</li>
 <li>Escape counts for tuple, <code>new</code> or constructor result that holds iterator: <code>(head, itr)</code> lets <code>itr</code> escape.</li>
 <li>Generic <code>isempty</code> starts only when <code>isdone</code> gives <code>missing</code>. <code>EachLine</code> and <code>Stateful</code> define <code>isdone</code>.</li>

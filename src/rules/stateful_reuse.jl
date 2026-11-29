@@ -9,7 +9,8 @@ package function. Start inside loop restarts on each pass, unless loop makes new
 that can hold stateful and multi-pass iterators both: abstract type other than `AbstractArray`, `AbstractDict`,
 `AbstractSet`, `AbstractString`, `Tuple`, `NamedTuple`, `Pair`, `Number` or `AbstractChar`; struct with field of open
 parameter type (`inner::T`), to which iteration can pass; or union of both kinds. One object and definite starts give
-`definite`; overlapping objects, or `isempty` that other methods can serve, give `possible`.
+`definite`; overlapping objects, `isempty` that other methods can serve, or dot call result give `possible`. Dot call
+gives container, or one function result when every operand is scalar: run-time operand decides.
 
 ## Rationale
 Generic code that restarts its argument works on vector and loses elements on stateful iterator such as
