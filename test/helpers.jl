@@ -1,4 +1,4 @@
-# Helpers of command-line tests that `cli.jl` and `cache.jl` share. Each test file includes it in own module.
+# Helpers of command-line tests that test files share. Each test file includes it in own module.
 
 using Corset: Corset
 

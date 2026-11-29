@@ -23,6 +23,7 @@ using ..Package: Package
 using ..Launch: Launch
 using ..Timings: Timing, Sink, timed, print_timing
 using ..Effects.Summaries: BUDGET
+using ..Skill: Skill
 
 const EXIT_PASS = 0
 const EXIT_FAIL = 1
@@ -92,6 +93,9 @@ function argument_settings()::ArgParseSettings
         action = :command
         "explain"
         help = "print rule documentation"
+        action = :command
+        "skill"
+        help = "install or update Claude Code skill of Corset"
         action = :command
     end
     for command in ("check", "fix", "baseline")
@@ -259,6 +263,17 @@ function run_command(command::String, path::String, options::AbstractDict{String
 end
 
 """
+Install Claude Code skill into configuration directory of environment `env` (`Skill`), and print outcome. Pkg runs
+same install on each new version; command covers version already in depot. Kept or missing target fails.
+"""
+function install_skill(out::IO, err::IO, env::AbstractDict{String, String})::Int
+    config = Skill.config_directory(env)
+    outcome = Skill.install_skill(Skill.SOURCE, config)
+    println(outcome == Skill.installed ? out : err, "corset: ", Skill.message(outcome, config))
+    return outcome == Skill.installed ? EXIT_PASS : EXIT_FAIL
+end
+
+"""
 Run command line `args`: report to `out`, messages to `err`. Return exit code. `cache` directory holds analyses;
 `nothing` or `--no-cache` turns cache off.
 
@@ -272,10 +287,11 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         levels, deny_warnings, rest = level_flags(args)
         parsed = parse_args(rest, argument_settings())
         isnothing(parsed) && return EXIT_PASS
-        haskey(parsed, "%COMMAND%") || throw(UsageError("give command: check, fix, baseline or explain"))
+        haskey(parsed, "%COMMAND%") || throw(UsageError("give command: check, fix, baseline, explain or skill"))
         command = parsed["%COMMAND%"]
         options = parsed[command]
         command == "explain" && return explain(out, options["rule"])
+        command == "skill" && return install_skill(out, err, ENV)
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
         flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))

@@ -30,6 +30,7 @@ include("Baseline.jl")
 include("Engine.jl")
 include("Render.jl")
 include("Output.jl")
+include("Skill.jl")
 include("CLI.jl")
 include("PackageSample.jl")
 

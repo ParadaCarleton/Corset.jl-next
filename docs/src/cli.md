@@ -17,6 +17,7 @@ The guide section "Load errors" describes this environment.
 | `fix` | Apply fixes up to the fix tier, then report the findings that remain. |
 | `baseline` | Write the current findings to `corset-baseline.toml`. |
 | `explain <rule>` | Print the documentation of a rule. |
+| `skill` | Install or update the Claude Code skill of Corset. |
 
 `explain` also knows the checks that are always on: `opt-out`, `parse-error`, `load-error` and `baseline`.
 
