@@ -229,14 +229,28 @@ function stored_callee(callee::Callee.Type)::Any
     end
 end
 
-"""Callee that `stored_callee` keeps as `stored`, methods found in `world`."""
-loaded_callee(@nospecialize(stored::Any), world::UInt)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of(signature, world) for signature in stored]) : stored::Callee.Type
+"""
+Methods of `world` by signature, as `method_of!` finds them. Stored records name callees by signature, and units share
+callees, so one lookup serves every record of run.
+"""
+struct MethodLookup
+    world::UInt
+    methods::Dict{Type, Method}
+end
 
-"""Method of `world` whose signature is `signature`; other method or none throws."""
-function method_of(signature::Type, world::UInt)::Method
-    method = Base._which(signature; world).method
-    method.sig == signature || throw(ArgumentError("method store names method $signature, which world $world lacks"))
-    return method
+"""Empty `MethodLookup` of `world`."""
+MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, Dict{Type, Method}())
+
+"""Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
+loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
+
+"""Method of world of `lookup` whose signature is `signature`; other method or none throws."""
+function method_of!(signature::Type, lookup::MethodLookup)::Method
+    found = get(lookup.methods, signature, nothing)
+    isnothing(found) || return found
+    method = Base._which(signature; lookup.world).method
+    method.sig == signature || throw(ArgumentError("method store names method $signature, which world $(lookup.world) lacks"))
+    return lookup.methods[signature] = method
 end
 
 """Call summary `fact` with callee `callee`."""
@@ -253,15 +267,15 @@ function record_bytes(record::Union{Nothing, UnitVerdict})::Vector{UInt8}
 end
 
 """
-Unit record that method store entry keeps in `bytes` (`record_bytes`); callees come back in `world`. `nothing` for unit
+Unit record that method store entry keeps in `bytes` (`record_bytes`); `lookup` finds its callees. `nothing` for unit
 without code. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record(bytes::AbstractVector{UInt8}, world::UInt)::Union{Nothing, UnitVerdict}
+function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
     stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes))
     isnothing(stored) && return nothing
     record, calls = stored
-    return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee(callee, world)) for (key, fact, callee) in calls]))
+    return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))
 end
 
 """
