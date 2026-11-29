@@ -323,7 +323,10 @@ function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{Stri
     extension || (!isnothing(directory) && isdir(directory)) || return nothing
     dependencies = extension ? Base.EXT_PRIMED[id] : dependency_ids(something(directory))
     isnothing(dependencies) && return nothing
-    found = extension || root === Base.moduleroot(@__MODULE__) ? String[] : [package_content(id, something(directory), depots)]
+    own = root === Base.moduleroot(@__MODULE__)
+    # Package without precompile cache runs its top level at each load, so its constants can take host values.
+    own || precompiled(id) || return nothing
+    found = extension || own ? String[] : [package_content(id, something(directory), depots)]
     for dependency in dependencies
         # Dependency that is not loaded cannot change loaded code.
         Base.root_module_exists(dependency) || continue
@@ -332,6 +335,15 @@ function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{Stri
         append!(found, inherited)
     end
     return texts[root] = sort!(unique!(found))
+end
+
+"""
+Whether package `id` loaded from precompile cache or system image: constant it computes from host (F100) then holds
+value of build, as content key assumes (`package_content`).
+"""
+function precompiled(id::Base.PkgId)::Bool
+    origin = get(Base.pkgorigins, id, nothing)
+    return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
 """Packages in `deps` of project file at package `root`; `nothing` without project file."""

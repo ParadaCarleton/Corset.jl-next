@@ -365,6 +365,8 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Path package content: digest of project file, `src`, `ext` and `deps` by real path. Entry names its files, so copy elsewhere misses.
 - Entry names depot file of default RNG site by mark; read takes file from first local depot that holds it. Marked file no depot holds throws.
 - Package content adds preferences of package. Edit of unrelated package keeps key.
+- Constant that precompile bakes from host (F100, `baked-state`) stays out of key, as in Julia precompile cache. Summary keeps value of machine that built it.
+- Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.
 - No key: package code, `Main` code, root without project file, unknown edge form, or edge target without node.
 - Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.
 - Core methods of `!==` and `>:` count as inside: inference reads them as `===` and `<:`. Closure key holds their other methods.

@@ -252,7 +252,7 @@ end
         own = something(texts(Corset))
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
-            uuids = Dict(name => Base.UUID(rand(RandomDevice(), UInt128)) for name in ["Lib", "User", "Host", "Trigger", "Absent"])
+            uuids = Dict(name => Base.UUID(rand(RandomDevice(), UInt128)) for name in ["Lib", "User", "Host", "Trigger", "Absent", "Fresh"])
             project(name::String, sections::String = "")::String = "name = \"$name\"\nuuid = \"$(uuids[name])\"\n$sections"
             roots = Dict(name => joinpath(scratch, name) for name in keys(uuids))
             write_files(roots["Lib"], "Project.toml" => project("Lib"), "src/Lib.jl" => "module Lib\nf(x) = x\nend\n")
@@ -263,9 +263,12 @@ end
             write_files(roots["Host"], "Project.toml" => project("Host", extension), "src/Host.jl" => "module Host\nf(x) = 1\nend\n")
             write_files(roots["Host"], "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n")
             write_files(roots["Trigger"], "Project.toml" => project("Trigger"), "src/Trigger.jl" => "module Trigger\nstruct T end\nend\n")
-            append!(LOAD_PATH, [roots[name] for name in ["Lib", "User", "Host", "Trigger"]])
+            # Package without precompile cache computes constant from host at each load.
+            write_files(roots["Fresh"], "Project.toml" => project("Fresh"), "src/Fresh.jl" => "__precompile__(false)\nmodule Fresh\nconst WIDE = Sys.CPU_THREADS > 8\nend\n")
+            names = ["Lib", "User", "Host", "Trigger", "Fresh"]
+            append!(LOAD_PATH, [roots[name] for name in names])
             loaded = try
-                Dict(name => Base.require(Base.PkgId(uuids[name], name)) for name in ["Lib", "User", "Host", "Trigger"])
+                Dict(name => Base.require(Base.PkgId(uuids[name], name)) for name in names)
             finally
                 filter!(path -> !startswith(path, scratch), LOAD_PATH)
             end
@@ -274,6 +277,8 @@ end
             # Extension depends on its parent and trigger, and has no own text.
             hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
             @test texts(hosted) == sort!([texts(loaded["Host"]); texts(loaded["Trigger"])])
+            # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
+            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath) && isnothing(texts(loaded["Fresh"]))
             # Root without project file or gone from disk has no texts, nor has package that depends on it.
             rm(joinpath(roots["Lib"], "Project.toml"))
             @test isnothing(texts(loaded["Lib"])) && isnothing(texts(loaded["User"]))
