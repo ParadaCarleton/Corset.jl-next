@@ -503,7 +503,9 @@ end
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
 """Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`)."""
-deserialized(::Type{T}, io::IO) where {T} = deserialize(CacheSerializer(io))::T
+function deserialized(::Type{T}, io::IO)::T where {T}
+    return deserialize(CacheSerializer(io))::T
+end
 
 Serialization.serialize(serializer::Relocating, text::String)::Nothing =
     invoke(serialize, Tuple{AbstractSerializer, String}, serializer, replace(text, serializer.from => serializer.to))

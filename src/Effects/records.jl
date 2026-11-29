@@ -1,3 +1,5 @@
+using ..Cache: serialized, deserialized
+
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
 const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallFact}}
 

@@ -1,3 +1,5 @@
+using ...Inference: names_package!, edge_instance
+
 """
 Instance key of `instance`: canonical texts of its method signature and specialization (`type_text!`). Library cache lists
 instance key of each entry, so lookup walks closure of listed instance only (`listed!`).
