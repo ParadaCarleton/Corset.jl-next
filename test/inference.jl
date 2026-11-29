@@ -92,6 +92,10 @@ module Layered
         left::Any
         right::Any
     end
+    # Container element type that no other test walks.
+    struct Wrapped
+        held::Module
+    end
     const CHAIN = foldl((next, _) -> Node(next), 1:200_000; init = nothing)
     read_chain() = CHAIN
     const SHARED = foldl((inner, _) -> Twin(inner, inner), 1:64; init = 1)
@@ -574,6 +578,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test invokelatest(module_text, Layered.Sub, layered) != hidden
         @test module_text(Layered.Sub, layered) in reads(Layered.read_held) && held(Layered.MODULES) == Set([Layered.Sub, Layered.Sub.Deep])
         @test isempty(held(Layered.NUMBERS)) && isempty(held(Layered.Outer)) && isempty(held((Base, Layered.Inner(1))))
+        # Walk compiles nothing for container of new element type: about 4 KB. Generator closures compiled 6 MB.
+        wrapped = Dict(:key => Layered.Wrapped(Layered.Sub))
+        @test @allocated(held_modules(wrapped, layered)) < 10_000
+        @test held_modules(wrapped, layered) == Set([Layered.Sub])
         # Walk keeps own stack: linked list deeper than call stack holds no module. Shared part counts once: 2^64 paths, 64 objects.
         @test isempty(held(foldl((next, _) -> Layered.Node(next), 1:200_000; init = nothing)))
         @test isempty(held(foldl((inner, _) -> Layered.Twin(inner, inner), 1:64; init = 1))) && held(Layered.Twin(Layered.Twin(Layered.Sub, 1), 2)) == Set([Layered.Sub])
