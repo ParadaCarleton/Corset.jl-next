@@ -88,7 +88,7 @@ end
 | `corset explain <rule>` | Print rule docs offline. |
 | `corset baseline [path]` | Write current findings to baseline. |
 
-Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc; `-D warnings` fails run on warnings; `--confidence definite|possible`; `--format text|json|sarif`; `--tier safe|likely|breaking` for `fix`; `--no-cache`; `--timings`.
+Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc; `-D warnings` fails run on warnings; `--confidence definite|possible`; `--kind library|application|script` (beats config; checks package without config); `--format text|json|sarif`; `--output <file>` for `check` (report file; analyzed source fails, also through link); `--tier safe|likely|breaking` for `fix`; `--no-cache`; `--timings`.
 
 `--timings` prints wall, compile and garbage collection seconds of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Effects stage prints its steps too (name tier, bodies, reach, solve, verdicts), so a routine run shows serial steps. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.
 

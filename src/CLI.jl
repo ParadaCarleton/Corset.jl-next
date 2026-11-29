@@ -9,7 +9,7 @@ module CLI
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
-using ..Config: ConfigError, Flags, Level
+using ..Config: ConfigError, Flags, Kind, Level
 using ..Rules: Rules
 using ..Engine: Engine, Report, Analysis
 using ..Config: Settings
@@ -102,6 +102,9 @@ function argument_settings()::ArgParseSettings
             "--confidence"
             help = "lowest confidence to report: definite or possible"
             range_tester = in(["definite", "possible"])
+            "--kind"
+            help = "project kind: library, application or script"
+            range_tester = in(["library", "application", "script"])
             "--format"
             help = "output format: text, json or sarif"
             default = "text"
@@ -113,6 +116,10 @@ function argument_settings()::ArgParseSettings
             help = "print seconds of each stage to standard error as it ends"
             action = :store_true
         end
+    end
+    @add_arg_table! settings["check"] begin
+        "--output"
+        help = "write report to file in place of standard output"
     end
     @add_arg_table! settings["fix"] begin
         "--tier"
@@ -186,14 +193,34 @@ function budget_warning(report::Report)::Union{Nothing, String}
     return "corset: warning: effects work limit gave $budget blind $(budget == 1 ? "spot" : "spots"); calls to those methods trust `!` names (`possible`)"
 end
 
-"""Finish `command` on `analyzed` under `settings`: write baseline, or write report to `out` in `format`. Return exit code."""
-function finish(command::String, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::String)::Int
+"""
+Throw `UsageError` when report file `output` cannot take report of `analyzed`: directory, missing parent directory, or
+analyzed source, also through link.
+"""
+function check_output(output::String, analyzed::Analysis)::Nothing
+    isdir(output) && throw(UsageError("--output $output is directory"))
+    isdir(dirname(abspath(output))) || throw(UsageError("--output $output: no such directory"))
+    # `samefile` compares device and inode, so symbolic and hard links match too.
+    ispath(output) && any(file -> ispath(file) && samefile(file, output), analyzed.files) && throw(UsageError("--output $output is analyzed source"))
+    return nothing
+end
+
+"""
+Finish `command` on `analyzed` under `settings`: write baseline, or write report in `format` to file `output`
+(`nothing`: to `out`). Return exit code.
+"""
+function finish(command::String, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
     if command == "baseline"
         println(err, "corset: wrote ", Engine.baseline(analyzed), " findings to ", Baseline.FILE)
         return EXIT_PASS
     end
+    isnothing(output) || check_output(output, analyzed)
     report = Engine.report(settings, analyzed)
-    write_report(out, report, format)
+    if isnothing(output)
+        write_report(out, report, format)
+    else
+        open(io -> write_report(io, report, format), output, "w")
+    end
     warning = budget_warning(report)
     isnothing(warning) || println(err, warning)
     return Engine.failed(report) ? EXIT_FAIL : EXIT_PASS
@@ -204,18 +231,19 @@ Exit code of `command` on path `path` with parsed `options`, level `flags` and c
 it; `cache` is `nothing` when off. Stage times go to `timings` unless `nothing`.
 """
 function run_command(command::String, path::String, options::AbstractDict{String, Any}, flags::Flags, args::AbstractVector{String}, launch::Bool, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, @nospecialize(out::IO), @nospecialize(err::IO))::Int
+    output = get(options, "output", nothing)::Union{Nothing, String}
     target = launch ? Engine.load_target(path, flags) : nothing
     if !isnothing(target)
         env = timed(() -> Launch.relocated(target, err), timings, "environment")
         # Fix writes files and checks again, so it always runs in relaunched process.
         stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Launch.load_path(env)), timings, "cache lookup")
-        isnothing(stored) || return finish(command, stored..., out, err, options["format"])
+        isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
         code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
         code == EXIT_RECHECK || return code
         return exit_code(timed(() -> Launch.supervise(env, recheck_arguments(args), cache, out, err, Launch.CRASHES), timings, "check process"))
     end
     stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Base.load_path()), timings, "cache lookup")
-    isnothing(stored) || return finish(command, stored..., out, err, options["format"])
+    isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
     # Method store makes rerun after edit fast; first run of path has none.
     isnothing(cache) || !Cache.cold(cache, Engine.method_entry(realpath(path))) || println(err, "corset: no cached analysis of ", path, "; first run can be slow, later runs reuse it")
     if command == "fix"
@@ -227,7 +255,7 @@ function run_command(command::String, path::String, options::AbstractDict{String
             return EXIT_RECHECK
         end
     end
-    return finish(command, Engine.analysis(path, flags, cache, journal, timings)..., out, err, options["format"])
+    return finish(command, Engine.analysis(path, flags, cache, journal, timings)..., out, err, options["format"], output)
 end
 
 """
@@ -250,7 +278,7 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         command == "explain" && return explain(out, options["rule"])
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
-        flags = Flags(; levels, deny_warnings, confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
+        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
         timings = options["timings"] ? Sink(err) : nothing
         # Relaunched process prints own load of Corset before its stages.
         isnothing(timings) || isnothing(loading) || print_timing(timings, loading)
