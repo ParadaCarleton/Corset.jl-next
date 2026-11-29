@@ -190,6 +190,28 @@ struct Ban
     reason::String
 end
 
+"""
+`items` sorted by `key`, each key computed once; equal keys keep input order. `sort!(items; by = key)` runs `key` at
+every comparison, and `repr` of place allocates each time. Type parameter `F` makes Julia specialize on `key`, so key
+vector is concrete: abstract one leaves `sortperm` open to invalidation.
+"""
+function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
+    return items[sortperm(map(key, items))]
+end
+
+"""
+`items` sorted by `key`, then by `tie` among items with equal key. Key runs once per item, and `tie` once per item that
+shares its key: printed signature is costly `tie`, since printing type searches loaded modules for alias.
+"""
+function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T, F <: Function, G <: Function}
+    keys = map(key, items)
+    counts = Dict{eltype(keys), Int}()
+    foreach(item_key -> counts[item_key] = get(counts, item_key, 0) + 1, keys)
+    # Unique key decides alone, so its missing tie is never compared.
+    ties = [counts[item_key] > 1 ? tie(item) : nothing for (item, item_key) in zip(items, keys)]
+    return items[sortperm(collect(zip(keys, ties)))]
+end
+
 include("Facts/package.jl")
 
 """Package extension: name, file Julia loads (`ext/<name>.jl` or `ext/<name>/<name>.jl`), and trigger packages."""

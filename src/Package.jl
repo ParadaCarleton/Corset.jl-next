@@ -7,7 +7,7 @@ Each extension whose triggers environment can load gets them loaded; extension t
 """
 module Package
 
-using ..Facts: Facts, line_starts, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tie_order, line_starts, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -212,16 +212,8 @@ function method_sites(methods::AbstractVector{Method}, files::AbstractVector{Syn
         file = get(by_path, string(method.file), nothing)
         isnothing(file) || method.line > length(lines[file.path].starts) || push!(sites, method_site(method, file, lines[file.path]))
     end
-    return sort!(sites; lt = site_before)
-end
-
-"""
-Whether `site` sorts before `other`: by file, then position. Printed signature breaks ties between methods of one
-definition; printing type searches loaded modules for alias, so it runs only on ties.
-"""
-function site_before(site::MethodSite, other::MethodSite)::Bool
-    place, other_place = (site.span.file, site.span.first_byte), (other.span.file, other.span.first_byte)
-    return place == other_place ? isless(string(site.method.sig), string(other.method.sig)) : isless(place, other_place)
+    # Printed signature orders methods of one definition.
+    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> string(site.method.sig))
 end
 
 """Type name of struct that constructor `method` builds; `nothing` for other method."""
