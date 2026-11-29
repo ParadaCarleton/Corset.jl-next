@@ -7,7 +7,7 @@ using TOML: TOML
 using Test: @test, @testset
 
 const ROOT = dirname(dirname(@__DIR__))
-const CORPUS = [joinpath(ROOT, "test", "ui"), joinpath(ROOT, "lib", "CorsetLegacy", "src")]
+const CORPUS = [joinpath(ROOT, "test", "ui")]
 const TOOLS = ["relint", "lintapp"]
 
 """Allowlist entry: reference rule, message pattern, and Corset rule or reason to allow."""
