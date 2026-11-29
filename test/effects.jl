@@ -1,13 +1,13 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, CallSummary, BlindAccess, UnitVerdict, Library, cached_effects, Doubt, Level, Sources, BLIND, level_of, sources_of, NO_DOUBT, CODE_DOUBT, BLIND_DOUBT, OPAQUE, INHERENT, LAST_PARAMETER, parameter_source, least, Effect, Summary, Node, Nodes, Origin, Targets, Operand, Outcome, Code, Flow, start_run, solve!, dispatch, body!,
     library_body!, journal_key!, stronger, most, same, empty_summary, open_summary, referent!, field_step, backing_field, slot_type,
-    element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst, text_order,
+    element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
     special_kind, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
@@ -1496,6 +1496,12 @@ four_way(x::Symbol) = x
     keyed = Ref(0)
     @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
     @test text_order(Symbol[], repr) == Symbol[]
+    # Tie runs once per item that shares its key, and only then: printing signature searches loaded modules.
+    tied = Ref(0)
+    @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
+    @test tie_order(Symbol[], repr, repr) == Symbol[]
+    # Ties compare within one key only: `Int` and `String` ties of different keys never meet.
+    @test tie_order([(2, "b"), (1, 3), (2, "a"), (1, 2)], first, last) == [(1, 2), (1, 3), (2, "a"), (2, "b")]
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""

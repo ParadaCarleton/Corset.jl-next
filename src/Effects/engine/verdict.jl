@@ -133,15 +133,6 @@ end
 place_key(place::Place.Type, below::Bool, kind::EffectKind.T)::Tuple{String, Bool, EffectKind.T} = (repr(place), below, kind)
 
 """
-`items` sorted by `key`, each key computed once; equal keys keep input order. `sort!(items; by = key)` runs `key` at
-every comparison, and `repr` of place allocates each time. Type parameter `F` makes Julia specialize on `key`, so key
-vector is concrete: abstract one leaves `sortperm` open to invalidation.
-"""
-function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
-    return items[sortperm(map(key, items))]
-end
-
-"""
 Worst access per place, coverage, kind and callback mark over `accesses` of all units: definite beats possible; first
 cause stays.
 """
