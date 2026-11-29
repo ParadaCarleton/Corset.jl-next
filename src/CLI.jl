@@ -213,7 +213,11 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
     end
     isnothing(output) || check_output(output, analyzed)
     report = Engine.report(settings, analyzed)
-    isnothing(output) ? write_report(out, report, format) : open(io -> write_report(io, report, format), output, "w")
+    if isnothing(output)
+        write_report(out, report, format)
+    else
+        open(io -> write_report(io, report, format), output, "w")
+    end
     warning = budget_warning(report)
     isnothing(warning) || println(err, warning)
     return Engine.failed(report) ? EXIT_FAIL : EXIT_PASS
