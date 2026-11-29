@@ -2,6 +2,8 @@
 
 Goal: warm `corset check` after edit of few functions costs work that edit reaches, plus package load.
 Package load and inference of edited code are outside this goal.
+Facts are heavy; rules are quick checks on facts. So queries cover facts; rules run on all facts each run (about 1 s on Distributions).
+Compile of Corset code in new process is separate work: precompile coverage and invalidation by target package.
 
 ### Engine on Salsa.jl
 
@@ -42,20 +44,12 @@ Corset producer digest is storage key, not input: other producer drops whole sto
 | `component_verdicts(component)` | `unit_record` of members, `component_verdicts` of callee components, `library_summary` | yes |
 | `library_summary(closure_key)` | `environment` | yes |
 | `method_facts(id)` | `unit_summary`, `component_verdicts` of its units | yes |
-| `scope_findings(rule, scope)` | facts of scope | yes |
-| `report()` | `scope_findings` of enabled rules, settings | no |
+| `report()` | `method_facts` of all methods, `syntax_findings`, settings | no |
 
 - `method_lines` keeps spans relative to method start. Edit outside method lines recomputes it to equal value, so cutoff keeps `unit_summary`.
 - `typed_code` reads compiler. Compiler edges of inference enter as reads of `method_code` and `name_meaning` inside `unit_summary`.
 - Solve iterates over recursive calls, and Salsa rejects query cycles. So one `component_verdicts` query per strongly connected component of call graph.
 - Edit seldom changes components. Then `call_components` recomputes to equal value, and only components that edit reaches solve again.
-
-### Rule scope
-
-Rule names scope its findings read: `method`, `file` or `package`.
-- `method` rule reads facts of one method. `file` rule reads facts of one file. `package` rule reads package facts.
-- Edit of two functions reruns `method` rules on them, `file` rules on their files, and `package` rules whose facts changed.
-- Rule contract changes: rule is pure function of facts of its scope (`architecture.md`, Rule contract).
 
 ### Fork changes
 
@@ -83,4 +77,4 @@ One stage per PR; each PR deletes hand-written cache code it replaces.
 1. Fork on `storage-save-load`: sweep, lazy input check.
 2. Inference: `unit_summary` replaces method store.
 3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
-4. Rule scope and `scope_findings`; external checks per module.
+4. External checks per module, when bench shows their work grows with package.

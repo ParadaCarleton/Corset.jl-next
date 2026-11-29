@@ -1882,7 +1882,9 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <section id="incremental">
 <h2>Incremental analysis</h2>
 <p>Goal: warm <code>corset check</code> after edit of few functions costs work that edit reaches, plus package load.
-Package load and inference of edited code are outside this goal.</p>
+Package load and inference of edited code are outside this goal.
+Facts are heavy; rules are quick checks on facts. So queries cover facts; rules run on all facts each run (about 1 s on Distributions).
+Compile of Corset code in new process is separate work: precompile coverage and invalidation by target package.</p>
 <div class="decision"><h3>Engine on Salsa.jl</h3>
 <ul>
 <li>Engine runs on fork of Salsa.jl (julia-vscode, MIT): ParadaCarleton/Salsa.jl.</li>
@@ -1991,13 +1993,8 @@ Corset declares no lazy input: save drops lazy inputs, so after load each one in
 <td>yes</td>
 </tr>
 <tr>
-<td><code>scope_findings(rule, scope)</code></td>
-<td>facts of scope</td>
-<td>yes</td>
-</tr>
-<tr>
 <td><code>report()</code></td>
-<td><code>scope_findings</code> of enabled rules, settings</td>
+<td><code>method_facts</code> of all methods, <code>syntax_findings</code>, settings</td>
 <td>no</td>
 </tr>
 </tbody>
@@ -2007,13 +2004,6 @@ Corset declares no lazy input: save drops lazy inputs, so after load each one in
 <li><code>typed_code</code> reads compiler. Compiler edges of inference enter as reads of <code>method_code</code> and <code>name_meaning</code> inside <code>unit_summary</code>.</li>
 <li>Solve iterates over recursive calls, and Salsa rejects query cycles. So one <code>component_verdicts</code> query per strongly connected component of call graph.</li>
 <li>Edit seldom changes components. Then <code>call_components</code> recomputes to equal value, and only components that edit reaches solve again.</li>
-</ul>
-</div><div class="decision"><h3>Rule scope</h3>
-<p>Rule names scope its findings read: <code>method</code>, <code>file</code> or <code>package</code>.</p>
-<ul>
-<li><code>method</code> rule reads facts of one method. <code>file</code> rule reads facts of one file. <code>package</code> rule reads package facts.</li>
-<li>Edit of two functions reruns <code>method</code> rules on them, <code>file</code> rules on their files, and <code>package</code> rules whose facts changed.</li>
-<li>Rule contract changes: rule is pure function of facts of its scope (<code>architecture.md</code>, Rule contract).</li>
 </ul>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
@@ -2041,7 +2031,7 @@ Corset declares no lazy input: save drops lazy inputs, so after load each one in
 <li>Fork on <code>storage-save-load</code>: sweep, lazy input check.</li>
 <li>Inference: <code>unit_summary</code> replaces method store.</li>
 <li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
-<li>Rule scope and <code>scope_findings</code>; external checks per module.</li>
+<li>External checks per module, when bench shows their work grows with package.</li>
 </ol>
 </div>
 </section>
