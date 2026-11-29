@@ -1429,7 +1429,8 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li>Path package content: digest of project file, <code>src</code>, <code>ext</code> and <code>deps</code> by real path. Entry names its files, so copy elsewhere misses.</li>
 <li>Entry names depot file of default RNG site by mark; read takes file from first local depot that holds it. Marked file no depot holds throws.</li>
 <li>Package content adds preferences of package. Edit of unrelated package keeps key.</li>
-<li>Constant that precompile bakes from host (F100, <code>baked-state</code>) stays out of key, as in Julia precompile cache. Summary keeps value of machine that built it.</li>
+<li>Constant from host state stays out of key: precompile bakes it (F100, <code>baked-state</code>), or <code>__init__</code> defines it with <code>eval</code>. Summary keeps value of run that built it.</li>
+<li>Local cache shares that limit between runs with other <code>ENV</code>. Julia precompile cache also never checks host values.</li>
 <li>Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.</li>
 <li>No key: package code, <code>Main</code> code, root without project file, unknown edge form, or edge target without node.</li>
 <li>Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.</li>
