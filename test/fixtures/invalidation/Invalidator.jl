@@ -10,6 +10,7 @@ Base.iterate(::Union{Base.KeySet{<:Any, <:OddDict}, Base.ValueIterator{<:OddDict
 Base.valtype(::OddDict{K, V}) where {K, V} = V
 Base.IteratorSize(::Type{<:OddSet}) = Base.SizeUnknown()
 Base._cat(dims, first::Union{Number, AbstractVecOrMat{<:Number}}, rest::Union{Number, AbstractVecOrMat{<:Number}}...) = nothing
+Base.vcat(first::Union{Number, AbstractVecOrMat{<:Number}}, rest::Union{Number, AbstractVecOrMat{<:Number}}...) = nothing
 Base.promote_rule(::Type{<:Number}, ::Type{OddZero}) = Number
 
 end
