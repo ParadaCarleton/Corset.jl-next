@@ -33,6 +33,10 @@ The guide section "Load errors" describes this environment.
 
 `fix` also takes `--tier` with `safe`, `likely` or `breaking`. The default comes from the configuration.
 
+`check` also takes `--output FILE`. It writes the report to `FILE` in place of standard output.
+Text that the package prints as it loads stays on standard output.
+A `FILE` that is an analyzed source file, also through a link, stops the run with exit code `2`.
+
 `--timings` prints the seconds of each stage to standard error when the stage ends: wall time, compile time and garbage collection time.
 The `effects` stage also prints its steps before its own line: name tier, bodies, reach, solve and verdicts.
 The first process prints the environment build and the cache lookup.

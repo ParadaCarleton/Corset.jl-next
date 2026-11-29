@@ -60,6 +60,29 @@ end
     end
 end
 
+@testset "report file" begin
+    code, out, err = corset("check", LIBRARY, "--format", "json")
+    mktempdir() do directory
+        report = joinpath(directory, "report.json")
+        @test corset("check", LIBRARY, "--format", "json", "--output", report) == (code, "", err) && read(report, String) == out
+        # Report file replaces old content.
+        @test first(corset("check", LIBRARY, "-A", "approx-zero", "--output", report)) == 0 && !occursin("approx-zero", read(report, String))
+        script, link, hard = joinpath.(directory, ["script.jl", "link.jl", "hard.txt"])
+        write(script, "x = 1\n")
+        symlink(script, link)
+        hardlink(script, hard)
+        # Report file on analyzed source, also through symbolic or hard link, fails and keeps source.
+        for target in (script, link, hard)
+            code, _, err = corset("check", script, "--output", target)
+            @test code == 2 && occursin("is analyzed source", err) && read(script, String) == "x = 1\n"
+        end
+        @test occursin("is directory", corset("check", script, "--output", directory)[3])
+        @test occursin("no such directory", corset("check", script, "--output", joinpath(directory, "missing", "report.txt"))[3])
+        # `fix` and `baseline` take no report file.
+        @test first(corset("fix", script, "--output", report)) == 2 && first(corset("baseline", script, "--output", report)) == 2
+    end
+end
+
 @testset "fix of loaded package asks for fresh check" begin
     mktempdir(@__DIR__; prefix = ".jl_") do root
         uuid = Base.UUID(rand(UInt128))
@@ -578,6 +601,19 @@ end
                 @test startswith(err, "corset: applied 1 edits\n") && code == 0 && !occursin("shadowed-base", out)
                 code, out, err = launched("check", root, "-A", "shadowed-base")
                 @test code == 0 && !occursin("building environment", err)
+            end
+            # Report file holds report alone: text that package prints as it loads goes to standard output.
+            mktempdir(@__DIR__; prefix = ".jl_") do root
+                write(joinpath(root, "Project.toml"), "name = \"Noisy\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+                mkpath(joinpath(root, "src"))
+                write(joinpath(root, "src", "Noisy.jl"), "\"\"\"Package that prints as it loads.\"\"\"\nmodule Noisy\n__init__() = println(\"noisy load\")\nend\n")
+                report = joinpath(scratch, "noisy.json")
+                code, out, _ = launched("check", root, "--format", "json", "--output", report)
+                written = read(report, String)
+                @test strip(out) == "noisy load" && JSON.parse(written)["coverage"]["files"] == 1
+                # Cache hit writes report file in relaunching process, which loads no package.
+                rm(report)
+                @test launched("check", root, "--format", "json", "--output", report) == (code, "", "") && read(report, String) == written
             end
             # Generator aborts Julia on float stand-in, as Enzyme generator does; rerun skips that inference.
             crashing = """
