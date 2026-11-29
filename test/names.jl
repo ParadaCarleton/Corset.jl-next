@@ -2,7 +2,7 @@ using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
 using Corset.Facts: Facts, MethodEffects, Access, Callee, Place, Root, Step, Confidence, EffectKind, BlindSpot, ArrayOperand, OperandIndex, IndexSource, callee_name, place_text, root_global, subject_position, step_child, current_objects
 using Corset.Inference: infer_package
-using Corset.Effects: Effects, record_bytes, unit_record, place_root, ALWAYS_THROWS
+using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
@@ -617,21 +617,21 @@ end
 end
 
 @testset "unit record round trip" begin
-    world = Base.get_world_counter()
+    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter())
     @test length(RECORDS) == length(VERDICTS) == length(UNITS.typed)
     for (record, verdict) in zip(RECORDS, VERDICTS)
         @test isnothing(record) == isnothing(verdict)
         isnothing(record) && continue
-        loaded, loaded_verdict = something(unit_record(record_bytes(record, verdict), world))
+        loaded, loaded_verdict = something(unit_record!(record_bytes(record, verdict), lookup))
         @test record_bytes(loaded, loaded_verdict) == record_bytes(record, verdict)
         @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
     end
-    @test isnothing(unit_record(record_bytes(nothing, nothing), world))
+    @test isnothing(unit_record!(record_bytes(nothing, nothing), lookup))
     # Both tiers judge same units: record without verdict fails loud.
     record = something(RECORDS[findfirst(!isnothing, RECORDS)])
     @test_throws ArgumentError record_bytes(record, nothing)
     @test_throws ArgumentError record_bytes(nothing, something(VERDICTS[findfirst(!isnothing, VERDICTS)]))
-    @test_throws ArgumentError unit_record(UInt8[], world)
+    @test_throws ArgumentError unit_record!(UInt8[], lookup)
 end
 
 """State of fixture argument `argument` that writes change."""

@@ -320,7 +320,8 @@ function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothi
     world = Base.get_world_counter()
     fresh, edges = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
     kept = timed(timings, "effects records") do
-        Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}[unit_record(unit.effects, world) for unit in units.stored]
+        lookup = Summaries.MethodLookup(world)
+        Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}[unit_record!(unit.effects, lookup) for unit in units.stored]
     end::Vector{Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}}
     stored = Union{Nothing, UnitEffects}[isnothing(pair) ? nothing : first(pair) for pair in kept]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(package, units, Union{Nothing, Summaries.UnitVerdict}[isnothing(pair) ? nothing : last(pair) for pair in kept], journal, library; timings)
