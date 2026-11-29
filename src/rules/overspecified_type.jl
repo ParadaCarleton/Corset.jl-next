@@ -17,8 +17,9 @@ Fix is manual for function or callable object package code tests for methods: pa
 `which` or `methods`, or calls in `try` whose handler can swallow `MethodError`, directly or through package method.
 Widening changes what that code does.
 Argument that body resizes (`push!`, `d[k] = v`) widens too: view or range there throws `MethodError`, as in Base
-`append!(a::AbstractVector, items)`. Argument stored into struct field passes when its widened type does not fit field
-type, since `new` converts it to copy; number field converts by value. Uses count through local, `for` loop, closure
+`append!(a::AbstractVector, items)`. Argument stored into struct field, or converted (`convert`, result annotation),
+passes when its widened type does not fit target type: conversion copies it, and `Union` target converts no member.
+Number target converts by value. Uses count through local, `for` loop, closure
 capture, keyword call and package callee whose parameter type can take argument (`PackageFacts.uses`).
 
 ## Rationale
@@ -296,7 +297,7 @@ const NO_USES = Dict{Int, ArgumentUse}()
 
 """
 Whether argument at `position` over `methods` of one definition with `count` positional arguments goes into struct field
-its widened type does not fit (`PackageFacts.uses`); number field converts by value, so it fits. Keyword body has more
+or conversion its widened type does not fit (`PackageFacts.uses`); number target converts by value, so it fits. Keyword body has more
 arguments than source, at other positions: it passes.
 """
 function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Bool
