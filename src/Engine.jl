@@ -40,7 +40,7 @@ struct Report
     baselined::Int
     stale::Vector{Baseline.Key}
     blind_spots::Vector{BlindSpot}
-    function Report(diagnostics::AbstractVector, settings::Settings, root::String, sources::AbstractDict{String, String}, analyzed::Integer, baselined::Integer, stale::AbstractVector, blind_spots::AbstractVector)
+    function Report(diagnostics::AbstractVector, settings::Settings, root::String, sources::AbstractDict{String, String}, analyzed::Integer, baselined::Integer, stale::AbstractVector, blind_spots::AbstractVector)::Report
         return new(diagnostics, settings, root, sources, Dict(file => line_starts(text) for (file, text) in sources), analyzed, baselined, stale, blind_spots)
     end
 end
