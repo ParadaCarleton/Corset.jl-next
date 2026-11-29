@@ -94,12 +94,12 @@ function package_workload()::Nothing
     package = Package.package_facts([PackageSample], files)
     # Second run takes method store and library summaries from first, as rerun of `corset check` does.
     mktempdir() do cache
-        Engine.stage_facts(path, package, files, true, true, true, cache, Dict{String, Cache.Stamped}(), nothing, nothing)
+        Engine.stage_facts(path, package, files, true, true, true, cache, Engine.no_entries, nothing, nothing)
         store = Cache.lookup(Inference.Store, cache, Engine.method_entry(path), Engine.store_key(path, package, files, cache); root = nothing)
         isempty(something(store, Inference.Store())) && error("precompile workload: inference stage stored no sample method")
         library = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
         isempty(library) && error("precompile workload: effects stage stored no library summary")
-        inference, _, effects, _, lifecycle = Engine.stage_facts(path, package, files, true, true, true, cache, Dict{String, Cache.Stamped}(), nothing, nothing)
+        inference, _, effects, _, lifecycle = Engine.stage_facts(path, package, files, true, true, true, cache, Engine.no_entries, nothing, nothing)
         package_rules(package, inference, effects, lifecycle, files, [path], path, nothing)
         # Fresh units read library summaries, as check of other package does.
         _, _, units, _ = Inference.infer_package(package, files, nothing, nothing)

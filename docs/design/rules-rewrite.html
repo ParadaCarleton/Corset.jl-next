@@ -1444,7 +1444,7 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li>Shipped library: <code>library_summaries</code> artifact of Corset, library directory with file of one partition. Its entries sit below local entries.</li>
 <li>Hit on shipped entry stamps nothing, so local file never copies shipped entries. Read never touches artifact: users of depot can share it.</li>
 <li>Shipped file of other partition reads as none: Corset code changed since build. Bound artifact that is not installed throws.</li>
-<li><code>--no-cache</code> turns shipped library off too. Run without effects stage reads none.</li>
+<li><code>--no-cache</code> turns shipped library off too. Stage reads shipped file only when effects stage runs: script check reads none.</li>
 <li>Run that skipped crashed instance stores nothing: its blind spot holds for that run only.</li>
 <li>Package summary: method store entry keeps effects record of unit beside <code>Inferred</code>, with same invalidation.</li>
 <li>Record: accesses with spans, holds, call facts, blind spots and cuts. Call fact names callee methods by signature, since deserialized <code>Method</code> is new object.</li>

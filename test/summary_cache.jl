@@ -386,10 +386,12 @@ end
 
     @testset "engine stage" begin
         none = (nothing, BlindSpot[], nothing, BlindSpot[], nothing)
-        @test Corset.Engine.stage_facts(CASE, nothing, FILES, true, true, false, nothing, Dict{String, Cache.Stamped}(), nothing, nothing) == none
-        @test Corset.Engine.stage_facts(CASE, PACKAGE, FILES, false, true, false, nothing, Dict{String, Cache.Stamped}(), nothing, nothing) == none
+        # Run without package or effects stage reads no shipped library, so missing artifact cannot fail it.
+        unread()::Dict{String, Cache.Stamped} = error("shipped library read")
+        @test Corset.Engine.stage_facts(CASE, nothing, FILES, true, true, false, nothing, unread, nothing, nothing) == none
+        @test Corset.Engine.stage_facts(CASE, PACKAGE, FILES, false, true, false, nothing, unread, nothing, nothing) == none
         mktempdir(@__DIR__; prefix = ".jl_") do cache
-            staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, Dict{String, Cache.Stamped}(), nothing, nothing)
+            staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, effects ? Corset.Engine.no_entries : unread, nothing, nothing)
             entry = Corset.Engine.method_entry(CASE)
             store() = Cache.lookup(Store, cache, entry, readline(Cache.entry(cache, entry)); root = nothing)
             # Inference run keeps no records; effects run infers their units again.
@@ -408,13 +410,13 @@ end
             # Shipped entries serve run, and cache keeps no copy of them.
             shipped = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
             mktempdir(@__DIR__; prefix = ".jl_") do fresh
-                @test fact_text(Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, true, false, fresh, shipped, nothing, nothing)[3]) == fact_text(RUN.facts)
+                @test fact_text(Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, true, false, fresh, () -> shipped, nothing, nothing)[3]) == fact_text(RUN.facts)
                 @test !isdir(Cache.library_directory(fresh))
             end
         end
         mktempdir(@__DIR__; prefix = ".jl_") do directory
             mktempdir(@__DIR__; prefix = ".jl_") do cache
-                @test fact_text(Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, true, false, cache, Dict{String, Cache.Stamped}(), directory, nothing)[3]) == fact_text(RUN.facts)
+                @test fact_text(Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, true, false, cache, Corset.Engine.no_entries, directory, nothing)[3]) == fact_text(RUN.facts)
             end
         end
     end
