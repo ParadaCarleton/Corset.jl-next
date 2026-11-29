@@ -141,6 +141,15 @@ end
             @test key(["shape"], analyzed) == original
             # Stage reads which files hold package code, so analyzed file list counts.
             @test key(["other shape"], analyzed) != original && key(["shape"], [analyzed; joinpath(root, "test", "runtests.jl")]) != original
+            # Producer digest covers Corset code: upgrade of Corset entry keeps key, other dependency changes it.
+            installed(tree::String)::String = "\n[[deps.Corset]]\ngit-tree-sha1 = \"$tree\"\nuuid = \"$(Base.PkgId(Corset).uuid)\"\n"
+            write_files(environment, "Manifest.toml" => manifest * installed("a1"))
+            @test key(["shape"], analyzed) == original
+            write_files(environment, "Manifest.toml" => manifest * installed("b2"))
+            @test key(["shape"], analyzed) == original
+            write_files(environment, "Manifest.toml" => manifest * replace(installed("b2"), "Corset" => "Other", "$(Base.PkgId(Corset).uuid)" => "$(Base.UUID(rand(UInt128)))"))
+            @test key(["shape"], analyzed) != original
+            write_files(environment, "Manifest.toml" => manifest)
             # File of `src` that run does not analyze can change package code.
             write_files(root, "src/b.jl" => "b = 1\n")
             @test key(["shape"], analyzed) != original
