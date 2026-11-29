@@ -1,7 +1,7 @@
 """Render diagnostics as Rust-style text messages."""
 module Render
 
-using ..Facts: Span, Precision, Confidence, BlindSpot, line_starts
+using ..Facts: Span, Precision, Confidence, BlindSpot
 using ..Config: Level
 using ..Engine: Diagnostic, Report
 using ..Rules: REGISTRY
@@ -10,9 +10,9 @@ using ..Baseline: Baseline
 """Header word for `level`, as in rustc."""
 const HEADER = Dict(Level.deny => "error", Level.warn => "warning")
 
-"""Line and code-point column of byte `byte` in `text`; `byte` may sit one past end."""
-function line_column(text::String, byte::Integer)::Tuple{Int, Int}
-    starts = line_starts(text)
+"""Line and code-point column of byte `byte` in source `file` of `report`; `byte` may sit one past end."""
+function line_column(report::Report, file::String, byte::Integer)::Tuple{Int, Int}
+    text, starts = report.sources[file], report.starts[file]
     line = searchsortedlast(starts, byte)
     return line, length(text, starts[line], prevind(text, byte)) + 1
 end
@@ -77,16 +77,17 @@ function shown_path(file::String, root::String)::String
 end
 
 """
-Write `diagnostic` to `io` with source text from `sources` by path; paths print as `shown_path` gives.
+Write `diagnostic` to `io` with source text of `report` by path; paths print as `shown_path` gives from report root.
 Primary file comes first (`-->`); labels in other files follow, one snippet per file (`:::`), as in rustc.
 `note` adds lines saying where level was set and how to opt out.
 """
-function render(io::IO, diagnostic::Diagnostic, sources::AbstractDict{String, String}, root::String, note::Bool)::Nothing
+function render(io::IO, diagnostic::Diagnostic, report::Report, note::Bool)::Nothing
+    sources, starts, root = report.sources, report.starts, report.root
     finding = diagnostic.finding
     labels = [(finding.primary, '^'); [(cause, '-') for cause in finding.causes]]
     files = unique(label.span.file for (label, _) in labels)
     marked = Dict(
-        file => [(placement(sources[file], line_starts(sources[file]), label.span)..., marker, label.text) for (label, marker) in labels if label.span.file == file]
+        file => [(placement(sources[file], starts[file], label.span)..., marker, label.text) for (label, marker) in labels if label.span.file == file]
             for file in files
     )
     gutter = " "^maximum(ndigits(first(entry)) for entries in values(marked) for entry in entries)
@@ -95,7 +96,7 @@ function render(io::IO, diagnostic::Diagnostic, sources::AbstractDict{String, St
         line, col = marked[file][1][1], marked[file][1][2]
         println(io, gutter, index == 1 ? "--> " : "::: ", shown_path(file, root), ":", line, ":", col)
         println(io, gutter, " |")
-        write_lines(io, sources[file], line_starts(sources[file]), marked[file], gutter)
+        write_lines(io, sources[file], starts[file], marked[file], gutter)
         println(io, gutter, " |")
     end
     println(io, gutter, " = why: ", finding.why)
@@ -112,7 +113,7 @@ end
 function render_all(io::IO, report::Report)::Nothing
     noted = Set{Symbol}()
     for diagnostic in report.diagnostics
-        render(io, diagnostic, report.sources, report.root, diagnostic.finding.rule ∉ noted)
+        render(io, diagnostic, report, diagnostic.finding.rule ∉ noted)
         push!(noted, diagnostic.finding.rule)
         println(io)
     end
@@ -144,7 +145,7 @@ function render_coverage(io::IO, report::Report)::Nothing
     for cause in causes
         spots = by_cause[cause]
         for spot in first(spots, LISTED)
-            line, column = line_column(report.sources[spot.span.file], spot.span.first_byte)
+            line, column = line_column(report, spot.span.file, spot.span.first_byte)
             println(io, "  - ", shown_path(spot.span.file, report.root), ":", line, ":", column, ": ", cause)
         end
         length(spots) > LISTED && println(io, "  - ", length(spots) - LISTED, " more: ", cause)

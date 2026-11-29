@@ -14,9 +14,8 @@ const JSON_VERSION = 1
 """Location of `label` as plain data: file, start and end positions (end exclusive), bytes, precision and text."""
 function label_data(report::Report, label::Label, primary::Bool)::Dict{String, Any}
     span = label.span
-    text = report.sources[span.file]
-    line, column = line_column(text, span.first_byte)
-    end_line, end_column = line_column(text, span.last_byte + 1)
+    line, column = line_column(report, span.file, span.first_byte)
+    end_line, end_column = line_column(report, span.file, span.last_byte + 1)
     return Dict(
         "file" => relpath(span.file, report.root), "line" => line, "column" => column, "end_line" => end_line,
         "end_column" => end_column, "first_byte" => span.first_byte, "last_byte" => span.last_byte,
