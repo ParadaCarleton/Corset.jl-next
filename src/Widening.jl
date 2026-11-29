@@ -146,7 +146,8 @@ function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing,
         type isa Core.Const || return nothing
         weak_data(type.val) || return nothing
         reads_input(code, call.args[1]) && return nothing
-        parts = [weak(code, part) for part in call.args[2:end]]
+        # Typed vector: vector typed by part values (`Tuple{Log2π, Weak.T}`) compiles once per package number type.
+        parts = Union{Nothing, Tuple{Any, Weak.T}}[weak(code, part) for part in call.args[2:end]]
         any(isnothing, parts) && return nothing
         # Tuple of literals (`@evalpoly` coefficients) reads as literal in source.
         tupled = resolved(code, call.args[1]) == GlobalRef(Core, :tuple) && all(part -> last(something(part)) == Weak.literal, parts)
