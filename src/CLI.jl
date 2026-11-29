@@ -9,7 +9,7 @@ module CLI
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
-using ..Config: ConfigError, Flags, Level
+using ..Config: ConfigError, Flags, Kind, Level
 using ..Rules: Rules
 using ..Engine: Engine, Report, Analysis
 using ..Config: Settings
@@ -102,6 +102,9 @@ function argument_settings()::ArgParseSettings
             "--confidence"
             help = "lowest confidence to report: definite or possible"
             range_tester = in(["definite", "possible"])
+            "--kind"
+            help = "project kind: library, application or script"
+            range_tester = in(["library", "application", "script"])
             "--format"
             help = "output format: text, json or sarif"
             default = "text"
@@ -275,7 +278,7 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         command == "explain" && return explain(out, options["rule"])
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
-        flags = Flags(; levels, deny_warnings, confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
+        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
         timings = options["timings"] ? Sink(err) : nothing
         # Relaunched process prints own load of Corset before its stages.
         isnothing(timings) || isnothing(loading) || print_timing(timings, loading)

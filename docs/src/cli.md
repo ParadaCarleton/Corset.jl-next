@@ -28,6 +28,7 @@ The guide section "Load errors" describes this environment.
 | --- | --- | --- |
 | `--format` | `text`, `json`, `sarif` | `text` |
 | `--confidence` | `definite`, `possible` | from the configuration |
+| `--kind` | `library`, `application`, `script` | from the configuration |
 | `--no-cache` | (flag) | cache on |
 | `--timings` | (flag) | off |
 

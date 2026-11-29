@@ -413,6 +413,10 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     for broken in ("missing-kind", "bad-level", "unknown-rule", "unknown-key", "broken-toml", "not-table")
         @test_throws ConfigError fixture_settings(broken)
     end
+    # Kind flag gives package its kind and beats config; preset and fix tier follow it.
+    @test fixture_settings("missing-kind", Flags(; kind = Kind.library)).kind == Kind.library
+    scripted = fixture_settings("library", Flags(; kind = Kind.script))
+    @test scripted.kind == Kind.script && Config.level_of(scripted, entry(Symbol("untyped-empty"))) == (Level.allow, "performance group, script preset")
     @test sprint(showerror, ConfigError("bad")) == "config error: bad"
     flags = Flags(; levels = ["readability" => Level.deny, "approx-zero" => Level.warn], confidence = Confidence.possible, tier = Tier.safe, deny_warnings = true)
     script = Config.settings(nothing, flags, REGISTRY)

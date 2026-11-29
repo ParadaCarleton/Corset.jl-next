@@ -18,9 +18,10 @@ The `restriction` group holds rules against forms that Julia itself uses as idio
 
 Corset finds the kind as follows:
 
+- `--kind` on the command line sets the kind. It overrides the configuration.
 - A file outside a project is a `script`.
 - A project without a `name` in `Project.toml` is an `application`.
-- A package must set `kind` in its configuration. Without it, Corset stops with a configuration error.
+- A package must set `kind` in its configuration. Without it or `--kind`, Corset stops with a configuration error.
 
 ## Levels
 

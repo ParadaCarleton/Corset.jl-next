@@ -47,6 +47,7 @@ end
 """Command-line settings; each beats config file value."""
 @kwdef struct Flags
     levels::Vector{Pair{String, Level.T}} = Pair{String, Level.T}[]
+    kind::Union{Nothing, Kind.T} = nothing
     confidence::Union{Nothing, Confidence.T} = nothing
     tier::Union{Nothing, Tier.T} = nothing
     deny_warnings::Bool = false
@@ -150,7 +151,7 @@ function project_kind(setting::Union{Nothing, String}, project::Union{Nothing, A
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
     isnothing(project) && return Kind.script
     haskey(project, "name") || return Kind.application
-    throw(ConfigError("package needs kind in [preferences.Corset]: \"library\" or \"application\""))
+    throw(ConfigError("package needs kind in [preferences.Corset] or --kind: \"library\" or \"application\""))
 end
 
 """Directory of nearest Project.toml at or above `path`; `nothing` when no project encloses it."""
@@ -174,7 +175,7 @@ project_table(root::String)::Table = overlay(
 function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
     project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
     table = isnothing(root) ? Table() : project_table(root)
-    kind = project_kind(table.kind, project)
+    kind = isnothing(flags.kind) ? project_kind(table.kind, project) : something(flags.kind)
     names = Set([map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]])
     levels = Dict{String, Tuple{Level.T, String}}()
     written = [name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels]
