@@ -102,7 +102,8 @@ const LAZY_HOLDERS = (:LazyInitialized, :FixedMemo, :DictMemo)
 """Whether `type` is GPUToolbox lazy state holder (`LAZY_HOLDERS`) of package root module, by package and type name."""
 function lazy_holder(@nospecialize(type::Type))::Bool
     body = Base.unwrap_unionall(type)
-    (body isa DataType && body.name.name in LAZY_HOLDERS) || return false
+    body isa DataType || return false
+    body.name.name in LAZY_HOLDERS || return false
     owner = body.name.module
     return Base.moduleroot(owner) === owner && Base.PkgId(owner) == GPUTOOLBOX
 end
