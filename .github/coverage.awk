@@ -7,6 +7,8 @@ BEGIN { FS = "[:,]" }
     if ($3 + 0 > 0) hits[key] = 1
 }
 END {
+    # Report without line records measured nothing.
+    if (count == 0) { print "no line records"; exit 1 }
     for (i = 0; i < count; i++) if (!hits[order[i]]) { missed++; print "uncovered:", order[i] }
     printf "lines: %d of %d covered\n", count - missed, count
     exit (missed > 0)
