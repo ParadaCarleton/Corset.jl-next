@@ -259,16 +259,48 @@ function key(path::String, flags::String, root::Union{Nothing, String}, files::A
 end
 
 """
-Content text of package `id` at `root` for library entry key: name, UUID, then `root` for package in standard library
-or in `packages` directory of one of `depots`, whose slug Pkg derives from Manifest tree hash. Path or developed package
-gives digest of its code files instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
+Content text of package `id` at `root` for library entry key: name, UUID, then `root` below standard library
+(`stdlib/Dates`) or below `packages` directory of one of `depots` (`packages/Dates/slug`): Pkg derives slug from
+Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
+by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
 """
 function package_content(id::Base.PkgId, root::String, depots::AbstractVector{String})::String
-    stores = [Sys.STDLIB; [joinpath(depot, "packages") for depot in depots]]
-    fixed = any(store -> startswith(root, joinpath(store, "")), stores)
-    content = fixed ? root : digest(String[], found_files([joinpath(root, "Project.toml")], joinpath.(root, ["src", "ext", "deps"]), ""))
+    stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
+    store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
+    # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
+    content = isnothing(store) ? digest(String[], found_files([joinpath(root, "Project.toml")], joinpath.(root, ["src", "ext", "deps"]), "")) : first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
     preferences = Base.get_preferences(id.uuid)
     return "$(id.name) $(id.uuid) $content" * (isempty(preferences) ? "" : "\n" * sprint(io -> TOML.print(io, preferences; sorted = true)))
+end
+
+"""Relative `path` with `/` between parts on every platform."""
+portable_path(path::String)::String = join(splitpath(path), '/')
+
+"""Text that library entry holds in place of depot that holds package file (`portable_file`)."""
+const DEPOT_MARK = "\0corset depot\0"
+
+"""
+`file` for library entry: file below `packages` directory of one of `depots` becomes `DEPOT_MARK/packages/` and its
+path there (`portable_path`), so summary built on other machine names file of local depot. Other file stays.
+"""
+function portable_file(file::String, depots::AbstractVector{String})::String
+    for depot in depots
+        packages = joinpath(depot, "packages")
+        startswith(file, joinpath(packages, "")) && return "$DEPOT_MARK/packages/" * portable_path(relpath(file, packages))
+    end
+    return file
+end
+
+"""
+File that library entry holds as `file` (`portable_file`): marked file in first of `depots` that holds it. Entry key
+names package by depot path (`package_content`), so hit has its files; marked file no depot holds throws.
+"""
+function local_file(file::String, depots::AbstractVector{String})::String
+    startswith(file, DEPOT_MARK) || return file
+    relative = split(chopprefix(file, "$DEPOT_MARK/"), '/')
+    found = findfirst(depot -> isfile(joinpath(depot, relative...)), depots)
+    isnothing(found) && throw(ArgumentError("library entry names $(join(relative, '/')), which no depot of $depots holds"))
+    return joinpath(depots[found], relative...)
 end
 
 """
@@ -314,10 +346,11 @@ end
 library_directory(directory::String)::String = joinpath(directory, "library")
 
 """
-Partition key of library file: Julia version `julia`, cache flags and Corset code that makes summaries
-(`producer_digest`). Entry keys hold all else. Corset preferences stay out: they hold checked project's config.
+Partition key of library file: Julia version `julia`, platform `machine` (`Sys.MACHINE`: inference folds `Sys.iswindows`
+and word size), cache flags and Corset code that makes summaries (`producer_digest`). Entry keys hold all else. Corset
+preferences stay out: they hold checked project's config.
 """
-partition_key(julia::String)::String = digest([julia, repr(Base.CacheFlags()), producer_digest()], String[])
+partition_key(julia::String, machine::String)::String = digest([julia, machine, repr(Base.CacheFlags()), producer_digest()], String[])
 
 """
 Library cache entry: instance key of instance it describes (`Effects.Summaries.instance_key!`), serialized value, and time of

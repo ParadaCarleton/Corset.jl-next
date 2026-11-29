@@ -276,6 +276,27 @@ end
         end
     end
 
+    @testset "portable entries" begin
+        # Entry marks depot of RNG site file, so summary built under other depot reads file of local depot.
+        mktempdir(@__DIR__; prefix = ".jl_") do depot
+            file = joinpath(depot, "packages", "Lib", "slug", "src", "Lib.jl")
+            mkpath(dirname(file))
+            write(file, "draw() = rand()\n")
+            empty = Summaries.empty_summary(false)
+            drawing = Summary((name === :rng ? Summaries.DefaultRng(false, true, LineNumberNode(1, Symbol(file))) : getfield(empty, name) for name in fieldnames(Summary))...)
+            pushfirst!(DEPOT_PATH, depot)
+            try
+                portable = Summaries.with_site_file(drawing, Cache.portable_file)
+                @test string(portable.rng.site.file) == "$(Cache.DEPOT_MARK)/packages/Lib/slug/src/Lib.jl"
+                bytes = serialized(LibraryEntry(portable, Pair{Any, Bool}[]))
+                run = start_run(nothing, Module[], Library(Dict("entry" => Cache.Stamped("instance", bytes, 0.0))))
+                @test same(something(stored_value!(run, Summary, "entry", instance_of(push!, Vector{Int}, Int))), drawing)
+            finally
+                popfirst!(DEPOT_PATH)
+            end
+        end
+    end
+
     @testset "library hit" begin
         stored = reread(LIBRARY)
         found = [(deserialize(IOBuffer(stamped.bytes))::LibraryEntry).value for stamped in values(stored.entries)]

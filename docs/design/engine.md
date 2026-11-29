@@ -345,7 +345,8 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Library instance: method outside package, and signature names no package type.
 - Library summary: variant of library instance. Disk cache keeps it; cache hit skips native inference and passes.
 - Cache also keeps variant parameters and stand-in cut of library instances.
-- Partition: Julia version, cache flags and Corset producer source (`Cache.PRODUCERS`). One library file per partition serves every checked path and environment.
+- Partition: Julia version, platform (`Sys.MACHINE`), cache flags and Corset producer source (`Cache.PRODUCERS`). One library file per partition serves every checked path and environment.
+- Partition and entry keys name no local path, so library file built on other machine of same platform hits.
 - Producer source: `Inference`, `Effects`, modules they import, `Cache`, and every file they include. Edit of rules, CLI or rendering keeps library and method store.
 - Key follows literal `include` calls in parsed producer code, function bodies included; quoted code and docstrings stay out.
 - Computed include in producer throws. `Cache.CHECKED_LOADS` lists exceptions: calls that load checked package file.
@@ -360,7 +361,9 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Package method that changes dispatch of library call removes cached code of caller. New code gives other edge records.
 - Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base and Core: none.
 - Corset gives texts of its dependencies only: partition holds its producer source, which defines stand-ins.
-- Package content: path in depot `packages` or standard library, since depot slug derives from tree hash. Else digest of project file, `src`, `ext` and `deps`.
+- Package content: path relative to depot `packages` or standard library (`packages/Dates/slug`), since depot slug derives from tree hash.
+- Path package content: digest of project file, `src`, `ext` and `deps` by real path. Entry names its files, so copy elsewhere misses.
+- Entry names depot file of default RNG site by mark; read takes file from first local depot that holds it. Marked file no depot holds throws.
 - Package content adds preferences of package. Edit of unrelated package keeps key.
 - No key: package code, `Main` code, root without project file, unknown edge form, or edge target without node.
 - Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.

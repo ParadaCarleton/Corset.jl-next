@@ -195,7 +195,8 @@ end
 
     @testset "library key" begin
         julia = string(VERSION)
-        @test Cache.partition_key(julia) == Cache.partition_key(julia) != Cache.partition_key("$julia+other")
+        partitions = [Cache.partition_key(version, machine) for (version, machine) in ((julia, Sys.MACHINE), (julia, Sys.MACHINE), ("$julia+other", Sys.MACHINE), (julia, "aarch64-apple-darwin"))]
+        @test partitions[1] == partitions[2] && allunique(partitions[2:4])
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             depot, developed, environment = joinpath.(scratch, ["depot", "developed", "environment"])
             registered = joinpath(depot, "packages", "Registered", "slug")
@@ -207,7 +208,13 @@ end
             # Depot slug derives from tree hash, so depot package counts by path; tests of path package never load.
             write_files(registered, "src/Registered.jl" => "module Registered f() = 1 end\n")
             write_files(developed, "test/runtests.jl" => "x = 1\n")
-            @test contents() == original && startswith(first(original), "Registered $(ids[1].uuid) $registered")
+            @test contents() == original && first(original) == "Registered $(ids[1].uuid) packages/Registered/slug"
+            # Depot and standard library packages count by relative path, so key matches on other machine.
+            elsewhere = joinpath(scratch, "elsewhere")
+            write_files(joinpath(elsewhere, "packages", "Registered", "slug"), "Project.toml" => "")
+            @test Cache.package_content(ids[1], joinpath(elsewhere, "packages", "Registered", "slug"), [depot, elsewhere]) == first(original)
+            dates = Base.PkgId(Base.UUID("ade2ca70-3891-5945-98fb-dc099432e06a"), "Dates")
+            @test Cache.package_content(dates, joinpath(Sys.STDLIB, "Dates"), [depot]) == "Dates $(dates.uuid) stdlib/Dates"
             write_files(developed, "src/Developed.jl" => "module Developed f() = 1 end\n")
             edited = contents()
             @test edited[1] == original[1] && edited[2] != original[2]
@@ -219,6 +226,21 @@ end
             finally
                 pop!(LOAD_PATH)
             end
+        end
+    end
+
+    @testset "portable file" begin
+        mktempdir(@__DIR__; prefix = ".jl_") do scratch
+            builder, user, other = joinpath.(scratch, ["builder", "user", "other"])
+            write_files(joinpath(user, "packages", "Lib", "slug"), "src/Lib.jl" => "module Lib end\n")
+            marked = Cache.portable_file(joinpath(builder, "packages", "Lib", "slug", "src", "Lib.jl"), [other, builder])
+            @test marked == "$(Cache.DEPOT_MARK)/packages/Lib/slug/src/Lib.jl"
+            # Read takes file from depot that holds it, past depot that lacks it.
+            @test Cache.local_file(marked, [other, user]) == joinpath(user, "packages", "Lib", "slug", "src", "Lib.jl")
+            @test_throws "which no depot of" Cache.local_file(marked, [other])
+            # File outside depot packages stays as it is.
+            outside = joinpath(scratch, "Developed", "src", "Developed.jl")
+            @test Cache.portable_file(outside, [user]) == outside == Cache.local_file(outside, [user])
         end
     end
 

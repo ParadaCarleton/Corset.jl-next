@@ -120,7 +120,7 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     # Effects run reads effects record of each stored unit, so entry without one infers again.
     effects && !isnothing(store) && filter!(pair -> !isempty(last(pair).effects), store)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
-    partition = isnothing(cache) ? "" : Cache.partition_key(string(VERSION))
+    partition = isnothing(cache) ? "" : Cache.partition_key(string(VERSION), Sys.MACHINE)
     library = Effects.Summaries.Library(isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read"))
     stages(journal::Union{Nothing, Inference.Journal}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, timings)
     facts, spots, stored, run, lifecycle_found = isnothing(directory) ? stages(nothing) : journaled(stages, directory)

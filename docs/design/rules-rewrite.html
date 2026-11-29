@@ -1409,7 +1409,8 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li>Library instance: method outside package, and signature names no package type.</li>
 <li>Library summary: variant of library instance. Disk cache keeps it; cache hit skips native inference and passes.</li>
 <li>Cache also keeps variant parameters and stand-in cut of library instances.</li>
-<li>Partition: Julia version, cache flags and Corset producer source (<code>Cache.PRODUCERS</code>). One library file per partition serves every checked path and environment.</li>
+<li>Partition: Julia version, platform (<code>Sys.MACHINE</code>), cache flags and Corset producer source (<code>Cache.PRODUCERS</code>). One library file per partition serves every checked path and environment.</li>
+<li>Partition and entry keys name no local path, so library file built on other machine of same platform hits.</li>
 <li>Producer source: <code>Inference</code>, <code>Effects</code>, modules they import, <code>Cache</code>, and every file they include. Edit of rules, CLI or rendering keeps library and method store.</li>
 <li>Key follows literal <code>include</code> calls in parsed producer code, function bodies included; quoted code and docstrings stay out.</li>
 <li>Computed include in producer throws. <code>Cache.CHECKED_LOADS</code> lists exceptions: calls that load checked package file.</li>
@@ -1424,7 +1425,9 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li>Package method that changes dispatch of library call removes cached code of caller. New code gives other edge records.</li>
 <li>Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base and Core: none.</li>
 <li>Corset gives texts of its dependencies only: partition holds its producer source, which defines stand-ins.</li>
-<li>Package content: path in depot <code>packages</code> or standard library, since depot slug derives from tree hash. Else digest of project file, <code>src</code>, <code>ext</code> and <code>deps</code>.</li>
+<li>Package content: path relative to depot <code>packages</code> or standard library (<code>packages/Dates/slug</code>), since depot slug derives from tree hash.</li>
+<li>Path package content: digest of project file, <code>src</code>, <code>ext</code> and <code>deps</code> by real path. Entry names its files, so copy elsewhere misses.</li>
+<li>Entry names depot file of default RNG site by mark; read takes file from first local depot that holds it. Marked file no depot holds throws.</li>
 <li>Package content adds preferences of package. Edit of unrelated package keeps key.</li>
 <li>No key: package code, <code>Main</code> code, root without project file, unknown edge form, or edge target without node.</li>
 <li>Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.</li>

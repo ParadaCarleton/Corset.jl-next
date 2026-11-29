@@ -97,7 +97,7 @@ function package_workload()::Nothing
         Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing)
         store = Cache.lookup(Inference.Store, cache, Engine.method_entry(path), Engine.store_key(path, package, files, cache); root = nothing)
         isempty(something(store, Inference.Store())) && error("precompile workload: inference stage stored no sample method")
-        library = Cache.read_library(Cache.library_directory(cache), Cache.partition_key(string(VERSION)))
+        library = Cache.read_library(Cache.library_directory(cache), Cache.partition_key(string(VERSION), Sys.MACHINE))
         isempty(library) && error("precompile workload: effects stage stored no library summary")
         inference, _, effects, _, lifecycle = Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing)
         package_rules(package, inference, effects, lifecycle, files, [path], path, nothing)
