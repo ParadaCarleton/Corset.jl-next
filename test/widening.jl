@@ -59,6 +59,8 @@ module WideningCases
     loose_global(x) = untyped_total * x
     rooted(x) = sqrt(2) * x
     circled(x) = 2π * x
+    Base.@irrational twicepi 6.28318530717958647692 2 * big(π)
+    twiced(x) = (twicepi * 2) * x
     poly(x) = @evalpoly(x, 1.0, 2.0, 3.0)
     tupled(x) = evalpoly(x, COEFFICIENTS)
     chained(x) = x * 2.0 + 1.0
@@ -195,6 +197,10 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         @test reported(cases.constant, F) == [(Weak.constant, 0.5, Exit.returned)]
         @test reported(cases.rooted, F) == [(Weak.constant, sqrt(2), Exit.returned)]
         @test reported(cases.circled, F) == [(Weak.constant, 2π, Exit.returned)]
+        # Parts of folded call collect into typed vector: no collect method compiles for package number type.
+        @test reported(cases.twiced, F) == [(Weak.constant, cases.twicepi * 2, Exit.returned)]
+        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:Tuple{Irrational{:twicepi}, Any}}
+        @test !any(typed_parts, (instance for method in methods(Base.collect_to_with_first!) for instance in Base.specializations(method)))
         @test reported(cases.qualified, F) == [(Weak.constant, sqrt(2), Exit.returned)]
         @test reported(cases.poly, F) == [(Weak.literal, (1.0, 2.0, 3.0), Exit.returned)]
         @test reported(cases.tupled, F) == [(Weak.constant, (1.0, 2.0), Exit.returned)]
