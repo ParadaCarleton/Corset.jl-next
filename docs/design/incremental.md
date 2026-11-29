@@ -14,7 +14,8 @@ Package load and inference of edited code are outside this goal.
 
 ### Inputs
 
-Inputs are lazy: callback reads them from source or loaded package. Run sets each saved input again; changed value bumps revision.
+Run sets every input at start (`set_input!`) from source or loaded package. Equal value keeps its revision (Salsa early exit).
+Corset declares no lazy input: save drops lazy inputs, so after load each one invalidates every reader.
 
 | Input | Value |
 |---|---|
@@ -59,8 +60,9 @@ Rule names scope its findings read: `method`, `file` or `package`.
 ### Fork changes
 
 - Disk storage: `Salsa.save` and `Salsa.load` (julia-vscode/Salsa.jl#72, branch `storage-save-load`). Lazy inputs stay unsaved; load bumps revision.
-- Transparent query (Rust salsa precedent): no memo; its reads count as reads of caller. Saved query never reads value that cannot be saved.
+- Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.
 - Sweep: drop saved values that run did not verify. Build on `evict_derived!` (upstream branch `sp/evict-derived`).
+- Lazy input check: save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.
 - Values and keys hold plain data: strings, digests, spans, numbers. `Method`, `MethodInstance` and types stay out.
 - Each change gets tests in fork. Upstream PR only after owner approval.
 
@@ -78,7 +80,7 @@ Rule names scope its findings read: `method`, `file` or `package`.
 ### Migration
 
 One stage per PR; each PR deletes hand-written cache code it replaces.
-1. Fork on `storage-save-load`: transparent query, sweep.
+1. Fork on `storage-save-load`: sweep, lazy input check.
 2. Inference: `unit_summary` replaces method store.
 3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
 4. Rule scope and `scope_findings`; external checks per module.

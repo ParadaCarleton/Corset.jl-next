@@ -1893,7 +1893,8 @@ Package load and inference of edited code are outside this goal.</p>
 <li>Key texts stay: code digest, binding reads, type layout text, closure keys of library summaries. They make values that mean same thing in next process.</li>
 </ul>
 </div><div class="decision"><h3>Inputs</h3>
-<p>Inputs are lazy: callback reads them from source or loaded package. Run sets each saved input again; changed value bumps revision.</p>
+<p>Run sets every input at start (<code>set_input!</code>) from source or loaded package. Equal value keeps its revision (Salsa early exit).
+Corset declares no lazy input: save drops lazy inputs, so after load each one invalidates every reader.</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -2017,8 +2018,9 @@ Package load and inference of edited code are outside this goal.</p>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
 <li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Lazy inputs stay unsaved; load bumps revision.</li>
-<li>Transparent query (Rust salsa precedent): no memo; its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
+<li>Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
 <li>Sweep: drop saved values that run did not verify. Build on <code>evict_derived!</code> (upstream branch <code>sp/evict-derived</code>).</li>
+<li>Lazy input check: save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.</li>
 <li>Values and keys hold plain data: strings, digests, spans, numbers. <code>Method</code>, <code>MethodInstance</code> and types stay out.</li>
 <li>Each change gets tests in fork. Upstream PR only after owner approval.</li>
 </ul>
@@ -2036,7 +2038,7 @@ Package load and inference of edited code are outside this goal.</p>
 </div><div class="decision"><h3>Migration</h3>
 <p>One stage per PR; each PR deletes hand-written cache code it replaces.</p>
 <ol>
-<li>Fork on <code>storage-save-load</code>: transparent query, sweep.</li>
+<li>Fork on <code>storage-save-load</code>: sweep, lazy input check.</li>
 <li>Inference: <code>unit_summary</code> replaces method store.</li>
 <li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
 <li>Rule scope and <code>scope_findings</code>; external checks per module.</li>
