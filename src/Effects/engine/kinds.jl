@@ -30,12 +30,13 @@ const SERIALIZER_FIELDS = (:io, :counter, :table, :pending_refs, :version)
 """
 Audited kind of `field` of object of `type`: serializer stream state (IO; `Serializer` adds object cache
 `known_object_data`), else `AUDITED_FIELDS` entry, else `nothing`. Other fields of package serializer keep memory kind.
+Serializer type with free parameters (`CacheSerializer{<:IO, String}`) or union of serializers has stream state too.
 """
 function audited_field(@nospecialize(type::Any), field::Symbol)::Union{Nothing, EffectKind.T}
-    type isa DataType || return nothing
+    (type isa Type && type !== Union{}) || return nothing
     stream = field in SERIALIZER_FIELDS || (type <: Serialization.Serializer && field === :known_object_data)
     type <: AbstractSerializer && stream && return EffectKind.io
-    return get(AUDITED_FIELDS, (type, field), nothing)
+    return type isa DataType ? get(AUDITED_FIELDS, (type, field), nothing) : nothing
 end
 
 """

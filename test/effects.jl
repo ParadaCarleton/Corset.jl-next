@@ -2373,6 +2373,9 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     @test kinds_at(tagged, Root.Parameter(2)) == Set([EffectKind.memory, io])
     @test audited_field(Serialization.Serializer{IOBuffer}, :known_object_data) == io && isnothing(audited_field(Tagged, :known_object_data))
     @test isnothing(audited_field(Tagged, :tags)) && isnothing(audited_field(Any, :table)) && audited_field(Regex, :regex) == EffectKind.lazy_init
+    # Serializer type with free parameters, or union of serializers, keeps stream state.
+    @test audited_field(Serialization.Serializer{<:IO}, :table) == audited_field(Union{Tagged, Serialization.Serializer{IOBuffer}}, :counter) == io
+    @test isnothing(audited_field(Union{}, :table)) && isnothing(audited_field(Union{Regex, LazyString}, :regex)) && isnothing(audited_field(1, :table))
     @test (site_kind(Task, :rngState0, false), site_kind(Task, :scope, false), site_kind(Task, :storage, true)) == (EffectKind.default_rng, EffectKind.scoped_read, EffectKind.task_local)
     @test (site_kind(Task, :sticky, true), site_kind(Task, :result, true), site_kind(Task, :sticky, false), site_kind(Task, nothing, true)) == (EffectKind.audited, EffectKind.audited, EffectKind.task_local, EffectKind.task_local)
     # Property accessor runs field access of its caller; other Base methods own scheduler state.

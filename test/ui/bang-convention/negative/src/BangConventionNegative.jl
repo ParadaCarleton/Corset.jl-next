@@ -2,6 +2,7 @@
 module BangConventionNegative
 
 using Random: Random, AbstractRNG
+using Serialization: Serialization, AbstractSerializer, serialize
 
 # `!` name tells caller.
 normalize!(v::Vector{Float64}) = (v ./= sum(v); v)
@@ -33,6 +34,20 @@ mutable struct Gate
     held::Bool
 end
 Base.lock(f::Function, gate::Gate) = (gate.held = true; f())
+
+# Serializer stream state is IO, also through type with free parameters.
+mutable struct Renaming{I <: IO, P <: Union{Nothing, String}} <: AbstractSerializer
+    io::I
+    counter::Int
+    table::IdDict{Any, Any}
+    pending_refs::Vector{Int}
+    known_object_data::Dict{UInt64, Any}
+    version::Int
+    from::P
+    to::String
+end
+const Replacing = Renaming{<:IO, String}
+Serialization.serialize(s::Replacing, text::String) = invoke(serialize, Tuple{AbstractSerializer, String}, s, replace(text, s.from => s.to))
 
 # `__init__` sets state once, at load.
 const WORKERS = Ref(1)
