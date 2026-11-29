@@ -137,7 +137,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
   <h1>Corset Rewrite Plan</h1>
   <p class="lede">Footguns, rules, shared analyses and decisions for rewrite of Corset. Source files: <code>docs/design/README.md</code> lists them. Legacy rule names live in <code>rules-rewrite-history.md</code>.</p>
   <div class="meta"><span><b>111</b> footguns</span><span><b>103</b> rules</span><span><b>7</b> analysis stages</span></div>
-  <nav class="note"><a href="#principles">principles</a> · <a href="#footguns">footguns</a> · <a href="#pipeline">pipeline</a> · <a href="#stages">stages</a> · <a href="#rules">rules</a> · <a href="#findings">findings</a> · <a href="#types">types</a> · <a href="#effects">effects</a> · <a href="#engine">engine</a> · <a href="#lifecycle">lifecycle</a> · <a href="#architecture">architecture</a> · <a href="#plan">plan</a> · <a href="#phase5">phase5</a> · <a href="#glossary">glossary</a></nav>
+  <nav class="note"><a href="#principles">principles</a> · <a href="#footguns">footguns</a> · <a href="#pipeline">pipeline</a> · <a href="#stages">stages</a> · <a href="#rules">rules</a> · <a href="#findings">findings</a> · <a href="#types">types</a> · <a href="#effects">effects</a> · <a href="#engine">engine</a> · <a href="#lifecycle">lifecycle</a> · <a href="#architecture">architecture</a> · <a href="#incremental">incremental</a> · <a href="#plan">plan</a> · <a href="#phase5">phase5</a> · <a href="#glossary">glossary</a></nav>
 </header>
 
 <section id="principles">
@@ -1690,7 +1690,7 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 </tr>
 <tr>
 <td><code>Engine</code></td>
-<td>Salsa.jl query graph: pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline.</td>
+<td>Pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline. Moves to Salsa.jl queries (<code>incremental.md</code>).</td>
 </tr>
 <tr>
 <td><code>Fix</code></td>
@@ -1865,9 +1865,8 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Run checks each entry against its source text, names, lowered code and generated code; infers only invalid ones; writes store with entries this run used.</li>
 <li>Result stays serialized until entry proves valid: it can name closure type that edit removed.</li>
 <li>Edit of one method invalidates its entries and entries that read its code.</li>
-<li>Later, engine runs on Salsa.jl (julia-vscode, MIT; JuliaWorkspaces.jl uses it): inputs are file texts and Project.toml; derived queries are parse trees, facts and findings. Edit recomputes only dependents; early cutoff stops at unchanged facts. Salsa keeps tables in memory only; disk cache starts new process warm.</li>
-<li>Inference runs inside compiler, outside Salsa tracking: typed dependencies come from compiler edges between methods.</li>
-<li>Later: warm daemon keeps Salsa tables and loaded package, so edit costs only its dependents.</li>
+<li>Method store, effects records and library cache are hand-written caches. Salsa.jl queries replace them, one stage per PR (<code>incremental.md</code>).</li>
+<li>Effects verdicts, facts, external and rules have no cache yet: warm run recomputes them for whole package.</li>
 </ul>
 </div><div class="decision"><h3>Reference linters</h3>
 <p>JET, fatou, LintApp.jl (<code>julialint</code>, julia-vscode linter; its rules live in JuliaWorkspaces, vendored StaticLint) and ReLint.jl run only in Corset tests, never at lint time. All four are MIT: copy their rule code where it already implements our footgun, keeping license notice.</p>
@@ -1877,6 +1876,171 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Corset finding reference misses: expected. Corset is stricter by design.</li>
 <li>Conflict is triage signal only; it never proves Corset wrong.</li>
 </ul>
+</div>
+</section>
+
+<section id="incremental">
+<h2>Incremental analysis</h2>
+<p>Goal: warm <code>corset check</code> after edit of few functions costs work that edit reaches, plus package load.
+Package load and inference of edited code are outside this goal.</p>
+<div class="decision"><h3>Engine on Salsa.jl</h3>
+<ul>
+<li>Engine runs on fork of Salsa.jl (julia-vscode, MIT): ParadaCarleton/Salsa.jl.</li>
+<li>Each stage result is Salsa query. Salsa records each query that another query reads, so no stage writes dependency keys by hand.</li>
+<li>Early cutoff: query that recomputes equal value (<code>isequal</code>) leaves its readers valid.</li>
+<li>Fork stores tables on disk (Disk storage), so new process starts warm.</li>
+<li>Hand-written caches go when their stage moves to Salsa: <code>Inference/store.jl</code> validation, Engine store read and write, effects record bytes, library cache validation.</li>
+<li>Key texts stay: code digest, binding reads, type layout text, closure keys of library summaries. They make values that mean same thing in next process.</li>
+</ul>
+</div><div class="decision"><h3>Inputs</h3>
+<p>Inputs are lazy: callback reads them from source or loaded package. Run sets each saved input again; changed value bumps revision.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>file_text(path)</code></td>
+<td>Text of analyzed file</td>
+</tr>
+<tr>
+<td><code>environment()</code></td>
+<td>Digest of load path files, Manifest, preferences</td>
+</tr>
+<tr>
+<td><code>package_shape()</code></td>
+<td>Pirate method files and foreign callee method ids (<code>architecture.md</code>, Cache)</td>
+</tr>
+<tr>
+<td><code>method_code(id)</code></td>
+<td>Code digest of package method: lowered code without line table, package bindings it reads</td>
+</tr>
+<tr>
+<td><code>name_meaning(name)</code></td>
+<td>Callee name: ids of its package methods. Type name: layout</td>
+</tr>
+<tr>
+<td><code>generated_code(instance)</code></td>
+<td>Generated code of <code>@generated</code> instance</td>
+</tr>
+</tbody>
+</table></div>
+<p>Corset producer digest is storage key, not input: other producer drops whole storage.</p>
+</div><div class="decision"><h3>Queries</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Query</th>
+<th>Reads</th>
+<th>Saved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>syntax_tree(path)</code></td>
+<td><code>file_text</code></td>
+<td>no (transparent)</td>
+</tr>
+<tr>
+<td><code>syntax_findings(path)</code></td>
+<td><code>syntax_tree</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>method_lines(id)</code></td>
+<td><code>file_text</code> of method file</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>typed_code(id, signature)</code></td>
+<td>compiler</td>
+<td>no (transparent)</td>
+</tr>
+<tr>
+<td><code>unit_summary(id, signature)</code></td>
+<td><code>method_lines</code>, <code>method_code</code> and <code>name_meaning</code> of each compiler edge, <code>generated_code</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>unit_record(id, signature)</code></td>
+<td><code>unit_summary</code>, <code>typed_code</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>call_components()</code></td>
+<td><code>unit_summary</code> of all units</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>component_verdicts(component)</code></td>
+<td><code>unit_record</code> of members, <code>component_verdicts</code> of callee components, <code>library_summary</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>library_summary(closure_key)</code></td>
+<td><code>environment</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>method_facts(id)</code></td>
+<td><code>unit_summary</code>, <code>component_verdicts</code> of its units</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>scope_findings(rule, scope)</code></td>
+<td>facts of scope</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>report()</code></td>
+<td><code>scope_findings</code> of enabled rules, settings</td>
+<td>no</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><code>method_lines</code> keeps spans relative to method start. Edit outside method lines recomputes it to equal value, so cutoff keeps <code>unit_summary</code>.</li>
+<li><code>typed_code</code> reads compiler. Compiler edges of inference enter as reads of <code>method_code</code> and <code>name_meaning</code> inside <code>unit_summary</code>.</li>
+<li>Solve iterates over recursive calls, and Salsa rejects query cycles. So one <code>component_verdicts</code> query per strongly connected component of call graph.</li>
+<li>Edit seldom changes components. Then <code>call_components</code> recomputes to equal value, and only components that edit reaches solve again.</li>
+</ul>
+</div><div class="decision"><h3>Rule scope</h3>
+<p>Rule names scope its findings read: <code>method</code>, <code>file</code> or <code>package</code>.</p>
+<ul>
+<li><code>method</code> rule reads facts of one method. <code>file</code> rule reads facts of one file. <code>package</code> rule reads package facts.</li>
+<li>Edit of two functions reruns <code>method</code> rules on them, <code>file</code> rules on their files, and <code>package</code> rules whose facts changed.</li>
+<li>Rule contract changes: rule is pure function of facts of its scope (<code>architecture.md</code>, Rule contract).</li>
+</ul>
+</div><div class="decision"><h3>Fork changes</h3>
+<ul>
+<li>Disk storage: save inputs, saved queries, their reads and revisions at run end; load at run start.</li>
+<li>Transparent query (Rust salsa precedent): no memo; its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
+<li>Sweep: drop saved values that run did not verify, so storage holds only reachable entries.</li>
+<li>Values and keys hold plain data: strings, digests, spans, numbers. <code>Method</code>, <code>MethodInstance</code> and types stay out.</li>
+<li>Each change gets tests in fork. Upstream PR only after owner approval.</li>
+</ul>
+</div><div class="decision"><h3>Fast path</h3>
+<ul>
+<li>Whole-run key (<code>Cache.jl</code>) stays: hit on unchanged inputs loads no package.</li>
+<li>Miss loads package and runs <code>report()</code> on Salsa storage.</li>
+</ul>
+</div><div class="decision"><h3>Tests</h3>
+<ul>
+<li>Rerun count test: two-function edit fixture; count user function runs per query. Bound counts by edited units and their readers.</li>
+<li>Equal-answer test: incremental run and cold run give same findings, over corpus and Supposition edit sequences.</li>
+<li>Work and allocation tests per stage stay (<code>architecture.md</code>, Tests).</li>
+</ul>
+</div><div class="decision"><h3>Migration</h3>
+<p>One stage per PR; each PR deletes hand-written cache code it replaces.</p>
+<ol>
+<li>Fork: disk storage, transparent query, sweep.</li>
+<li>Inference: <code>unit_summary</code> replaces method store.</li>
+<li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
+<li>Rule scope and <code>scope_findings</code>; external checks per module.</li>
+</ol>
 </div>
 </section>
 
