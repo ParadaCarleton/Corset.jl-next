@@ -35,11 +35,8 @@ jobs:
           directories: src
       - name: Require 100% line coverage
         if: matrix.version == '1.13'
-        run: |
-          sudo apt-get install -y lcov
-          lcov --summary lcov.info 2>&1 | tee summary.txt
-          awk '/^SF:/ {file = substr($0, 4)} /^DA:[0-9]+,0$/ {print "uncovered:", file, substr($0, 4)}' lcov.info
-          grep -Eq 'lines\.*: 100\.0%' summary.txt
+        # Plain awk reads lcov.info; apt install of lcov failed on mirror outages.
+        run: awk -f .github/coverage.awk lcov.info
   self-lint:
     name: corset (self-lint)
     runs-on: ubuntu-latest
