@@ -14,7 +14,7 @@ const CC = Core.Compiler
 include("tables.jl")
 include("engine/Summaries.jl")
 # Name tier reads IR through engine helpers: one copy of each.
-using .Summaries: Summaries, stored_callee, loaded_callee!, merge_callees, ordered_records, PLAIN, call_statement, constant, frame_ir, referent, statement_users, value_type
+using .Summaries: Summaries, stored_callee, loaded_callee!, merge_callees, ordered_records, PLAIN, call_statement, constant, frame_ir, referent, statement_users, text_order, value_type
 
 include("records.jl")
 include("names.jl")

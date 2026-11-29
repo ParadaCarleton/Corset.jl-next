@@ -158,14 +158,6 @@ function claims_effect_free(method::Method, code::Union{Nothing, Core.CodeInfo})
 end
 
 """
-`items` sorted by `key`, each key computed once: place text costs `repr`. Type parameter `F` makes Julia specialize on
-`key`, so key vector is concrete: abstract one leaves `sortperm` open to invalidation.
-"""
-function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
-    return items[sortperm(map(key, items))]
-end
-
-"""
 Facts over all units of method, one per `key` in key order: definite in any unit decides. Key leads with source
 position of fact, so order is source order.
 """
