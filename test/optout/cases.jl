@@ -13,3 +13,6 @@ count_two = 2  # corset: allow approx-zero
 count_three = 3  # corset: allow no-such-rule -- typo
 # corset: allowed approx-zero -- malformed
 # corset: allow-file juxtaposition -- too late
+count_four = 4  # lint: approx-zero  old form
+# lint: approx-zero-file  old file form
+# lint: approx-zero-begin  old block form

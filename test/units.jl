@@ -511,8 +511,11 @@ end
     optout = Symbol("opt-out")
     @test located == [
         (Symbol("approx-zero"), :literal_zero, 10), (optout, :unused, 11), (optout, :no_reason, 12), (optout, :unknown_rule, 13),
-        (optout, :malformed, 14), (optout, :late_file, 15),
+        (optout, :malformed, 14), (optout, :late_file, 15), (optout, :legacy, 16), (optout, :legacy, 17), (optout, :legacy, 18),
     ]
+    # Fix of old `# lint:` comment keeps its scope: line, file, or block.
+    legacy = [something(diagnostic.finding.fix).text for diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy]
+    @test legacy == [Corset.OptOuts.LEGACY_FIX[form] for form in ("line", "file", "begin")]
     @test all(diagnostic.level == Level.deny for diagnostic in report.diagnostics)
     @test occursin("= note: deny from opt-out check, always on", sprint(io -> Corset.Render.render_all(io, report)))
     file = Corset.Syntax.parse_file("end.jl", "x = 1\n# corset: allow one-letter -- nothing follows\n", Role.package)

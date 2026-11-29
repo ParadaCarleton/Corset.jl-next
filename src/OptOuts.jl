@@ -5,7 +5,8 @@ Opt-out comments, modeled on Rust lint attributes:
 - Same comment on own line covers next statement: function, struct, block or expression.
 - `# corset: allow-file <rule> -- <reason>` before first code covers whole file.
 
-Malformed comment, missing reason, unknown rule, late `allow-file`, and opt-out that suppresses nothing are problems.
+Malformed comment, missing reason, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses
+nothing are problems.
 Problems always fail run, as rustc fails on unfulfilled `#[expect]` under `-D warnings`.
 """
 module OptOuts
@@ -20,6 +21,20 @@ const SOURCE = "opt-out check, always on"
 
 """Comment that addresses Corset; rest of it must follow `GRAMMAR`."""
 const ADDRESSED = r"^#\s*corset:"
+
+"""
+Old opt-out form: `# lint: <rule>` covered own line, `<rule>-file` whole file, `<rule>-begin` … `<rule>-end` lines
+between. Corset reads no such comment, so its finding still reports.
+"""
+const LEGACY = r"^#\s*lint:\s*(?:[a-z0-9]+(?:-[a-z0-9]+)*?(?:-(?<form>file|begin|end))?(?![\w-]))?"
+
+"""Replacement for each old form: same scope in `# corset:` grammar."""
+const LEGACY_FIX = let block = "put lines in one statement (`begin` block) and write `# corset: allow <rule> -- <reason>` above it"
+    Dict(
+        "line" => "write `# corset: allow <rule> -- <reason>` after code on that line",
+        "file" => "write `# corset: allow-file <rule> -- <reason>` above first code", "begin" => block, "end" => block,
+    )
+end
 
 """Opt-out grammar: form, comma-separated rule names, optional `--` reason."""
 const GRAMMAR = r"^#\s*corset:\s*(?<form>allow-file|allow)\s+(?<rules>[a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*(?:--(?<reason>.*))?$"
@@ -79,6 +94,11 @@ end
 function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::AbstractSet{Symbol})::Union{OptOut, Finding, Nothing}
     file = layout.file
     text = String(codeunits(file.text)[bytes])
+    legacy = match(LEGACY, text)
+    isnothing(legacy) || return problem(
+        file, bytes, :legacy, "old `# lint:` opt-out form", "Corset reads no `# lint:` comment, so finding it names still reports",
+        LEGACY_FIX[something(legacy[:form], "line")],
+    )
     occursin(ADDRESSED, text) || return nothing
     parsed = match(GRAMMAR, text)
     isnothing(parsed) && return problem(
