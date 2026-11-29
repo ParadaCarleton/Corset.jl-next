@@ -406,6 +406,20 @@ end
         end
     end
 
+    @testset "framed spans" begin
+        exact = Corset.Facts.Precision.exact
+        Span(file::String, first_byte::Int, last_byte::Int) = Corset.Facts.Span(file, first_byte, last_byte, exact)
+        frame, inside = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15)
+        bytes = something(Cache.framed(Any[inside, inside => 1], frame))
+        # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40)) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame) == Any[inside, inside => 1]
+        # Span before frame, past frame end, or in other file cannot move with frame.
+        @test all(span -> isnothing(Cache.framed([inside, span], frame)), [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/x/b.jl", 12, 15)])
+        # Bytes without frame keep absolute spans.
+        @test Cache.deserialized(Vector{Any}, IOBuffer(Cache.serialized(Any[Span("/x/a.jl", 5, 8)]))) == Any[Span("/x/a.jl", 5, 8)]
+    end
+
     @testset "intrinsic functions" begin
         # Stock serializer writes no intrinsic function; Julia that learns to fails this test, and `IntrinsicName` can go.
         @test_throws MethodError serialize(IOBuffer(), Core.Intrinsics.add_int)
@@ -508,12 +522,14 @@ end
                 store = Cache.lookup(Corset.Inference.Store, cache, store_entry, key; root = nothing)
                 # Entries of `b.jl` that claim failing call show store serves facts: `fake` for `second_part`, `faker` for `third_part`.
                 span = Corset.Facts.Span(b, 1, 11, Corset.Facts.Precision.exact)
+                # Fakes take file scope, so any edit of `b.jl` drops them.
+                source = Corset.Inference.Source(b, Corset.Inference.Scope.file, (text = read(b, String); Corset.Inference.text_digest(text, 1:ncodeunits(text))))
                 for (name, held) in store
-                    first(held.file) == b || continue
+                    held.source.path == b || continue
                     callee = any(==("call Stored.first_part") ∘ first, held.names) ? "faker" : "fake"
                     fake = Corset.Facts.FailingCall(span, span, callee, Corset.Facts.Confidence.definite)
                     bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
-                    store[name] = Corset.Inference.Entry(held.file, held.methods, held.staged, held.names, bytes, held.effects)
+                    store[name] = Corset.Inference.Entry(source, held.methods, held.staged, held.names, bytes, held.effects)
                 end
                 Cache.store!(cache, store_entry, key, store; root = nothing)
                 # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its entry.

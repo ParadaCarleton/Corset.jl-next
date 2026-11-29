@@ -1,4 +1,4 @@
-using ..Cache: serialized, deserialized
+using ..Cache: Frame, deserialized, framed
 
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
 const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallFact}}
@@ -37,25 +37,29 @@ with_callee(fact::CallFact, callee::Callee.Type)::CallFact = CallFact((name === 
 const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallFact, Any}}
 
 """
-Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`); `nothing` for both marks unit
-without record. One record without other throws: both tiers judge same units.
+Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`), spans counted from `frame`;
+`nothing` for both marks unit without record (`Summaries.codeless_record`). One record without other throws: both
+tiers judge same units. Span outside frame gives `nothing`: entry cannot keep record.
 """
-function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict})::Vector{UInt8}
+function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame)::Union{Nothing, Vector{UInt8}}
     isnothing(record) == isnothing(verdict) || throw(ArgumentError(isnothing(record) ? "unit has engine verdict without name record" : "unit has name record without engine verdict"))
-    isnothing(record) && return serialized(nothing)
+    isnothing(record) && return Summaries.codeless_record()
+    engine = Summaries.record_bytes(verdict, frame)
+    isnothing(engine) && return nothing
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return serialized((with_calls(record, UnitCalls()), calls, Summaries.record_bytes(verdict)))
+    return framed((with_calls(record, UnitCalls()), calls, something(engine)), frame)
 end
 
 """
-Unit record and engine verdict that method store entry keeps in `bytes` (`record_bytes`); `lookup` finds their callees.
-`nothing` for unit without record. Entry without record throws: `effects` run infers such unit instead.
+Unit record and engine verdict that method store entry keeps in `bytes` (`record_bytes`), spans back at `frame`;
+`lookup` finds their callees. `nothing` for unit without record. Entry without record throws: `effects` run infers
+such unit instead.
 """
-function unit_record!(bytes::AbstractVector{UInt8}, lookup::Summaries.MethodLookup)::Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}
+function unit_record!(bytes::AbstractVector{UInt8}, lookup::Summaries.MethodLookup, frame::Frame)::Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialized(Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}, IOBuffer(bytes))
+    stored = deserialized(Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}, IOBuffer(bytes), frame)
     isnothing(stored) && return nothing
     record, calls, verdict = stored
     loaded = with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))
-    return loaded, something(Summaries.unit_record!(verdict, lookup))
+    return loaded, something(Summaries.unit_record!(verdict, lookup, frame))
 end

@@ -3,12 +3,14 @@
 
 Inference runs on unoptimized code, since TypedSyntax.jl maps unoptimized statements to nodes of `syntax` stage tree.
 Method with untyped argument is inferred only where inferred package code calls it with stand-in types.
-Method store keeps result per method and signature across runs; entry holds while file and code it read stay same.
+Method store keeps result per method and signature across runs; entry holds while lines of method and code it read
+stay same.
 `Widening` scans typed code for weak values that change input type.
 """
 module Inference
 
-using ..Cache: serialized, deserialized, write_serialized
+using ..Cache: Frame, serialized, deserialized, framed, write_serialized
+using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
 using TypedSyntax: TypedSyntax
@@ -44,12 +46,14 @@ end
 
 """
 Unit that method store served (`Entry`): method site, signature, serialized `effects` stage record (empty when entry
-keeps none), and count of typed units inferred before it, so `effects` stage keeps unit order.
+keeps none), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
+`effects` stage keeps unit order.
 """
 struct StoredUnit
     site::MethodSite
     signature::Type
     effects::Vector{UInt8}
+    frame::Frame
     position::Int
 end
 
@@ -97,14 +101,27 @@ struct Staged
     code::String
 end
 
+"""Text that spans of store entry count from: lines of method definition (`region`), or whole file of method."""
+@enumx Scope region file
+
 """
-Method store entry: content hash of file of method, since spans hold byte offsets; `code_digest` of each package method
-inference read, by `method_id`; generated code it read; meaning of each package name it read (`meanings`); serialized
-`Inferred` result; and serialized `effects` stage record of unit (`effects.md`, Solve and cache), empty until
-`effects` run gives one. Result stays bytes until entry proves valid: it can name closure type that edit removed.
+Source of method store entry: file of method, `Scope` of entry spans, and digest of text in scope. Entry holds while
+that text stays same: edit outside scope moves spans with scope start (`Cache.Frame`).
+"""
+struct Source
+    path::String
+    scope::Scope.T
+    digest::String
+end
+
+"""
+Method store entry: `Source` of method; `code_digest` of each package method inference read, by `method_id`;
+generated code it read; meaning of each package name it read (`meanings`); serialized `Inferred` result; and
+serialized `effects` stage record of unit (`effects.md`, Solve and cache), empty until `effects` run gives one. Both
+hold spans from scope start. Result stays bytes until entry proves valid: it can name closure type that edit removed.
 """
 struct Entry
-    file::Pair{String, String}
+    source::Source
     methods::Vector{Pair{String, String}}
     staged::Vector{Staged}
     names::Vector{Pair{String, String}}
@@ -766,17 +783,18 @@ end
 const WAVE = 4
 
 """
-Step for `method` on `call_signature`, with store key and store entry; marks signature seen and counts it. Calls can
-reach one method with ever new types (`f(x) = f((x,))`), so reached signatures stop at limit.
+Step for method of `site` on `call_signature`, with store key and store entry; marks signature seen and counts it.
+Calls can reach one method with ever new types (`f(x) = f((x,))`), so reached signatures stop at limit.
 """
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, method::Method, call_signature::Type, store::Union{Nothing, Store}, journal::Union{Nothing, Journal}, hashes::AbstractDict{String, String}, index::AbstractDict{String, Method}, memo::Union{Nothing, StoreMemo})::Tuple{Step.T, String, Union{Nothing, Entry}}
+function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, store::Union{Nothing, Store}, journal::Union{Nothing, Journal}, hashes::AbstractDict{String, String}, index::AbstractDict{String, Method}, memo::Union{Nothing, StoreMemo})::Tuple{Step.T, String, Union{Nothing, Entry}}
+    method = site.method
     (method, call_signature) in seen && return Step.seen, "", nothing
     push!(seen, (method, call_signature))
     counts[method] = get(counts, method, 0) + 1
     counts[method] > LIMIT && return Step.over_limit, "", nothing
     key = isnothing(store) ? "" : entry_key(method, call_signature)
     isnothing(journal) || !(key in journal.crashed) || return Step.crashed, key, nothing
-    entry = isnothing(store) ? nothing : valid_entry(store, key, hashes, index, something(memo), journal)
+    entry = isnothing(store) ? nothing : valid_entry(store, key, site, hashes, index, something(memo), journal)
     return isnothing(entry) ? Step.inferred : Step.stored, key, entry
 end
 
@@ -837,7 +855,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     used, modules, helpers = isnothing(store) ? nothing : Store(), Set(package.modules), HelperVerdicts()
-    index, ids = isnothing(store) ? (Dict{String, Method}(), IdDict{Method, String}()) : method_index(by_path)
+    index, ids = isnothing(store) ? (Dict{String, Method}(), IdDict{Method, String}()) : method_index(by_path, modules)
     memo = isnothing(store) ? nothing : StoreMemo(package, ids)
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
@@ -846,7 +864,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
         wave = splice!(pending, 1:min(length(pending), WAVE * Threads.nthreads(:default)))
-        steps = Tuple{Step.T, String, Union{Nothing, Entry}}[next_step!(seen, counts, site.method, call_signature, store, journal, hashes, index, memo) for (site, call_signature, _) in wave]
+        steps = Tuple{Step.T, String, Union{Nothing, Entry}}[next_step!(seen, counts, site, call_signature, store, journal, hashes, index, memo) for (site, call_signature, _) in wave]
         inferring = [position for (position, (step, _, _)) in enumerate(steps) if step == Step.inferred]
         outputs = Dict(zip(inferring, infer_wave!(journal, Tuple{Method, Type, String}[(wave[position][1].method, wave[position][2], steps[position][2]) for position in inferring], helpers, by_path)))
         for (position, (site, call_signature, stand_in)) in enumerate(wave)
@@ -886,8 +904,9 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 entry = isnothing(used) ? nothing : entry!(something(memo), site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(journal) || record!(journal, finish_record(key, entry))
             else
-                inferred = deserialized(Inferred, IOBuffer(entry.inferred))
-                push!(stored, StoredUnit(site, call_signature, entry.effects, length(typed)))
+                frame = entry_frame(entry.source, site)
+                inferred = deserialized(Inferred, IOBuffer(entry.inferred), frame)
+                push!(stored, StoredUnit(site, call_signature, entry.effects, frame, length(typed)))
             end
             isnothing(used) || isnothing(entry) || (used[key] = entry)
             inferred.coded || (push!(spots, BlindSpot("inference gave no code", site.span)); push!(incomplete, site.method); continue)

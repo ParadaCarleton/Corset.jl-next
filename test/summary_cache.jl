@@ -358,10 +358,12 @@ end
     @testset "unit records" begin
         # One lookup serves every record: each callee signature costs one method table search per run.
         lookup = MethodLookup(Base.get_world_counter())
-        @test all(record -> repr(unit_record!(record_bytes(record), lookup)) == repr(record), RECORDS)
+        frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
+        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame)), lookup, frame)
+        @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in something(callee_methods(fact.callee), Method[]))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach(record -> unit_record!(record_bytes(record), lookup), RECORDS)
+        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame)), lookup, frame), RECORDS, frames)
         decode_all(lookup)
         @info "warm record decode" bytes = @allocated(decode_all(lookup)) cold = @allocated(decode_all(MethodLookup(lookup.world)))
         # Verdicts on all threads match serial verdicts of fresh solve, and serial rerun on same run.
@@ -379,8 +381,8 @@ end
         callees = [callee_methods(fact.callee) for fact in calls]
         @test any(found -> !isnothing(found) && !isempty(found), callees) && any(found -> !isnothing(found) && isempty(found), callees)
         @test any(fact -> intrinsic_callee(fact.callee), calls)
-        @test isnothing(unit_record!(record_bytes(nothing), lookup))
-        @test_throws ArgumentError unit_record!(UInt8[], lookup)
+        @test isnothing(round_trip(nothing, first(frames)))
+        @test_throws ArgumentError unit_record!(UInt8[], lookup, first(frames))
     end
 
     @testset "stored units" begin
@@ -396,6 +398,52 @@ end
         @test !isempty(units.typed) && !isempty(units.stored)
         run = Corset.Effects.effects_facts(PACKAGE, units, nothing, reread(LIBRARY))
         @test fact_text(run.facts) == fact_text(RUN.facts) && run.spots == RUN.spots
+    end
+
+    @testset "comment edit" begin
+        # Comment lines above methods move their lines: entries hold, spans move, and run infers and solves nothing. Constant
+        # or macro edit changes code of methods that read it: they infer again, as does edited macro method.
+        mktempdir(@__DIR__; prefix = ".jl_") do directory
+            callee, caller = joinpath(directory, "callee.jl"), joinpath(directory, "caller.jl")
+            write(caller, "fails(x::Int) = shifted(x) + \"text\"\ngrown(xs::Vector{Int}) = grow!(xs)\n")
+            function reloaded(prefix::String, scale::String, factor::String)::Tuple{Facts.PackageFacts, Vector{Facts.SyntaxFile}}
+                definitions = "const SCALE = $scale\nmacro times(x)\n    return esc(:($factor * \$x))\nend\n"
+                functions = "shifted(x::Int) = x + 1\nfailing(x::Int) = x + \"text\"\ntwin(x::Int) = x; twin(x::Float64) = x\nscaled(x::Int) = x * SCALE\nmultiplied(x::Int) = @times x\n"
+                write(callee, prefix * definitions * functions * "function grow!(xs::Vector{Int})\n    push!(xs, shifted(1))\n    return xs\nend\n")
+                # Same module name keeps method signatures, as rerun in new process does; quiet replacement warning.
+                redirect_stderr(() -> Core.eval(Main, Expr(:module, true, :StableStore, Expr(:block, :(include($callee)), :(include($caller))))), devnull)
+                files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
+                return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
+            end
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, store::Union{Nothing, Store}) = invokelatest(infer_package, package, files, store, nothing)
+            package, files = reloaded("", "2", "2")
+            _, _, units, used = stage(package, files, Store())
+            run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
+            filled = invokelatest(Corset.Effects.with_records, something(used), units, run, files, package, nothing)
+            @test !isempty(units.typed) && keys(filled) == keys(something(used)) && all(entry -> entry.source.scope == Inference.Scope.region, values(filled))
+            # Two definitions on one line leave site without node; region is statement on that line.
+            twins = [site for site in package.methods if site.method.name === :twin]
+            @test length(twins) == 2 && all(site -> isnothing(site.node) && site.file.text[something(Inference.region(site))] == "twin(x::Int) = x; twin(x::Float64) = x", twins)
+            package, files = reloaded("# moved\n\n", "2", "2")
+            # Old module keeps its methods live under same ids; index holds methods of new module only.
+            # Latest world: testset world predates new module, so its bindings warn there.
+            _, ids = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
+            @test length(ids) == length(Set(values(ids))) && all(method -> method.module in package.modules, keys(ids))
+            facts, spots, again, _ = stage(package, files, filled)
+            fresh, fresh_spots, fresh_units, _ = stage(package, files, nothing)
+            @test isempty(again.typed) && length(again.stored) == length(units.typed)
+            @test facts.failing == fresh.failing && spots == fresh_spots && !isempty(facts.failing)
+            @test all(call -> call.span.first_byte > ncodeunits("# moved\n\n") || call.span.file == caller, facts.failing)
+            effects = invokelatest(Corset.Effects.effects_facts, package, again, nothing, Library())
+            fresh_effects = invokelatest(Corset.Effects.effects_facts, package, fresh_units, nothing, Library())
+            # Latest world: `repr` of method reads its binding, newer than testset world.
+            @test isempty(effects.fresh) && isempty(effects.verdicts) && invokelatest(fact_text, effects.facts) == invokelatest(fact_text, fresh_effects.facts)
+            package, files = reloaded("# moved\n\n", "\"text\"", "3")
+            facts, _, edited, _ = stage(package, files, filled)
+            fresh, _, _, _ = stage(package, files, nothing)
+            @test sort!([string(typed.site.method.name) for typed in edited.typed]) == ["@times", "multiplied", "scaled"]
+            @test facts.failing == fresh.failing
+        end
     end
 
     @testset "engine stage" begin

@@ -51,6 +51,7 @@ Code lives in `src/Effects/`.
 - Units run on all threads, each with own interpreter. Unit whose offset inference crash journal suspects runs alone, first.
 - Incomplete method (`inference` stage `incomplete`) gets no definite none. Coverage reason names cause.
 - Method store entry keeps effects record of unit beside `Inferred`, same invalidation. Stored unit needs no typed code.
+- Record spans use frame of their entry. Record with span outside that frame stays out; next `effects` run solves its unit again.
 
 #### Roots
 

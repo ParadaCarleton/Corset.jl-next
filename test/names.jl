@@ -204,7 +204,7 @@ end
     # Only offset inference takes branch to `offset_helper`, so store entry must read it through effects stage edges.
     @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position])
     files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
-    entry = Corset.Inference.Entry("file" => "hash", Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
+    entry = Corset.Inference.Entry(Corset.Inference.Source("file", Corset.Inference.Scope.file, "hash"), Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
     memo = Corset.Inference.StoreMemo(PACKAGE, IdDict{Method, String}())
     extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position], files, nothing))
     @test Corset.Inference.method_id(only(methods(CASES.offset_helper))) in first.(extended.methods)
@@ -619,19 +619,32 @@ end
 @testset "unit record round trip" begin
     lookup = Effects.Summaries.MethodLookup(Base.get_world_counter())
     @test length(RECORDS) == length(VERDICTS) == length(UNITS.typed)
-    for (record, verdict) in zip(RECORDS, VERDICTS)
+    for (typed, record, verdict) in zip(UNITS.typed, RECORDS, VERDICTS)
         @test isnothing(record) == isnothing(verdict)
         isnothing(record) && continue
-        loaded, loaded_verdict = something(unit_record!(record_bytes(record, verdict), lookup))
-        @test record_bytes(loaded, loaded_verdict) == record_bytes(record, verdict)
+        # Spans of every record lie in lines of its method, so entry of region scope keeps record.
+        frame = Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site)))
+        bytes = something(record_bytes(record, verdict, frame))
+        loaded, loaded_verdict = something(unit_record!(bytes, lookup, frame))
+        @test record_bytes(loaded, loaded_verdict, frame) == bytes
         @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
+        # Method lines that start later move every span with them.
+        moved = Corset.Cache.Frame(frame.path, frame.bytes .+ 7)
+        shifted, shifted_verdict = something(unit_record!(bytes, lookup, moved))
+        @test record_bytes(shifted, shifted_verdict, moved) == bytes
+        @test [span.first_byte for ((_, span), _) in shifted.calls] == [span.first_byte + 7 for ((_, span), _) in record.calls]
     end
-    @test isnothing(unit_record!(record_bytes(nothing, nothing), lookup))
+    file = first(UNITS.typed).site.file
+    frame = Corset.Cache.Frame(file.path, 1:ncodeunits(file.text))
+    @test isnothing(unit_record!(record_bytes(nothing, nothing, frame), lookup, frame))
     # Both tiers judge same units: record without verdict fails loud.
-    record = something(RECORDS[findfirst(!isnothing, RECORDS)])
-    @test_throws ArgumentError record_bytes(record, nothing)
-    @test_throws ArgumentError record_bytes(nothing, something(VERDICTS[findfirst(!isnothing, VERDICTS)]))
-    @test_throws ArgumentError unit_record!(UInt8[], lookup)
+    position = findfirst(record -> !isnothing(record) && !isempty(record.calls), RECORDS)
+    record, verdict = something(RECORDS[position]), something(VERDICTS[position])
+    @test_throws ArgumentError record_bytes(record, nothing, frame)
+    @test_throws ArgumentError record_bytes(nothing, verdict, frame)
+    @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
+    # Record with span outside frame stays out of entry.
+    @test isnothing(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0)))
 end
 
 """State of fixture argument `argument` that writes change."""
