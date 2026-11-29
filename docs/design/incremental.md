@@ -29,6 +29,8 @@ Corset declares no lazy input: save drops lazy inputs, so after load each one in
 | `generated_code(instance)` | Generated code of `@generated` instance |
 
 Corset producer digest is storage key, not input: other producer drops whole storage.
+Candidate: ExpressionExplorer.jl (Pluto dependency analysis) lists globals each top-level expression defines and reads, from syntax only.
+Check whether it maps edit to changed definitions before package load. Lowered code reads (`package_reads`) also see macro output.
 
 ### Queries
 

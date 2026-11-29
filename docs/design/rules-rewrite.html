@@ -1931,7 +1931,9 @@ Corset declares no lazy input: save drops lazy inputs, so after load each one in
 </tr>
 </tbody>
 </table></div>
-<p>Corset producer digest is storage key, not input: other producer drops whole storage.</p>
+<p>Corset producer digest is storage key, not input: other producer drops whole storage.
+Candidate: ExpressionExplorer.jl (Pluto dependency analysis) lists globals each top-level expression defines and reads, from syntax only.
+Check whether it maps edit to changed definitions before package load. Lowered code reads (<code>package_reads</code>) also see macro output.</p>
 </div><div class="decision"><h3>Queries</h3>
 <div class="scroll"><table>
 <thead>
