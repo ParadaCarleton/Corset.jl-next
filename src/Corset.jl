@@ -55,7 +55,8 @@ end
 
 """
 Run command line on `SAMPLE` in empty `directory`: every format, then fix, baseline, check and explain. Then ask cache
-for sample analysis, as relaunching process does before relaunch.
+for sample analysis, as relaunching process does before relaunch. Last, check with crash journal and load time, as
+relaunched process does.
 """
 function workload(directory::String)::Nothing
     # Own Project.toml makes `directory` project root, so baseline cannot land in project above it.
@@ -68,6 +69,14 @@ function workload(directory::String)::Nothing
         code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: `corset $(join(args, ' '))` exited with $code")
     end
     isnothing(Engine.cached(script, Config.Flags(), joinpath(directory, "cache"), Base.load_path())) && error("precompile workload: cache missed sample analysis")
+    # Fresh cache outside sample project: hit of first cache skips analysis, and files in project change its inputs.
+    mktempdir() do outside
+        loading, err = Timings.timing("load Corset", @timed nothing), IOBuffer()
+        code = CLI.execute(["check", script, "--timings"], IOBuffer(), err; launch = false, cache = joinpath(outside, "cache"), journal = mkpath(joinpath(outside, "journal")), loading)
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code")
+        printed = String(take!(err))
+        (occursin("load Corset", printed) && occursin("stage rules", printed)) || error("precompile workload: relaunched `corset check` printed no analysis timings")
+    end
     return nothing
 end
 
@@ -83,7 +92,8 @@ end
 """
 Run package stages and every rule on Corset itself, then on `PackageSample` with `inference` and `effects` stages. Own
 source covers wide range of syntax and project shape; sample covers interfaces and inference of Base callees on stand-in
-types. Own project also keys temporary environment, as relaunching process does before cache lookup.
+types. Own project also keys temporary environment, as relaunching process does before cache lookup. Second sample run
+goes through package analysis with crash journal, as relaunched process runs it.
 """
 function package_workload()::Nothing
     root = dirname(@__DIR__)
@@ -100,8 +110,13 @@ function package_workload()::Nothing
         isempty(something(store, Inference.Store())) && error("precompile workload: inference stage stored no sample method")
         library = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
         isempty(library) && error("precompile workload: effects stage stored no library summary")
-        inference, _, effects, _, lifecycle = Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing, nothing)
-        package_rules(package, inference, effects, lifecycle, files, [path], path, nothing)
+        # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.
+        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], nothing)
+        sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
+        settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
+        loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[])
+        facts, _ = Engine.analyze_loaded(path, settings, sources, cache, mktempdir(), nothing, loaded)
+        isnothing(facts.effects) && error("precompile workload: package analysis ran no effects stage")
         # Fresh units read library summaries, as check of other package does.
         _, _, units, _ = Inference.infer_package(package, files, nothing, nothing)
         isempty(Effects.effects_facts(package, units, nothing, Effects.Summaries.Library(library)).hits) && error("precompile workload: effects stage hit no library summary")
