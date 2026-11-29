@@ -204,7 +204,7 @@ function stateful_reuses(walk::Walk, method::Method, spans::AbstractVector{Span}
             runs_before(walk, following, earlier, later, renew) || continue
             relation = Confidence.possible
         end
-        confidence = max(something(relation), earlier.confidence, later.confidence)
+        confidence = dotcall_result(walk, started.operand) ? Confidence.possible : max(something(relation), earlier.confidence, later.confidence)
         # Later direct start can still pair with other earlier event.
         cause = earlier.specialized || later.specialized ? SPECIALIZED_START : start_kind(walk, started.operand) === Pass.blind ? NESTED_PARAMETER : nothing
         if !isnothing(cause)
@@ -215,6 +215,17 @@ function stateful_reuses(walk::Walk, method::Method, spans::AbstractVector{Span}
         break
     end
     return unique!(found), unique!(spots)
+end
+
+"""
+Whether IR `operand` of `walk` is dot call result, after `π` nodes. Broadcast gives container of function results, or
+one result when every operand is scalar: only run-time operand can make wide result stateful.
+"""
+function dotcall_result(walk::Walk, @nospecialize(operand::Any))::Bool
+    value = underlying(walk, operand)
+    value isa Core.SSAValue || return false
+    statement = walk.ir.stmts[value.id][:stmt]
+    return statement isa Expr && statement.head === :call && call_parts(walk, statement)[1] === Broadcast.materialize
 end
 
 """Whether events `one` and `other` are one statement and operand path of one starts with path of other."""

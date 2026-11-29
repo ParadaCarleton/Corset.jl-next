@@ -70,3 +70,15 @@ error[stateful-reuse]: `itr` starts iteration after it escaped
    = fix: take first element with `Iterators.peel`, thread `iterate` state, or narrow argument to multi-pass type   [manual]
    = docs: corset explain stateful-reuse
 
+error[stateful-reuse]: iterator starts iteration twice
+  --> src/StatefulReusePositive.jl:49:26
+   |
+49 |     return first(items), collect(items)
+   |            ------------ first start
+   |                          ^^^^^^^^^^^^^^ starts iteration again
+   |
+   = why: stateful iterator gives each element once, so second pass misses elements first pass consumed
+   = confidence: possible
+   = fix: take first element with `Iterators.peel`, thread `iterate` state, or narrow argument to multi-pass type   [manual]
+   = docs: corset explain stateful-reuse
+

@@ -43,4 +43,10 @@ end
 
 record(itr::Any) = println(typeof(itr))
 
+# Dot call over scalar operand gives one function result: `Ref(Iterators.Stateful(xs))` field gives stateful `items`.
+function unwrapped_pair(box::NamedTuple)
+    items = getindex.(box.refs)
+    return first(items), collect(items)
+end
+
 end
