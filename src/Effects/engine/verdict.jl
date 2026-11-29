@@ -224,8 +224,8 @@ records native inference of instances outside units. Flow past `work_limit` stop
 function cached_effects(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library; work_limit::Integer = WORK_LIMIT, timings::Union{Nothing, Sink} = nothing)::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}, Vector{Union{Nothing, UnitVerdict}}, Library, Set{String}}
     run, typed_of = solved_run(package, units, stored, journal, library, work_limit, timings)
     fresh, verdicts, spots = timed(timings, "effects verdicts") do
-        fresh = unit_verdicts!(run, units.typed, typed_of)
-        (fresh, method_facts(package, units.incomplete, ordered_records(units, fresh, stored))...)
+        made = unit_verdicts!(run, units.typed, typed_of)
+        (made, method_facts(package, units.incomplete, ordered_records(units, made, stored))...)
     end::Tuple{Vector{Union{Nothing, UnitVerdict}}, Vector{MethodVerdict}, Vector{BlindSpot}}
     crashed = !isnothing(journal) && !isempty(journal.crashed)
     return verdicts, spots, fresh, crashed ? Library() : timed(() -> library_entries!(run), timings, "effects library")::Library, run.cache.hits
