@@ -1,11 +1,14 @@
 # Message words, labels and fixes of weak-value findings (`Disruption`).
 
-"""Irrational constants float literal can spell, with name of each: Base names, then IrrationalConstants.jl names."""
-const IRRATIONALS = (
+"""
+Values of irrational constants float literal can spell, with name of each: Base names, then IrrationalConstants.jl names.
+Typed vector: tuple of mixed constants compares `Real` by `isapprox`, whose package methods invalidate caller.
+"""
+const IRRATIONALS = Tuple{Float64, String}[
     (π, "π"), (ℯ, "ℯ"), (Base.MathConstants.γ, "γ"), (Base.MathConstants.φ, "φ"), (2π, "twoπ"), (π / 2, "halfπ"),
     (π / 4, "quartπ"), (1 / π, "invπ"), (sqrt(2), "sqrt2"), (1 / sqrt(2), "invsqrt2"), (sqrt(π), "sqrtπ"),
     (sqrt(2π), "sqrt2π"), (1 / sqrt(2π), "invsqrt2π"), (log(2), "logtwo"), (log(10), "logten"), (log(π), "logπ"),
-)
+]
 
 """Base names of `IRRATIONALS`; others come from IrrationalConstants.jl."""
 const BASE_IRRATIONALS = ("π", "ℯ", "γ", "φ")
@@ -13,7 +16,7 @@ const BASE_IRRATIONALS = ("π", "ℯ", "γ", "φ")
 """Name of irrational constant float `value` spells to five significant digits; `nothing` when none."""
 function irrational_name(value::Real)::Union{Nothing, String}
     for (constant, name) in IRRATIONALS
-        isapprox(value, Float64(constant); rtol = 1.0e-5) && return name
+        isapprox(value, constant; rtol = 1.0e-5) && return name
     end
     return nothing
 end

@@ -82,7 +82,8 @@ end
 """SARIF result for `diagnostic`."""
 function sarif_result(report::Report, diagnostic::Diagnostic)::Dict{String, Any}
     finding = diagnostic.finding
-    related = [merge(sarif_location(report, cause), Dict("id" => index, "message" => Dict("text" => cause.text))) for (index, cause) in enumerate(finding.causes)]
+    # Typed comprehensions: untyped one infers element type through `iterate` with unknown state, which packages invalidate.
+    related = Dict{String, Any}[merge(sarif_location(report, cause), Dict("id" => index, "message" => Dict("text" => cause.text))) for (index, cause) in enumerate(finding.causes)]
     return Dict(
         "ruleId" => string(finding.rule), "level" => diagnostic.level == Level.deny ? "error" : "warning",
         "message" => Dict("text" => "$(finding.message): $(finding.why)"), "locations" => [sarif_location(report, finding.primary)],
@@ -103,7 +104,7 @@ function sarif_report(report::Report, version::String)::Dict{String, Any}
     names = sort!(unique([[string(diagnostic.finding.rule) for diagnostic in report.diagnostics]; isempty(report.stale) ? String[] : ["baseline"]]))
     rules = [Dict("id" => name, "properties" => Dict("group" => get(groups, name, "correctness"))) for name in names]
     driver = Dict("name" => "Corset", "informationUri" => "https://github.com/ParadaCarleton/Corset.jl-next", "version" => version, "rules" => rules)
-    results = [[sarif_result(report, diagnostic) for diagnostic in report.diagnostics]; [stale_result(key) for key in report.stale]]
+    results = [Dict{String, Any}[sarif_result(report, diagnostic) for diagnostic in report.diagnostics]; Dict{String, Any}[stale_result(key) for key in report.stale]]
     notifications = [
         Dict("level" => "note", "message" => Dict("text" => "skipped: $(spot.cause)"), "locations" => [sarif_location(report, Label(spot.span, spot.cause))])
             for spot in report.blind_spots

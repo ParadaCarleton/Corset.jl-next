@@ -810,7 +810,8 @@ function call_text(name::Symbol, signature::Type)::String
         push!(variables, body.var)
         body = body.body
     end
-    arguments = ("::" * (Base.isvarargtype(argument) ? "$(argument.T)..." : string(argument)) for argument in tuple_parameters(signature)[2:end])
+    # Assert: `string` of `Any` infers no type, and `*` on it reads methods that packages add.
+    arguments = ("::" * (Base.isvarargtype(argument) ? "$(argument.T)..." : string(argument)::String) for argument in tuple_parameters(signature)[2:end])
     call = "$name($(join(arguments, ", ")))"
     return isempty(variables) ? call : "$call where {$(join(variables, ", "))}"
 end

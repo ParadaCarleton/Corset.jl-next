@@ -251,7 +251,7 @@ function call_claims(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
     callee === tuple && return union(Claims(), (prefixed(operand_claims(proof, operand), position) for (position, operand) in enumerate(operands))...)
     # `Base.OneTo(n)` starts at 1 whatever `n` is.
     callee isa Type && callee <: Base.OneTo && return Claims([Claim(Absolute(), 0, (0,))])
-    callee === (:) && return range_claims(proof, count == 3 ? [first_operand, operands[3]] : operands, callee, operands)
+    callee === (:) && return range_claims(proof, count == 3 ? Any[first_operand, operands[3]] : operands, callee, operands)
     # Package range may read two arguments otherwise (`IdOffsetRange(values, offset)`): only `UnitRange` takes start, stop.
     callee isa Type && callee <: UnitRange && count == 2 && return range_claims(proof, operands, callee, operands)
     callee in (something, ifelse, min, max, clamp) && return shared_claims(proof, callee === ifelse ? operands[2:end] : operands)
@@ -317,7 +317,7 @@ origin of bounds otherwise. Range that Base builds (`base_range`) holds its star
 absolute whatever stop is (`1:n`), as `Base.OneTo(n)`. Constant bounds narrow literal vector (`[0.0, 1.0]` of
 `0.0:0.5:1.0`), so any element type passes.
 """
-function range_claims(proof::Proof, bounds::AbstractVector, @nospecialize(callee::Any), operands::AbstractVector{Any})::Claims
+function range_claims(proof::Proof, bounds::AbstractVector{Any}, @nospecialize(callee::Any), operands::AbstractVector{Any})::Claims
     claims = Claims[operand_claims(proof, bound) for bound in bounds]
     found = choice_claims(claims)
     # Method lookup only for absolute start.

@@ -59,6 +59,28 @@ function meet(left::State, right::State)::State
     return (proven = something(meet(left.proven, right.proven)), stored = stored)
 end
 
+"""
+Whether outcomes `left` and `right` prove same facts. Loop compares fields: `==` on tuple of abstract types reads `==`
+methods that packages add, which then invalidate scan.
+"""
+function same(left::Outcome, right::Outcome)::Bool
+    (isnothing(left) || isnothing(right)) && return isnothing(left) && isnothing(right)
+    length(left) == length(right) || return false
+    for (slot, (type, test)) in left
+        (haskey(right, slot) && right[slot][1] == type && right[slot][2] == test) || return false
+    end
+    return true
+end
+
+"""Whether scan states `left` and `right` prove same facts."""
+function same(left::State, right::State)::Bool
+    (same(left.proven, right.proven) && length(left.stored) == length(right.stored)) || return false
+    for (slot, (yes, no)) in left.stored
+        (haskey(right.stored, slot) && same(yes, right.stored[slot][1]) && same(no, right.stored[slot][2])) || return false
+    end
+    return true
+end
+
 """`proven` with `slot` narrowed to `type` by test at statement `test`."""
 narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
 
@@ -205,8 +227,9 @@ function losses(code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.V
         block = popfirst!(pending)
         isnothing(flow.tables[block]) && continue
         for (next, state) in transfer!(ignored, code, flow, parameters, block, something(states[block]))
-            met = isnothing(states[next]) ? state : meet(something(states[next]), state)
-            met == states[next] && continue
+            previous = states[next]
+            met = isnothing(previous) ? state : meet(previous, state)
+            !isnothing(previous) && same(met, previous) && continue
             states[next] = met
             next in pending || push!(pending, next)
         end
