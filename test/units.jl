@@ -74,7 +74,9 @@ end
 @testset "render" begin
     text = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n"
     sources = Dict("f.jl" => text, "g.jl" => "x = 1\ny = 2\n")
-    render(finding) = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), sources, ".", false))
+    settings = Config.settings(nothing, Flags(), REGISTRY)
+    shown(finding::Finding, texts::Dict{String, String})::String = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), Report([], settings, ".", texts, 0, 0, [], []), false))
+    render(finding::Finding)::String = shown(finding, sources)
     adjacent = render(sample_finding(13:17; causes = [Label(Span("f.jl", 1, 5, Precision.exact), "cause")]))
     @test occursin("2 | b = 2", adjacent)
     gap = render(sample_finding(25:29; causes = [Label(Span("f.jl", 1, 5, Precision.exact), "cause")]))
@@ -94,7 +96,12 @@ end
     @test Corset.Render.shown_path("/opt/elsewhere/c.jl", package) == "/opt/elsewhere/c.jl"
     @test Corset.Render.line_text("x\r\n", [1, 4], 1) == "x"
     tabbed = "\ty = 1\n"
-    @test occursin("1 |     y = 1\n  |     ^ primary", sprint(io -> Corset.Render.render(io, Diagnostic(sample_finding(2:2), Level.warn, "test"), Dict("f.jl" => tabbed), ".", false)))
+    @test occursin("1 |     y = 1\n  |     ^ primary", shown(sample_finding(2:2), Dict("f.jl" => tabbed)))
+    # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
+    long = Report([], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, [], [])
+    @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
+    Corset.Render.line_column(long, "long.jl", 3001)
+    @test Corset.Render.line_column(long, "long.jl", 3001) == (501, 1) && @allocated(Corset.Render.line_column(long, "long.jl", 3001)) < 1000
 end
 
 @testset "widened arguments take offset vectors" begin
