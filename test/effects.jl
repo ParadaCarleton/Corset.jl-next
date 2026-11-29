@@ -2162,6 +2162,34 @@ tag!(s::Tagged) = (push!(s.tags, 1); s.counter += 1)
 rename_project(path::String) = (Base.parsed_toml(path)["name"] = "renamed"; nothing)
 grow_load_path(path::String) = (push!(Base.load_path(), path); nothing)
 
+"""
+Code of Mooncake shape: interpreter of each mode, accessor that replaces full one as `get_interpreter` replaces stale
+one, inference record into interpreter, and same record into global outside audited table.
+"""
+const INTERPRETER_CODE = quote
+    const GLOBAL_INTERPRETERS = Dict{Symbol, Vector{Int}}(:forward => Int[])
+    const OTHER_STATE = Dict{Symbol, Vector{Int}}(:forward => Int[])
+    get_interpreter(mode::Symbol)::Vector{Int} = (length(GLOBAL_INTERPRETERS[mode]) > 8 && (GLOBAL_INTERPRETERS[mode] = Int[]); GLOBAL_INTERPRETERS[mode])
+    infer(mode::Symbol, result::Int)::Int = (push!(get_interpreter(mode), result); result)
+    record(mode::Symbol, result::Int)::Int = (push!(OTHER_STATE[mode], result); result)
+end
+
+"""
+Root module `Mooncake` that runs `INTERPRETER_CODE` under package UUID `uuid`, or under none for `nothing`, with nested
+namesake module that runs it too.
+"""
+function interpreter_module(uuid::Union{Nothing, Base.UUID})::Module
+    # Module that is own parent is package root, as `require` makes, and joins no table of loaded modules.
+    stand_in = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :Mooncake, C_NULL)
+    isnothing(uuid) || ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), stand_in, something(uuid))
+    Core.eval(stand_in, :(using Base))
+    Core.eval(stand_in, INTERPRETER_CODE)
+    Core.eval(stand_in, Expr(:module, true, :Mooncake, INTERPRETER_CODE))
+    return stand_in
+end
+
+const MOONCAKE_STAND_IN, UNKNOWN_PACKAGE = interpreter_module(something(Corset.Effects.Summaries.MOONCAKE.uuid)), interpreter_module(nothing)
+
 """Kinds of accesses in `table` on places with `root`."""
 kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.Type)::Set{EffectKind.T} = Set(kind for (place, _, kind) in keys(table) if root_of(place) == root)
 
@@ -2300,6 +2328,15 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
         writes = summary_of(f, types...).writes
         @test all(ref -> kind in kinds_at(writes, Root.Global(ref)) && !(EffectKind.memory in kinds_at(writes, Root.Global(ref))), globals)
         @test !any(written in (EffectKind.memory, EffectKind.task_local) && effect.doubt == NO_DOUBT for ((_, _, written), effect) in writes)
+    end
+    # Mooncake interpreter cache in package root: lazy init. Other global, same code under no UUID, or in nested
+    # namesake module of Mooncake, writes memory.
+    interpreters(stand_in::Module)::Root.Type = Root.Global(GlobalRef(stand_in, :GLOBAL_INTERPRETERS))
+    cached = summary_of(MOONCAKE_STAND_IN.infer, Symbol, Int).writes
+    @test EffectKind.lazy_init in kinds_at(cached, interpreters(MOONCAKE_STAND_IN)) && !(EffectKind.memory in kinds_at(cached, interpreters(MOONCAKE_STAND_IN)))
+    @test EffectKind.memory in kinds_at(summary_of(MOONCAKE_STAND_IN.record, Symbol, Int).writes, Root.Global(GlobalRef(MOONCAKE_STAND_IN, :OTHER_STATE)))
+    for stand_in in (UNKNOWN_PACKAGE, MOONCAKE_STAND_IN.Mooncake)
+        @test kinds_at(summary_of(stand_in.infer, Symbol, Int).writes, interpreters(stand_in)) == Set([EffectKind.memory])
     end
     # Channel wait changes Base task queues: synchronization, never memory.
     scheduled = summary_of(take_value, Channel{Int}).writes

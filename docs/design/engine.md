@@ -270,12 +270,13 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Widening keeps old site; summary without draw has none.
 - `ScopedValue` read: read of `ScopedValue` object or of current task scope, its dictionary included (`ScopedValues.get` of `ScopedValue`; package subtype runs own default).
 - Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.
-- Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods only:
+- Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods, and of known dependency state:
   - Table keys holder type and field, global binding, or method. Listed entry sets kind before path types.
   - Method entry can require argument types: audit must not cover package code that method runs.
   - Method entry lists kinds it takes over, mostly memory. `seed!` turns seed record bookkeeping into default RNG write.
   - Audited field sets kind of every place below it: JIT compile writes code below `Regex` field.
   - Audited global sets kind only in methods of its own package. Caller that writes `Dict` from `parsed_toml` writes memory.
+  - Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.
   - `Regex` compile cache, `LazyString`; Base logging, PCRE contexts, lock profiling switch of `@time` and `@timed`.
   - IO bookkeeping: temporary path cleanup (`mktempdir`), libuv handles kept alive (`preserve_handle`).
   - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (`Artifacts.load_overrides`).

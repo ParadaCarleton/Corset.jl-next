@@ -68,6 +68,27 @@ const AUDITED_GLOBALS = Dict{GlobalRef, EffectKind.T}(
     GlobalRef(Base.Partr, :heaps) => EffectKind.synchronization,
 )
 
+"""Package of Mooncake: `AUDITED_PACKAGE_GLOBALS` keys its state without loading it."""
+const MOONCAKE = Base.PkgId(Base.UUID("da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"), "Mooncake")
+
+"""
+Audited internal state in root module of packages Corset does not load, by package and global name. Kind holds for
+methods of own package only, as in `AUDITED_GLOBALS`. Lazy caches: Mooncake interpreter of each mode with inference
+caches (`get_interpreter`), and rule stamps that `successor_interpreter` checks when world moves.
+"""
+const AUDITED_PACKAGE_GLOBALS = Dict{Tuple{Base.PkgId, Symbol}, EffectKind.T}(
+    (MOONCAKE, :GLOBAL_INTERPRETERS) => EffectKind.lazy_init,
+    (MOONCAKE, :GLOBAL_CACHE_STAMPS) => EffectKind.lazy_init,
+)
+
+"""Audited kind of global `binding`: `AUDITED_GLOBALS` entry, else `AUDITED_PACKAGE_GLOBALS` entry, else `nothing`."""
+function audited_global(binding::GlobalRef)::Union{Nothing, EffectKind.T}
+    found = get(AUDITED_GLOBALS, binding, nothing)
+    isnothing(found) || return found
+    Base.moduleroot(binding.mod) === binding.mod || return nothing
+    return get(AUDITED_PACKAGE_GLOBALS, (Base.PkgId(binding.mod), binding.name), nothing)
+end
+
 """Argument types of audited method (`AUDITED_METHODS`) that every instance has."""
 const ANY_ARGUMENTS = Tuple{Vararg{Any}}
 
@@ -214,7 +235,7 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
         Place.Deep(root) => (root, Step.Type[])
     end
     global_kind = @match root begin
-        Root.Global(binding) => Base.moduleroot(method.module) === Base.moduleroot(binding.mod) ? get(AUDITED_GLOBALS, binding, nothing) : nothing
+        Root.Global(binding) => Base.moduleroot(method.module) === Base.moduleroot(binding.mod) ? audited_global(binding) : nothing
         _ => nothing
     end
     isnothing(global_kind) || return global_kind

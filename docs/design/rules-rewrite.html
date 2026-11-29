@@ -862,6 +862,7 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
     </div>
 <ul>
 <li>Known memo forms: <code>@memoize</code> (Memoize.jl, Memoization.jl), <code>@cached</code> (Caching.jl), <code>get!</code> on LRUCache.jl <code>LRU</code>.</li>
+<li>Known dependency caches: Mooncake interpreter of each mode with its inference caches (<code>GLOBAL_INTERPRETERS</code>).</li>
 <li>Other caches need opt-out comment with reason. Do not invest in deep invisibility proofs.</li>
 <li>Same cache exemption applies to <code>hidden-input</code>: cache read is invisible to caller.</li>
 <li>Callee name is write evidence (Name trust). Argument order tells which argument changes.</li>
@@ -1332,13 +1333,14 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 </li>
 <li><code>ScopedValue</code> read: read of <code>ScopedValue</code> object or of current task scope, its dictionary included (<code>ScopedValues.get</code> of <code>ScopedValue</code>; package subtype runs own default).</li>
 <li>Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.</li>
-<li>Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods only:
+<li>Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods, and of known dependency state:
 <ul>
 <li>Table keys holder type and field, global binding, or method. Listed entry sets kind before path types.</li>
 <li>Method entry can require argument types: audit must not cover package code that method runs.</li>
 <li>Method entry lists kinds it takes over, mostly memory. <code>seed!</code> turns seed record bookkeeping into default RNG write.</li>
 <li>Audited field sets kind of every place below it: JIT compile writes code below <code>Regex</code> field.</li>
 <li>Audited global sets kind only in methods of its own package. Caller that writes <code>Dict</code> from <code>parsed_toml</code> writes memory.</li>
+<li>Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.</li>
 <li><code>Regex</code> compile cache, <code>LazyString</code>; Base logging, PCRE contexts, lock profiling switch of <code>@time</code> and <code>@timed</code>.</li>
 <li>IO bookkeeping: temporary path cleanup (<code>mktempdir</code>), libuv handles kept alive (<code>preserve_handle</code>).</li>
 <li>Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (<code>Artifacts.load_overrides</code>).</li>
