@@ -102,8 +102,11 @@ method_label(method::Method)::String = "$(method.module).$(method.name) at $(bas
 """Write `record` to `journal` and flush it, so process that aborts next leaves it on disk."""
 function record!(journal::Journal, record::Record)::Nothing
     bytes = serialized(record)
-    # One write of length and bytes, so torn record is short and `records` can tell.
-    write(journal.io, [reinterpret(UInt8, [length(bytes)]); bytes])
+    # One write of length and bytes, so torn record is short and `records` can tell. Buffer: `vcat` of reinterpreted
+    # length and bytes reads `vcat` methods that packages add (SparseArrays), which invalidate every caller.
+    buffer = IOBuffer()
+    write(buffer, length(bytes), bytes)
+    write(journal.io, take!(buffer))
     flush(journal.io)
     return nothing
 end
