@@ -27,6 +27,11 @@ pkg> app add https://github.com/ParadaCarleton/Corset.jl-next
 
 Pkg puts the app in `~/.julia/bin`. Add that directory to `PATH`.
 
+Install also copies the Claude Code skill of Corset to `~/.claude/skills/corset/SKILL.md`.
+`CLAUDE_CONFIG_DIR` replaces `~/.claude` when set. Without that directory, install copies nothing.
+Each update replaces the copy. A file there that Corset did not write stays.
+Pkg runs this step only when it downloads a version. Run `corset skill` to install or update the skill at any time.
+
 ## Use
 
 ```bash
