@@ -1826,6 +1826,7 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Key reads file content, so fresh CI checkout hits. Names that start with dot and cache directory stay out of key. Corset source counts by its Julia files.</li>
 <li>Key names paths relative to anchors: project root, and project, Manifest and preference files of each load path environment. Other files keep real path: entry relocates root alone. Load path Manifests count by entries, <code>path</code> entries as anchored real paths; other files count by bytes. Copy of project in other directory gives same key.</li>
 <li>Root anchors only when no key file but Manifest holds root path text. Code that names own root can act on it, so key then names root.</li>
+<li>Cache bytes, digests, store and library entries go through one serializer (<code>Cache.CacheSerializer</code>). It writes intrinsic function by name: stock Serialization writes none, and Mooncake signatures hold them.</li>
 <li>Entry of anchored root stores root as mark in every string; read puts root of checked copy in its place. Root left outside strings, such as in <code>Symbol</code>, fails store. <code>SubString</code> fails too: its offsets would go stale.</li>
 <li>Blind spot: code can derive behavior from own location by other means, such as path length, or read files outside root by relative path. Key holds neither.</li>
 <li>Cache keeps newest entries within byte budget (<code>Cache.ENTRY_BYTES</code>); hit makes entry new.</li>

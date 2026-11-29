@@ -337,7 +337,7 @@ when throw helper verdict entry keeps no longer holds (`helper!`). Hit joins `ru
 function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, String}, instance::Core.MethodInstance)::Union{Nothing, T} where {T}
     stamped = isnothing(key) ? nothing : get(run.cache.library.entries, key, nothing)
     isnothing(stamped) && return nothing
-    entry = deserialize(IOBuffer(stamped.bytes))::LibraryEntry
+    entry = deserialized(LibraryEntry, IOBuffer(stamped.bytes))
     for (callee, verdict) in entry.helpers
         helper!(run, instance, callee) == verdict || return nothing
     end

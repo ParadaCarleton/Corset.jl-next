@@ -137,6 +137,7 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Key reads file content, so fresh CI checkout hits. Names that start with dot and cache directory stay out of key. Corset source counts by its Julia files.
 - Key names paths relative to anchors: project root, and project, Manifest and preference files of each load path environment. Other files keep real path: entry relocates root alone. Load path Manifests count by entries, `path` entries as anchored real paths; other files count by bytes. Copy of project in other directory gives same key.
 - Root anchors only when no key file but Manifest holds root path text. Code that names own root can act on it, so key then names root.
+- Cache bytes, digests, store and library entries go through one serializer (`Cache.CacheSerializer`). It writes intrinsic function by name: stock Serialization writes none, and Mooncake signatures hold them.
 - Entry of anchored root stores root as mark in every string; read puts root of checked copy in its place. Root left outside strings, such as in `Symbol`, fails store. `SubString` fails too: its offsets would go stale.
 - Blind spot: code can derive behavior from own location by other means, such as path length, or read files outside root by relative path. Key holds neither.
 - Cache keeps newest entries within byte budget (`Cache.ENTRY_BYTES`); hit makes entry new.

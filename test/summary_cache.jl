@@ -2,16 +2,15 @@
 
 using Test: @test, @testset, @test_throws
 using Corset: Corset
-using Corset.Cache: Cache
+using Corset.Cache: Cache, serialized, deserialized
 using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, callee_methods
-using Corset.Inference: Inference, infer_package, Store, entry_key, serialized, edge_instance
+using Corset.Inference: Inference, infer_package, Store, entry_key, edge_instance
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, root_summary!, same, cached_effects,
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
     record_bytes, unit_record, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, WORK_LIMIT
 using EvilArrays: EvilArray
-using Moshi.Data: isa_variant
-using Serialization: deserialize
+using Moshi.Match: @match
 using Random: RandomDevice
 
 const CASE = joinpath(@__DIR__, "effects", "EffectsCases")
@@ -59,7 +58,13 @@ fact_text(facts::AbstractVector{MethodVerdict})::Vector{String} = [repr(Any[foun
 fact_text(facts::Facts.EffectsFacts)::Vector{String} = [repr(Any[found.site.method; [getfield(found, name) for name in fieldnames(MethodEffects)[2:end]]]) for found in facts.methods]
 
 """`data` after round trip through bytes, as disk cache keeps it."""
-reread(data::T) where {T} = deserialize(IOBuffer(serialized(data)))::T
+reread(data::T) where {T} = deserialized(T, IOBuffer(serialized(data)))
+
+"""Whether call fact names intrinsic function as `callee`."""
+intrinsic_callee(callee::Callee.Type)::Bool = @match callee begin
+    Callee.Builtin(builtin) => builtin isa Core.IntrinsicFunction
+    _ => false
+end
 
 """Instance of method of `f` on argument `types`."""
 instance_of(f::Any, types::Type...)::Core.MethodInstance = only(something(dispatch(Any[typeof(f), types...], Base.get_world_counter(), 1)))
@@ -299,7 +304,7 @@ end
 
     @testset "library hit" begin
         stored = reread(LIBRARY)
-        found = [(deserialize(IOBuffer(stamped.bytes))::LibraryEntry).value for stamped in values(stored.entries)]
+        found = [deserialized(LibraryEntry, IOBuffer(stamped.bytes)).value for stamped in values(stored.entries)]
         @test any(entry -> entry isa Summary, found) && any(entry -> entry isa Set{Int}, found) && any(entry -> entry isa Bool, found)
         @test all(entry -> !(entry isa Summary) || isempty(entry.callbacks), found)
         # Unrelated package loaded after store keeps every hit.
@@ -361,10 +366,10 @@ end
         # Records of file setup ran before test loads other packages.
         @test isempty(mismatches(RECORDS, serial))
         calls = [fact for record in RECORDS if !isnothing(record) for (_, fact) in record.calls]
-        # Round trip covers callee methods, dead call and builtin.
+        # Round trip covers callee methods, dead call and intrinsic function.
         callees = [callee_methods(fact.callee) for fact in calls]
         @test any(found -> !isnothing(found) && !isempty(found), callees) && any(found -> !isnothing(found) && isempty(found), callees)
-        @test any(fact -> isa_variant(fact.callee, Callee.Builtin), calls)
+        @test any(fact -> intrinsic_callee(fact.callee), calls)
         @test isnothing(unit_record(record_bytes(nothing), world))
         @test_throws ArgumentError unit_record(UInt8[], world)
     end

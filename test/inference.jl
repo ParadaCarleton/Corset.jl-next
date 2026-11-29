@@ -138,6 +138,11 @@ module Redefined
     end
 end
 
+"""Method whose signature holds intrinsic function as type parameter, as Mooncake rules do."""
+module IntrinsicSignature
+    translate(::Val{Core.Intrinsics.add_int}) = 1
+end
+
 """Typed code of method named `name` (source name for keyword body) on signature with argument types `arguments`."""
 function typed(name::String, arguments::Type...)::TypedCode
     return only(
@@ -406,7 +411,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test refreshed(FILES, renamed) == ["stepped"]
         # Method gone from table: entries that read it, or its generated code, infer again.
         gone = Store(key => Entry(entry.file, [entry.methods; "gone" => "code"], entry.staged, entry.names, entry.inferred, entry.effects) for (key, entry) in used)
-        signature = Corset.Inference.serialized(Tuple{Int})
+        signature = Corset.Cache.serialized(Tuple{Int})
         gone_staged = Store(key => Entry(entry.file, entry.methods, [entry.staged; Staged("gone", signature, "gone", "code")], entry.names, entry.inferred, entry.effects) for (key, entry) in used)
         @test length(infer_package(PACKAGE, FILES, gone, nothing)[3].typed) == length(infer_package(PACKAGE, FILES, gone_staged, nothing)[3].typed) == length(fresh)
         # Redefined method keeps its id, so stored entry finds it; its code digest changes.
@@ -414,6 +419,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         Core.eval(Redefined, :(f(x::Int) = 2))
         after = invokelatest(() -> only(methods(Redefined.f)))
         @test method_id(before) == method_id(after) && code_digest(before, Set([Redefined])) != code_digest(after, Set([Redefined]))
+        # Signature with intrinsic function (Mooncake `Val{add_int}`) has id and entry key.
+        translate = only(methods(IntrinsicSignature.translate))
+        @test method_id(translate) == digest(translate.sig) != method_id(before) && entry_key(translate, translate.sig) != method_id(translate)
         # Generator that gives other code for same signature changes staged digest.
         generated() = something(instance(only(methods(Redefined.leveled)), Tuple{typeof(Redefined.leveled), Int}))
         old = generated()

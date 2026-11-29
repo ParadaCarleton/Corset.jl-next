@@ -8,7 +8,7 @@ Method store keeps result per method and signature across runs; entry holds whil
 """
 module Inference
 
-using Serialization: serialize, deserialize
+using ..Cache: serialized, deserialized, write_serialized
 using SHA: sha256
 using EnumX: @enumx
 using TypedSyntax: TypedSyntax
@@ -666,27 +666,27 @@ function plain_digest(@nospecialize(value::Any))::Union{Nothing, String}
         if isprimitivetype(typeof(current))
             # Enum value, number and other bits type: pointer read calls no method on package type, whose `write` or
             # promotion would throw, change bytes or invalidate.
-            serialize(stream, typeof(current))
+            write_serialized(stream, typeof(current))
             box = Base.RefValue(current)
             GC.@preserve box write(stream, unsafe_wrap(Array, Ptr{UInt8}(pointer_from_objref(box)), Core.sizeof(current)))
         elseif current isa Union{String, Symbol, UndefinedField}
-            serialize(stream, current)
+            write_serialized(stream, current)
         elseif isstructtype(typeof(current)) && !ismutable(current)
             position = get(seen, heap_address(current), 0)
             if position > 0
-                serialize(stream, SeenStruct(position))
+                write_serialized(stream, SeenStruct(position))
                 continue
             end
             push!(kept, current)
             seen[heap_address(current)] = length(kept)
             # Type, then fields in order (stack pops last push first): fixed field count keeps stream unambiguous.
-            serialize(stream, typeof(current))
+            write_serialized(stream, typeof(current))
             for index in nfields(current):-1:1
                 push!(pending, isdefined(current, index) ? getfield(current, index) : UndefinedField())
             end
         elseif current isa Union{Number, AbstractChar}
             # Mutable number of Base (`BigInt`): serializer writes its value.
-            serialize(stream, current)
+            write_serialized(stream, current)
         else
             return nothing
         end
@@ -886,7 +886,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 entry = isnothing(used) ? nothing : entry!(something(memo), site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(journal) || record!(journal, finish_record(key, entry))
             else
-                inferred = deserialize(IOBuffer(entry.inferred))::Inferred
+                inferred = deserialized(Inferred, IOBuffer(entry.inferred))
                 push!(stored, StoredUnit(site, call_signature, entry.effects, length(typed)))
             end
             isnothing(used) || isnothing(entry) || (used[key] = entry)

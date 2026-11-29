@@ -16,7 +16,6 @@ using ..Lifecycle: Lifecycle
 using ..External: External
 using ..Cache: Cache
 using ..Timings: Sink, timed
-using Serialization: serialize
 using SHA: sha256
 
 """Finding with level from settings. `source` says where level was set."""
@@ -229,7 +228,7 @@ and project root that entry relocates (`Cache.key`). Flags count by serialized b
 `Main` imports, which differ between processes.
 """
 function cache_key(path::String, flags::Flags, sources::Discovery.Sources, load_path::AbstractVector{String}, cache::String)::Tuple{String, Union{Nothing, String}}
-    flags_hash = bytes2hex(sha256(sprint(serialize, flags)))
+    flags_hash = bytes2hex(sha256(Cache.serialized(flags)))
     return Cache.key(path, flags_hash, project_root(path), [file.path for file in sources.files], load_path, cache)
 end
 

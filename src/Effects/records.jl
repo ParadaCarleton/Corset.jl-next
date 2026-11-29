@@ -1,5 +1,3 @@
-using Serialization: deserialize
-
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
 const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallFact}}
 
@@ -53,7 +51,7 @@ Unit record and engine verdict that method store entry keeps in `bytes` (`record
 """
 function unit_record(bytes::AbstractVector{UInt8}, world::UInt)::Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialize(IOBuffer(bytes))::Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}
+    stored = deserialized(Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}, IOBuffer(bytes))
     isnothing(stored) && return nothing
     record, calls, verdict = stored
     loaded = with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee(callee, world)) for (key, fact, callee) in calls]))

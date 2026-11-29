@@ -1,7 +1,7 @@
 """
 Disk cache of analyses: one entry per analysis key, which hashes every analysis input, so changed input misses and run
 analyzes again. Key names files relative to project root and environments (`anchors`), and entry stores paths below
-root relative to it (`Relocating`): copy of project in other directory hits. Method store keeps one entry per checked
+root relative to it (`CacheSerializer`): copy of project in other directory hits. Method store keeps one entry per checked
 path. Library summaries of `effects` stage share one library file per partition (`partition_key`), whose entries every
 checked path and environment shares.
 """
@@ -449,10 +449,11 @@ cold(directory::String, name::String)::Bool = !isfile(entry(directory, name))
 const ROOT_MARK = "\0corset root\0"
 
 """
-Serializer that replaces matches of `from` with `to` in each string it writes or reads. Entry stores project root as
-`ROOT_MARK`, and read in copy of project gives paths below copy. `SubString` fails: its offsets would go stale.
+Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
+matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
+and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale.
 """
-mutable struct Relocating{I <: IO, P <: Union{Regex, String}} <: AbstractSerializer
+mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
     counter::Int
     table::IdDict{Any, Any}
@@ -463,9 +464,46 @@ mutable struct Relocating{I <: IO, P <: Union{Regex, String}} <: AbstractSeriali
     to::String
 end
 
-"""`Relocating` serializer of `io` that replaces `from` with `to`."""
-Relocating(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    Relocating(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to)
+"""`CacheSerializer` that replaces project root in strings."""
+const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
+
+"""`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
+CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to)
+
+"""`CacheSerializer` of `io` that keeps strings."""
+CacheSerializer(io::IO)::CacheSerializer{<:IO, Nothing} =
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "")
+
+"""
+Name of intrinsic function in cache bytes. Serialization writes no `IntrinsicFunction` value, and Mooncake signatures
+hold them (`Val{Core.Intrinsics.add_int}`); `CacheSerializer` writes name, then reads intrinsic of that name back.
+"""
+struct IntrinsicName
+    name::Symbol
+end
+
+function Serialization.serialize(serializer::CacheSerializer, intrinsic::Core.IntrinsicFunction)::Nothing
+    serialize(serializer, IntrinsicName(nameof(intrinsic)))
+    return nothing
+end
+
+Serialization.deserialize(serializer::CacheSerializer, ::Type{IntrinsicName})::Core.IntrinsicFunction =
+    getglobal(Core.Intrinsics, deserialize(serializer)::Symbol)::Core.IntrinsicFunction
+
+"""Write `data` to `io` through `CacheSerializer`, header first."""
+function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
+    serializer = CacheSerializer(io)
+    Serialization.writeheader(serializer)
+    serialize(serializer, data)
+    return nothing
+end
+
+"""Bytes that `write_serialized` writes for `data`: store entries, library entries and digests."""
+serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
+
+"""Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`)."""
+deserialized(::Type{T}, io::IO) where {T} = deserialize(CacheSerializer(io))::T
 
 Serialization.serialize(serializer::Relocating, text::String)::Nothing =
     invoke(serialize, Tuple{AbstractSerializer, String}, serializer, replace(text, serializer.from => serializer.to))
@@ -511,7 +549,7 @@ function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root:
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing
-    return (isnothing(root) ? deserialize(io) : deserialize(Relocating(io, ROOT_MARK, root)))::T
+    return deserialize(isnothing(root) ? CacheSerializer(io) : CacheSerializer(io, ROOT_MARK, something(root)))::T
 end
 
 """
@@ -520,13 +558,9 @@ none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entr
 """
 function store!(directory::String, name::String, key::String, value::T; root::Union{Nothing, String})::Nothing where {T}
     buffer = IOBuffer()
-    if isnothing(root)
-        serialize(buffer, value)
-    else
-        relocating = Relocating(buffer, root_pattern(root), ROOT_MARK)
-        Serialization.writeheader(relocating)
-        serialize(relocating, value)
-    end
+    serializer = isnothing(root) ? CacheSerializer(buffer) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
+    Serialization.writeheader(serializer)
+    serialize(serializer, value)
     bytes = take!(buffer)
     isnothing(root) || isnothing(findfirst(codeunits(joinpath(root, "")), bytes)) || error("cache entry of `$name` holds project root `$root` outside strings")
     mkpath(directory)

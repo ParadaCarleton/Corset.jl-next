@@ -1,5 +1,3 @@
-using Serialization: deserialize
-
 """
 Access Corset cannot judge (`engine.md`, Facts): place, whether it covers places below, kind, and blind spot with cause
 (`alias` for collapsed path or merged call result). It counts on coverage line only.
@@ -221,19 +219,18 @@ end
 with_calls(record::UnitVerdict, calls::UnitCalls)::UnitVerdict = UnitVerdict((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitVerdict))...)
 
 """
-Callee of call fact as method store keeps it: signatures of methods (`Callee.Methods`), name of intrinsic function, or
-callee itself. Deserialized `Method` is new object outside method table, and intrinsic function has no serialization.
+Callee of call fact as method store keeps it: signatures of methods (`Callee.Methods`), or callee itself. Deserialized
+`Method` is new object outside method table.
 """
 function stored_callee(callee::Callee.Type)::Any
     return @match callee begin
         Callee.Methods(methods) => Type[method.sig for method in methods]
-        Callee.Builtin(builtin) => builtin isa Core.IntrinsicFunction ? Symbol(builtin) : callee
         _ => callee
     end
 end
 
 """Callee that `stored_callee` keeps as `stored`, methods found in `world`."""
-loaded_callee(@nospecialize(stored::Any), world::UInt)::Callee.Type = stored isa Symbol ? Callee.Builtin(getfield(Core.Intrinsics, stored)) : stored isa Vector{Type} ? methods_callee(Method[method_of(signature, world) for signature in stored]) : stored::Callee.Type
+loaded_callee(@nospecialize(stored::Any), world::UInt)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of(signature, world) for signature in stored]) : stored::Callee.Type
 
 """Method of `world` whose signature is `signature`; other method or none throws."""
 function method_of(signature::Type, world::UInt)::Method
@@ -261,7 +258,7 @@ without code. Entry without record throws: `effects` run infers such unit instea
 """
 function unit_record(bytes::AbstractVector{UInt8}, world::UInt)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialize(IOBuffer(bytes))::Union{Nothing, Tuple{UnitVerdict, StoredCalls}}
+    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes))
     isnothing(stored) && return nothing
     record, calls = stored
     return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee(callee, world)) for (key, fact, callee) in calls]))
