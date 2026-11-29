@@ -1,4 +1,4 @@
-# Speed: syntax budget on legacy source, and cost linear in function size and in chain of locals.
+# Speed: syntax budget on Corset source, and cost linear in function size and in chain of locals.
 
 using Corset: Corset
 using Corset.Facts: FactSet, Role
@@ -49,7 +49,7 @@ end
 @testset "speed" begin
     @testset "syntax run inside budget" begin
         # Budget: 2 s per 10,000 lines (plan.md). Measured 0.04 s.
-        sources = Corset.Discovery.discover(joinpath(dirname(@__DIR__), "lib", "CorsetLegacy", "src"); environment = nothing)
+        sources = Corset.Discovery.discover(joinpath(dirname(@__DIR__), "src"); environment = nothing)
         texts = [(file.path, file.text, file.role) for file in sources.files]
         lines = sum(((_, text, _),) -> count(==('\n'), text), texts)
         seconds = fastest(3) do

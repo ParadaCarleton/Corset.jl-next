@@ -1,5 +1,5 @@
 """
-Julia code-quality checker; rewrite in progress. Legacy implementation lives in `lib/CorsetLegacy`.
+Julia code-quality checker; rewrite in progress.
 
 Stages build facts (`Facts`), rules turn facts into findings (`Rules`), `Config` sets levels, `Engine` runs them.
 """

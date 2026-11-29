@@ -370,16 +370,16 @@ end
     end
 end
 
-@testset "pipeline runs on legacy sources" begin
-    # Real code finds crashes that fixtures miss; replace this corpus once legacy code is deleted.
+@testset "pipeline runs on Corset sources" begin
+    # Real code finds crashes that fixtures miss.
     mktempdir(@__DIR__; prefix = ".jl_") do directory
-        cp(joinpath(dirname(@__DIR__), "lib", "CorsetLegacy", "src"), joinpath(directory, "src"))
-        write(joinpath(directory, "Project.toml"), "name = \"CorsetLegacy\"\n\n[preferences.Corset]\nkind = \"library\"\n")
-        # Copy lacks legacy dependencies, so it cannot load; corpus tests syntax stage.
+        cp(joinpath(dirname(@__DIR__), "src"), joinpath(directory, "src"))
+        write(joinpath(directory, "Project.toml"), "name = \"Corset\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+        # Corpus tests syntax stage only; copy has no dependencies, so it cannot load.
         report = Corset.check(directory; flags = SYNTAX_ONLY)
         @test !isempty(report.diagnostics)
         @test length(report.sources) == count(endswith(".jl"), [name for (_, _, names) in walkdir(joinpath(directory, "src")) for name in names])
-        # `configured_signatures` loads user file with `Base.include(holder, path)`: path is computed.
+        # `Package.load` loads target entry with `Base.include(container, entry)`: path is computed.
         @test [spot.cause for spot in report.blind_spots] == ["include with computed path"]
         @test isnothing(Corset.Render.render_all(devnull, report))
         @test length(Corset.Output.json_report(report)["diagnostics"]) == length(report.diagnostics)
