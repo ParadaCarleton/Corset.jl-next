@@ -244,6 +244,9 @@ end
             called, called_root = solved(Library(), Module[], lib.ping, Int)
             @test missing_root in unshared!(missing_run, fresh()) && !(called_root in unshared!(called, fresh()))
         end
+        # Compiler of system image is own root module without package directory: Julia version covers it, as Base.
+        precompile(Base.Compiler.widenconst, (Core.Const,))
+        @test !isnothing(closure_key!(start_run(nothing, Module[], Library()), fresh(), instance_of(Base.Compiler.widenconst, Core.Const)))
         # Other process with other loaded packages gives same key.
         precompile(push!, (Vector{Int}, Int))
         here = closure_key!(start_run(nothing, Module[], Library()), fresh(), instance_of(push!, Vector{Int}, Int))

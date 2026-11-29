@@ -361,7 +361,7 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Edge records of Julia 1.13: lookup with match count, single match, binding, call type with method table, call type with `invoke` target.
 - Lookup count is negative when matches do not cover call. Too many matches give no record, so push past method limit changes key.
 - Package method that changes dispatch of library call removes cached code of caller. New code gives other edge records.
-- Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base and Core: none.
+- Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base, Core and compiler of system image (`Base.Compiler`, own root module): none.
 - Corset gives texts of its dependencies only: partition holds its producer source, which defines stand-ins.
 - Package content: path relative to depot `packages` or standard library (`packages/Dates/slug`), since depot slug derives from tree hash.
 - Path package content: digest of project file, `src`, `ext` and `deps` by real path. Entry names its files, so copy elsewhere misses.
