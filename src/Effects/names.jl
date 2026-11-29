@@ -581,7 +581,10 @@ function element_type(type::DataType)::Any
     return Any
 end
 
-"""Kind of access to `place` in `walk`: first special type along place path, root first; `fallback` else."""
+"""
+Kind of access to `place` in `walk`: lazy init for state of `@memoize` cache (`memo_state`), else first special type along
+place path, root first; `fallback` else.
+"""
 function place_kind(walk::Walk, place::Place.Type, fallback::EffectKind.T)::EffectKind.T
     root = place_root(place)
     type = @match root begin
@@ -589,6 +592,7 @@ function place_kind(walk::Walk, place::Place.Type, fallback::EffectKind.T)::Effe
         Root.Global(binding) => binding_type(binding)
         Root.Elsewhere() => Any
     end
+    memo_state(place) && return EffectKind.lazy_init
     special = special_kind(type)
     isnothing(special) || return something(special)
     steps = @match place begin
