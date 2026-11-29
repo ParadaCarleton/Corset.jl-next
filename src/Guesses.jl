@@ -145,14 +145,20 @@ end
 """Widest evidence text; wider parametric type prints name only (`Tuple{…}`)."""
 const EVIDENCE_WIDTH = 40
 
-"""Evidence for message: first three distinct `types` as `scope` prints them, stand-ins as models."""
+"""
+Evidence for message: first three distinct `types` as `scope` prints them, stand-ins as models. Each distinct model prints
+once, and printing stops at third text: printing type searches loaded modules for alias.
+"""
 function evidence(types::AbstractVector, scope::Module)::Vector{String}
-    texts = String[]
+    texts, printed = String[], Base.IdSet{Any}()
     for type in types
         model = StandIns.model_type(type)
+        model in printed && continue
+        push!(printed, model)
         text = sprint(show, model; context = :module => scope)
         length(text) > EVIDENCE_WIDTH && model isa DataType && (text = "$(nameof(model)){…}")
-        length(texts) < 3 && !(text in texts) && push!(texts, text)
+        text in texts || push!(texts, text)
+        length(texts) == 3 && break
     end
     return texts
 end
