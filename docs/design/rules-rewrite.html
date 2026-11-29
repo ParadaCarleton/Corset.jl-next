@@ -1300,6 +1300,9 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <li><code>bang-convention</code> exempts IO, RNG, lazy init, audited internal state and callback writes. <code>unused-call</code> counts every kind. <code>hidden-input</code> reads default RNG, task-local state, <code>ScopedValue</code> and mutable globals.</li>
 <li>Access key holds place, below flag and kind. Memory write and IO write on one place keep own doubt each.</li>
 <li>Kind comes from types along place path, root first: first <code>IO</code> gives IO, <code>AbstractRNG</code> gives RNG argument.</li>
+<li>Cache global of GPUToolbox <code>@memoize</code> gives lazy init in every method: gensym name (<code>CUDACore.##global_cache#166</code>) that only expansion names, holding <code>LazyInitialized</code>, <code>FixedMemo</code> or <code>DictMemo</code>.
+Lazy init covers holder and its fields only. Write to cached value below them, as <code>push!</code> on cached vector, gives memory.
+Same holder under written name or in argument gives memory.</li>
 <li>Contract write can set own kind: <code>handle_message</code> writes logger as IO.</li>
 <li>Stream state fields of <code>AbstractSerializer</code> give IO: <code>io</code>, <code>counter</code>, <code>table</code>, <code>pending_refs</code>, <code>version</code>, which generic Serialization methods write. <code>Serializer</code> adds <code>known_object_data</code>. Other serializer fields keep memory kind.
 Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</code>) or union of serializers gives IO too.</li>

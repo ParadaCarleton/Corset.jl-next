@@ -90,6 +90,43 @@ function audited_global(binding::GlobalRef)::Union{Nothing, EffectKind.T}
     return get(AUDITED_PACKAGE_GLOBALS, (Base.PkgId(binding.mod), binding.name), nothing)
 end
 
+"""Package of GPUToolbox: `lazy_holder` keys its types without loading it."""
+const GPUTOOLBOX = Base.PkgId(Base.UUID("096a3bc2-3ced-46d0-87f4-dd12716f4bfc"), "GPUToolbox")
+
+"""
+GPUToolbox lazy state holders: `LazyInitialized` value, `FixedMemo` and `DictMemo` caches. `@memoize` keeps its cache
+in constant global of caller module (`CUDACore.##global_cache#166`) that holds one of them.
+"""
+const LAZY_HOLDERS = (:LazyInitialized, :FixedMemo, :DictMemo)
+
+"""Whether `type` is GPUToolbox lazy state holder (`LAZY_HOLDERS`) of package root module, by package and type name."""
+function lazy_holder(@nospecialize(type::Type))::Bool
+    body = Base.unwrap_unionall(type)
+    (body isa DataType && body.name.name in LAZY_HOLDERS) || return false
+    owner = body.name.module
+    return Base.moduleroot(owner) === owner && Base.PkgId(owner) == GPUTOOLBOX
+end
+
+"""Prefix of name that `@gensym global_cache` in GPUToolbox `@memoize` gives its cache global."""
+const MEMO_PREFIX = "##global_cache#"
+
+"""
+Whether global `binding` is cache of GPUToolbox `@memoize`: lazy state holder (`lazy_holder`) under gensym name
+(`MEMO_PREFIX`). Only macro expansion names it, so each access is memo lookup or fill.
+"""
+memo_global(binding::GlobalRef)::Bool = lazy_holder(global_type(binding)) && startswith(String(binding.name), MEMO_PREFIX)
+
+"""
+Whether `place` is state of `@memoize` cache (`memo_global`): holder or its field, which lookup and fill write. Cached
+value sits deeper, so write to it, as `push!` on cached vector, is memory.
+"""
+function memo_state(place::Place.Type)::Bool
+    return @match place begin
+        Place.At(Root.Global(binding), steps) => length(steps) <= 1 && memo_global(binding)
+        _ => false
+    end
+end
+
 """Argument types of audited method (`AUDITED_METHODS`) that every instance has."""
 const ANY_ARGUMENTS = Tuple{Vararg{Any}}
 
@@ -226,11 +263,13 @@ function step_type(@nospecialize(type::Any), step::Step.Type)::Any
 end
 
 """
-Kind of memory access to `place` in instance of `method` with IR `ir` (`engine.md`, Effect kinds): audited global when
-`method` belongs to its package; else first special type or audited field along path, root first (JIT compile writes
+Kind of memory access to `place` in instance of `method` with IR `ir` (`engine.md`, Effect kinds): lazy init for state
+of `@memoize` cache (`memo_state`); audited global when `method` belongs to its package; else first special type or
+audited field along path, root first (JIT compile writes
 below `Regex` field); else memory. Package method that writes `Dict` from `parsed_toml` writes memory below Base cache.
 """
 function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind.T
+    memo_state(place) && return EffectKind.lazy_init
     root, steps = @match place begin
         Place.At(root, steps) => (root, steps)
         Place.Deep(root) => (root, Step.Type[])
