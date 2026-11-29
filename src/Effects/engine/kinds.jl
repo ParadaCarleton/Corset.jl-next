@@ -1,4 +1,5 @@
 using Random: Random, AbstractRNG
+using Artifacts: Artifacts
 using Scratch: Scratch
 using Serialization: Serialization, AbstractSerializer
 
@@ -41,7 +42,8 @@ end
 Audited internal state by global binding, for methods of its own package (`path_kind`): Base logging state, PCRE
 match contexts, and lock profiling switch that `@time` and `@timed` turn on, then off (internal `lock_profiling`).
 Pairing switch calls as lock holds fails: `@timed` calls `gc_num`, which compiler lets throw, before its `try`. IO bookkeeping: temporary path cleanup at exit, libuv handles kept alive, include record of precompile
-output, hourly timer of scratch usage log, stream numbers that Serialization gives type names and methods. Lazy caches: parsed TOML, loading, docstring modules, stack trace colors.
+output, hourly timer of scratch usage log, stream numbers that Serialization gives type names and methods. Lazy caches: parsed TOML, loading, docstring modules, stack trace colors,
+artifact overrides that `load_overrides` reads once.
 Synchronization: task queues that `wait`, `yield` and `schedule` change.
 """
 const AUDITED_GLOBALS = Dict{GlobalRef, EffectKind.T}(
@@ -61,6 +63,7 @@ const AUDITED_GLOBALS = Dict{GlobalRef, EffectKind.T}(
     GlobalRef(Base.Docs, :modules) => EffectKind.lazy_init,
     GlobalRef(Base, :STACKTRACE_FIXEDCOLORS) => EffectKind.lazy_init,
     GlobalRef(Base, :STACKTRACE_MODULECOLORS) => EffectKind.lazy_init,
+    GlobalRef(Artifacts, :ARTIFACT_OVERRIDES) => EffectKind.lazy_init,
     GlobalRef(Base, :Workqueues) => EffectKind.synchronization,
     GlobalRef(Base.Partr, :heaps) => EffectKind.synchronization,
 )

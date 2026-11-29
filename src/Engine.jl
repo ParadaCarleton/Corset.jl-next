@@ -108,11 +108,12 @@ end
 Inference and effects facts of `package` in analyzed `files`, each with its blind spots, then lifecycle facts:
 inference facts when `inference` holds, effects facts when `effects` holds too, lifecycle facts when `lifecycle` holds
 too; else none. Cache directory `cache` keeps method store of checked `path` and library summaries (`architecture.md`;
-`engine.md`, Solve and cache); `nothing` turns both off.
+`engine.md`, Solve and cache); `nothing` turns both off. Library entries that `shipped` reads sit below entries of `cache`;
+only effects stage calls it, and `nothing` reads none.
 Crash journal `directory` of relaunched process records each inference (`journaled`); `nothing` records none.
 Stage times go to `timings` unless `nothing`.
 """
-function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, directory::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
+function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, shipped::Union{Nothing, Function}, directory::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
     key, cached = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Entries of runs that crashed serve as store, so finished work stays done.
@@ -120,8 +121,10 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     # Effects run reads effects record of each stored unit, so entry without one infers again.
     effects && !isnothing(store) && filter!(pair -> !isempty(last(pair).effects), store)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
-    partition = isnothing(cache) ? "" : Cache.partition_key(string(VERSION), Sys.MACHINE)
-    library = Effects.Summaries.Library(isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read"))
+    partition = isnothing(cache) ? "" : Cache.library_partition()
+    cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
+    read_shipped = effects && !isnothing(shipped)
+    library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
     stages(journal::Union{Nothing, Inference.Journal}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, timings)
     facts, spots, stored, run, lifecycle_found = isnothing(directory) ? stages(nothing) : journaled(stages, directory)
     isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, something(stored); root = nothing), timings, "method store write")
@@ -202,7 +205,8 @@ end
 
 """Facts and analysis of `analyze` once package of `sources` is `loaded`; runs in world that sees package methods."""
 function analyze_loaded(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, loaded::Package.Loaded)::Tuple{FactSet, Analysis}
-    stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, journal, timings)
+    shipped = isnothing(cache) ? nothing : Cache.shipped_library
+    stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, shipped, journal, timings)
     inference, inference_spots, effects, effects_spots, lifecycle = stages
     external = timed(() -> external_facts(sources.project, loaded.facts, sources.files, settings), timings, "external")
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)

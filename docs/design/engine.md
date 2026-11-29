@@ -270,7 +270,7 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Widening keeps old site; summary without draw has none.
 - `ScopedValue` read: read of `ScopedValue` object or of current task scope, its dictionary included (`ScopedValues.get` of `ScopedValue`; package subtype runs own default).
 - Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.
-- Lazy init and audited internal state come from audited table of Base types and methods only:
+- Lazy init and audited internal state come from audited table of Base, stdlib and Scratch types and methods only:
   - Table keys holder type and field, global binding, or method. Listed entry sets kind before path types.
   - Method entry can require argument types: audit must not cover package code that method runs.
   - Method entry lists kinds it takes over, mostly memory. `seed!` turns seed record bookkeeping into default RNG write.
@@ -278,7 +278,7 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Audited global sets kind only in methods of its own package. Caller that writes `Dict` from `parsed_toml` writes memory.
   - `Regex` compile cache, `LazyString`; Base logging, PCRE contexts, lock profiling switch of `@time` and `@timed`.
   - IO bookkeeping: temporary path cleanup (`mktempdir`), libuv handles kept alive (`preserve_handle`).
-  - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors.
+  - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (`Artifacts.load_overrides`).
   - Synchronization: Base task queues (`Workqueues`, `Partr.heaps`) that `wait`, `yield` and `schedule` change.
   - Scheduler fields of `Task` that Base methods change (`sticky`, `queue`, `result` handoff): audited internal state.
   - Logging `JULIA_DEBUG` cache (`env_override_minlevel`) and frame lookup of deprecation (`_depwarn`): unknown objects they write.
@@ -377,6 +377,10 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Library file lists instance key of each entry. Lookup walks closure only for listed instance.
 - Write reads file again, merges new entries, and stamps hits. Entries go newest first within 128 MiB.
 - Write goes to staging file, then rename. Concurrent writer can lose entries; file stays whole. Directory keeps newest 4 library files.
+- Shipped library: `library_summaries` artifact of Corset, library directory with file of one partition. Its entries sit below local entries.
+- Hit on shipped entry stamps nothing, so local file never copies shipped entries. Read never touches artifact: users of depot can share it.
+- Shipped file of other partition reads as none: Corset code changed since build. Bound artifact that is not installed throws.
+- `--no-cache` turns shipped library off too. Stage reads shipped file only when effects stage runs: script check reads none.
 - Run that skipped crashed instance stores nothing: its blind spot holds for that run only.
 - Package summary: method store entry keeps effects record of unit beside `Inferred`, with same invalidation.
 - Record: accesses with spans, holds, call facts, blind spots and cuts. Call fact names callee methods by signature, since deserialized `Method` is new object.
