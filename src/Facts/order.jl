@@ -12,7 +12,7 @@ end
 """
 `items` sorted by `key`, then by `tie` among items with equal key. Key runs once per item, and `tie` once per item that
 shares its key: printed signature is costly `tie`, since printing type searches loaded modules for alias. Shared keys
-take tie order first; stable sort by key keeps it. Key and tie vectors stay concrete, as in `text_order`.
+take key and tie order first, so ties of different keys never compare; stable sort by key keeps it. Key and tie vectors stay concrete, as in `text_order`.
 """
 function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T, F <: Function, G <: Function}
     keys = [key(item) for item in items]
@@ -22,6 +22,6 @@ function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T
     end
     shared = findall(item_key -> counts[item_key] > 1, keys)
     order = collect(eachindex(items))
-    order[shared] = shared[sortperm([tie(items[index]) for index in shared])]
+    order[shared] = shared[sortperm([(keys[index], tie(items[index])) for index in shared])]
     return items[order[sortperm(keys[order])]]
 end

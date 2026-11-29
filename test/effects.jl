@@ -1500,6 +1500,8 @@ four_way(x::Symbol) = x
     tied = Ref(0)
     @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
     @test tie_order(Symbol[], repr, repr) == Symbol[]
+    # Ties compare within one key only: `Int` and `String` ties of different keys never meet.
+    @test tie_order([(2, "b"), (1, 3), (2, "a"), (1, 2)], first, last) == [(1, 2), (1, 3), (2, "a"), (2, "b")]
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
