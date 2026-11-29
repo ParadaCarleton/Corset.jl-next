@@ -15,6 +15,9 @@ using TOML: TOML
 """Root directory of Corset package this process runs."""
 corset_root()::String = pkgdir(Base.moduleroot(@__MODULE__))
 
+"""UUID of Corset package this process runs, as Manifest entry writes it."""
+corset_uuid()::String = string(Base.PkgId(Base.moduleroot(@__MODULE__)).uuid)
+
 """
 Entry files below `src` of Corset modules that make method store entries and library summaries: `Inference`, `Effects`,
 each module they import, transitively, and `Cache`. Store and library keys hash these and files they include.
@@ -142,13 +145,17 @@ end
 
 """
 Content digest of `file` for key; `"absent"` when missing. Manifest of `naming` counts by its entries, each `path` entry
-real and `anchored`: environment that develops copy of project then hashes as one that develops original.
+real and `anchored`: environment that develops copy of project then hashes as one that develops original. Corset entry
+stays out: Corset source and producer digest cover its code, and its tree hash or depot path changes on each upgrade.
 """
 function content_digest(file::String, naming::Naming)::String
     isfile(file) || return "absent"
     file in naming.manifests || return bytes2hex(sha256(read(file)))
     manifest = TOML.parsefile(file)
-    for entries in values(Base.get_deps(manifest)), entry in entries
+    deps = Base.get_deps(manifest)
+    foreach(entries -> filter!(entry -> get(entry, "uuid", nothing) != corset_uuid(), entries), values(deps))
+    filter!(pair -> !isempty(last(pair)), deps)
+    for entries in values(deps), entry in entries
         haskey(entry, "path") && (entry["path"] = anchored(real_path(abspath(dirname(file), entry["path"])), naming.anchors))
     end
     return bytes2hex(sha256(sprint(io -> TOML.print(io, manifest; sorted = true))))
