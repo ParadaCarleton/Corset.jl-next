@@ -1426,7 +1426,7 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Edge records of Julia 1.13: lookup with match count, single match, binding, call type with method table, call type with <code>invoke</code> target.</li>
 <li>Lookup count is negative when matches do not cover call. Too many matches give no record, so push past method limit changes key.</li>
 <li>Package method that changes dispatch of library call removes cached code of caller. New code gives other edge records.</li>
-<li>Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base and Core: none.</li>
+<li>Owner text: package content and texts of its loaded dependencies. Extension: texts of parent and triggers. Base, Core and compiler of system image (<code>Base.Compiler</code>, own root module): none.</li>
 <li>Corset gives texts of its dependencies only: partition holds its producer source, which defines stand-ins.</li>
 <li>Package content: path relative to depot <code>packages</code> or standard library (<code>packages/Dates/slug</code>), since depot slug derives from tree hash.</li>
 <li>Path package content: digest of project file, <code>src</code>, <code>ext</code> and <code>deps</code> by real path. Entry names its files, so copy elsewhere misses.</li>

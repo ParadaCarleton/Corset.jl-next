@@ -308,15 +308,15 @@ function local_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
-Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base and
-Core, as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
+Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core
+and compiler of system image (root module of its own, without package directory), as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
 it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
 parent and triggers. `nothing` for module without package root on disk, such as `Main`. `texts` caches answers by root
 module.
 """
 function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{String}}}, mod::Module, depots::AbstractVector{String})::Union{Nothing, Vector{String}}
     root = Base.moduleroot(mod)
-    (root === Base || root === Core) && return String[]
+    (root === Base || root === Core || root === Base.Compiler) && return String[]
     haskey(texts, root) && return texts[root]
     # Placeholder answers cycle, which package loading forbids.
     texts[root] = nothing

@@ -248,8 +248,8 @@ end
 
     @testset "owner texts" begin
         texts(mod::Module)::Union{Nothing, Vector{String}} = Cache.owner_texts!(IdDict{Module, Union{Nothing, Vector{String}}}(), mod, DEPOT_PATH)
-        # Julia version covers Base and Core; `Main` has no package root.
-        @test texts(Base) == texts(Core) == texts(Base.Iterators) == String[] && isnothing(texts(Main))
+        # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
+        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == String[] && isnothing(texts(Main))
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
         own = something(texts(Corset))
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
