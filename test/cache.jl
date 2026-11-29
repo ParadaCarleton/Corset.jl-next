@@ -8,6 +8,7 @@ using Corset.Config: Flags
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
 using Random: RandomDevice
+using Serialization: serialize
 
 """Write `files` (path => text) under `root`."""
 function write_files(root::String, files::Pair{String, String}...)::Nothing
@@ -396,6 +397,22 @@ end
         end
     end
 
+    @testset "intrinsic functions" begin
+        # Stock serializer writes no intrinsic function; Julia that learns to fails this test, and `IntrinsicName` can go.
+        @test_throws MethodError serialize(IOBuffer(), Core.Intrinsics.add_int)
+        intrinsics = Any[getglobal(Core.Intrinsics, name) for name in names(Core.Intrinsics; all = true) if isdefined(Core.Intrinsics, name) && getglobal(Core.Intrinsics, name) isa Core.IntrinsicFunction]
+        reread(data::Any)::Any = Cache.deserialized(Any, IOBuffer(Cache.serialized(data)))
+        @test length(intrinsics) > 80 && all(intrinsic -> reread(intrinsic) === intrinsic, intrinsics)
+        # Mooncake signature holds intrinsic as type parameter; relocating entry keeps it too.
+        signature = Tuple{typeof(identity), Val{Core.Intrinsics.add_int}}
+        @test reread(signature) === signature && reread(Any[signature, Core.Intrinsics.mul_int]) == Any[signature, Core.Intrinsics.mul_int]
+        @test_throws TypeError Cache.deserialized(Int, IOBuffer(Cache.serialized("text")))
+        mktempdir() do directory
+            Cache.store!(directory, "intrinsic", "key", Any["/a/b/c.jl", signature]; root = "/a/b")
+            @test Cache.lookup(Vector{Any}, directory, "intrinsic", "key"; root = "/q") == Any["/q/c.jl", signature]
+        end
+    end
+
     @testset "prune" begin
         mktempdir() do directory
             names = [bytes2hex(rand(RandomDevice(), UInt8, 16)) for _ in 1:3]
@@ -486,7 +503,7 @@ end
                     first(held.file) == b || continue
                     callee = any(==("call Stored.first_part") ∘ first, held.names) ? "faker" : "fake"
                     fake = Corset.Facts.FailingCall(span, span, callee, Corset.Facts.Confidence.definite)
-                    bytes = Corset.Inference.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
+                    bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
                     store[name] = Corset.Inference.Entry(held.file, held.methods, held.staged, held.names, bytes, held.effects)
                 end
                 Cache.store!(cache, store_entry, key, store; root = nothing)

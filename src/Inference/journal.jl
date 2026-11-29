@@ -36,7 +36,7 @@ function whole_records(path::String)::Tuple{Vector{Record}, Int}
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
-            push!(found, deserialize(IOBuffer(read(io, width)))::Record)
+            push!(found, deserialized(Record, IOBuffer(read(io, width))))
             ending = position(io)
         end
         found, ending
@@ -101,9 +101,7 @@ method_label(method::Method)::String = "$(method.module).$(method.name) at $(bas
 
 """Write `record` to `journal` and flush it, so process that aborts next leaves it on disk."""
 function record!(journal::Journal, record::Record)::Nothing
-    buffer = IOBuffer()
-    serialize(buffer, record)
-    bytes = take!(buffer)
+    bytes = serialized(record)
     # One write of length and bytes, so torn record is short and `records` can tell.
     write(journal.io, [reinterpret(UInt8, [length(bytes)]); bytes])
     flush(journal.io)

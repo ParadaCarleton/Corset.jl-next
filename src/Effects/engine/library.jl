@@ -1,3 +1,5 @@
+using ...Inference: names_package!, edge_instance
+
 """
 Instance key of `instance`: canonical texts of its method signature and specialization (`type_text!`). Library cache lists
 instance key of each entry, so lookup walks closure of listed instance only (`listed!`).
@@ -337,7 +339,7 @@ when throw helper verdict entry keeps no longer holds (`helper!`). Hit joins `ru
 function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, String}, instance::Core.MethodInstance)::Union{Nothing, T} where {T}
     stamped = isnothing(key) ? nothing : get(run.cache.library.entries, key, nothing)
     isnothing(stamped) && return nothing
-    entry = deserialize(IOBuffer(stamped.bytes))::LibraryEntry
+    entry = deserialized(LibraryEntry, IOBuffer(stamped.bytes))
     for (callee, verdict) in entry.helpers
         helper!(run, instance, callee) == verdict || return nothing
     end

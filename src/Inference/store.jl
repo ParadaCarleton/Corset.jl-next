@@ -411,7 +411,7 @@ function valid_entry(store::Store, key::String, hashes::AbstractDict{String, Str
     for staged in entry.staged
         method = get(index, staged.method, nothing)
         isnothing(method) && return nothing
-        specialized = instance(method, deserialize(IOBuffer(staged.signature))::Type)
+        specialized = instance(method, deserialized(Type, IOBuffer(staged.signature)))
         isnothing(specialized) && return nothing
         code = cached_digest(memo, journal, specialized, staged.key)
         (isnothing(code) || code != staged.code) && return nothing
@@ -499,14 +499,11 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
     return Entry(entry.file, digests, append!(copy(entry.staged), Staged[something(record) for record in records]), names, entry.inferred, entry.effects)
 end
 
-"""Serialized bytes of `data`, as store entry holds it."""
-serialized(@nospecialize(data::Any))::Vector{UInt8} = (bytes = IOBuffer(); serialize(bytes, data); take!(bytes))
-
 """
 Digest of serialized `data`: printed types depend on `Main` imports. Vector of `Any` compiles serializer once; tuple of
 types would compile it once per tuple type.
 """
-digest(@nospecialize(data::Any))::String = bytes2hex(sha256(sprint(serialize, Any[data])))
+digest(@nospecialize(data::Any))::String = bytes2hex(sha256(serialized(Any[data])))
 
 """Leading 16 hex digits of `digest`: name meaning (`meanings`) only has to change when name changes."""
 short(digest::String)::String = first(digest, 16)
