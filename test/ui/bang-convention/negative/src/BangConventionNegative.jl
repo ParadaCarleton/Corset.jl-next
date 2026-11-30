@@ -24,6 +24,9 @@ feed(push_to::Base.Fix1{typeof(push!), Vector{Int}}, x::Int) = (push_to(x); noth
 const SQUARES = Dict{Int, Int}()
 square(n::Int) = get!(() -> n^2, SQUARES, n)
 
+# Result may hold non-const `Core._parse` of other module, which package code never rebinds: `SQUARES` stays private.
+parsed(text::String) = Meta.parse(text)
+
 # Private global that two methods touch: `total` returns its contents, never global itself.
 const TOTAL = Ref(0)
 record(x::Int) = (TOTAL[] += x; nothing)
