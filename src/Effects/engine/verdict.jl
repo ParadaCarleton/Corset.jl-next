@@ -301,19 +301,24 @@ function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, re
         closed[method] = get(closed, method, false) || record.closed_world
         isnothing(record.cut) || haskey(cuts, method) || (cuts[method] = something(record.cut))
     end
-    verdicts = MethodVerdict[]
-    for site in package.methods
-        haskey(found, site.method) || continue
+    function site_verdict(site::MethodSite)::MethodVerdict
         writes, reads, blind_writes, blind_reads, aliases, unguarded, calls = found[site.method]
         complete = !(site.method in incomplete) && !haskey(cuts, site.method)
-        verdict = MethodVerdict(
+        return MethodVerdict(
             site, worst(writes), worst(reads), blind_order(blind_writes), blind_order(blind_reads), text_order(unique!(aliases), repr), text_order(unique!(unguarded), repr),
             call_order(calls), complete, closed[site.method],
         )
+    end
+    verdicts = MethodVerdict[]
+    for site in package.methods
+        haskey(found, site.method) || continue
+        verdict = site_verdict(site)
         push!(verdicts, verdict)
         append!(spots, (access.spot for access in [verdict.blind_writes; verdict.blind_reads]))
         # Write keeps its certainty with cut; only verdict none goes to coverage line.
         haskey(cuts, site.method) && isempty(verdict.writes) && isempty(verdict.blind_writes) && push!(spots, BlindSpot(CUT, cuts[site.method]))
     end
+    # Keyword body verdicts serve `EffectsFacts.keyword_bodies`; method that calls body counts its blind spots.
+    append!(verdicts, (site_verdict(site) for site in package.keyword_bodies if haskey(found, site.method)))
     return verdicts, unique!(spots)
 end

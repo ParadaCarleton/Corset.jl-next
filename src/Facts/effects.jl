@@ -480,7 +480,11 @@ struct MethodEffects
     claims::Vector{Symbol}
 end
 
-"""`effects` stage facts: facts per package method with units."""
+"""
+`effects` stage facts: facts per package method with units. `keyword_bodies`: facts of keyword bodies (`#f#1`) of
+package methods with keywords. Method with keywords calls its body, so rules follow calls into it; no rule reports it.
+"""
 struct EffectsFacts
     methods::Vector{MethodEffects}
+    keyword_bodies::Vector{MethodEffects}
 end
