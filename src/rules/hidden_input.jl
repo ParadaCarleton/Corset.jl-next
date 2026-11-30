@@ -422,7 +422,7 @@ function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFa
 end
 
 """Whether package callee at cause of hidden read `entry` of `method` takes same input (`hides`), so it reports read."""
-function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, Set{Union{Symbol, GlobalRef}}}, modules::AbstractVector{Module})::Bool
+function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, modules::AbstractVector{Module})::Bool
     return any(callee -> haskey(hides, callee) && first(entry) in hides[callee], package_callees(method, entry[2].cause, modules))
 end
 
