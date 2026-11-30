@@ -70,7 +70,8 @@ held_object(ref::GlobalRef)::Union{Nothing, Some{Any}} = isdefinedglobal(ref.mod
 
 """
 Whether write to `place` of global `ref` assigns binding itself: place has no steps, and binding type is bits type, so
-no object sits there (`global calls::Int += 1`). Facts give `Ref` contents place of binding too (`COUNTER[] = 0`).
+no object sits there (`global calls::Int += 1`). Place without steps is also object that binding holds: `Ref`
+contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
     steps = place_steps(place)
