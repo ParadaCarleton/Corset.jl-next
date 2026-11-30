@@ -76,13 +76,18 @@ end
     end
     @testset "evidence" begin
         # Message lists first three distinct types; stand-ins print as models.
-        @test Corset.Guesses.evidence(Any[Int8, Int16, Int8, Int32, Int64], Main) == ["Int8", "Int16", "Int32"]
-        @test Corset.Guesses.evidence(Any[FloatStandIn, GuessScope.Circle], GuessScope) == ["Float32", "Circle"]
+        @test Corset.Guesses.evidence!(Corset.Guesses.EvidenceTexts(), Any[Int8, Int16, Int8, Int32, Int64], Main) == ["Int8", "Int16", "Int32"]
+        @test Corset.Guesses.evidence!(Corset.Guesses.EvidenceTexts(), Any[FloatStandIn, GuessScope.Circle], GuessScope) == ["Float32", "Circle"]
         # Closure types of pullbacks once filled whole message line.
-        @test Corset.Guesses.evidence(Any[Tuple{Vector{Float64}, Dict{String, Vector{Int}}}, Union{Int, Nothing}], Main) == ["Tuple{…}", "Union{Nothing, Int64}"]
+        @test Corset.Guesses.evidence!(Corset.Guesses.EvidenceTexts(), Any[Tuple{Vector{Float64}, Dict{String, Vector{Int}}}, Union{Int, Nothing}], Main) == ["Tuple{…}", "Union{Nothing, Int64}"]
         # Each distinct type prints once, and printing stops at third text: result evidence once printed every observed call.
         PRINTS[] = 0
-        @test Corset.Guesses.evidence(Any[fill(Printed{1}, 100); Printed{2}; Printed{1}; Printed{3}; Printed{4}], Main) == ["Printed1", "Printed2", "Printed3"] && PRINTS[] == 3
+        @test Corset.Guesses.evidence!(Corset.Guesses.EvidenceTexts(), Any[fill(Printed{1}, 100); Printed{2}; Printed{1}; Printed{3}; Printed{4}], Main) == ["Printed1", "Printed2", "Printed3"] && PRINTS[] == 3
+        # Guesses of one run share texts: type printed for earlier guess prints no more.
+        PRINTS[], known = 0, Corset.Guesses.EvidenceTexts()
+        @test Corset.Guesses.evidence!(known, Any[Printed{1}, Printed{2}], Main) == ["Printed1", "Printed2"]
+        @test Corset.Guesses.evidence!(known, Any[Printed{2}, Printed{1}], Main) == ["Printed2", "Printed1"]
+        @test PRINTS[] == 2
     end
     @testset "named type" begin
         named(text) = Corset.Guesses.named_type(text, @__MODULE__)
