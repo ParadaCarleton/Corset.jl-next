@@ -102,10 +102,13 @@ method_entry(path::String)::String = "$path\nmethod store"
 store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::String =
     Cache.method_key(path, something(project_root(path)), [file.path for file in files], Inference.shape(package), Base.load_path(), cache)
 
-"""Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and store it holds: empty on miss."""
-function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Inference.Store}
+"""
+Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds
+(`Inference.saved_store`): `nothing` on miss.
+"""
+function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Union{Nothing, Vector{UInt8}}}
     key = store_key(path, package, files, cache)
-    return key, something(Cache.lookup(Inference.Store, cache, method_entry(path), key; root = nothing), Inference.Store())
+    return key, Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
 end
 
 """
@@ -119,37 +122,35 @@ Stage times go to `timings` unless `nothing`.
 """
 function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, shipped::Union{Nothing, Function}, directory::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
-    key, cached = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
-    # Entries of runs that crashed serve as store, so finished work stays done.
-    store = isnothing(directory) ? cached : merge(something(cached, Inference.Store()), Inference.finished_store(Inference.records(directory)))
-    # Effects run reads effects record of each stored unit, so entry without one infers again.
-    effects && !isnothing(store) && filter!(pair -> !isempty(last(pair).effects), store)
+    key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
+    # Crash journal records store keys, so journal run keeps store without cache too.
+    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
     partition = isnothing(cache) ? "" : Cache.library_partition()
     cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
     read_shipped = effects && !isnothing(shipped)
     library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
     stages(journal::Union{Nothing, Inference.Journal}, sink::Union{Nothing, Sink}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, sink)
-    facts, spots, stored, run, lifecycle_found = isnothing(directory) ? stages(nothing, timings) : journaled(stages, directory, timings)
-    isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, something(stored); root = nothing), timings, "method store write")
+    facts, spots, runtime, run, lifecycle_found = isnothing(directory) ? stages(nothing, timings) : journaled(stages, directory, timings)
+    isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, Inference.saved_store(something(runtime)); root = nothing), timings, "method store write")
     isnothing(cache) || isnothing(run) || timed(() -> Cache.keep_library!(library_directory, partition, run.library.entries, run.hits, Cache.LIBRARY_BYTES), timings, "library write")
     return isnothing(run) ? (facts, spots, nothing, BlindSpot[], lifecycle_found) : (facts, spots, run.facts, run.spots, lifecycle_found)
 end
 
 """
-Facts and blind spots of `inference` stage on `package` with method `store`, store this run used when `keep` (else
-`nothing`), `effects` stage run when `effects` (`Effects.StageRun`) with `library` cache, and `lifecycle` stage facts
-when `lifecycle` too. Crash `journal` covers effects stage and store entries too: index proof infers again, engine
-infers library instances, and entries run generators. Stage times go to `timings` unless `nothing`.
+Facts and blind spots of `inference` stage on `package` with method `store` request, store runtime of this run
+(`nothing` without `store`), `effects` stage run when `effects` (`Effects.StageRun`) with `library` cache, and
+`lifecycle` stage facts when `lifecycle` too. Runtime takes effects records when run `keep`s store. Crash `journal`
+covers effects stage and store records too: index proof infers again, engine infers library instances, and records run
+generators. Stage times go to `timings` unless `nothing`.
 """
-function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.Store}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.Store}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
-    facts, spots, units, used = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
-    # Run without cache drops store, so it fills no entries.
-    filling = keep ? used : nothing
-    effects || return facts, spots, filling, nothing, nothing
+function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
+    facts, spots, units, runtime = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
+    effects || return facts, spots, runtime, nothing, nothing
     run = stage(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
-    kept = isnothing(filling) ? nothing : timed(() -> Effects.with_records(filling, units, run, files, package, journal), timings, "method store update")
-    return facts, spots, kept, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
+    # Run without cache saves no store, so it keeps no records.
+    keep && timed(() -> Effects.store_records!(something(runtime), units, run, journal), timings, "method store update")
+    return facts, spots, runtime, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
 end
 
 """

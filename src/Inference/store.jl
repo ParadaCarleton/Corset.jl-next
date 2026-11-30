@@ -2,7 +2,7 @@
 
 """
 Package `modules`, meaning of each package name (`meanings`), and memos of method store work in one run: answers of
-`names_package!`, `method_id` of each method, and digests by method id or staged key.
+`names_package!`, `method_id` of each method of `method_index`, and digests by method id or staged key.
 """
 struct StoreMemo
     modules::Set{Module}
@@ -425,40 +425,13 @@ function method_index(files::AbstractDict{String, SyntaxFile}, modules::Abstract
     return Dict(id => method for (method, id) in ids if method.dispatch_status != 0), ids
 end
 
-# corset: allow bang-convention -- memo of code digests; result never changes
-"""
-Entry `store` holds under `key` when its source holds for method `site` (`holds`; file `hashes` by path), each
-package name entry read keeps its meaning (`meanings`), each method it read keeps its code, and each generator it read
-gives same code. `index` finds methods by id; `memo` caches digests. Generator runs under crash `journal`
-(`journaled_digest`).
-"""
-function valid_entry(store::Store, key::String, site::MethodSite, hashes::AbstractDict{String, String}, index::AbstractDict{String, Method}, memo::StoreMemo, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
-    entry = get(store, key, nothing)
-    (isnothing(entry) || !holds(entry.source, site, hashes)) && return nothing
-    for (name, meaning) in entry.names
-        get(memo.meanings, name, "") == meaning || return nothing
-    end
-    for (id, code) in entry.methods
-        method = get(index, id, nothing)
-        (isnothing(method) || get!(() -> code_digest(method, memo.modules), memo.codes, id) != code) && return nothing
-    end
-    for staged in entry.staged
-        method = get(index, staged.method, nothing)
-        isnothing(method) && return nothing
-        specialized = instance(method, deserialized(Type, IOBuffer(staged.signature)))
-        isnothing(specialized) && return nothing
-        code = cached_digest(memo, journal, specialized, staged.key)
-        (isnothing(code) || code != staged.code) && return nothing
-    end
-    return entry
-end
-
 """
 Store entry of `inferred` result of `site` on `signature`, whose inferences gave compiler `edges`, call signatures of
-typed code included (`call_signatures`); `nothing` when result holds span in other analyzed file (`framed_result`) or
-walk gives none (`dependency_methods!`). `memo` caches ids and digests; `hashes` give file digests by path.
+typed code included (`call_signatures`); `nothing` when result holds span in other analyzed file (`framed_result`), walk gives none (`dependency_methods!`),
+generator crashed earlier run (crash `journal`), or it reads method outside `method_index`. `memo` caches digests;
+`hashes` give file digests by path.
 """
-function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
+function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
     result = framed_result(site, inferred, hashes, keys(files))
     isnothing(result) && return nothing
     read = dependency_methods!(memo, edges, files)
@@ -471,9 +444,10 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
         push!(found, site.method)
     end
     package_types!(types, memo.named, signature, memo.modules)
-    # Unit start record of crash journal covers generators that run here.
-    digests, records = method_digests!(memo, found), Staged[something(staged_record(memo, specialized, nothing)) for specialized in generated]
-    return Entry(first(result), digests, records, read_names(memo, callees, types), last(result), UInt8[])
+    # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
+    digests, records = method_digests!(memo, found), [staged_record(memo, specialized, journal) for specialized in generated]
+    (isnothing(digests) || any(isnothing, records)) && return nothing
+    return Entry(first(result), digests, Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
 end
 
 """
@@ -504,15 +478,7 @@ end
 """Digest of `bytes` of `text`."""
 text_digest(text::String, bytes::UnitRange{<:Integer})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
 
-"""Whether entry `source` holds for method `site`: same file, and text in scope keeps its digest (file `hashes` by path)."""
-function holds(source::Source, site::MethodSite, hashes::AbstractDict{String, String})::Bool
-    source.path == site.file.path || return false
-    source.scope == Scope.file && return get(hashes, source.path, "") == source.digest
-    lines = region(site)
-    return !isnothing(lines) && text_digest(site.file.text, lines) == source.digest
-end
-
-"""Frame that spans of entry with `source` count from in run where method has `site`; `holds` must hold."""
+"""Frame that spans of entry with `source` count from in run where method has `site`; source must hold (`read_inputs`)."""
 function entry_frame(source::Source, site::MethodSite)::Frame
     return Frame(source.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
 end
@@ -530,22 +496,27 @@ function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDic
     return isnothing(bytes) ? nothing : (Source(path, Scope.file, hashes[path]), bytes)
 end
 
-"""Digest of each method in `found` by id, once per id; `memo` caches ids and digests."""
-function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Vector{Pair{String, String}}
-    methods = Dict(get!(() -> method_id(method), memo.ids, method) => method for method in found)
+"""
+Digest of each method in `found` by id, once per id; `memo` caches digests. `nothing` when one lies outside
+`method_index`: store input (`method_code`) cannot read it.
+"""
+function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Union{Nothing, Vector{Pair{String, String}}}
+    all(method -> haskey(memo.ids, method), found) || return nothing
+    methods = Dict(memo.ids[method] => method for method in found)
     return [id => get!(() -> code_digest(method, memo.modules), memo.codes, id) for (id, method) in methods]
 end
 
 # corset: allow bang-convention -- memo of method ids and digests; crash journal records progress
 """
-Store record of generator instance `specialized`; `memo` caches method ids and digests. Generator runs under crash
-`journal` (`journaled_digest`); `nothing` when earlier run crashed there.
+Store record of generator instance `specialized`; `memo` caches digests. Generator runs under crash `journal`
+(`journaled_digest`); `nothing` when earlier run crashed there, or generator lies outside `method_index`.
 """
 function staged_record(memo::StoreMemo, specialized::Core.MethodInstance, journal::Union{Nothing, Journal})::Union{Nothing, Staged}
     method, key = specialized.def::Method, entry_key(specialized.def::Method, specialized.specTypes)
+    haskey(memo.ids, method) || return nothing
     code = cached_digest(memo, journal, specialized, key)
     isnothing(code) && return nothing
-    return Staged(get!(() -> method_id(method), memo.ids, method), serialized(specialized.specTypes), key, code)
+    return Staged(memo.ids[method], serialized(specialized.specTypes), key, code)
 end
 
 # corset: allow bang-convention -- memo of code digests; crash journal records progress
@@ -567,14 +538,15 @@ function journaled_digest(journal::Union{Nothing, Journal}, specialized::Core.Me
     marked in journal.crashed && return nothing
     record!(journal, start_record(marked, method_label(specialized.def::Method) * " generator", true))
     code = staged_digest(specialized, modules)
-    record!(journal, finish_record(marked, nothing))
+    record!(journal, finish_record(marked))
     return code
 end
 
 """
 `entry` that also reads package methods, generator instances and package names of inference behind compiler `edges`;
-`nothing` when edges are unknown, walk gives none (`dependency_methods!`), or generator crashed (`staged_record`).
-Offset inference of effects stage can read methods unit inference never reached. `memo` caches ids and digests.
+`nothing` when edges are unknown, walk gives none (`dependency_methods!`), generator crashed (`staged_record`), or
+entry reads method outside `method_index`.
+Offset inference of effects stage can read methods unit inference never reached. `memo` caches digests.
 """
 function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, AbstractVector{Any}}, files::AbstractDict{String, SyntaxFile}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
     isnothing(edges) && return nothing
@@ -582,11 +554,11 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
     found, generated, callees, types = read
-    records = [staged_record(memo, specialized, journal) for specialized in generated]
-    any(isnothing, records) && return nothing
-    digests = unique!(append!(copy(entry.methods), method_digests!(memo, found)))
+    records, read_digests = [staged_record(memo, specialized, journal) for specialized in generated], method_digests!(memo, found)
+    (isnothing(read_digests) || any(isnothing, records)) && return nothing
+    digests = unique!(append!(copy(entry.methods), read_digests))
     names = sort!(unique!(append!(copy(entry.names), read_names(memo, callees, types))))
-    return Entry(entry.source, digests, append!(copy(entry.staged), Staged[something(record) for record in records]), names, entry.inferred, entry.effects)
+    return Entry(entry.source, digests, unique!(staged -> staged.key, append!(copy(entry.staged), Staged[something(record) for record in records])), names, entry.inferred, entry.effects)
 end
 
 """

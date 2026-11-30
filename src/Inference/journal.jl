@@ -1,6 +1,6 @@
 """
 Record of crash journal: inference of store `key` started (`finished` false; `label` names method for crash note), or
-finished with store `entry` (`nothing` when store keeps none). Start is `alone` when no other inference runs beside it.
+finished. Start is `alone` when no other inference runs beside it.
 Journal lets relaunching process run inference again past native abort that Julia `try` cannot catch (`architecture.md`,
 process model).
 """
@@ -9,14 +9,13 @@ struct Record
     label::String
     finished::Bool
     alone::Bool
-    entry::Union{Nothing, Entry}
 end
 
 """Start record of store `key`; `alone` when no other inference runs beside it."""
-start_record(key::String, label::String, alone::Bool)::Record = Record(key, label, false, alone, nothing)
+start_record(key::String, label::String, alone::Bool)::Record = Record(key, label, false, alone)
 
-"""Finish record of store `key` with store `entry`."""
-finish_record(key::String, entry::Union{Nothing, Entry})::Record = Record(key, "", true, true, entry)
+"""Finish record of store `key`."""
+finish_record(key::String)::Record = Record(key, "", true, true)
 
 """Journal file of journal `directory`; directory also holds `log_file`."""
 journal_file(directory::String)::String = joinpath(directory, "journal")
@@ -69,9 +68,6 @@ crashed(records::AbstractVector{Record})::Set{String} = Set(record.key for recor
 
 """Keys of inferences that ran beside crashed one: unfinished start of `records` beside other inference."""
 suspects(records::AbstractVector{Record})::Set{String} = Set(record.key for record in unfinished(records) if !record.alone)
-
-"""Store of entries that finished records of `records` hold."""
-finished_store(records::AbstractVector{Record})::Store = Store(record.key => something(record.entry) for record in records if record.finished && !isnothing(record.entry))
 
 """
 Crash journal open for one run: stream that appends records, keys whose inference crashed earlier runs, and keys that

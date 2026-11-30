@@ -413,7 +413,7 @@ function inferred!(run::Run, instance::Core.MethodInstance)::Union{Tuple{CC.Infe
     isnothing(frame) || (run.cache.edges[instance] = frame.edges)
     # Model-type inference of cut check runs inside journal record too; library cache can spare it.
     cut = !isnothing(frame) && get!(() -> stored_or_cut!(run, instance, frame), run.cuts, instance)
-    isnothing(journal) || record!(journal, finish_record(key, nothing))
+    isnothing(journal) || record!(journal, finish_record(key))
     return isnothing(frame) ? "inference gave no code" : (frame, cut)
 end
 

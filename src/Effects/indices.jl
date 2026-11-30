@@ -897,7 +897,7 @@ function offset_inference(typed::TypedCode, signature::Type, journal::Union{Noth
     inferred = Inference.infer(method, signature)
     # Spans of unit fit offset code only when both lower alike; generator runs again, so journal covers check.
     mapped = isnothing(inferred) || !Base.hasgenerator(method) || same_lowered(typed.frame.linfo, inferred.instance, world)
-    isnothing(journal) || Inference.record!(journal, Inference.finish_record(key, nothing))
+    isnothing(journal) || Inference.record!(journal, Inference.finish_record(key))
     isnothing(inferred) && return OFFSET_UNINFERRED
     return mapped ? inferred : OFFSET_UNMAPPED
 end

@@ -534,7 +534,7 @@ end
             fixed, plain = cached_corset(cache, "fix", directory), corset("fix", other)
             @test fixed[1:2] == plain[1:2] && read(joinpath(directory, "a.jl"), String) == read(joinpath(other, "a.jl"), String)
         end
-        # Rerun after edit takes facts of unchanged files from method store. New method drops only entries that call its function.
+        # Rerun after edit takes facts of unchanged files from method store. New method drops only summaries that call its function.
         entry = "\"\"\"Package with two files.\"\"\"\nmodule Stored\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nend\n"
         first_part, second_part = "first_part(x::Real) = x + 1\n", "second_part(x::Real) = x * 2\nthird_part(x::Real) = first_part(x)\n"
         with_package(@__DIR__, "Stored", "src/Stored.jl" => entry, "src/a.jl" => first_part, "src/b.jl" => second_part) do package
@@ -542,20 +542,23 @@ end
                 @test first(cached_corset(cache, "check", package)) == 0
                 checked, store_entry = realpath(package), Corset.Engine.method_entry(realpath(package))
                 key, b = readline(Cache.entry(cache, store_entry)), joinpath(realpath(package), "src", "b.jl")
-                store = Cache.lookup(Corset.Inference.Store, cache, store_entry, key; root = nothing)
-                # Entries of `b.jl` that claim failing call show store serves facts: `fake` for `second_part`, `faker` for `third_part`.
+                salsa, inference = Corset.Inference.Salsa, Corset.Inference
+                store = salsa.load(IOBuffer(something(Cache.lookup(Vector{UInt8}, cache, store_entry, key; root = nothing))); version = inference.STORE_VERSION)
+                # Summaries of `b.jl` that claim failing call show store serves facts: `fake` for `second_part`, `faker` for `third_part`.
                 span = Corset.Facts.Span(b, 1, 11, Corset.Facts.Precision.exact)
-                # Fakes take file scope, so any edit of `b.jl` drops them.
-                source = Corset.Inference.Source(b, Corset.Inference.Scope.file, (text = read(b, String); Corset.Inference.text_digest(text, 1:ncodeunits(text))))
-                for (name, held) in store
-                    held.source.path == b || continue
-                    callee = any(==("call Stored.first_part") ∘ first, held.names) ? "faker" : "fake"
-                    fake = Corset.Facts.FailingCall(span, span, callee, Corset.Facts.Confidence.definite)
+                # Fakes keep inputs of their method, so edit in lines of `second_part` drops its fake. File scope keeps span in place.
+                reads_first = salsa.InputKey{typeof(inference.name_meaning)}(("call Stored.first_part",))
+                for held in values(salsa.storage(store).derived_function_maps[salsa.DerivedKey{typeof(inference.unit_summary), Tuple{String}}])
+                    source = first(held.value)
+                    source.path == b || continue
+                    fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)
                     bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
-                    store[name] = Corset.Inference.Entry(source, held.methods, held.staged, held.names, bytes, held.effects)
+                    held.value = (inference.Source(source.path, inference.Scope.file, source.digest), bytes)
                 end
-                Cache.store!(cache, store_entry, key, store; root = nothing)
-                # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its entry.
+                forged = IOBuffer()
+                salsa.save(forged, store; version = inference.STORE_VERSION)
+                Cache.store!(cache, store_entry, key, take!(forged); root = nothing)
+                # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its summary.
                 # Rerun in process keeps loaded module (`Base.require`), so new lines run in it at their file lines.
                 # Rerun of old line would overwrite its method (`method-overwrite`).
                 added, a = "first_part(x::Int) = x - 1\nunrelated(x::Int) = x\n", joinpath(checked, "src", "a.jl")
@@ -563,7 +566,7 @@ end
                 include_string(Base.root_module(Base.identify_package("Stored")), "\n" * added, a)
                 rerun = cached_corset(cache, "check", package)[2]
                 @test occursin("call to `fake` never succeeds", rerun) && !occursin("call to `faker` never succeeds", rerun)
-                write(b, second_part * "\n")
+                write(b, replace(second_part, "x * 2" => "x * 3"))
                 @test first(cached_corset(cache, "check", package)) == 0
                 rm(Cache.entry(cache, store_entry))
                 write(b, second_part)

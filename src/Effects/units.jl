@@ -324,28 +324,29 @@ function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothi
 end
 
 """
-Store `used` where each entry without effects record takes one: typed unit of `units` its name record and engine
-verdict in effects `run`, other unit (no code) `nothing`. Filled entry also reads methods behind compiler edges of its
-effects stage; entry drops when they are unknown (`Inference.with_edges!`). Generators run under crash `journal`.
-Stored entries keep theirs.
+Keep effects record of each unit that inference stage of store `runtime` inferred (`Inference.keep_record!`): typed unit
+of `units` its name record and engine verdict in effects `run`, other unit (no code) `codeless_record`. Record also
+reads methods behind compiler edges of its effects stage; unit keeps no record when they are unknown
+(`Inference.with_edges!`). Generators run under crash `journal`. Units store served keep their records.
 """
-function with_records(used::Inference.Store, units::Inference.Units, run::StageRun, files::AbstractVector{SyntaxFile}, package::PackageFacts, journal::Union{Nothing, Inference.Journal})::Inference.Store
-    bytes, read, by_path = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}(), Dict(file.path => file for file in files)
+function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun, journal::Union{Nothing, Inference.Journal})::Nothing
+    context = Inference.store_context(runtime)
+    bytes, read = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}()
     for (typed, record, verdict, unit_edges) in zip(units.typed, run.fresh, run.verdicts, run.edges)
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
         isnothing(record) && haskey(bytes, key) && continue
-        entry = get(used, key, nothing)
-        isnothing(entry) && continue
+        made = get(context.fresh, key, nothing)
+        isnothing(made) && continue
         # Record with span in analyzed file outside entry scope stays out: next `effects` run infers its unit again.
-        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(entry.source, typed.site), keys(by_path)), UInt8[]), unit_edges
+        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), keys(context.files)), UInt8[]), unit_edges
     end
-    none, memo = Summaries.codeless_record(), Inference.StoreMemo(package, IdDict{Method, String}())
-    filled(key::String, entry::Inference.Entry)::Union{Nothing, Inference.Entry} = Inference.with_edges!(memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, get(bytes, key, none)), get(read, key, Any[]), by_path, journal)
-    store = Inference.Store()
-    for (key, entry) in used
-        kept = isempty(entry.effects) ? filled(key, entry) : entry
-        isnothing(kept) || (store[key] = kept)
+    none = Summaries.codeless_record()
+    for (key, (id, entry)) in context.fresh
+        record = get(bytes, key, none)
+        isempty(record) && continue
+        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, record), get(read, key, Any[]), context.files, journal)
+        isnothing(filled) || Inference.keep_record!(runtime, key, id, something(filled))
     end
-    return store
+    return nothing
 end

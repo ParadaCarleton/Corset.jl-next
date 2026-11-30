@@ -16,8 +16,10 @@ Compile of Corset code in new process is separate work: precompile coverage and 
 
 ### Inputs
 
-Run sets every input at start (`set_input!`) from source or loaded package. Equal value keeps its revision (Salsa early exit).
-Corset declares no lazy input: verification of `report()` reads every input, so a lazy callback saves no work.
+Run sets input that every run reads at start (`set_input!`): `file_text`, `environment`, `package_shape`.
+Equal value keeps its revision (Salsa early exit).
+Method store inputs are lazy (`@declare_input` with callback): run reads only inputs that saved values name.
+So check of saved summary runs no generator and digests no method that summary did not read.
 
 | Input | Value |
 |---|---|
@@ -26,7 +28,12 @@ Corset declares no lazy input: verification of `report()` reads every input, so 
 | `package_shape()` | Pirate method files and foreign callee method ids (`architecture.md`, Cache) |
 | `method_code(id)` | Code digest of package method: lowered code without line table, package bindings it reads |
 | `name_meaning(name)` | Callee name: ids of its package methods. Type name: layout |
-| `generated_code(instance)` | Generated code of `@generated` instance |
+| `generated_code(key, id, signature)` | Digest of code that generator of method gives for signature |
+| `method_file(id)` | Path of file that defines package method |
+| `method_text(id)` | Digest of method lines (`region`) |
+| `file_digest(path)` | Digest of analyzed file, for summary with spans outside method lines |
+
+Method input of method outside package index reads `""`. Entry that reads such method is not kept.
 
 Corset producer digest is storage key, not input: other producer drops whole storage.
 Candidate: ExpressionExplorer.jl (Pluto dependency analysis) lists globals each top-level expression defines and reads, from syntax only.
@@ -38,18 +45,20 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 |---|---|---|
 | `syntax_tree(path)` | `file_text` | no (transparent) |
 | `syntax_findings(path)` | `syntax_tree` | yes |
-| `method_lines(id)` | `file_text` of method file | yes |
 | `typed_code(id, signature)` | compiler | no (transparent) |
-| `unit_summary(id, signature)` | `method_lines`, `method_code` and `name_meaning` of each compiler edge, `generated_code` | yes |
-| `unit_record(id, signature)` | `unit_summary`, `typed_code` | yes |
+| `unit_summary(key)` | `method_file`, `method_text` or `file_digest`, `method_code` and `name_meaning` of each compiler edge, `generated_code` | yes |
+| `unit_record(key)` | `unit_summary`, inputs of entry that effects stage edges extend | yes |
 | `call_components()` | `unit_summary` of all units | yes |
 | `component_verdicts(component)` | `unit_record` of members, `component_verdicts` of callee components, `library_summary` | yes |
 | `library_summary(closure_key)` | `environment` | yes |
 | `method_facts(id)` | `unit_summary`, `component_verdicts` of its units | yes |
 | `report()` | `method_facts` of all methods, `syntax_findings`, settings | no |
 
-- `method_lines` keeps spans relative to method start. Edit outside method lines recomputes it to equal value, so cutoff keeps `unit_summary`.
+- Unit queries take store key (`entry_key`: method id and signature).
+- Summary keeps spans relative to method start. Edit outside method lines keeps `method_text`, so `unit_summary` holds.
 - `typed_code` reads compiler. Compiler edges of inference enter as reads of `method_code` and `name_meaning` inside `unit_summary`.
+- Run checks saved summary with `Salsa.valid_value`. On miss it infers unit and puts entry in runtime context (`StoreContext`).
+- Unit query reads entry this run made, and reads each input that entry names. Input that differs from entry throws.
 - Solve iterates over recursive calls, and Salsa rejects query cycles. So one `component_verdicts` query per strongly connected component of call graph.
 - Edit seldom changes components. Then `call_components` recomputes to equal value, and only components that edit reaches solve again.
 
@@ -59,6 +68,10 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 - Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.
 - Lazy input check (in #72): save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.
 - Sweep: `Salsa.sweep!` drops saved values that run did not verify (fork branch `storage-sweep`). Run sweeps before save.
+- Context: save, load and sweep runtime with any context (branch `storage-context`). `Salsa.load` takes context of new run.
+- Derived throw: derived function that throws leaves no cached value (branch `derived-throw`).
+- Valid value: `Salsa.valid_value` gives saved value when it holds, else `nothing`; it never runs function (branch `storage-valid-value`).
+- Corset `[sources]` pins fork commit until upstream merges these changes (julia-vscode/Salsa.jl#73).
 - Values and keys hold plain data: strings, digests, spans, numbers. `Method`, `MethodInstance` and types stay out.
 - Each change gets tests in fork. Upstream PR only after owner approval.
 
@@ -77,6 +90,6 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 
 One stage per PR; each PR deletes hand-written cache code it replaces.
 1. Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.
-2. Inference: `unit_summary` replaces method store.
+2. Inference: `unit_summary` replaces method store. Done.
 3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
 4. External checks per module, when bench shows their work grows with package.
