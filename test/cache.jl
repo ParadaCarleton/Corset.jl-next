@@ -591,3 +591,27 @@ end
         end
     end
 end
+
+# Workload stores sample check, then reads it back under key of Corset `src`. Parallel workers write coverage files
+# into `src` when they stop, so key holds only in serial phase.
+@testset "package workload" begin
+    @test isnothing(Corset.package_workload())
+    # Sample code must run: inference stops at call that always throws, so package image keeps less.
+    sample = Corset.PackageSample
+    @test sample.area(sample.Disk(2)) ≈ 4π
+    @test sample.arithmetic(1.5, 2) isa Real
+    @test sample.integers(7, 2) isa Integer
+    @test sample.reductions([1, 2, 3]) == 39
+    @test length(sample.transforms([3.0, -1.0], 2)) == 10
+    @test sample.matrices([1 2; 3 4]) == 20
+    @test sample.apply(abs, -1) == 3
+    @test sample.describe(1.234) == "value: 1.23 of Float64"
+    @test collect(sample.Countdown(3)) == [3, 2, 1]
+    @test sample.Ones(2) == [1.0, 1.0]
+    @test length(sample.literals()) == 13
+    # Every literal value type JuliaSyntax produces appears in sample, so workload compiles each literal lookup.
+    path = joinpath(pkgdir(Corset), "src", "PackageSample.jl")
+    tree = Corset.Syntax.parse_file(path, read(path, String), Corset.Facts.Role.package).tree
+    spelled = Set(typeof(node.val) for node in Corset.Facts.descendants(tree) if Corset.Syntax.JS.is_literal(node))
+    @test [Int64, Int128, BigInt, UInt8, UInt16, UInt32, UInt64, UInt128, Float32, Float64, Bool, Char, String] ⊆ spelled
+end
