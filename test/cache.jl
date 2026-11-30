@@ -31,11 +31,11 @@ end
         mktempdir(@__DIR__; prefix = ".jl_") do root
             write_files(root, "b.jl" => "", "a/c.jl" => "", ".hidden.jl" => "", ".git/config" => "", "a/.d/e.jl" => "")
             write_files(root, "cache/entry" => "", "cached/entry" => "")
-            # Coverage and allocation output stays out; other file with such suffix stays in.
-            write_files(root, "a/c.jl.4242.cov" => "", "b.jl.17.mem" => "", "d.2024.cov" => "")
+            # Coverage and allocation output beside its source stays out; other file with such suffix stays in.
+            write_files(root, "a/c.jl.4242.cov" => "", "b.jl.17.mem" => "", "d.2024.cov" => "", "e.jl.5.cov" => "")
             symlink(joinpath(root, "a"), joinpath(root, "directory link"))
             symlink(joinpath(root, "b.jl"), joinpath(root, "file link"))
-            @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "d.2024.cov", "file link"])
+            @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "d.2024.cov", "e.jl.5.cov", "file link"])
         end
     end
 
