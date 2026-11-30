@@ -520,8 +520,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         mktempdir() do directory
             mktemp() do path, io
                 probe(journal::Corset.Inference.Journal, sink::Corset.Timings.Sink)::Tuple = Corset.Timings.stage(() -> (read(path, String),), sink, "probe")
-                seen = redirect_stderr(() -> Corset.Engine.journaled(probe, directory, Corset.Timings.Sink(stderr, false)), io)
-                @test only(seen) == "corset: stage probe started\n" && isempty(read(log_file(directory), String))
+                # Note before journal stays in file stream buffer unless journal flushes it.
+                noted() = (println(stderr, "corset: note"); Corset.Engine.journaled(probe, directory, Corset.Timings.Sink(stderr, false)))
+                seen = redirect_stderr(noted, io)
+                @test only(seen) == "corset: note\ncorset: stage probe started\n"
+                @test isempty(read(log_file(directory), String))
             end
         end
     end

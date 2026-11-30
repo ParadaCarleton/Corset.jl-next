@@ -161,6 +161,8 @@ function journaled(stages::Function, directory::String, timings::Union{Nothing, 
     log = Inference.log_file(directory)
     start = isfile(log) ? filesize(log) : 0
     journal = Inference.open_journal(directory)
+    # Earlier notes sit in stderr buffer when stderr is file; they must precede stage lines and stay out of log.
+    flush(stderr)
     # Copy of descriptor 2 keeps writing where stderr wrote before redirect.
     live = isnothing(timings) || timings.io !== stderr ? nothing : open(Libc.dup(RawFD(2)))
     try
