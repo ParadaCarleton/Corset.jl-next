@@ -251,23 +251,27 @@ function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, re
         new_results[method] = get(new_results, method, false) || record.new_result
         isnothing(record.cut) || haskey(cuts, method) || (cuts[method] = something(record.cut))
     end
-    methods = MethodEffects[]
-    for site in package.methods
-        haskey(found, site.method) || continue
+    function site_effects(site::MethodSite)::MethodEffects
         unguarded, calls, loops, selves, reuses, indices = found[site.method]
         verdict = get(verdict_of, site.method, nothing)
         isnothing(verdict) && throw(ArgumentError("engine gives no verdict for $(site.method), which has name tier record"))
         complete = !(site.method in incomplete) && !haskey(cuts, site.method) && verdict.complete
-        effects = MethodEffects(
+        return MethodEffects(
             site, verdict.writes, verdict.reads, verdict.aliases, surest(unguarded, hold_key),
             call_order(calls), surest(loops, loop_key), surest(selves, alias_key), surest(reuses, reuse_key), merged_indices(indices), complete, free[site.method], new_results[site.method],
             name_writes(site.method), claimed_effects(site.method),
         )
+    end
+    methods = MethodEffects[]
+    for site in package.methods
+        haskey(found, site.method) || continue
+        effects = site_effects(site)
         push!(methods, effects)
         # Write keeps its certainty with cut; only method without write goes to coverage line.
         haskey(cuts, site.method) && isempty(effects.writes) && push!(spots, BlindSpot(CUT, cuts[site.method]))
     end
-    return EffectsFacts(methods), unique!(spots)
+    bodies = MethodEffects[site_effects(site) for site in package.keyword_bodies if haskey(found, site.method)]
+    return EffectsFacts(methods, bodies), unique!(spots)
 end
 
 """

@@ -1034,6 +1034,7 @@ Code lives in <code>src/Effects/</code>.</p>
 <h4>Facts</h4>
 <ul>
 <li>Per package method: <code>MethodEffects</code> with writes and reads by place, certainty and cause span; result aliases; holds; call facts; claims.</li>
+<li>Per keyword body (<code>#f#1</code>) of package method with keywords: <code>MethodEffects</code> beside method facts. Rules follow calls into body; no rule reports it.</li>
 <li>Per call statement: callee, kinds of its writes, may throw, terminates, result used or discarded (F54, F86).</li>
 <li>Use counts before compaction: compaction turns each use of constant result into literal.</li>
 <li>Units of method merge by source statement: unit that may throw, writes or uses result decides.</li>

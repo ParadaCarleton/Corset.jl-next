@@ -177,6 +177,7 @@ Facts keep hold count per resource at normal exit and at each statement that may
 #### Facts
 
 - Per package method: `MethodEffects` with writes and reads by place, certainty and cause span; result aliases; holds; call facts; claims.
+- Per keyword body (`#f#1`) of package method with keywords: `MethodEffects` beside method facts. Rules follow calls into body; no rule reports it.
 - Per call statement: callee, kinds of its writes, may throw, terminates, result used or discarded (F54, F86).
 - Use counts before compaction: compaction turns each use of constant result into literal.
 - Units of method merge by source statement: unit that may throw, writes or uses result decides.

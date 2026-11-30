@@ -469,7 +469,9 @@ end
 
 @testset "engine stage" begin
     run = Corset.Effects.effects_facts(PACKAGE, UNITS, nothing, Library())
-    @test [found.site.method for found in run.facts.methods] == [found.site.method for found in FACTS] && length(run.verdicts) == length(UNITS.typed)
+    # Engine verdicts cover package methods, then keyword bodies (`#f#1`) of methods with keywords.
+    @test [found.site.method for found in [run.facts.methods; run.facts.keyword_bodies]] == [found.site.method for found in FACTS]
+    @test !isempty(run.facts.keyword_bodies) && length(run.verdicts) == length(UNITS.typed)
     @test issubset(SPOTS, run.spots)
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         journal = open_journal(directory)
@@ -478,7 +480,7 @@ end
         finally
             close(journal.io)
         end
-        @test length(journaled.facts.methods) == length(FACTS)
+        @test length(journaled.facts.methods) + length(journaled.facts.keyword_bodies) == length(FACTS)
         @test any(record -> startswith(record.key, "effects\n") && !record.finished, records(directory))
     end
 end
