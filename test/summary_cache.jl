@@ -8,7 +8,7 @@ using Corset.Inference: Inference, infer_package, Store, entry_key, edge_instanc
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, root_summary!, same, cached_effects,
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
-    record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, WORK_LIMIT
+    record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, loaded_callee!, WORK_LIMIT
 using EvilArrays: EvilArray
 using Moshi.Match: @match
 using Random: RandomDevice
@@ -365,7 +365,17 @@ end
         @test !isempty(signatures) && keys(lookup.methods) == signatures
         decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame)), lookup, frame), RECORDS, frames)
         decode_all(lookup)
-        @info "warm record decode" bytes = @allocated(decode_all(lookup)) cold = @allocated(decode_all(MethodLookup(lookup.world)))
+        # Warm decode allocates 7.1 MB on 1, 4 and 16 threads; bound keeps twice that.
+        @test @allocated(decode_all(lookup)) < 14_000_000
+        # Signatures new to process compile nothing: `Dict` key compiles `setindex!` once per signature type.
+        # Warm call takes as many methods as timed call, so both run same code.
+        probes = Module()
+        foreach(index -> Core.eval(probes, :(probe(::Val{$index}) = $index)), 1:6)
+        probe_type = Core.eval(probes, :(typeof(probe)))
+        fresh = MethodLookup(Base.get_world_counter())
+        warm, rest = (Type[Tuple{probe_type, Val{index}} for index in indices] for indices in (1:3, 4:6))
+        loaded_callee!(warm, fresh)
+        @test (@timed loaded_callee!(rest, fresh)).compile_time == 0 && length(fresh.methods) == 6
         # Verdicts on all threads match serial verdicts of fresh solve, and serial rerun on same run.
         run, typed_of = solved_run(PACKAGE, UNITS, NONE_STORED, nothing, Library(), WORK_LIMIT, nothing)
         threaded = unit_verdicts!(run, UNITS.typed, typed_of)
@@ -436,6 +446,10 @@ end
             @test all(call -> call.span.first_byte > ncodeunits("# moved\n\n") || call.span.file == caller, facts.failing)
             effects = invokelatest(Corset.Effects.effects_facts, package, again, nothing, Library())
             fresh_effects = invokelatest(Corset.Effects.effects_facts, package, fresh_units, nothing, Library())
+            # Bounds keep twice measured bytes, same on 1, 4 and 16 threads: inference from store 2.0 MB,
+            # effects of stored units 0.34 MB (fresh solve 5.9 MB).
+            @test @allocated(stage(package, files, filled)) < 4_000_000
+            @test @allocated(invokelatest(Corset.Effects.effects_facts, package, again, nothing, Library())) < 700_000
             # Latest world: `repr` of method reads its binding, newer than testset world.
             @test isempty(effects.fresh) && isempty(effects.verdicts) && invokelatest(fact_text, effects.facts) == invokelatest(fact_text, fresh_effects.facts)
             package, files = reloaded("# moved\n\n", "\"text\"", "3")

@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -10,7 +10,7 @@ using Corset.Effects.Summaries:
     element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
-    special_kind, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
+    special_kind, lazy_holder, memo_global, memo_state, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
     beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
     after_successors, component_graph
@@ -122,6 +122,8 @@ draw_chosen_root(values::Vector{Float64})::Vector{Float64} = CASES.draw_each(Ran
     @test (parameter(2), false, definite) in shape(effects(:push_box!, Vector{CASES.Box}, CASES.Box).writes)
     @test effects(:first_view, Vector{Int}).aliases == [parameter(2)]
     @test shape(effects(:zero_view!, Vector{Int}).writes) == [(parameter(2), false, definite)]
+    # `dotview` with range index gives view: broadcast writes argument.
+    @test shape(effects(:zero_head!, Vector{Int}).writes) == [(parameter(2), false, definite)]
     @test effects(:counter_ref).aliases == [global_place(CASES, :COUNTER)]
     @test shape(effects(:reset_counter!).writes) == [(global_place(CASES, :COUNTER), false, definite)]
     @test effects(:boxes_of, CASES.Box).aliases == [parameter(2)] && isempty(effects(:boxes_of, CASES.Box).writes)
@@ -1492,6 +1494,16 @@ four_way(x::Symbol) = x
     @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing)])) == 2
     # Callback mark stays apart too: definite write of callable argument never hides `possible` own write.
     @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing)])) == 2
+    # Sort key runs once per item: `repr` key at every comparison cost seconds on large packages.
+    keyed = Ref(0)
+    @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
+    @test text_order(Symbol[], repr) == Symbol[]
+    # Tie runs once per item that shares its key, and only then: printing signature searches loaded modules.
+    tied = Ref(0)
+    @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
+    @test tie_order(Symbol[], repr, repr) == Symbol[]
+    # Ties compare within one key only: `Int` and `String` ties of different keys never meet.
+    @test tie_order([(2, "b"), (1, 3), (2, "a"), (1, 2)], first, last) == [(1, 2), (1, 3), (2, "a"), (2, "b")]
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
@@ -2190,6 +2202,59 @@ end
 
 const MOONCAKE_STAND_IN, UNKNOWN_PACKAGE = interpreter_module(something(Corset.Effects.Summaries.MOONCAKE.uuid)), interpreter_module(nothing)
 
+"""Root module `GPUToolbox` with lazy value holder and dictionary memo of GPUToolbox shape, under package UUID `uuid` or none."""
+function toolbox_module(uuid::Union{Nothing, Base.UUID})::Module
+    stand_in = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :GPUToolbox, C_NULL)
+    isnothing(uuid) || ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), stand_in, something(uuid))
+    Core.eval(stand_in, :(using Base))
+    Core.eval(
+        stand_in, :(
+            mutable struct LazyInitialized{T}
+                value::Union{Nothing, Some{T}}
+                const lock::ReentrantLock
+            end
+        )
+    )
+    Core.eval(
+        stand_in, :(
+            mutable struct DictMemo{K, V}
+                dict::Dict{K, V}
+                const lock::ReentrantLock
+            end
+        )
+    )
+    return stand_in
+end
+
+"""Name of constant that `@memoize` expansion defines in caller module."""
+const MEMO_GLOBAL = Symbol("##global_cache#1")
+
+"""Name of constant that second `@memoize` expansion defines in caller module."""
+const LIST_GLOBAL = Symbol("##global_cache#2")
+
+"""
+Module of `CUDACore` shape: `@memoize key=device` expansion over `DictMemo` of `toolbox` in `memory`; same holder under
+written name that `clear` empties, and holder argument that `forget` empties. `listed` memoizes vector that `grown`
+pushes onto.
+"""
+function memo_user(toolbox::Module)::Module
+    user = Module(:MemoUser)
+    Core.eval(user, :(const $MEMO_GLOBAL = $toolbox.DictMemo{Int, Int}(Dict{Int, Int}(), ReentrantLock())))
+    Core.eval(user, :(memory(device::Int)::Int = (cache = $MEMO_GLOBAL; Base.@lock cache.lock get!(() -> 2device, cache.dict, device))))
+    Core.eval(user, :(forget(memo::$toolbox.DictMemo{Int, Int})::Nothing = (empty!(memo.dict); nothing)))
+    Core.eval(user, :(const CACHE = $toolbox.DictMemo{Int, Int}(Dict{Int, Int}(), ReentrantLock())))
+    Core.eval(user, :(clear()::Nothing = (empty!(CACHE.dict); nothing)))
+    Core.eval(user, :(const $LIST_GLOBAL = $toolbox.DictMemo{Int, Vector{Int}}(Dict{Int, Vector{Int}}(), ReentrantLock())))
+    Core.eval(user, :(listed(device::Int)::Vector{Int} = (cache = $LIST_GLOBAL; Base.@lock cache.lock get!(() -> Int[], cache.dict, device))))
+    Core.eval(user, :(grown(device::Int)::Nothing = (push!(listed(device), 1); nothing)))
+    return user
+end
+
+const TOOLBOX_STAND_IN, UNKNOWN_TOOLBOX = toolbox_module(something(Corset.Effects.Summaries.GPUTOOLBOX.uuid)), toolbox_module(nothing)
+
+# Top level: engine reads bindings in task world, so module built mid-call has no cache global for it.
+const TOOLBOX_USER, UNKNOWN_USER = memo_user(TOOLBOX_STAND_IN), memo_user(UNKNOWN_TOOLBOX)
+
 """Kinds of accesses in `table` on places with `root`."""
 kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.Type)::Set{EffectKind.T} = Set(kind for (place, _, kind) in keys(table) if root_of(place) == root)
 
@@ -2338,6 +2403,30 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     for stand_in in (UNKNOWN_PACKAGE, MOONCAKE_STAND_IN.Mooncake)
         @test kinds_at(summary_of(stand_in.infer, Symbol, Int).writes, interpreters(stand_in)) == Set([EffectKind.memory])
     end
+    # GPUToolbox `@memoize` cache in gensym global of caller module: lazy init; balanced lock and unlock leave no
+    # write. Same holder under no UUID writes memory.
+    memoized(user::Module)::Set{EffectKind.T} = kinds_at(summary_of(user.memory, Int).writes, Root.Global(GlobalRef(user, MEMO_GLOBAL)))
+    @test memoized(TOOLBOX_USER) == Set([EffectKind.lazy_init])
+    @test memoized(UNKNOWN_USER) == Set([EffectKind.memory])
+    # Holder under written name or in argument is state code can change at will: memory.
+    @test kinds_at(summary_of(TOOLBOX_USER.forget, TOOLBOX_STAND_IN.DictMemo{Int, Int}).writes, Root.Parameter(2)) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(TOOLBOX_USER.clear).writes, Root.Global(GlobalRef(TOOLBOX_USER, :CACHE))) == Set([EffectKind.memory])
+    # Fill of cache is lazy init; write to cached value persists across calls: memory.
+    list_root = Root.Global(GlobalRef(TOOLBOX_USER, LIST_GLOBAL))
+    @test kinds_at(summary_of(TOOLBOX_USER.listed, Int).writes, list_root) == Set([EffectKind.lazy_init])
+    @test EffectKind.memory in kinds_at(summary_of(TOOLBOX_USER.grown, Int).writes, list_root)
+    @test memo_state(Place.At(list_root, Step.Type[]))
+    @test memo_state(Place.At(list_root, Step.Type[Step.Field(:dict)]))
+    @test !memo_state(Place.At(list_root, Step.Type[Step.Field(:dict), Step.Element()]))
+    @test !memo_state(Place.Deep(list_root))
+    @test !memo_state(Place.At(Root.Global(GlobalRef(TOOLBOX_USER, :CACHE)), Step.Type[]))
+    @test lazy_holder(Corset.Effects.Summaries.global_type(GlobalRef(TOOLBOX_USER, :CACHE)))
+    @test !memo_global(GlobalRef(TOOLBOX_USER, :CACHE))
+    @test lazy_holder(TOOLBOX_STAND_IN.LazyInitialized{Int})
+    @test lazy_holder(TOOLBOX_STAND_IN.DictMemo)
+    @test !lazy_holder(UNKNOWN_TOOLBOX.LazyInitialized{Int})
+    @test !lazy_holder(Some{Int})
+    @test !lazy_holder(Union{Int, String})
     # Channel wait changes Base task queues: synchronization, never memory.
     scheduled = summary_of(take_value, Channel{Int}).writes
     for ref in (GlobalRef(Base, :Workqueues), GlobalRef(Base.Partr, :heaps))

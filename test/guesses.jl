@@ -18,6 +18,10 @@ module Shadowing
 end
 """Struct outside `GuessScope`: its name is unbound there."""
 struct Hidden end
+"""Type whose printing counts in `PRINTS`, so tests see how often evidence prints types."""
+struct Printed{N} end
+const PRINTS = Ref(0)
+Base.show(io::IO, ::Type{Printed{N}}) where {N} = (PRINTS[] += 1; print(io, "Printed", N))
 
 @testset "array count parameter" begin
     # `ndims` threw on count `Any` (Interpolations corpus run).
@@ -76,6 +80,9 @@ end
         @test Corset.Guesses.evidence(Any[FloatStandIn, GuessScope.Circle], GuessScope) == ["Float32", "Circle"]
         # Closure types of pullbacks once filled whole message line.
         @test Corset.Guesses.evidence(Any[Tuple{Vector{Float64}, Dict{String, Vector{Int}}}, Union{Int, Nothing}], Main) == ["Tuple{…}", "Union{Nothing, Int64}"]
+        # Each distinct type prints once, and printing stops at third text: result evidence once printed every observed call.
+        PRINTS[] = 0
+        @test Corset.Guesses.evidence(Any[fill(Printed{1}, 100); Printed{2}; Printed{1}; Printed{3}; Printed{4}], Main) == ["Printed1", "Printed2", "Printed3"] && PRINTS[] == 3
     end
     @testset "named type" begin
         named(text) = Corset.Guesses.named_type(text, @__MODULE__)

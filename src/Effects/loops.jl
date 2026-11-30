@@ -104,7 +104,7 @@ function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), 
     position = store ? 1 : bang_function(callee) ? written_position(walk, callee, operands) : nothing
     isnothing(position) && return nothing
     written = operands[position]
-    same = any(origin -> origin in sources, origins(walk, written)) || same_place(walk, written, collection)
+    same = any(@nospecialize(origin) -> origin in sources, origins(walk, written)) || same_place(walk, written, collection)
     # Size change and field store change their operand only; other `!` call can change objects below it.
     relation = same ? Overlap.exact : overlap(walk, written, collection, !store && !(callee in RESIZE_FUNCTIONS))
     relation == Overlap.none && return nothing

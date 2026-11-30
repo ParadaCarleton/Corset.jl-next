@@ -1,7 +1,7 @@
 """Discover files, build facts, run registered rules; apply opt-outs, levels, confidence setting and baseline."""
 module Engine
 
-using ..Facts: Facts, FactSet, Finding, BlindSpot, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts
+using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts
 using ..Rules: REGISTRY, entry
 using ..Config: Config, Flags, Settings, Level, level_of, project_root
 using ..OptOuts: OptOuts
@@ -26,18 +26,23 @@ struct Diagnostic
 end
 
 """
-Result of one run: diagnostics, settings, project root, source text per file, analyzed file count, baselined count,
-stale baseline keys and blind spots. Sources also hold files that labels and blind spots outside analyzed files point at.
+Result of one run: diagnostics, settings, project root, source text per file and its line starts, analyzed file count,
+baselined count, stale baseline keys and blind spots. Sources also hold files that labels and blind spots outside analyzed
+files point at. Constructor computes line starts once per source, so positions of labels cost no scan of text.
 """
 struct Report
     diagnostics::Vector{Diagnostic}
     settings::Settings
     root::String
     sources::Dict{String, String}
+    starts::Dict{String, Vector{Int}}
     analyzed::Int
     baselined::Int
     stale::Vector{Baseline.Key}
     blind_spots::Vector{BlindSpot}
+    function Report(diagnostics::AbstractVector, settings::Settings, root::String, sources::AbstractDict{String, String}, analyzed::Integer, baselined::Integer, stale::AbstractVector, blind_spots::AbstractVector)::Report
+        return new(diagnostics, settings, root, sources, Dict(file => line_starts(text) for (file, text) in sources), analyzed, baselined, stale, blind_spots)
+    end
 end
 
 """Findings of `rules` on `facts`, sorted by file and position."""

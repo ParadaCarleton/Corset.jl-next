@@ -496,9 +496,15 @@ end
     options = "print(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log)"
     @test read(`$tracked --startup-file=no -e $options`, String) == "11"
     @test read(`$(Corset.Launch.untracked(tracked)) --startup-file=no -e $options`, String) == "00"
-    # Relaunched process runs on as many threads as this one.
+    # Relaunched process runs on thread counts user set, else on all cores.
     counts = "print(Threads.nthreads(:default), ',', Threads.nthreads(:interactive))"
-    @test read(`$(Corset.Launch.threaded(Base.julia_cmd())) --startup-file=no -e $counts`, String) == "$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))"
+    @test read(`$(Corset.Launch.threaded(Base.julia_cmd(), (3, 1))) --startup-file=no -e $counts`, String) == "3,1"
+    @test "--threads=auto" in Corset.Launch.threaded(Base.julia_cmd(), nothing).exec
+    asked = "using Corset: Corset; print(Corset.Launch.requested_threads())"
+    plain = addenv(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $asked`, "JULIA_NUM_THREADS" => nothing)
+    @test read(plain, String) == "nothing"
+    @test read(`$(Base.julia_cmd()) --startup-file=no --threads=2,1 --project=$(Base.active_project()) -e $asked`, String) == "(2, 1)"
+    @test read(addenv(plain, "JULIA_NUM_THREADS" => "2"), String) == "(2, 1)"
     # App starts Julia on all cores: Julia default is one thread, so inference and effects would run on one.
     @test TOML.parsefile(joinpath(pkgdir(Corset), "Project.toml"))["apps"]["corset"]["julia_flags"] == ["--threads=auto"]
 end
@@ -582,13 +588,13 @@ end
                 env = Corset.Launch.relocated(Corset.Engine.load_target(root, flags), IOBuffer())
                 @test !isnothing(Corset.Engine.cached(root, flags, Corset.Cache.directory(), Corset.Launch.load_path(env)))
                 @test launched("check", root, "-A", "annotation") == (code, out, "")
-                # Cache hit times lookup only. Stages print as they end: environment, then relaunched process, Corset load leading.
+                # Cache hit times lookup only. Stages print as they end: environment, package images, then relaunched process.
                 hit = launched("check", root, "-A", "annotation", "--timings")
                 @test hit[1:2] == (code, out) && timing_rows(hit[3]) == ["environment", "cache lookup"]
                 fresh = launched("check", root, "-A", "annotation", "--timings", "--no-cache")
                 @test fresh[1:2] == (code, out)
                 # Crash journal of relaunched process serves as method store; run without cache fills none.
-                @test timing_rows(fresh[3]) == ["environment", "load Corset", "discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules", "analysis process"]
+                @test timing_rows(fresh[3]) == ["environment", "package images", "load Corset", "discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules", "analysis process"]
                 # Copy elsewhere reuses environment and analysis of `root`: key names root by anchor, and skips Corset
                 # root, which holds `root`.
                 mktempdir() do elsewhere
@@ -604,6 +610,14 @@ end
                 @test startswith(err, "corset: applied 1 edits\n") && code == 0 && !occursin("shadowed-base", out)
                 code, out, err = launched("check", root, "-A", "shadowed-base")
                 @test code == 0 && !occursin("building environment", err)
+                # Images build before relaunch, in process with relaunch flags: relaunched process loads edited package unbuilt.
+                open(io -> println(io, "# edited"), joinpath(root, "src", "Relaunched.jl"), "a")
+                target = something(Corset.Engine.load_target(root, flags))
+                env = Corset.Launch.relocated(target, IOBuffer())
+                built(name::String)::Bool = success(addenv(`$(Corset.Launch.untracked(Base.julia_cmd())) --startup-file=no --project=$env -e "exit(Base.isprecompiled(Base.identify_package($(repr(name)))) ? 0 : 1)"`, "JULIA_LOAD_PATH" => Corset.Launch.LOAD_PATH))
+                @test !built("Relaunched")
+                Corset.Launch.build_images(env, target, IOBuffer())
+                @test built("Relaunched")
             end
             # Report file holds report alone: text that package prints as it loads goes to standard output.
             mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -639,8 +653,9 @@ end
                 write(joinpath(root, "src", "Crashing.jl"), crashing)
                 code, out, err = launched("check", root)
                 @test code == 0 && occursin("corset: Julia crashed inferring Crashing.outer at Crashing.jl:9; running again without it", err)
-                # Several threads: `outer` crashes beside `other`, so next run infers each alone first.
-                @test occursin("inferences at once; running each alone", err) == (Threads.nthreads(:default) > 1)
+                # Several threads in relaunched process: `outer` crashes beside `other`, so next run infers each alone first.
+                relaunched = `$(Corset.Launch.threaded(Base.julia_cmd(), Corset.Launch.requested_threads())) --startup-file=no -e "print(Threads.nthreads(:default))"`
+                @test occursin("inferences at once; running each alone", err) == (parse(Int, read(relaunched, String)) > 1)
                 @test occursin("inference crashed process: 1", out) && !occursin("signal", err)
                 # Crash beside other inferences adds note before alone rerun names crash; both notes give one report.
                 report = only(unique(last(split(line, "Report: ")) for line in split(err, '\n') if contains(line, "Report: ")))

@@ -92,6 +92,10 @@ module Layered
         left::Any
         right::Any
     end
+    # Container element type that no other test walks.
+    struct Wrapped
+        held::Module
+    end
     const CHAIN = foldl((next, _) -> Node(next), 1:200_000; init = nothing)
     read_chain() = CHAIN
     const SHARED = foldl((inner, _) -> Twin(inner, inner), 1:64; init = 1)
@@ -299,7 +303,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
     end
     @testset "calls of one callee map in evaluation order" begin
         code = typed("twice", FloatStandIn)
-        instance = first(infer(code.site.method, code.signature))
+        instance = something(infer(code.site.method, code.signature)).instance
         mapped = mappings(code.code, instance, code.site)
         calls = findall(statement -> (call = statement_call(statement); !isnothing(call) && callee_name(code.code, call) === :abs), code.code.code)
         @test text.(code.spans[calls]) == ["abs(x)", "abs(-x)"]
@@ -574,6 +578,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test invokelatest(module_text, Layered.Sub, layered) != hidden
         @test module_text(Layered.Sub, layered) in reads(Layered.read_held) && held(Layered.MODULES) == Set([Layered.Sub, Layered.Sub.Deep])
         @test isempty(held(Layered.NUMBERS)) && isempty(held(Layered.Outer)) && isempty(held((Base, Layered.Inner(1))))
+        # Walk compiles nothing for container of new element type: about 4 KB. Generator closures compiled 6 MB.
+        wrapped = Dict(:key => Layered.Wrapped(Layered.Sub))
+        @test @allocated(held_modules(wrapped, layered)) < 10_000
+        @test held_modules(wrapped, layered) == Set([Layered.Sub])
         # Walk keeps own stack: linked list deeper than call stack holds no module. Shared part counts once: 2^64 paths, 64 objects.
         @test isempty(held(foldl((next, _) -> Layered.Node(next), 1:200_000; init = nothing)))
         @test isempty(held(foldl((inner, _) -> Layered.Twin(inner, inner), 1:64; init = 1))) && held(Layered.Twin(Layered.Twin(Layered.Sub, 1), 2)) == Set([Layered.Sub])
@@ -666,6 +674,14 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test settled(ArrayStandIn{<:Any, 1}) && settled(view_type) && settled(Int) && settled(Vector{<:Real})
         @test !settled(AbstractVector) && !settled(NTuple{N, Int} where {N}) && !settled(Any) && !settled(Tuple{T} where {T})
         @test settled(NamedTuple{names, T} where {names, T <: Tuple}) && !settled(Type{T} where {T}) && !settled(Union{Int, String})
+    end
+    @testset "output type" begin
+        # Result types `DataType`, `UnionAll`, `Union` and `Union{}` give one output type, so its callers compile once.
+        kinds = Function[flag::Bool -> 1, flag::Bool -> Base.inferencebarrier(Int[])::Vector, flag::Bool -> flag ? 1 : nothing, flag::Bool -> error("never returns")]
+        outputs = [something(infer(only(methods(f)), Tuple{typeof(f), Bool})) for f in kinds]
+        @test [typeof(output.returned) for output in outputs] == [DataType, UnionAll, Union, Core.TypeofBottom]
+        @test allequal(typeof, outputs)
+        @test isconcretetype(Corset.Inference.JobOutput)
     end
     @testset "nested library tuple" begin
         # `argextype` asserted on nested library tuple of `cglobal` (FFTW corpus run).

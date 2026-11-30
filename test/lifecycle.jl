@@ -5,6 +5,8 @@ using Corset.Inference: infer_package
 using Corset.Effects: Effects
 using Corset.Lifecycle: lifecycle_facts
 
+include("compilation.jl")
+
 const CASE = joinpath(@__DIR__, "lifecycle", "LifecycleCases")
 
 """Fixture module and `lifecycle` stage facts of `LifecycleCases`."""
@@ -181,6 +183,12 @@ end
     # Each event once with its worst path, in statement order; event that one unit lacks is `branch` at best.
     @test events(merged) == [(WRITE, ELEMENT, [1], BRANCH, false), (READ, WHOLE, Int[], LOOP, false)]
     @test events(Corset.Lifecycle.merged_array([life([2], [write], nothing), life([2], [write], nothing)])) == [(WRITE, ELEMENT, [1], SURE, false)]
+    # Event with new mix of `nothing` fields merges with code that already ran.
+    bare = Facts.ArrayEvent(span(7), WRITE, ELEMENT, [2], SURE, nothing, nothing, :+, false, 3)
+    before = specializations(Corset, Base)
+    merged_bare = Corset.Lifecycle.merged_array([life([2], [bare], nothing), life([2], [bare], nothing)])
+    @test specializations(Corset, Base) == before
+    @test events(merged_bare) == [(WRITE, ELEMENT, [2], SURE, false)]
     # Source statement tells apart allocations of one span, also when unit lacks one of them.
     @test Corset.Lifecycle.array_key(life([2], [write], nothing)) != Corset.Lifecycle.array_key(ArrayLife(span(1), 2, AllocationKind.filled, [2], [write], nothing))
     # Dimensions only when units agree.

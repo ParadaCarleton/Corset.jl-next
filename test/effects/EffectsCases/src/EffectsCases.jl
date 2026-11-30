@@ -65,6 +65,8 @@ first_view(values::Vector{Int}) = view(values, 1:2)
 
 zero_view!(values::Vector{Int})::Nothing = (first_view(values)[1] = 0; nothing)
 
+zero_head!(values::Vector{Int})::Nothing = (values[1:2] .= 0; nothing)
+
 counter_ref()::Base.RefValue{Int} = COUNTER
 
 reset_counter!()::Nothing = (counter_ref()[] = 0; nothing)

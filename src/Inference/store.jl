@@ -294,9 +294,16 @@ function held_modules(@nospecialize(value::Any), modules::AbstractSet{Module})::
         push!(kept, current)
         if current isa Memory
             # Bits element type holds no module: big numeric constants cost nothing. `Tuple{Module}` holds one.
-            isbitstype(eltype(current)) || append!(pending, (current[index] for index in eachindex(current) if isassigned(current, index)))
+            isbitstype(eltype(current)) && continue
+            # Builtins read elements: indexing compiles for each element type, and constants of each run bring new ones.
+            for index in 1:length(current)
+                element = Core.memoryrefnew(Core.memoryrefnew(current), index, false)
+                Core.memoryref_isassigned(element, :not_atomic, false) && push!(pending, Core.memoryrefget(element, :not_atomic, false))
+            end
         else
-            append!(pending, (getfield(current, index) for index in 1:nfields(current) if isdefined(current, index)))
+            for index in 1:nfields(current)
+                isdefined(current, index) && push!(pending, getfield(current, index))
+            end
         end
     end
     return held

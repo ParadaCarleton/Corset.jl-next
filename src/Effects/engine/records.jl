@@ -117,7 +117,7 @@ function reaches_default_rng(run::Run, code::Code, index::Integer)::Bool
     end
     isnothing(outcome) && return false
     return @match something(outcome) begin
-        Outcome.Builtin(_, operands) => any(operand -> operand_type(code.ir, operand) <: Task, operands)
+        Outcome.Builtin(_, operands) => any(@nospecialize(operand) -> operand_type(code.ir, operand) <: Task, operands)
         _ => false
     end
 end
@@ -231,15 +231,16 @@ end
 
 """
 Methods of `world` by signature, as `method_of!` finds them. Stored records name callees by signature, and units share
-callees, so one lookup serves every record of run.
+callees, so one lookup serves every record of run. `IdDict` takes key without specializing: `Dict` compiles `setindex!`
+once per signature type.
 """
 struct MethodLookup
     world::UInt
-    methods::Dict{Type, Method}
+    methods::IdDict{Type, Method}
 end
 
 """Empty `MethodLookup` of `world`."""
-MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, Dict{Type, Method}())
+MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, IdDict{Type, Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
 loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type

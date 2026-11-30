@@ -74,7 +74,9 @@ end
 @testset "render" begin
     text = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n"
     sources = Dict("f.jl" => text, "g.jl" => "x = 1\ny = 2\n")
-    render(finding) = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), sources, ".", false))
+    settings = Config.settings(nothing, Flags(), REGISTRY)
+    shown(finding::Finding, texts::Dict{String, String})::String = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), Report([], settings, ".", texts, 0, 0, [], []), false))
+    render(finding::Finding)::String = shown(finding, sources)
     adjacent = render(sample_finding(13:17; causes = [Label(Span("f.jl", 1, 5, Precision.exact), "cause")]))
     @test occursin("2 | b = 2", adjacent)
     gap = render(sample_finding(25:29; causes = [Label(Span("f.jl", 1, 5, Precision.exact), "cause")]))
@@ -94,7 +96,12 @@ end
     @test Corset.Render.shown_path("/opt/elsewhere/c.jl", package) == "/opt/elsewhere/c.jl"
     @test Corset.Render.line_text("x\r\n", [1, 4], 1) == "x"
     tabbed = "\ty = 1\n"
-    @test occursin("1 |     y = 1\n  |     ^ primary", sprint(io -> Corset.Render.render(io, Diagnostic(sample_finding(2:2), Level.warn, "test"), Dict("f.jl" => tabbed), ".", false)))
+    @test occursin("1 |     y = 1\n  |     ^ primary", shown(sample_finding(2:2), Dict("f.jl" => tabbed)))
+    # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
+    long = Report([], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, [], [])
+    @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
+    Corset.Render.line_column(long, "long.jl", 3001)
+    @test Corset.Render.line_column(long, "long.jl", 3001) == (501, 1) && @allocated(Corset.Render.line_column(long, "long.jl", 3001)) < 1000
 end
 
 @testset "widened arguments take offset vectors" begin
@@ -116,11 +123,26 @@ end
     @test isnothing(IndexedPattern(@pattern {x}).roots)
     @test isnothing(IndexedPattern(@pattern ~or(f({x}), {y})).roots)
     mixed = IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x})))
-    @test mixed.roots[Corset.Syntax.JS.K"call"] === nothing
+    @test mixed.roots[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
+    # Root keys on last written name, so module path keeps filter: `Dates.now()` alternative once tried every call.
+    stamped = IndexedPattern(@pattern ~or(now(), Dates.now(), ENV[{_}], Sys.CPU_THREADS, Turing.@addlogprob!({_}...), raw"x"))
+    @test stamped.roots == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
+    @test IndexedPattern(@pattern {f}(1)).roots[Corset.Syntax.JS.K"call"] === nothing && IndexedPattern(@pattern {a}.{b}).roots[Corset.Syntax.JS.K"."] === nothing
+    # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
+    code = Corset.Syntax.parse_file("t.jl", "using ..Facts: x\nimport .A\nDates.now()\nnow()\nMine.later()\nENV[\"a\"]\nx[1]\nSys.CPU_THREADS\nTuring.@addlogprob!(1)\nraw\"x\"\n" * "f(1)\n"^1000, Role.package)
+    dated = IndexedPattern(@pattern Dates.now())
+    @test length(Facts.matches(code, stamped)) == 6 && length(Facts.matches(code, dated)) == 1
+    # Unrelated calls cost no match attempt: 1000 Argus matches allocate megabytes.
+    @test @allocated(Facts.matches(code, dated)) < 10_000
     @test mixed.roots[Corset.Syntax.JS.K"vect"] === nothing
-    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set(["f", "g"])
+    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set([:f, :g])
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
+    # Parse keeps line starts, so line lookup scans no text: ExplicitImports.jl row once scanned whole file.
+    long = Corset.Syntax.parse_file("long.jl", "x = 1\n"^1000, Role.package)
+    rows = Dict("long.jl" => long)
+    @test long.starts == Facts.line_starts(long.text) && Corset.External.location_span("long.jl:501:1", "x", rows) == Span("long.jl", 3001, 3001, Precision.exact)
+    @test @allocated(Corset.External.location_span("long.jl:501:1", "x", rows)) < 2000
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
     text = "a = :(b = 1)\nc = :(f(\$(d = 2)))\n@dsl {e} = 3\n@test (g = 4)\nquote quote \$(h = 5) end end\n"

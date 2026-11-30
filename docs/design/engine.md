@@ -242,6 +242,9 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
 - `bang-convention` exempts IO, RNG, lazy init, audited internal state and callback writes. `unused-call` counts every kind. `hidden-input` reads default RNG, task-local state, `ScopedValue` and mutable globals.
 - Access key holds place, below flag and kind. Memory write and IO write on one place keep own doubt each.
 - Kind comes from types along place path, root first: first `IO` gives IO, `AbstractRNG` gives RNG argument.
+- Cache global of GPUToolbox `@memoize` gives lazy init in every method: gensym name (`CUDACore.##global_cache#166`) that only expansion names, holding `LazyInitialized`, `FixedMemo` or `DictMemo`.
+  Lazy init covers holder and its fields only. Write to cached value below them, as `push!` on cached vector, gives memory.
+  Same holder under written name or in argument gives memory.
 - Contract write can set own kind: `handle_message` writes logger as IO.
 - Stream state fields of `AbstractSerializer` give IO: `io`, `counter`, `table`, `pending_refs`, `version`, which generic Serialization methods write. `Serializer` adds `known_object_data`. Other serializer fields keep memory kind.
   Serializer type with free parameters (`CacheSerializer{<:IO, String}`) or union of serializers gives IO too.

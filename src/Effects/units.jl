@@ -103,7 +103,7 @@ function call_fact(walk::Walk, index::Integer, events::AbstractVector{Event}, wr
     statement = walk.ir.stmts[index][:stmt]::Expr
     operands, callee = call_operands(statement), call_callee(walk, statement)
     flag = walk.ir.stmts[index][:flag]
-    stand_in = any(operand -> holds_stand_in(operand_type(walk, operand)), operands)
+    stand_in = any(@nospecialize(operand) -> holds_stand_in(operand_type(walk, operand)), operands)
     dispatched = statement.head === :call && !(constant_value(walk, statement.args[1]) isa Core.Builtin)
     open_dispatch = dispatched && !Base.isdispatchtuple(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...})
     throws, terminates = flag & CC.IR_FLAG_NOTHROW == 0, flag & CC.IR_FLAG_TERMINATES != 0
@@ -155,14 +155,6 @@ Whether `@assume_effects` claims `:effect_free` on `method` or on block of `code
 function claims_effect_free(method::Method, code::Union{Nothing, Core.CodeInfo})::Bool
     CC.decode_effects_override(method.purity).effect_free && return true
     return !isnothing(code) && any(flag -> CC.decode_statement_effects_override(flag).effect_free, code.ssaflags)
-end
-
-"""
-`items` sorted by `key`, each key computed once: place text costs `repr`. Type parameter `F` makes Julia specialize on
-`key`, so key vector is concrete: abstract one leaves `sortperm` open to invalidation.
-"""
-function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
-    return items[sortperm(map(key, items))]
 end
 
 """
@@ -319,10 +311,7 @@ native inference of library instances; `nothing` none. Step times go to `timings
 function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothing, Inference.Journal}, library::Summaries.Library; timings::Union{Nothing, Sink} = nothing)::StageRun
     world = Base.get_world_counter()
     fresh, edges = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
-    kept = timed(timings, "effects records") do
-        lookup = Summaries.MethodLookup(world)
-        Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}[unit_record!(unit.effects, lookup, unit.frame) for unit in units.stored]
-    end::Vector{Union{Nothing, Tuple{UnitEffects, Summaries.UnitVerdict}}}
+    kept = timed(() -> stored_records(units.stored, world), timings, "effects records")::Vector{KeptRecord}
     stored = Union{Nothing, UnitEffects}[isnothing(pair) ? nothing : first(pair) for pair in kept]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(package, units, Union{Nothing, Summaries.UnitVerdict}[isnothing(pair) ? nothing : last(pair) for pair in kept], journal, library; timings)
     ordered = ordered_records(units, fresh, stored)

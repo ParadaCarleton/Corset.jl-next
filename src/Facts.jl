@@ -123,6 +123,7 @@ end
 
 """
 Parsed source file (`syntax` stage facts): role, lossless tree, comment byte ranges, and code nodes indexed by kind.
+`starts` holds byte where each line starts (`line_starts`), computed once at parse, so line lookups scan no text.
 Index keeps forms (inner nodes) apart from leaves, since quoted operators like `:(=)` are leaves of form kinds.
 Index skips quoted code outside interpolation and macro arguments with `{}` (`Syntax.walk`); tree walks see both.
 `groups` maps node to bytes of grouping parentheses that wrap only it (`Syntax.groups`).
@@ -132,6 +133,7 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
 struct SyntaxFile
     path::String
     text::String
+    starts::Vector{Int}
     role::Role.T
     tree::SyntaxNode
     forms::Dict{Kind, Vector{SyntaxNode}}
@@ -143,22 +145,22 @@ struct SyntaxFile
 end
 
 """
-Argus pattern plus filter on root nodes it can match: kind, then call head for `call` roots.
-`nothing` filter means pattern variable sits at root; head set `nothing` means any head.
+Argus pattern plus filter on root nodes it can match: kind, then `root_head` (last name of callee, macro, indexed value
+or field). `nothing` filter means pattern variable sits at root; head set `nothing` means any head.
 """
 struct IndexedPattern
     pattern::Pattern
-    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{String}}}}
+    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{Symbol}}}}
 end
 
 """`pattern` indexed by root alternatives, so matcher tries only candidate nodes."""
 function IndexedPattern(pattern::Pattern)::IndexedPattern
     alternatives = root_alternatives(pattern.src)
     any(node -> startswith(kind_name(node), "~"), alternatives) && return IndexedPattern(pattern, nothing)
-    roots = Dict{Kind, Union{Nothing, Set{String}}}()
+    roots = Dict{Kind, Union{Nothing, Set{Symbol}}}()
     for node in alternatives
-        kind, head = JS.kind(node), call_head(node)
-        previous = get(roots, kind, Set{String}())
+        kind, head = JS.kind(node), root_head(node)
+        previous = get(roots, kind, Set{Symbol}())
         roots[kind] = isnothing(head) || isnothing(previous) ? nothing : push!(previous, head)
     end
     return IndexedPattern(pattern, roots)
@@ -190,6 +192,7 @@ struct Ban
     reason::String
 end
 
+include("Facts/order.jl")
 include("Facts/package.jl")
 
 """Package extension: name, file Julia loads (`ext/<name>.jl` or `ext/<name>/<name>.jl`), and trigger packages."""
@@ -407,9 +410,7 @@ struct FactSet
     external::Union{Nothing, ExternalFacts}
 end
 
-"""Root nodes of pattern, with `~or` alternatives flattened."""
-root_alternatives(node::JS.TreeNode)::Vector{Any} =
-    kind_name(node) == "~or" ? reduce(vcat, map(root_alternatives, JS.children(node))) : Any[node]
+include("Facts/pattern_roots.jl")
 
 """
 Base function name call `node` calls, read as written (operator for infix call): `"error"` for `error(…)` and `Base.error(…)`.
@@ -527,14 +528,14 @@ leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Ki
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
 
-"""Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and call head pattern root can take."""
+"""Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
 function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
     found = Match[]
     if isnothing(indexed.roots)
         foreach(node -> try_match!(found, indexed, node), all_nodes(file))
     else
         for (kind, heads) in indexed.roots, index in (file.forms, file.leaves), node in get(index, kind, SyntaxNode[])
-            isnothing(heads) || call_head(node) in heads || continue
+            isnothing(heads) || root_head(node) in heads || continue
             try_match!(found, indexed, node)
         end
     end

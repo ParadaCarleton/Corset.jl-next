@@ -7,7 +7,7 @@ Each extension whose triggers environment can load gets them loaded; extension t
 """
 module Package
 
-using ..Facts: Facts, line_starts, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tie_order, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -110,19 +110,18 @@ unqualified(text::AbstractString)::String = strip(lstrip(last(split(text, '.')),
 """Function name definition `node` writes, without module qualifier, quote or parentheses: `==` for `Base.:(==)(a, b) = …`."""
 defined_name(file::SyntaxFile, node::SyntaxNode)::String = unqualified(Facts.source(file, Facts.definition_name(node)))
 
-"""Line index of one file: line starts, and function definition nodes by line where they start."""
+"""Line index of one file: function definition nodes by line where they start. File holds line starts."""
 struct Lines
-    starts::Vector{Int}
     definitions::Dict{Int, Vector{SyntaxNode}}
 end
 
 function Lines(file::SyntaxFile)::Lines
-    starts = line_starts(file.text)
+    starts = file.starts
     definitions = Dict{Int, Vector{SyntaxNode}}()
     for node in Facts.forms(file, "function")
         push!(get!(definitions, searchsortedlast(starts, first(Facts.trimmed_bytes(file.text, node))), SyntaxNode[]), node)
     end
-    return Lines(starts, definitions)
+    return Lines(definitions)
 end
 
 """Name `method` has in source: `f` for keyword body `#f#3` Julia makes from `f`; Julia name otherwise."""
@@ -155,7 +154,7 @@ line, line precision otherwise.
 function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
     candidates = filter(node -> defined_name(file, node) == source_name(method) && fits(node, method), get(lines.definitions, method.line, SyntaxNode[]))
     length(candidates) == 1 && return MethodSite(method, file, only(candidates), Facts.span(file, only(candidates)))
-    start = lines.starts[method.line]
+    start = file.starts[method.line]
     return MethodSite(method, file, nothing, Span(file.path, start, start, Precision.line))
 end
 
@@ -210,18 +209,10 @@ function method_sites(methods::AbstractVector{Method}, files::AbstractVector{Syn
     for method in methods
         generated(method) && continue
         file = get(by_path, string(method.file), nothing)
-        isnothing(file) || method.line > length(lines[file.path].starts) || push!(sites, method_site(method, file, lines[file.path]))
+        isnothing(file) || method.line > length(file.starts) || push!(sites, method_site(method, file, lines[file.path]))
     end
-    return sort!(sites; lt = site_before)
-end
-
-"""
-Whether `site` sorts before `other`: by file, then position. Printed signature breaks ties between methods of one
-definition; printing type searches loaded modules for alias, so it runs only on ties.
-"""
-function site_before(site::MethodSite, other::MethodSite)::Bool
-    place, other_place = (site.span.file, site.span.first_byte), (other.span.file, other.span.first_byte)
-    return place == other_place ? isless(string(site.method.sig), string(other.method.sig)) : isless(place, other_place)
+    # Printed signature orders methods of one definition.
+    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> string(site.method.sig))
 end
 
 """Type name of struct that constructor `method` builds; `nothing` for other method."""
@@ -259,7 +250,7 @@ function struct_sites(sites::AbstractVector{MethodSite}, files::AbstractVector{S
     # Untied form keeps its slot, so sites stay in file order: stand-in order decides which signatures fit `LIMIT`.
     found, untied = Union{Nothing, StructSite}[], Tuple{Int, SyntaxFile, SyntaxNode, Symbol}[]
     for file in files
-        starts, constructors = line_starts(file.text), get(built, file.path, Tuple{Int, Core.TypeName}[])
+        starts, constructors = file.starts, get(built, file.path, Tuple{Int, Core.TypeName}[])
         for node in Facts.forms(file, "struct")
             bytes = Facts.trimmed_bytes(file.text, node)
             lines, name = starts[searchsortedlast(starts, first(bytes))]:last(bytes), Symbol(Facts.source(file, Facts.definition_name(node)))
@@ -328,7 +319,7 @@ function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFra
     by_path = Dict(file.path => file for file in files)
     index = findfirst(frame -> haskey(by_path, string(frame.file)), frames)
     file, line = isnothing(index) ? (get(by_path, entry, nothing), 1) : (by_path[string(frames[index].file)], frames[index].line)
-    starts = isnothing(file) ? [1] : line_starts(file.text)
+    starts = isnothing(file) ? [1] : file.starts
     path, start = isnothing(file) ? (entry, 1) : (file.path, starts[clamp(line, 1, length(starts))])
     message = first(split(sprint(showerror, unwrapped(error)), '\n'))
     return Finding(

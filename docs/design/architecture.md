@@ -20,7 +20,7 @@ Each stage is one module that produces facts. Rules read facts through one API. 
 | `External` | `external` stage: Aqua.jl, `Test.detect_ambiguities` and ExplicitImports.jl output as facts; jscpd later. |
 | `Facts` | Fact types and query API. Only module rule code may import. |
 | `Rules` | One pure function per rule; registry as data. |
-| `Engine` | Salsa.jl query graph: pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline. |
+| `Engine` | Pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline. Moves to Salsa.jl queries (`incremental.md`). |
 | `Fix` | Apply edits to lossless tree; filter by tier. Fix that edits several files applies whole or not at all. |
 | `Report` | Render text, JSON, SARIF; `explain`. |
 | `Cache` | Disk cache keys and storage. |
@@ -61,7 +61,7 @@ end
 - Load each extension's trigger packages: extension activates only when all triggers are loaded.
 - Cache check runs before package load: unchanged rerun loads nothing.
 - Native abort kills relaunched process, and Julia `try` cannot catch it: LLVM `UNREACHABLE` in Enzyme generator that inference runs on stand-in types.
-- Relaunched process runs on thread counts of relaunching process. `inference` stage infers each worklist wave on all threads, then merges results in queue order: findings and output order match one-thread run. Wave threads also infer model and declared signatures that calls which never return need (`call_verdicts!`), once per unit. Effects engine solves call graph components on all threads (`engine.md`, Solve and cache). Wave is queue head of `WAVE` signatures per thread, since wave keeps each compiler frame until its merge.
+- Relaunched process runs on thread counts user set (`-t`, `JULIA_NUM_THREADS`); without them, on all cores (`--threads=auto`), as Cargo does. `inference` stage infers each worklist wave on all threads, then merges results in queue order: findings and output order match one-thread run. Wave threads also infer model and declared signatures that calls which never return need (`call_verdicts!`), once per unit. Effects engine solves call graph components on all threads (`engine.md`, Solve and cache). Wave is queue head of `WAVE` signatures per thread, since wave keeps each compiler frame until its merge.
 - Relaunched process keeps crash journal: store key of each method and signature before its inference, store entry after it. Inference writes stderr to crash log.
 - Start record tells whether inference ran alone. Crash beside other inferences makes next run infer each inference in flight alone, so next crash names one method.
 - Journal open cuts torn last record: abort on one thread can stop write of other thread.
@@ -174,9 +174,8 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Run checks each entry against its source text, names, lowered code and generated code; infers only invalid ones; writes store with entries this run used.
 - Result stays serialized until entry proves valid: it can name closure type that edit removed.
 - Edit of one method invalidates its entries and entries that read its code.
-- Later, engine runs on Salsa.jl (julia-vscode, MIT; JuliaWorkspaces.jl uses it): inputs are file texts and Project.toml; derived queries are parse trees, facts and findings. Edit recomputes only dependents; early cutoff stops at unchanged facts. Salsa keeps tables in memory only; disk cache starts new process warm.
-- Inference runs inside compiler, outside Salsa tracking: typed dependencies come from compiler edges between methods.
-- Later: warm daemon keeps Salsa tables and loaded package, so edit costs only its dependents.
+- Method store, effects records and library cache are hand-written caches. Salsa.jl queries replace them, one stage per PR (`incremental.md`).
+- Effects verdicts, facts, external and rules have no cache yet: warm run recomputes them for whole package.
 
 ### Reference linters
 

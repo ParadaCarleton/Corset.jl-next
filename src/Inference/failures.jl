@@ -10,8 +10,8 @@ function throw_helper(@nospecialize(callee::Any))::Tuple{Bool, Vector{Any}}
     for method in found
         inferred = infer(method, method.sig)
         isnothing(inferred) && return false, edges
-        append!(edges, inferred[4])
-        inferred[3] === Union{} || return false, edges
+        append!(edges, inferred.edges)
+        inferred.returned === Union{} || return false, edges
     end
     return true, edges
 end
@@ -76,8 +76,8 @@ per statement. Adds compiler edges of inference to `edges`; `nothing` without co
 function typed_code!(codes::IdDict{Any, Union{Nothing, Core.CodeInfo}}, edges::AbstractVector{Any}, method::Method, signature::Type)::Union{Nothing, Core.CodeInfo}
     haskey(codes, signature) && return codes[signature]
     inferred = infer(method, signature)
-    isnothing(inferred) || append!(edges, inferred[4])
-    return codes[signature] = isnothing(inferred) ? nothing : inferred[2]
+    isnothing(inferred) || append!(edges, inferred.edges)
+    return codes[signature] = isnothing(inferred) ? nothing : inferred.code
 end
 
 """
@@ -129,7 +129,7 @@ of inferences they read. Skips unknown callees and throw helpers (`helper_verdic
 """
 function call_verdicts!(helpers::HelperVerdicts, method::Method, signature::Type, output::Output, files::AbstractDict{String, SyntaxFile})::Tuple{Vector{CallVerdict}, Vector{Any}}
     verdicts, edges, codes = CallVerdict[], Any[], IdDict{Any, Union{Nothing, Core.CodeInfo}}()
-    code, parameters = output[2], CC.sptypes_from_meth_instance(output[1])
+    code, parameters = output.code, CC.sptypes_from_meth_instance(output.instance)
     for (index, call, callee) in never_returning(code, parameters)
         helper, helper_edges = helper_verdict!(helpers, callee)
         append!(edges, helper_edges)
@@ -181,14 +181,14 @@ counts as cut; nor can generated code, whose statements differ per signature.
 function cuts!(declared::IdDict{Method, Union{Nothing, Core.CodeInfo}}, method::Method, signature::Type, code::Core.CodeInfo, failing::AbstractVector{<:Integer})::Vector{Int}
     dead = dead_calls(code)
     (isempty(dead) || signature == method.sig) && return failing
-    reference = get!(() -> (result = Base.hasgenerator(method) ? nothing : infer(method, method.sig); isnothing(result) ? nothing : result[2]), declared, method)
+    reference = get!(() -> (result = Base.hasgenerator(method) ? nothing : infer(method, method.sig); isnothing(result) ? nothing : result.code), declared, method)
     isnothing(reference) && return sort!([dead; failing])
     length(reference.code) == length(code.code) || error("declared and stand-in code of $method differ in length")
     return sort!([filter(index -> !(reference.code[index] isa Core.Const), dead); failing])
 end
 
 """Whether inference `output` never returns and never throws: code loops or recurses without end."""
-never_ends(output::Output)::Bool = output[3] === Union{} && CC.is_nothrow(output[6].result.ipo_effects)
+never_ends(output::Output)::Bool = output.returned === Union{} && CC.is_nothrow(output.frame.result.ipo_effects)
 
 """
 Confidence that `method` on unit `signature` never returns nor throws (`never_ends`), with compiler edges of inferences
@@ -201,7 +201,7 @@ function endless_verdict(method::Method, signature::Type, output::Output)::Tuple
     for (reference, confidence) in ((method.sig, Confidence.definite), (StandIns.model_type(signature), Confidence.possible))
         inferred = reference == signature ? output : infer(method, reference)
         isnothing(inferred) && continue
-        inferred === output || append!(edges, inferred[4])
+        inferred === output || append!(edges, inferred.edges)
         never_ends(inferred) && return confidence, edges
     end
     return nothing, edges

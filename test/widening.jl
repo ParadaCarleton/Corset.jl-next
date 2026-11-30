@@ -167,7 +167,7 @@ end
 """Changes `Widening` finds in `f` on argument types `arguments`, as (kind, value, exit, found, expected), and type branch."""
 function scan(f::Function, arguments::Type...)::Tuple{Vector{Tuple{Weak.T, Any, Exit.T, Type, Type}}, Bool}
     signature = Tuple{typeof(f), arguments...}
-    instance, code, _, _ = something(Corset.Inference.infer(only(methods(f)), signature))
+    (; instance, code) = something(Corset.Inference.infer(only(methods(f)), signature))
     found, branch = changes!(Any[], instance, code)
     return [(change.origin.kind, change.origin.value, change.exit, change.found, change.expected) for change in found], branch
 end
@@ -177,7 +177,7 @@ reported(f::Function, arguments::Type...)::Vector{Tuple{Weak.T, Any, Exit.T}} = 
 
 """Compiler edges `changes!` collects for `f` on `arguments`: one batch per inference it runs."""
 function edge_count(f::Function, arguments::Type...)::Int
-    instance, code, _, _ = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    (; instance, code) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
     edges = Any[]
     changes!(edges, instance, code)
     return length(edges)

@@ -42,7 +42,7 @@ end
 
 """Changes `HardArrays` finds in `f` on argument types `arguments`, as (callee, template slot, exit), and type branch."""
 function scan(f::Function, arguments::Type...)::Tuple{Vector{Tuple{Any, Int, Exit.T}}, Bool}
-    instance, code, _, _ = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    (; instance, code) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
     found, branch = changes!(Any[], instance, code)
     return [(change.construction.callee, change.construction.template, change.exit) for change in found], branch
 end
