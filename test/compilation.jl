@@ -11,3 +11,26 @@ function specializations(modules::Module...)::Int
     end
     return total[]
 end
+
+"""Whether some code instance of `instance` holds machine code: inference alone leaves none."""
+function compiled(instance::Core.MethodInstance)::Bool
+    code = isdefined(instance, :cache) ? instance.cache : nothing
+    while !isnothing(code)
+        (@atomic :acquire code.invoke) == C_NULL || return true
+        code = isdefined(code, :next) ? (@atomic :acquire code.next) : nothing
+    end
+    return false
+end
+
+"""
+Compiled specializations of methods that `modules` and their submodules define. Inference of target code adds
+specializations to `Base` without machine code, so this count keeps only what ran.
+"""
+function compiled_specializations(modules::Module...)::Vector{Core.MethodInstance}
+    found = Core.MethodInstance[]
+    Base.visit(Core.methodtable) do method
+        any(mod -> inside(method.module, mod), modules) || return
+        append!(found, (instance for instance in Base.specializations(method) if !isnothing(instance) && compiled(instance)))
+    end
+    return found
+end

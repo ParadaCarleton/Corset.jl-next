@@ -54,14 +54,14 @@ allocated_type(@nospecialize(type::Any))::Bool = type isa Type && type !== Union
 function slice(walk::Walk, operands::AbstractVector{Any})::Bool
     Base.require_one_based_indexing(operands)
     (length(operands) >= 2 && operand_type(walk, operands[1]) <: AbstractArray) || return false
-    return any(operand -> operand_type(walk, operand) <: Union{AbstractArray, Colon}, @view(operands[2:end]))
+    return any(@nospecialize(operand) -> operand_type(walk, operand) <: Union{AbstractArray, Colon}, @view(operands[2:end]))
 end
 
 """Allocation kind of call `callee` with `operands`; `nothing` when call allocates no array by Base table."""
 function call_allocation(walk::Walk, @nospecialize(callee::Any), operands::AbstractVector{Any})::Union{Nothing, AllocationKind.T}
     Base.require_one_based_indexing(operands)
     callee === similar && return AllocationKind.undef
-    callee isa Type && callee <: Union{Array, BitArray} && any(operand -> operand_type(walk, operand) <: UndefInitializer, operands) && return AllocationKind.undef
+    callee isa Type && callee <: Union{Array, BitArray} && any(@nospecialize(operand) -> operand_type(walk, operand) <: UndefInitializer, operands) && return AllocationKind.undef
     callee in FILLED && return AllocationKind.filled
     callee === Base.materialize && length(operands) == 1 && operand_type(walk, operands[1]) <: Broadcast.Broadcasted && return AllocationKind.broadcast
     callee in COLLECTING && return AllocationKind.collected
@@ -241,7 +241,7 @@ function call_event(walk::Walk, index::Integer, @nospecialize(callee::Any), oper
             stores = length(positions) > 1 && !reading ? EventShape[(ArrayEventKind.escape, Coverage.unknown, Int[])] : EventShape[]
             callee in RESIZE_FUNCTIONS && return [reads; (ArrayEventKind.resize, Coverage.unknown, Int[]); stores]
             whole = callee in WHOLE_WRITES && (callee !== copyto! || length(operands) == 2) &&
-                (!(callee in PREFIX_WRITES) || all(operand -> same_extent(walk, operand, extent), sources))
+                (!(callee in PREFIX_WRITES) || all(@nospecialize(operand) -> same_extent(walk, operand, extent), sources))
             return [reads; (ArrayEventKind.write, whole ? Coverage.whole : Coverage.unknown, Int[]); stores]
         end
         # Name promises write of one operand: package call can write others too (`colwise!(metric, r, a, b)`).
@@ -578,7 +578,7 @@ function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tup
     isnothing(operands) && return (base_name(callee), nothing, nothing)
     found = something(operands)
     operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
-    return (base_name(callee), findfirst(operand -> operand === current, found), operator)
+    return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)
 end
 
 """

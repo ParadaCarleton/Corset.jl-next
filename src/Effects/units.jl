@@ -103,7 +103,7 @@ function call_fact(walk::Walk, index::Integer, events::AbstractVector{Event}, wr
     statement = walk.ir.stmts[index][:stmt]::Expr
     operands, callee = call_operands(statement), call_callee(walk, statement)
     flag = walk.ir.stmts[index][:flag]
-    stand_in = any(operand -> holds_stand_in(operand_type(walk, operand)), operands)
+    stand_in = any(@nospecialize(operand) -> holds_stand_in(operand_type(walk, operand)), operands)
     dispatched = statement.head === :call && !(constant_value(walk, statement.args[1]) isa Core.Builtin)
     open_dispatch = dispatched && !Base.isdispatchtuple(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...})
     throws, terminates = flag & CC.IR_FLAG_NOTHROW == 0, flag & CC.IR_FLAG_TERMINATES != 0

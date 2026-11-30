@@ -259,7 +259,8 @@ function iterator_events(walk::Walk, index::Integer)::Vector{IteratorEvent}
         end
         append!(found, (IteratorEvent(index, [position], operands[position], true, Confidence.definite, false) for position in escaped_positions(walk, callee, operands)))
     end
-    counts = Dict{Any, Int}()
+    # Identity table: hash table compiles `get` and `setindex!` once per operand type.
+    counts = IdDict{Any, Int}()
     foreach(event -> joint_starts!(found, counts, walk, event), copy(found))
     return found
 end

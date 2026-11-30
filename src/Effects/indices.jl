@@ -191,7 +191,7 @@ function shared_root(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
         isempty(operands) && return nothing
         operand_type(proof.walk, operands[1]) <: AbstractArray || return nothing
         # `similar(x, T)` keeps axes; `similar(x, n)` makes new ones.
-        all(operand -> operand_type(proof.walk, operand) <: Type, @view(operands[2:end])) || return nothing
+        all(@nospecialize(operand) -> operand_type(proof.walk, operand) <: Type, @view(operands[2:end])) || return nothing
         return Some{Any}(root(proof, operands[1]))
     end
     callee === Broadcast.materialize || return nothing
@@ -396,14 +396,25 @@ function index_facts(walk::Walk, method::Method, lines::AbstractVector{<:Integer
 end
 
 """
+Group of index fact in `one_per_element`: array value, index values, first byte of source line. Struct key compiles table
+code once; tuple key took concrete type of its IR values, so table code compiled once per operand type.
+"""
+struct ElementGroup
+    array::Any
+    operands::Any
+    line::Int
+    ElementGroup(@nospecialize(array::Any), @nospecialize(operands::Any), line::Integer)::ElementGroup = new(array, operands, line)
+end
+
+"""
 Facts of `found` (fact, array value, index values) without repeats. Facts of same array value, index values and
 source line form group; fact repeats other of its group when its span `covers` span of other. Of two that cover each
 other, surer one stays, then earlier one. `x[i] += 1` reads and writes one element: one fact at read.
 """
 function one_per_element(found::AbstractVector{<:Tuple{UnprovenIndex, Any, Any}}, file::SyntaxFile)::Vector{UnprovenIndex}
-    groups = Dict{Tuple{Any, Any, Int}, Vector{Int}}()
+    groups = Dict{ElementGroup, Vector{Int}}()
     for (position, (fact, array, operands)) in pairs(found)
-        push!(get!(Vector{Int}, groups, (array, operands, Inference.line_span(file, fact.site).first_byte)), position)
+        push!(get!(Vector{Int}, groups, ElementGroup(array, operands, Inference.line_span(file, fact.site).first_byte)), position)
     end
     kept = trues(length(found))
     for members in values(groups), position in members
@@ -752,7 +763,7 @@ function passes_stand_in(walk::Walk)::Bool
         statement.head === :call || continue
         _, operands = call_parts(walk, statement)
         isnothing(operands) && continue
-        any(operand -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
+        any(@nospecialize(operand) -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
         matches = call_matches(walk, statement)
         !isnothing(matches) && any(match -> match.method.module in walk.modules, matches) && return true
     end
@@ -773,7 +784,7 @@ function lowered_passes(method::Method, @nospecialize(signature::Type), modules:
     aliases = lowered_aliases(code)
     # Only callee that takes array resolves, so check stays cheap.
     for call in lowered_calls(code)
-        any(operand -> !isdisjoint(lowered_roots(aliases, operand), arrays), @view(call.args[2:end])) || continue
+        any(@nospecialize(operand) -> !isdisjoint(lowered_roots(aliases, operand), arrays), @view(call.args[2:end])) || continue
         callees = callee_globals(aliases, call.args[1], method.nargs)
         # Callee that can be call result or argument (`getfield(M, :f)(xs, 1)`) can be package function.
         isnothing(callees) && return true

@@ -122,6 +122,8 @@ draw_chosen_root(values::Vector{Float64})::Vector{Float64} = CASES.draw_each(Ran
     @test (parameter(2), false, definite) in shape(effects(:push_box!, Vector{CASES.Box}, CASES.Box).writes)
     @test effects(:first_view, Vector{Int}).aliases == [parameter(2)]
     @test shape(effects(:zero_view!, Vector{Int}).writes) == [(parameter(2), false, definite)]
+    # `dotview` with range index gives view: broadcast writes argument.
+    @test shape(effects(:zero_head!, Vector{Int}).writes) == [(parameter(2), false, definite)]
     @test effects(:counter_ref).aliases == [global_place(CASES, :COUNTER)]
     @test shape(effects(:reset_counter!).writes) == [(global_place(CASES, :COUNTER), false, definite)]
     @test effects(:boxes_of, CASES.Box).aliases == [parameter(2)] && isempty(effects(:boxes_of, CASES.Box).writes)

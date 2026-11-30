@@ -268,7 +268,7 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
     # Loop, not comprehension: comprehension would capture `operands` and `runs`, which code above assigns twice.
     found = Resource[]
     for resource in keys(counts)
-        ((runs && escaped(resource)) || any(operand -> reaches(walk, operand, resource, reach), operands)) && push!(found, resource)
+        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(walk, operand, resource, reach), operands)) && push!(found, resource)
     end
     return found
 end

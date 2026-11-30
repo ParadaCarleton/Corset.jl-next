@@ -554,7 +554,11 @@ function holds_task_rng_type(@nospecialize(type::Any), depth::Integer)::Bool
     type isa DataType || return false
     type <: Random.TaskLocalRNG && return true
     (depth > 0 && isconcretetype(type)) || return false
-    return any(field -> holds_task_rng_type(field, depth - 1), fieldtypes(type))
+    # Loop: `any` over `fieldtypes` tuple compiles once per tuple type.
+    for index in 1:fieldcount(type)
+        holds_task_rng_type(fieldtype(type, index), depth - 1) && return true
+    end
+    return false
 end
 
 """
@@ -565,7 +569,7 @@ is or holds one (`holds_task_rng_type`) lets call draw from default RNG of curre
 function open!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, doubt::Doubt)::Nothing
     objects = union_targets(operand_targets!(flow, operand) for operand in operands)
     open_effects!(flow, writes, index, objects, doubt)
-    if any(operand -> holds_task_rng_type(operand_type(flow.ir, operand), 3), operands)
+    if any(@nospecialize(operand) -> holds_task_rng_type(operand_type(flow.ir, operand), 3), operands)
         access!(writes, unknown(NO_DOUBT), false, Effect(doubt, index, ""), EffectKind.default_rng)
         access!(flow.reads, unknown(NO_DOUBT), false, Effect(doubt, index, ""), EffectKind.default_rng)
         draw!(flow, index, EffectKind.default_rng)
