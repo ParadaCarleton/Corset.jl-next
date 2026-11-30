@@ -20,6 +20,9 @@ const EFFECTS_ROWS = [
 """Stage names of `--timings` lines in standard error text `err`, in order."""
 timing_rows(err::String)::Vector{String} = [String(match(TIMING_ROW, line)[1]) for line in split(err, '\n') if occursin(TIMING_ROW, line)]
 
+"""Whether stderr text `err` holds stage start lines only, which every analysis prints."""
+only_stage_starts(err::String)::Bool = all(line -> occursin(r"^corset: stage .+ started$", line), split(err, '\n'; keepempty = false))
+
 const LIBRARY = joinpath(@__DIR__, "config", "library")
 # Package stage loads fixture packages in place, so test environment must load them from their roots.
 LIBRARY in LOAD_PATH || push!(LOAD_PATH, LIBRARY)

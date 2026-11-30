@@ -298,9 +298,9 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
         flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
-        timings = options["timings"] ? Sink(err) : nothing
+        timings = Sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
-        isnothing(timings) || isnothing(loading) || print_timing(timings, loading)
+        timings.times && !isnothing(loading) && print_timing(timings, loading)
         return run_command(command, path, options, flags, args, launch, options["no-cache"] ? nothing : cache, journal, timings, out, err)
     catch error
         if error isa ArgParseError || error isa ConfigError || error isa UsageError

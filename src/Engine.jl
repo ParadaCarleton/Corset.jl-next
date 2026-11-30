@@ -15,7 +15,7 @@ using ..Effects: Effects
 using ..Lifecycle: Lifecycle
 using ..External: External
 using ..Cache: Cache
-using ..Timings: Sink, timed
+using ..Timings: Sink, timed, stage
 using SHA: sha256
 
 """Finding with level from settings. `source` says where level was set."""
@@ -129,8 +129,8 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
     read_shipped = effects && !isnothing(shipped)
     library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
-    stages(journal::Union{Nothing, Inference.Journal}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, timings)
-    facts, spots, stored, run, lifecycle_found = isnothing(directory) ? stages(nothing) : journaled(stages, directory)
+    stages(journal::Union{Nothing, Inference.Journal}, sink::Union{Nothing, Sink}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, sink)
+    facts, spots, stored, run, lifecycle_found = isnothing(directory) ? stages(nothing, timings) : journaled(stages, directory, timings)
     isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, something(stored); root = nothing), timings, "method store write")
     isnothing(cache) || isnothing(run) || timed(() -> Cache.keep_library!(library_directory, partition, run.library.entries, run.hits, Cache.LIBRARY_BYTES), timings, "library write")
     return isnothing(run) ? (facts, spots, nothing, BlindSpot[], lifecycle_found) : (facts, spots, run.facts, run.spots, lifecycle_found)
@@ -143,26 +143,31 @@ when `lifecycle` too. Crash `journal` covers effects stage and store entries too
 infers library instances, and entries run generators. Stage times go to `timings` unless `nothing`.
 """
 function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.Store}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.Store}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
-    facts, spots, units, used = timed(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
+    facts, spots, units, used = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
     # Run without cache drops store, so it fills no entries.
     filling = keep ? used : nothing
     effects || return facts, spots, filling, nothing, nothing
-    run = timed(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
+    run = stage(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
     kept = isnothing(filling) ? nothing : timed(() -> Effects.with_records(filling, units, run, files, package, journal), timings, "method store update")
     return facts, spots, kept, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
 end
 
 """
-Facts that `stages` gives with journal of crash journal `directory`. Stderr goes to crash log meanwhile, so Julia abort
-report of crash stays there; return or Julia exception copies log text of this run to stderr.
+Facts that `stages(journal, sink)` gives with journal of crash journal `directory`. Stderr goes to crash log meanwhile,
+so Julia abort report of crash stays there; return or Julia exception copies log text of this run to stderr. Stage
+lines of `timings` on stderr go to copy of stderr from before redirect, so caller sees them while stage runs.
 """
-function journaled(stages::Function, directory::String)::Tuple
+function journaled(stages::Function, directory::String, timings::Union{Nothing, Sink})::Tuple
     log = Inference.log_file(directory)
     start = isfile(log) ? filesize(log) : 0
     journal = Inference.open_journal(directory)
+    # Copy of descriptor 2 keeps writing where stderr wrote before redirect.
+    live = isnothing(timings) || timings.io !== stderr ? nothing : fdio(reinterpret(Cint, Libc.dup(RawFD(2))), true)
     try
-        return open(stream -> redirect_stderr(() -> stages(journal), stream), log, "a")
+        sink = isnothing(live) ? timings : Sink(live, timings.times)
+        return open(stream -> redirect_stderr(() -> stages(journal, sink), stream), log, "a")
     finally
+        isnothing(live) || close(live)
         close(journal.io)
         write(stderr, open(stream -> (seek(stream, start); read(stream)), log))
     end
@@ -202,7 +207,7 @@ directory `cache` keeps method store and library summaries unless `nothing`; cra
 Stage times go to `timings` unless `nothing`.
 """
 function analyze(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{FactSet, Analysis}
-    loaded = timed(() -> load_package(sources, settings), timings, "package load")
+    loaded = stage(() -> load_package(sources, settings), timings, "package load")
     # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
     return Base.invokelatest(analyze_loaded, path, settings, cache, journal, timings, loaded)::Tuple{FactSet, Analysis}
 end
@@ -213,9 +218,9 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, shipped, journal, timings)
     inference, inference_spots, effects, effects_spots, lifecycle = stages
-    external = timed(() -> external_facts(sources.project, loaded.facts, sources.files, settings), timings, "external")
+    external = stage(() -> external_facts(sources.project, loaded.facts, sources.files, settings), timings, "external")
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
-    kept, problems = timed(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY)), timings, "rules")
+    kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY)), timings, "rules")
     leveled = diagnostics(kept, settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])

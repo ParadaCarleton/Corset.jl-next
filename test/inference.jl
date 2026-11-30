@@ -499,7 +499,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             empty = (Corset.Facts.InferenceFacts(FailingCall[], Corset.Facts.EndlessCycle[], Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.AnnotationGuess[], Corset.Facts.StatefulIterate[]), Corset.Facts.BlindSpot[], Corset.Inference.Units(TypedCode[], Set{Method}(), Corset.Inference.StoredUnit[]), nothing)
             text = mktemp() do path, io
                 result = redirect_stderr(io) do
-                    Corset.Engine.journaled(journal -> (println(stderr, "inner note"); empty), directory)
+                    Corset.Engine.journaled((journal, sink) -> (println(stderr, "inner note"); empty), directory, nothing)
                 end
                 close(io)
                 @test result == empty
@@ -509,12 +509,20 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             # Julia exception copies log text of its run too, then propagates.
             thrown = mktemp() do path, io
                 redirect_stderr(io) do
-                    @test_throws "inference failed" Corset.Engine.journaled(journal -> (println(stderr, "failing note"); error("inference failed")), directory)
+                    @test_throws "inference failed" Corset.Engine.journaled((journal, sink) -> (println(stderr, "failing note"); error("inference failed")), directory, nothing)
                 end
                 close(io)
                 read(path, String)
             end
             @test thrown == "failing note\n"
+        end
+        # Stage line reaches stderr of caller while stage runs, past redirect to crash log.
+        mktempdir() do directory
+            mktemp() do path, io
+                probe(journal::Corset.Inference.Journal, sink::Corset.Timings.Sink)::Tuple = Corset.Timings.stage(() -> (read(path, String),), sink, "probe")
+                seen = redirect_stderr(() -> Corset.Engine.journaled(probe, directory, Corset.Timings.Sink(stderr, false)), io)
+                @test only(seen) == "corset: stage probe started\n" && isempty(read(log_file(directory), String))
+            end
         end
     end
     @testset "package shape" begin

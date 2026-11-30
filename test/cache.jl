@@ -498,14 +498,15 @@ end
             cache, directory = joinpath(scratch, "cache"), joinpath(scratch, "scripts")
             write_files(directory, "Project.toml" => "[deps]\n", "a.jl" => "total = 1.0\ntotal ≈ 0\n")
             code, out, err = cached_corset(cache, "check", directory)
-            @test code == 1 && occursin("approx-zero", out) && err == "corset: no cached analysis of $directory; first run can be slow, later runs reuse it\n"
+            @test code == 1 && occursin("approx-zero", out) && startswith(err, "corset: no cached analysis of $directory; first run can be slow, later runs reuse it\ncorset: stage ")
             @test cached_corset(cache, "check", directory) == (code, out, "")
             @test cached_corset(cache, "check", directory, "--format", "json")[2] == corset("check", directory, "--format", "json")[2]
             # `--no-cache` reads and writes nothing.
             other = joinpath(scratch, "other")
             write_files(other, "Project.toml" => "[deps]\n", "a.jl" => "total = 1.0\ntotal ≈ 0\n")
             entries = readdir(cache)
-            @test cached_corset(cache, "check", other, "--no-cache") == (code, out, "")
+            uncached_code, uncached_out, uncached_err = cached_corset(cache, "check", other, "--no-cache")
+            @test (uncached_code, uncached_out) == (code, out) && only_stage_starts(uncached_err)
             @test readdir(cache) == entries
             # Fix through cache matches fix without it.
             fixed, plain = cached_corset(cache, "fix", directory), corset("fix", other)
