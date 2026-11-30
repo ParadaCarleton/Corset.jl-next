@@ -13,6 +13,7 @@ body computes: `f(x) = f(default_rng(), x)`, or `f(x)` that `f(x, n = 10, rng = 
 call with own values there, though each RNG method covers part of calls.
 Draw inside dependency code labels dependency line. Fix reports it upstream, or passes RNG where dependency offers RNG method.
 Read through call to package method that reads same input passes: callee gets finding.
+Method with keywords passes when package callee of its keyword body (`#f#1`) gets finding.
 Method that writes global it reads passes: `bang-convention` covers it.
 
 ## Rationale
@@ -30,7 +31,7 @@ jitter(x::Float64) = jitter(Random.default_rng(), x)
 ```
 
 ## Limitations
-RNG keyword that keyword body reads passes, even when body draws default RNG too: facts leave out generated methods.
+RNG keyword that keyword body reads passes, even when body draws default RNG too: rule does not tell draws apart.
 Untyped RNG argument or keyword counts for none: declare `rng::AbstractRNG`.
 Wrapper that passes keywords, or whose body does more than compute arguments of call, passes only through RNG method
 that covers every call. Default RNG after splat in wrapper gets finding: count of splat sets its position.
@@ -420,6 +421,11 @@ function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFa
     return found
 end
 
+"""Whether package callee at cause of hidden read `entry` of `method` takes same input (`hides`), so it reports read."""
+function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, modules::AbstractVector{Module})::Bool
+    return any(callee -> haskey(hides, callee) && first(entry) in hides[callee], package_callees(method, entry[2].cause, modules))
+end
+
 """Findings for each package method that reads default RNG or package state, one per input; certain read first."""
 function findings(facts::FactSet)::Vector{Finding}
     effects, package = facts.effects, facts.package
@@ -432,13 +438,15 @@ function findings(facts::FactSet)::Vector{Finding}
     for (method, entries) in zip(effects.methods, reads), entry in entries
         push!(get!(Set{Union{Symbol, GlobalRef}}, hides, method.site.method), first(entry))
     end
+    # Keyword body reports nothing itself: it takes input on behalf of its method only when its callee reports read.
+    for body in effects.keyword_bodies
+        entries = hidden_reads(body, written, effects, modules, package.world)
+        hides[body.site.method] = Set{Union{Symbol, GlobalRef}}(first(entry) for entry in entries if reported_below(body, entry, hides, modules))
+    end
     for (method, entries) in zip(effects.methods, reads)
         kept = Dict{Union{Symbol, GlobalRef}, Hidden}()
         for entry in entries
-            read, access = entry[1], entry[2]
-            haskey(kept, read) && continue
-            any(callee -> haskey(hides, callee) && read in hides[callee], package_callees(method, access.cause, modules)) && continue
-            kept[read] = entry
+            haskey(kept, first(entry)) || reported_below(method, entry, hides, modules) || (kept[first(entry)] = entry)
         end
         for entry in sort!(collect(values(kept)); by = entry -> (entry[2].cause.first_byte, string(entry[1])))
             push!(found, input_finding(method, entry))
