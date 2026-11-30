@@ -35,3 +35,8 @@ function grouped_terms(url, bad)
     @isdefined(url) && return url
     return url
 end
+
+function first_flag(flags, defaults)
+    (isempty(flags) ? defaults : flags)[1] || return false
+    return true
+end

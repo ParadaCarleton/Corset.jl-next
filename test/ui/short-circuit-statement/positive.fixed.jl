@@ -57,3 +57,10 @@ function grouped_terms(url, bad)
     end
     return url
 end
+
+function first_flag(flags, defaults)
+    if !((isempty(flags) ? defaults : flags)[1])
+        return false
+    end
+    return true
+end
