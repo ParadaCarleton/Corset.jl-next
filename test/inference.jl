@@ -429,6 +429,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Signature with intrinsic function (Mooncake `Val{add_int}`) has id and entry key.
         translate = only(methods(IntrinsicSignature.translate))
         @test method_id(translate) == digest(translate.sig) != method_id(before) && entry_key(translate, translate.sig) != method_id(translate)
+        # Memo hit allocates 0 to 64 bytes (tuple key); serializer input built on hit allocates 144, digest 2 KiB or more.
+        @test (@allocated method_id(translate)) < 128
+        @test (@allocated entry_key(translate, translate.sig)) < 128
         # Generator that gives other code for same signature changes staged digest.
         generated() = something(instance(only(methods(Redefined.leveled)), Tuple{typeof(Redefined.leveled), Int}))
         old = generated()
