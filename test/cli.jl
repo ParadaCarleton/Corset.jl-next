@@ -53,13 +53,16 @@ end
     @test isnothing(JSONSchema.validate(SARIF_SCHEMA, sarif))
     @test [result["level"] for result in only(sarif["runs"])["results"]] == ["warning", "error", "error"]
     # Load runs top-level include, so cache lists its file; include in branch load skips stays blind spot.
+    # ExplicitImports.jl cannot follow either include, so import rules skip module: blind spot at each.
     computed = "\"\"\"Computed include.\"\"\"\nmodule Computed\ninclude(string(\"part\", \".jl\"))\nif get(ENV, \"CORSET_PART\", \"\") == \"1\"\n    include(string(\"part\", \".jl\"))\nend\nend\n"
     with_package(@__DIR__, "Computed", "src/Computed.jl" => computed, "src/part.jl" => "part_value = 1\n") do package
         coverage = JSON.parse(corset("check", package, "--format", "json")[2])["coverage"]
-        @test coverage["files"] == 2 && only(coverage["blind_spots"])["cause"] == "include with computed path"
+        @test coverage["files"] == 2
+        @test [spot["cause"] for spot in coverage["blind_spots"]] == ["include with computed path", "import rules skip module", "import rules skip module"]
         sarif = JSON.parse(corset("check", package, "--format", "sarif")[2])
         @test isnothing(JSONSchema.validate(SARIF_SCHEMA, sarif))
-        @test only(only(only(sarif["runs"])["invocations"])["toolExecutionNotifications"])["message"]["text"] == "skipped: include with computed path"
+        notifications = only(only(sarif["runs"])["invocations"])["toolExecutionNotifications"]
+        @test [notification["message"]["text"] for notification in notifications] == ["skipped: include with computed path", "skipped: import rules skip module", "skipped: import rules skip module"]
     end
 end
 
@@ -727,28 +730,6 @@ end
         write(joinpath(directory, "corset-baseline.toml"), "not toml")
         @test_throws "exited with 2" Corset.workload(directory)
     end
-end
-
-@testset "package workload" begin
-    @test isnothing(Corset.package_workload())
-    # Sample code must run: inference stops at call that always throws, so package image keeps less.
-    sample = Corset.PackageSample
-    @test sample.area(sample.Disk(2)) ≈ 4π
-    @test sample.arithmetic(1.5, 2) isa Real
-    @test sample.integers(7, 2) isa Integer
-    @test sample.reductions([1, 2, 3]) == 39
-    @test length(sample.transforms([3.0, -1.0], 2)) == 10
-    @test sample.matrices([1 2; 3 4]) == 20
-    @test sample.apply(abs, -1) == 3
-    @test sample.describe(1.234) == "value: 1.23 of Float64"
-    @test collect(sample.Countdown(3)) == [3, 2, 1]
-    @test sample.Ones(2) == [1.0, 1.0]
-    @test length(sample.literals()) == 13
-    # Every literal value type JuliaSyntax produces appears in sample, so workload compiles each literal lookup.
-    path = joinpath(pkgdir(Corset), "src", "PackageSample.jl")
-    tree = Corset.Syntax.parse_file(path, read(path, String), Corset.Facts.Role.package).tree
-    spelled = Set(typeof(node.val) for node in Corset.Facts.descendants(tree) if Corset.Syntax.JS.is_literal(node))
-    @test [Int64, Int128, BigInt, UInt8, UInt16, UInt32, UInt64, UInt128, Float32, Float64, Bool, Char, String] ⊆ spelled
 end
 
 @testset "fix conflicts" begin

@@ -9,7 +9,7 @@ const FILES = [
     "cache.jl", "invalidation.jl", "perf.jl",
 ]
 
-"""Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` tree."""
+"""Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` and `src` trees."""
 const SERIAL = ["cache.jl", "summary_cache.jl", "perf.jl"]
 
 """Speed tests: in worker, or in child process without coverage instrumentation, which slows code many times."""

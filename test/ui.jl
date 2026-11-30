@@ -9,7 +9,7 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
-using Test: @test, @testset
+using Test: @test, @testset, @test_logs
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
@@ -174,6 +174,18 @@ end
     initial, findings = fetch(task)::Tuple{Int, Vector{Corset.Facts.Finding}}
     @test !fixable(findings)
     @test length(findings) <= initial
+end
+
+@testset "include that import rules cannot follow" begin
+    # Computed `include` makes ExplicitImports.jl skip module: blind spot at call, and no log line in output.
+    for rule in ("unused-import", "implicit-import")
+        facts = @test_logs package_facts(joinpath(UI, rule, "negative"), Stage.external)
+        spot = only(facts.external.blind_spots)
+        text = only(file.text for file in facts.files if file.path == spot.span.file)
+        @test spot.cause == Corset.External.IMPORT_SKIP
+        @test startswith(text[spot.span.first_byte:end], "    include(string(\"dyn\", \"amic.jl\"))\n")
+    end
+    @test isempty(package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots)
 end
 
 @testset "every rule has UI tests" begin

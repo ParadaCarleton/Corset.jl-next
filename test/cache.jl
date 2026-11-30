@@ -571,12 +571,13 @@ end
             end
         end
         # Package run: blind spots and load problems come back from cache.
-        # Load skips include in branch, so it stays blind spot.
+        # Load skips include in branch, so it stays blind spot; import rules skip module at that include.
+        skipped = "skipped 2 (import rules skip module: 1, include with computed path: 1)"
         computed = "\"\"\"Package with computed include.\"\"\"\nmodule Cached\nif get(ENV, \"CORSET_PART\", \"\") == \"1\"\n    include(string(\"part\", \".jl\"))\nend\nend\n"
         with_package(@__DIR__, "Cached", "src/Cached.jl" => computed, "src/part.jl" => "part_value = 1\n") do package
             mktempdir(@__DIR__; prefix = ".jl_") do cache
                 first = cached_corset(cache, "check", package)
-                @test occursin("skipped 1", first[2]) && cached_corset(cache, "check", package) == (first[1], first[2], "")
+                @test occursin(skipped, first[2]) && cached_corset(cache, "check", package) == (first[1], first[2], "")
             end
             # `--timings` on cold cache times store reads and writes too; hit times lookup only.
             mktempdir(@__DIR__; prefix = ".jl_") do cache
@@ -586,9 +587,33 @@ end
                     EFFECTS_ROWS...,
                     "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
                 ]
-                @test occursin("skipped 1", cold[2]) && timing_rows(cold[3]) == stages
+                @test occursin(skipped, cold[2]) && timing_rows(cold[3]) == stages
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
             end
         end
     end
+end
+
+# Workload stores sample check, then reads it back under key of Corset `src`. Parallel workers write coverage files
+# into `src` when they stop, so key holds only in serial phase.
+@testset "package workload" begin
+    @test isnothing(Corset.package_workload())
+    # Sample code must run: inference stops at call that always throws, so package image keeps less.
+    sample = Corset.PackageSample
+    @test sample.area(sample.Disk(2)) ≈ 4π
+    @test sample.arithmetic(1.5, 2) isa Real
+    @test sample.integers(7, 2) isa Integer
+    @test sample.reductions([1, 2, 3]) == 39
+    @test length(sample.transforms([3.0, -1.0], 2)) == 10
+    @test sample.matrices([1 2; 3 4]) == 20
+    @test sample.apply(abs, -1) == 3
+    @test sample.describe(1.234) == "value: 1.23 of Float64"
+    @test collect(sample.Countdown(3)) == [3, 2, 1]
+    @test sample.Ones(2) == [1.0, 1.0]
+    @test length(sample.literals()) == 13
+    # Every literal value type JuliaSyntax produces appears in sample, so workload compiles each literal lookup.
+    path = joinpath(pkgdir(Corset), "src", "PackageSample.jl")
+    tree = Corset.Syntax.parse_file(path, read(path, String), Corset.Facts.Role.package).tree
+    spelled = Set(typeof(node.val) for node in Corset.Facts.descendants(tree) if Corset.Syntax.JS.is_literal(node))
+    @test [Int64, Int128, BigInt, UInt8, UInt16, UInt32, UInt64, UInt128, Float32, Float64, Bool, Char, String] ⊆ spelled
 end
