@@ -96,7 +96,7 @@ end
         push!(LOAD_PATH, root)
         try
             code, out, err = corset("fix", root)
-            @test code == Corset.CLI.EXIT_RECHECK && isempty(out) && startswith(err, "corset: applied ")
+            @test code == Corset.CLI.EXIT_RECHECK && isempty(out) && occursin("corset: applied ", err)
             @test occursin("oftype(x, 0.5)", read(source, String))
             # No edit leaves loaded methods current, so same process reports.
             @test first(corset("fix", root)) in (Corset.CLI.EXIT_PASS, Corset.CLI.EXIT_FAIL)
@@ -235,7 +235,7 @@ end
     """
     with_package(@__DIR__, "Newer", "src/Newer.jl" => newer) do package
         _, out, err = corset("check", package)
-        @test occursin("warning[type-disruption]", out) && occursin("THIRD", out) && isempty(err)
+        @test occursin("warning[type-disruption]", out) && occursin("THIRD", out) && only_stage_starts(err)
         # Crash journal changes no finding; run without crash leaves only finished records.
         mktempdir() do directory
             journaled = IOBuffer()
@@ -307,7 +307,7 @@ end
 @testset "timings lines" begin
     # Sub-second stage keeps milliseconds, so fast lookups stay apart; allocation keeps tenths of mebibyte.
     timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 6.8, 21.84, 5 * 2^30)]
-    printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io), timing), timings))
+    printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing), timings))
     lines = [
         "corset: stage cache lookup             0.012 s wall     0.000 s compile     0.000 s gc       0.1 MiB alloc",
         "corset: stage method store update    275.810 s wall     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
@@ -316,8 +316,14 @@ end
     @test timing_rows(printed) == ["cache lookup", "method store update"]
     # Stage prints as it ends and returns value of its work; no sink prints nothing.
     io = IOBuffer()
-    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io), "sum") == 7 && timing_rows(String(take!(io))) == ["sum"]
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, true), "sum") == 7 && timing_rows(String(take!(io))) == ["sum"]
     @test Corset.Timings.timed(() -> 7, nothing, "sum") == 7
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 && isempty(take!(io))
+    # Top-level stage prints its start always, its time with `--timings` only.
+    @test Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 && String(take!(io)) == "corset: stage sum started\n"
+    started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
+    @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
+    @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
 end
 
 @testset "external stage" begin
@@ -607,7 +613,7 @@ end
                 # process that fixed holds `Relaunched.length` from before edit.
                 # `--tier` belongs to `fix` only, so check that follows drops it.
                 code, out, err = launched("fix", root, "-A", "annotation", "--tier", "breaking")
-                @test startswith(err, "corset: applied 1 edits\n") && code == 0 && !occursin("shadowed-base", out)
+                @test occursin("corset: applied 1 edits\n", err) && code == 0 && !occursin("shadowed-base", out)
                 code, out, err = launched("check", root, "-A", "shadowed-base")
                 @test code == 0 && !occursin("building environment", err)
                 # Images build before relaunch, in process with relaunch flags: relaunched process loads edited package unbuilt.

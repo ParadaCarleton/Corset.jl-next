@@ -112,8 +112,8 @@ end
 
 """
 Report of `corset check` on `path`, run in this process: package that session loaded serves as target. Level flags,
-kind and confidence come from `flags`; `cache` directory serves and stores analyses (`nothing`: off); `timings` prints
-stage times to stderr. Report displays as `corset check` text output.
+kind and confidence come from `flags`; `cache` directory serves and stores analyses (`nothing`: off); stage start lines go to
+stderr, and `timings` adds stage times. Report displays as `corset check` text output.
 
 Coverage or allocation tracking of target code changes its optimized code, so check refuses to run. Loaded Revise
 applies edits first; without it, edits since package load make check refuse. Crash journal outlives session:
@@ -137,7 +137,7 @@ function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothin
     journal = mkpath(joinpath(crashes, name))
     crash = unfinished(records(journal))
     isempty(crash) || println(stderr, crash_note(crash, journal))
-    report = Engine.report(Engine.analysis(found, flags, cache, journal, timings ? Sink(stderr) : nothing)...)
+    report = Engine.report(Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...)
     # Journal that holds no crash serves no later run.
     isempty(unfinished(records(journal))) && rm(journal; recursive = true)
     warning = CLI.budget_warning(report)
