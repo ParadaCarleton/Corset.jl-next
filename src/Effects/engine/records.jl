@@ -265,12 +265,13 @@ codeless_record()::Vector{UInt8} = serialized(nothing)
 
 """
 Bytes of unit `record` for method store entry (`Inference.Entry`), spans counted from `frame` (`Cache.framed`);
-`nothing` marks unit without code. Span outside frame gives `nothing`: entry cannot keep record.
+`nothing` marks unit without code. Span outside frame in one of `analyzed` files gives `nothing`: entry cannot keep
+record. Dependency line (`DrawSite`) keeps its bytes.
 """
-function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame)::Union{Nothing, Vector{UInt8}}
+function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
     isnothing(record) && return codeless_record()
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return Cache.framed((with_calls(record, UnitCalls()), calls), frame)
+    return Cache.framed((with_calls(record, UnitCalls()), calls), frame, analyzed)
 end
 
 """

@@ -438,12 +438,14 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         index, ids = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
         @test all(method -> any(file -> file.path == string(method.file), FILES), values(index)) && length(index) > length(PACKAGE.methods)
         @test all(site -> haskey(ids, site.method), PACKAGE.methods) && all(ids[method] == id for (id, method) in index)
-        # Result span past method lines in same file takes file scope; span in other file stores nothing.
+        # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
-        hashes = Dict(site.file.path => "digest")
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes))) == Source(site.file.path, Scope.file, "digest")
-        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes))
+        hashes, analyzed = Dict(site.file.path => "digest"), Set([site.file.path, "/elsewhere.jl"])
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, analyzed))) == Source(site.file.path, Scope.file, "digest")
+        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, analyzed))
+        # Span in file outside run keeps region scope.
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, analyzed))).scope == Scope.region
     end
     @testset "crash journal" begin
         mktempdir() do directory
