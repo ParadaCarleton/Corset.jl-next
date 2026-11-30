@@ -285,7 +285,7 @@ requested_threads()::Union{Nothing, Tuple{Int, Int}} =
 Command `julia` on thread `counts`, or on all cores for `nothing`, as Cargo does. `Base.julia_cmd()` copies no thread
 count, so child would run one thread.
 """
-threaded(julia::Cmd, counts::Union{Nothing, Tuple{Int, Int}})::Cmd = isnothing(counts) ? `$julia --threads=auto` : `$julia --threads=$(counts[1]),$(counts[2])`
+threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isnothing(counts) ? `$julia --threads=auto` : `$julia --threads=$(counts[1]),$(counts[2])`
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
