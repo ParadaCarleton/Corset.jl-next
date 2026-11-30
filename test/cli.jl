@@ -53,13 +53,16 @@ end
     @test isnothing(JSONSchema.validate(SARIF_SCHEMA, sarif))
     @test [result["level"] for result in only(sarif["runs"])["results"]] == ["warning", "error", "error"]
     # Load runs top-level include, so cache lists its file; include in branch load skips stays blind spot.
+    # ExplicitImports.jl cannot follow either include, so import rules skip module: blind spot at each.
     computed = "\"\"\"Computed include.\"\"\"\nmodule Computed\ninclude(string(\"part\", \".jl\"))\nif get(ENV, \"CORSET_PART\", \"\") == \"1\"\n    include(string(\"part\", \".jl\"))\nend\nend\n"
     with_package(@__DIR__, "Computed", "src/Computed.jl" => computed, "src/part.jl" => "part_value = 1\n") do package
         coverage = JSON.parse(corset("check", package, "--format", "json")[2])["coverage"]
-        @test coverage["files"] == 2 && only(coverage["blind_spots"])["cause"] == "include with computed path"
+        @test coverage["files"] == 2
+        @test [spot["cause"] for spot in coverage["blind_spots"]] == ["include with computed path", "import rules skip module", "import rules skip module"]
         sarif = JSON.parse(corset("check", package, "--format", "sarif")[2])
         @test isnothing(JSONSchema.validate(SARIF_SCHEMA, sarif))
-        @test only(only(only(sarif["runs"])["invocations"])["toolExecutionNotifications"])["message"]["text"] == "skipped: include with computed path"
+        notifications = only(only(sarif["runs"])["invocations"])["toolExecutionNotifications"]
+        @test [notification["message"]["text"] for notification in notifications] == ["skipped: include with computed path", "skipped: import rules skip module", "skipped: import rules skip module"]
     end
 end
 

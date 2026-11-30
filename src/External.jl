@@ -5,15 +5,17 @@
 (other module, generated method, file outside analyzed files) drops.
 Aqua.jl offers piracy check only as `@test`, so stage calls internal `Aqua.Piracy.is_pirate`; compat pins minor version.
 ExplicitImports.jl reports non-public qualified accesses and imports, names bare `using` brings, and uses of explicitly
-imported names; access inside package passes. One ExplicitImports.jl parse serves every check.
+imported names; access inside package passes. One ExplicitImports.jl parse serves every check. It logs warning where
+it skips code (`include` it cannot follow, file it cannot parse); each becomes blind spot (`skip_spot`).
 """
 module External
 
-using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsing, ExplicitImport, SyntaxFile, SyntaxNode, Span, Precision
-using ..Facts: children_of, descendants, forms, kind_name, span
+using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsing, ExplicitImport, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot
+using ..Facts: children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
 using Aqua: Aqua
 using ExplicitImports: ExplicitImports
-using Test: Test
+using Logging: Warn, current_logger, handle_message, with_logger
+using Test: Test, LogRecord, TestLogger
 
 """Source order of method site: file, first byte, then signature text for sites on one line."""
 source_order(site::MethodSite)::Tuple{String, Int, String} = (site.span.file, site.span.first_byte, string(site.method.sig))
@@ -53,6 +55,29 @@ function piracies(package::PackageFacts)::Vector{MethodSite}
     return filter(site -> Base.inferencebarrier(Aqua.Piracy.is_pirate)(site.method; treat_as_own = own)::Bool, package.methods)
 end
 
+"""Comment line that makes ExplicitImports.jl drop it and later lines, up to `EXPLICIT_ON` line, before it parses file."""
+const EXPLICIT_OFF = "#! explicit-imports: off"
+
+"""Comment line that ends lines ExplicitImports.jl drops (`EXPLICIT_OFF`); it keeps this line."""
+const EXPLICIT_ON = "#! explicit-imports: on"
+
+"""Whether comment of `file` starts with `EXPLICIT_OFF`; it reads comment ranges, so check scans no text."""
+explicit_off(file::SyntaxFile)::Bool = any(range -> startswith(SubString(file.text, first(range)), EXPLICIT_OFF), file.comments)
+
+"""
+Line of `text` that ExplicitImports.jl names `line`: it drops each `EXPLICIT_OFF` line and lines after it up to
+`EXPLICIT_ON` line, so it numbers later lines lower.
+"""
+function source_line(text::String, line::Int)::Int
+    kept, on = 0, true
+    for (index, source) in enumerate(eachline(IOBuffer(text)))
+        strip(source) == EXPLICIT_OFF && (on = false)
+        strip(source) == EXPLICIT_ON && (on = true)
+        on && (kept += 1) == line && return index
+    end
+    error("ExplicitImports.jl names line $line, past lines it keeps")
+end
+
 """
 Span of `name` at ExplicitImports.jl `location` (`path:line:column`; column counts characters) in `files` by path.
 Macro location points after `@`; string macro `@r_str` written `r"…"` gets span of prefix `r`. `nothing` outside
@@ -62,7 +87,8 @@ function location_span(location::String, name::String, files::AbstractDict{Strin
     path, line, column = rsplit(location, ':'; limit = 3)
     file = get(files, path, nothing)
     isnothing(file) && return nothing
-    start = nextind(file.text, file.starts[parse(Int, line)] - 1, parse(Int, column))
+    row = explicit_off(file) ? source_line(file.text, parse(Int, line)) : parse(Int, line)
+    start = nextind(file.text, file.starts[row] - 1, parse(Int, column))
     macro_call = startswith(name, '@') && startswith(SubString(file.text, start), SubString(name, 2))
     written = macro_call || !startswith(name, '@') ? name : replace(name[2:end], r"_(str|cmd)$" => "")
     start -= macro_call
@@ -237,15 +263,65 @@ function explicit_imports(analysis::ExplicitImports.FileAnalysis, files::Abstrac
     return sort!(found; by = imported -> (imported.statement.file, imported.statement.first_byte))
 end
 
+"""Cause of blind spot where ExplicitImports.jl skips code; import rules skip module that holds it."""
+const IMPORT_SKIP = "import rules skip module"
+
+"""Whether log `record` comes from ExplicitImports.jl: it logs warning where it skips code."""
+skip_record(record::LogRecord)::Bool = Base.moduleroot(record._module::Module) === ExplicitImports
+
+"""Span of line ExplicitImports.jl names `line` in file `path` (`source_line`); text comes from analyzed `files`, else disk."""
+function line_span(path::String, line::Int, files::AbstractDict{String, SyntaxFile})::Span
+    text = haskey(files, path) ? files[path].text : read(path, String)
+    start = (haskey(files, path) ? files[path].starts : line_starts(text))[source_line(text, line)]
+    return Span(path, start, start, Precision.line)
+end
+
+"""
+Span of first `include` call in analyzed `files`, path order, that loads file `target`; branch Julia skips counts, as
+ExplicitImports.jl parses it. `nothing` when none does.
+"""
+function include_site(target::String, files::AbstractDict{String, SyntaxFile})::Union{Nothing, Span}
+    for path in sort!(collect(keys(files))), call in forms(files[path], "call")
+        call_head(call) == "include" && include_target(files[path], call) == target && return span(files[path], call)
+    end
+    return nothing
+end
+
+"""
+Blind spot of ExplicitImports.jl warning `record` (`skip_record`): line of `include` its message names
+(`path:line:column`), else `include` of file its `file` keyword names (parse failure), else `entry`. File it cannot
+parse may be unreadable, so spot stays out of it.
+"""
+function skip_spot(record::LogRecord, entry::String, files::AbstractDict{String, SyntaxFile})::BlindSpot
+    # Barrier: record fields are `Any`; inferred calls on them would let loaded package methods invalidate this one.
+    named = match(r" at (.+):(\d+):\d+[; ]", Base.inferencebarrier(string)(record.message)::String)
+    isnothing(named) || return BlindSpot(IMPORT_SKIP, line_span(normpath(something(named[1])), parse(Int, something(named[2])), files))
+    failed = Base.inferencebarrier(get)(record.kwargs, :file, nothing)
+    site = isnothing(failed) ? nothing : include_site(normpath(Base.inferencebarrier(string)(failed)::String), files)
+    return BlindSpot(IMPORT_SKIP, something(site, Span(entry, 1, 1, Precision.line)))
+end
+
 """External facts of loaded `package` with module file `entry` and analyzed `files`."""
 function external_facts(package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile})::ExternalFacts
+    # ExplicitImports.jl warnings become blind spots; record of other module passes on.
+    outer, captured = current_logger(), TestLogger(; min_level = Warn)
+    internal, bare, explicit = with_logger(() -> import_facts(package, entry, files), captured)
+    for record in Iterators.filter(!skip_record, captured.logs)
+        handle_message(outer, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
+    end
+    by_path = Dict(file.path => file for file in files)
+    spots = unique!([skip_spot(record, entry, by_path) for record in captured.logs if skip_record(record)])
+    return ExternalFacts(ambiguities(package), piracies(package), internal, bare, explicit, spots)
+end
+
+"""Internal accesses, bare `using` statements and explicit imports of `external_facts`."""
+function import_facts(package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile})::Tuple{Vector{InternalAccess}, Vector{BareUsing}, Vector{ExplicitImport}}
     # Barrier, as in `internal_accesses!`.
     analyses = Analyses(entry => Base.inferencebarrier(ExplicitImports.get_names_used)(entry)::ExplicitImports.FileAnalysis)
     uses = global_uses(analyses[entry])
-    return ExternalFacts(
-        ambiguities(package), piracies(package), internal_accesses!(analyses, package, entry, files),
-        bare_usings!(analyses, package, entry, files, uses), explicit_imports(analyses[entry], files, uses),
-    )
+    internal = internal_accesses!(analyses, package, entry, files)
+    bare = bare_usings!(analyses, package, entry, files, uses)
+    return internal, bare, explicit_imports(analyses[entry], files, uses)
 end
 
 end

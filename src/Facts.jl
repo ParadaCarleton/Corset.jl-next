@@ -382,7 +382,7 @@ end
 """
 External tool output on loaded package (`external` stage facts): pairs of package method sites `Test.detect_ambiguities`
 reports, earlier definition first; package method sites Aqua.jl calls type piracy; internal accesses, implicit imports
-and explicit imports ExplicitImports.jl finds in analyzed files, in source order.
+and explicit imports ExplicitImports.jl finds in analyzed files, in source order; blind spots where it skips code.
 """
 struct ExternalFacts
     ambiguities::Vector{Tuple{MethodSite, MethodSite}}
@@ -390,6 +390,7 @@ struct ExternalFacts
     internal_accesses::Vector{InternalAccess}
     bare_usings::Vector{BareUsing}
     explicit_imports::Vector{ExplicitImport}
+    blind_spots::Vector{BlindSpot}
 end
 
 """

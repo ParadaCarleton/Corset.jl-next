@@ -6,7 +6,8 @@ using Corset.Config: Config, ConfigError, Flags, Kind, Level, Settings
 using Corset.Engine: Diagnostic, Report
 using Corset.Rules: REGISTRY, entry
 using EvilArrays: EvilArray
-using Test: @test, @testset, @test_throws
+using Logging: Logging, with_logger
+using Test: @test, @testset, @test_throws, LogRecord, TestLogger
 
 include("helpers.jl")
 
@@ -69,6 +70,44 @@ end
     statement(paths::String...) = Corset.External.bare_statement(mod, mod.LinearAlgebra, analysis, files(paths...))
     @test first(statement(main)).path == main
     @test isnothing(statement(joinpath(case, "src", "geometry.jl")))
+end
+
+@testset "ExplicitImports.jl skips" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do directory
+        write(joinpath(directory, "broken.jl"), "f(\n")
+        write(joinpath(directory, "dynamic.jl"), "include(string(\"b\", \".jl\"))\n")
+        main = joinpath(directory, "main.jl")
+        write(main, "module M\ninclude(\"dynamic.jl\")\ninclude(\"missing.jl\")\ninclude(\"broken.jl\")\nconst later = :(include(name))\nend\n")
+        logger = TestLogger(; min_level = Logging.Warn)
+        with_logger(() -> Corset.External.ExplicitImports.get_names_used(main), logger)
+        @test all(Corset.External.skip_record, logger.logs)
+        # Computed, missing, unparsable and quoted `include`; file with no name gives its own. Unparsable file gets
+        # spot at its `include`, from analyzed file; out of analyzed files, at module file.
+        analyzed = Dict(main => Corset.Syntax.parse_file(main, read(main, String), Role.package))
+        spots = unique!([Corset.External.skip_spot(record, main, analyzed) for record in logger.logs])
+        line(spot::BlindSpot)::Int = count(==('\n'), read(spot.span.file, String)[1:(spot.span.first_byte - 1)]) + 1
+        @test Set((basename(spot.span.file), line(spot)) for spot in spots) == Set([("dynamic.jl", 1), ("main.jl", 3), ("main.jl", 4), ("main.jl", 5)])
+        @test all(spot -> spot.cause == Corset.External.IMPORT_SKIP, spots)
+        failed = only(record for record in logger.logs if haskey(record.kwargs, :file))
+        @test Corset.External.skip_spot(failed, main, analyzed).span == Span(main, 54, 73, Precision.exact)
+        @test Corset.External.skip_spot(failed, main, Dict{String, Facts.SyntaxFile}()).span == Span(main, 1, 1, Precision.line)
+        # Text of analyzed file serves line lookup.
+        text = "x = 1\ninclude(name)\n"
+        file = Corset.Syntax.parse_file(joinpath(directory, "absent.jl"), text, Role.package)
+        record = LogRecord(Logging.Warn, "Dynamic `include` found at $(file.path):2:1; not recursing", Corset.External.ExplicitImports, nothing, :id, "", 0, NamedTuple())
+        @test Corset.External.skip_spot(record, main, Dict(file.path => file)).span == Span(file.path, 7, 7, Precision.line)
+        # Warning with no place: blind spot at module file.
+        limit = LogRecord(Logging.Warn, "default_param_context reached recursion limit", Corset.External.ExplicitImports, nothing, :id, "", 0, (leaf = 1,))
+        @test Corset.External.skip_spot(limit, main, Dict{String, Facts.SyntaxFile}()).span == Span(main, 1, 1, Precision.line)
+        @test !Corset.External.skip_record(LogRecord(Logging.Warn, "other", Base, nothing, :id, "", 0, NamedTuple()))
+        # ExplicitImports.jl drops lines from off marker up to on marker, so it numbers later lines lower.
+        marked = joinpath(directory, "marked.jl")
+        write(marked, "module N\n#! explicit-imports: off\nusing Hidden\n#! explicit-imports: on\ninclude(name)\nend\n")
+        logger = TestLogger(; min_level = Logging.Warn)
+        with_logger(() -> Corset.External.ExplicitImports.get_names_used(marked), logger)
+        @test Corset.External.skip_spot(only(logger.logs), marked, Dict{String, Facts.SyntaxFile}()).span == Span(marked, 72, 72, Precision.line)
+        @test_throws ErrorException Corset.External.source_line("x\n", 2)
+    end
 end
 
 @testset "render" begin
@@ -143,6 +182,10 @@ end
     rows = Dict("long.jl" => long)
     @test long.starts == Facts.line_starts(long.text) && Corset.External.location_span("long.jl:501:1", "x", rows) == Span("long.jl", 3001, 3001, Precision.exact)
     @test @allocated(Corset.External.location_span("long.jl:501:1", "x", rows)) < 2000
+    # Off marker shifts ExplicitImports.jl line numbers; marker check reads comment ranges only.
+    marked = Corset.Syntax.parse_file("marked.jl", "#! explicit-imports: off\na = 1\n#! explicit-imports: on\nx = 1\n", Role.package)
+    @test Corset.External.location_span("marked.jl:2:1", "x", Dict("marked.jl" => marked)) == Span("marked.jl", 56, 56, Precision.exact)
+    @test !Corset.External.explicit_off(long)
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
     text = "a = :(b = 1)\nc = :(f(\$(d = 2)))\n@dsl {e} = 3\n@test (g = 4)\nquote quote \$(h = 5) end end\n"
