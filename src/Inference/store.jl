@@ -212,11 +212,27 @@ function holds_gensym(@nospecialize(type::Any))::Bool
     return occursin('#', string(type.name.singletonname)) || any(holds_gensym, type.parameters)
 end
 
-"""Store key of `method` on `signature`: digest of both."""
-entry_key(method::Method, signature::Type)::String = digest(Any[method.sig, signature])
+"""
+Digests of `method_id` by method and `entry_key` by method and signature: serializer takes about 44 µs per type, and
+each warm check asks again for every unchanged method. Bytes of type depend on type alone outside `Main` anonymous
+functions (`Serialization.should_send_whole_type`), so digest stays valid.
+"""
+const KEYS = Base.Lockable(IdDict{Any, String}())
+
+"""Digest under `key` in `KEYS`; `nothing` before `memo_key!` stores one."""
+memo_key(@nospecialize(key::Any))::Union{Nothing, String} = lock(keys -> get(keys, key, nothing), KEYS)
+
+"""
+Digest under `key` in `KEYS`: `text`, or digest other thread stored first. Caller digests outside lock, so threads
+that infer waves do not wait.
+"""
+memo_key!(@nospecialize(key::Any), text::String)::String = lock(keys -> get!(keys, key, text), KEYS)
+
+"""Store key of `method` on `signature`: digest of both. Memo hit builds no serializer input."""
+entry_key(method::Method, signature::Type)::String = @something(memo_key((method, signature)), memo_key!((method, signature), digest(Any[method.sig, signature])))
 
 """Store name of `method`: digest of its signature, which no other method shares."""
-method_id(method::Method)::String = digest(method.sig)
+method_id(method::Method)::String = @something(memo_key(method), memo_key!(method, digest(method.sig)))
 
 """
 Digest of lowered code of `method` as package load left it, macro output and `@eval` code included, with text of each
