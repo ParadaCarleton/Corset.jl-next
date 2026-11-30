@@ -20,7 +20,7 @@ error[hidden-input]: method draws from default RNG
    | ------------------------------- takes no RNG argument
    |                         ^^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -31,7 +31,7 @@ error[hidden-input]: method draws from default RNG
    | ---------------------------------- takes RNG argument but draws without it
    |                             ^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: pass RNG argument to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -42,7 +42,7 @@ error[hidden-input]: method draws from default RNG
    | --------------------------------------- takes RNG argument but draws without it
    |                                  ^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: pass RNG argument to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -53,7 +53,7 @@ error[hidden-input]: method draws from default RNG
    | --------------------- takes no RNG argument
    |                ^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -64,7 +64,7 @@ error[hidden-input]: method draws from default RNG
    | --------------------------------------- takes RNG argument but draws without it
    |                                  ^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: pass RNG argument to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -75,7 +75,7 @@ error[hidden-input]: method draws from default RNG
    | --------------------- takes no RNG argument
    |                ^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -178,7 +178,7 @@ error[hidden-input]: method draws from default RNG
 73 |     return [jitter(point) for point in points]
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -191,7 +191,7 @@ error[hidden-input]: method draws from default RNG
 86 |         total += jiggle(shape)
    |                  ^^^^^^^^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = confidence: possible
    = fix: pass RNG argument to each draw   [manual]
    = docs: corset explain hidden-input
@@ -203,7 +203,7 @@ error[hidden-input]: method draws from default RNG
    | --------------------------------------------------- takes no RNG argument
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
    = docs: corset explain hidden-input
 
@@ -214,7 +214,7 @@ error[hidden-input]: method draws from default RNG
     | -------------------------------------------------------------- takes no RNG argument
     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = confidence: possible
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
@@ -226,7 +226,7 @@ error[hidden-input]: method draws from default RNG
     | ------------------------------------------------------------- takes no RNG argument
     |                     ^^^^^^ reads default RNG
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -237,7 +237,7 @@ error[hidden-input]: method draws from default RNG
     | ------------------------------------------------------ takes no RNG argument
     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -248,7 +248,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -259,7 +259,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ------------------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -270,7 +270,7 @@ error[hidden-input]: method draws from default RNG
     | --------------------------------------------------------------------------- takes RNG argument but draws without it
     |                                                                 ^^^^^^^^^^^ reads default RNG
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: pass RNG argument to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -281,7 +281,7 @@ error[hidden-input]: method draws from default RNG
     | ----------------------------------------- takes no RNG argument
     |                               ^^^^^^^^^^^ reads default RNG
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -292,7 +292,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -303,7 +303,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ----------------------------------------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -314,7 +314,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ---------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -325,7 +325,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ---------------------------------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 
@@ -336,7 +336,7 @@ error[hidden-input]: method draws from default RNG
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
-    = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+    = why: caller cannot seed draws or pass own RNG
     = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
     = docs: corset explain hidden-input
 

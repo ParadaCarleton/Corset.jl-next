@@ -10,7 +10,7 @@ error[hidden-input]: method draws from default RNG
 8 |     length(values) > limit && return Random.rand!(values)
   |     ----------------------------------------------------- dependency draws without RNG
   |
-  = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+  = why: caller cannot seed draws or pass own RNG
   = fix: dependency draws without RNG; report upstream or allow with reason   [manual]
   = docs: corset explain hidden-input
   = note: deny from correctness group, library preset
@@ -28,7 +28,7 @@ error[hidden-input]: method draws from default RNG
 17 | shuffled(values::Vector{Float64})::Vector{Float64} = Random.shuffle(values)
    | --------------------------------------------------------------------------- dependency draws without RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw; report upstream if dependency still draws default RNG   [manual]
    = docs: corset explain hidden-input
 
@@ -44,7 +44,7 @@ error[hidden-input]: method draws from default RNG
  8 |     length(values) > limit && return Random.rand!(values)
    |     ----------------------------------------------------- dependency draws without RNG
    |
-   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = why: caller cannot seed draws or pass own RNG
    = fix: dependency draws without RNG; report upstream or allow with reason   [manual]
    = docs: corset explain hidden-input
 
