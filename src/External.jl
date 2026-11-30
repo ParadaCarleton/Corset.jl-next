@@ -81,7 +81,7 @@ ImportFiles(files::AbstractVector{SyntaxFile})::ImportFiles =
     ImportFiles(Dict(file.path => file for file in files), Dict{String, Vector{Int}}(file.path => kept_lines(file.text) for file in files if occursin(EXPLICIT_OFF, file.text)))
 
 """Source line of line `line` that ExplicitImports.jl names in analyzed file `path`."""
-source_line(files::ImportFiles, path::AbstractString, line::Int)::Int = haskey(files.lines, path) ? files.lines[path][line] : line
+source_line(files::ImportFiles, path::AbstractString, line::Integer)::Int = haskey(files.lines, path) ? files.lines[path][line] : line
 
 """
 Span of `name` at ExplicitImports.jl `location` (`path:line:column`; column counts characters) in `files` by path.
@@ -272,7 +272,7 @@ const IMPORT_SKIP = "import rules skip module"
 skip_record(record::LogRecord)::Bool = Base.moduleroot(record._module::Module) === ExplicitImports
 
 """Span of line ExplicitImports.jl names `line` in file `path`: analyzed `files` (`source_line`), else disk text."""
-function line_span(path::String, line::Int, files::ImportFiles)::Span
+function line_span(path::String, line::Integer, files::ImportFiles)::Span
     analyzed = haskey(files.files, path)
     text = analyzed ? files.files[path].text : read(path, String)
     start = analyzed ? files.files[path].starts[source_line(files, path, line)] : line_starts(text)[kept_lines(text)[line]]

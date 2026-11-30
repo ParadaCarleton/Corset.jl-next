@@ -569,12 +569,13 @@ end
             end
         end
         # Package run: blind spots and load problems come back from cache.
-        # Load skips include in branch, so it stays blind spot.
+        # Load skips include in branch, so it stays blind spot; import rules skip module at that include.
+        skipped = "skipped 2 (import rules skip module: 1, include with computed path: 1)"
         computed = "\"\"\"Package with computed include.\"\"\"\nmodule Cached\nif get(ENV, \"CORSET_PART\", \"\") == \"1\"\n    include(string(\"part\", \".jl\"))\nend\nend\n"
         with_package(@__DIR__, "Cached", "src/Cached.jl" => computed, "src/part.jl" => "part_value = 1\n") do package
             mktempdir(@__DIR__; prefix = ".jl_") do cache
                 first = cached_corset(cache, "check", package)
-                @test occursin("skipped 1", first[2]) && cached_corset(cache, "check", package) == (first[1], first[2], "")
+                @test occursin(skipped, first[2]) && cached_corset(cache, "check", package) == (first[1], first[2], "")
             end
             # `--timings` on cold cache times store reads and writes too; hit times lookup only.
             mktempdir(@__DIR__; prefix = ".jl_") do cache
@@ -584,7 +585,7 @@ end
                     EFFECTS_ROWS...,
                     "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
                 ]
-                @test occursin("skipped 1", cold[2]) && timing_rows(cold[3]) == stages
+                @test occursin(skipped, cold[2]) && timing_rows(cold[3]) == stages
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
             end
         end
