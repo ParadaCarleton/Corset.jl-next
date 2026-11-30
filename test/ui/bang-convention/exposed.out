@@ -1,0 +1,13 @@
+error[bang-convention]: method of `keep` writes `BangConventionExposed.KEPT`, but name has no `!`
+  --> src/BangConventionExposed.jl:15:1
+   |
+15 | keep(x::Int) = (push!(KEPT, x); nothing)
+   | ^^^^ name has no `!`
+   |                 -------------- writes `BangConventionExposed.KEPT`
+   |
+   = why: caller reads name without `!` as promise that call changes nothing it can see
+   = fix: rename `keep` to `keep!`, with call sites   [manual]
+   = docs: corset explain bang-convention
+   = note: deny from correctness group, library preset
+   = note: opt out with `# corset: allow bang-convention -- <reason>`
+

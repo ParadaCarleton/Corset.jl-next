@@ -3,6 +3,7 @@ module BangConventionNegative
 
 using Random: Random, AbstractRNG
 using Serialization: Serialization, AbstractSerializer, serialize
+using PoolCases: PoolCases
 
 # `!` name tells caller.
 normalize!(v::Vector{Float64}) = (v ./= sum(v); v)
@@ -19,9 +20,23 @@ draw(rng::AbstractRNG) = rand(rng)
 # Callable argument owns its writes, as for Base `map` and `foreach`.
 feed(push_to::Base.Fix1{typeof(push!), Vector{Int}}, x::Int) = (push_to(x); nothing)
 
-# Cache: non-public global that only `square` touches.
+# Cache: private global that only `square` touches.
 const SQUARES = Dict{Int, Int}()
 square(n::Int) = get!(() -> n^2, SQUARES, n)
+
+# Private global that two methods touch: `total` returns its contents, never global itself.
+const TOTAL = Ref(0)
+record(x::Int) = (TOTAL[] += x; nothing)
+total() = TOTAL[]
+
+# Result holds `LOG`, but assignment to bits binding `calls` changes no object, so it stays private.
+const LOG = Int[]
+log_entries() = LOG
+global calls::Int = 0
+count_call() = (global calls += 1; nothing)
+
+# Dependency writes own private state on first call.
+device_gib() = PoolCases.memory() / 2^30
 
 # Base IO function may write its `IO` stream.
 mutable struct Sink <: IO

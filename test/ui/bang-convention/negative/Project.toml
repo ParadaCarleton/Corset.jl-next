@@ -2,5 +2,9 @@ name = "BangConventionNegative"
 uuid = "ab07595c-0a7d-4053-93d1-9a2b02452515"
 
 [deps]
+PoolCases = "a2c06b43-9511-417b-90cf-515eb24ff42c"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+
+[sources]
+PoolCases = {path = "PoolCases"}

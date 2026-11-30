@@ -6,7 +6,11 @@ Reports package method whose function name has no `!`, but whose code writes cal
 - memory of argument, of global, or of object no binding names;
 - task-local storage.
 IO, RNG, synchronization and iteration writes need no `!`.
-Write to non-public package global that no other package method reads or writes is cache: it needs no `!`.
+Write to private global needs no `!`: binding is not public, no package method result holds its state, and code of
+global's own package writes it: method there, or call to methods there only whose names have no `!`. Result holds
+global's state when it holds global or const binding of same object. Result that holds non-const binding may hold
+any global's state. Write into object of non-const global may reach any held state: code can rebind global to it.
+Write to non-const global of bits type (`global calls::Int += 1`) assigns binding and stays private.
 Method added to Base function may write its subject (first argument not declared callable) when callers trust name
 for it: IO function on `IO`, RNG function on `AbstractRNG`, `iterate` on stateful iterator, synchronization function.
 Other writes there need `!` as above: `close` on type that is not `IO` writes what callers cannot see.
@@ -33,6 +37,7 @@ Fix is manual: rename definition, call sites and exports by hand.
 Constructor and callable object pass: their name cannot take `!`. `__init__` passes: it sets state once, at load.
 Macro passes: it owns expression it rewrites. `iterate` may write its state: loop passes state back and sees nothing else.
 Write that only may happen (`possible`) gives no finding.
+Global whose object sits inside container that package result holds (`const C = (A,)`) counts as private.
 `spurious` needs compiler proof of no write for every unit. Method that always throws on stand-ins passes.
 """
 module BangConvention
@@ -55,32 +60,65 @@ function method_function(method::Method)::Union{Nothing, Function}
     return callee isa Function ? callee : nothing
 end
 
+"""Globals whose state package method result holds (`aliases`): caller gets reference to it."""
+returned_globals(effects::EffectsFacts)::Set{GlobalRef} = Set{GlobalRef}(ref for method in effects.methods for ref in map(root_global, method.aliases) if !isnothing(ref))
+
+"""Object that global `ref` holds now; `nothing` when unassigned."""
+held_object(ref::GlobalRef)::Union{Nothing, Some{Any}} = isdefinedglobal(ref.mod, ref.name) ? Some{Any}(getglobal(ref.mod, ref.name)) : nothing
+
 """
-Package globals that one package method alone reads or writes, with that method; global several methods touch maps to
-`nothing`.
+Whether write to `place` of global `ref` assigns binding itself: place has no steps, and binding type is bits type, so
+no object sits there (`global calls::Int += 1`). Facts give `Ref` contents place of binding too (`COUNTER[] = 0`).
 """
-function owners(effects::EffectsFacts, modules::AbstractVector{Module})::Dict{GlobalRef, Union{Nothing, Method}}
-    found = Dict{GlobalRef, Union{Nothing, Method}}()
-    for method in effects.methods, access in [method.writes; method.reads]
-        ref = root_global(access.place)
-        (isnothing(ref) || !(ref.mod in modules)) && continue
-        found[ref] = get(found, ref, method.site.method) === method.site.method ? method.site.method : nothing
-    end
-    return found
+function binding_write(ref::GlobalRef, place::Place.Type)::Bool
+    steps = place_steps(place)
+    return !isnothing(steps) && isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
 end
 
-"""Whether `access` of `method` writes cache: non-public package global that only `method` touches (`owners`)."""
-function cache_write(access::Access, method::Method, touched::AbstractDict{GlobalRef, Union{Nothing, Method}})::Bool
+"""
+Whether package method result can hold state that write to `place` of global `ref` changes: result holds `ref`, const
+binding of same object, or non-const binding, which may hold any object later. Code can rebind non-const `ref` to
+object that result holds, so write into its object may reach any held state. Bits binding assignment reaches none.
+"""
+function exposed(ref::GlobalRef, place::Place.Type, returned::AbstractSet{GlobalRef})::Bool
+    binding_write(ref, place) && return false
+    ref in returned && return true
+    !isempty(returned) && !isconst(ref.mod, ref.name) && return true
+    held = held_object(ref)
+    same(other::GlobalRef)::Bool = (object = held_object(other); !isnothing(held) && !isnothing(object) && something(object) === something(held))
+    return any(other -> !isconst(other.mod, other.name) || same(other), returned)
+end
+
+"""Whether module `owner` belongs to package of global `ref`: same root module."""
+same_package(owner::Module, ref::GlobalRef)::Bool = Base.moduleroot(owner) === Base.moduleroot(ref.mod)
+
+"""
+Whether code of package of `ref` makes write `access` of `method`: method belongs there, or call at write reaches methods
+of that package only, whose names have no `!`. Other code holds reference to global, so global escapes its package.
+Dependency `!` function promises visible write, so its caller needs `!` too.
+"""
+function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
+    same_package(method.site.method.module, ref) && return true
+    hidden(callee::Method)::Bool = same_package(callee.module, ref) && !endswith(string(callee.name), '!')
+    reached = [callee_methods(call.callee) for call in method.calls if call.span == access.cause]
+    return any(callees -> !isnothing(callees) && !isempty(callees) && all(hidden, callees), reached)
+end
+
+"""
+Whether `access` of `method` writes private state: global of any module, not public, whose state no package result
+holds, that code of its package writes (`own_write`).
+"""
+function private_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
     ref = root_global(access.place)
     isnothing(ref) && return false
-    return !Base.ispublic(ref.mod, ref.name) && get(touched, ref, nothing) === method
+    return !Base.ispublic(ref.mod, ref.name) && !exposed(ref, access.place, returned) && own_write(method, access, ref)
 end
 
-"""Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not cache."""
-function state_write(access::Access, method::Method, touched::AbstractDict{GlobalRef, Union{Nothing, Method}})::Bool
+"""Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private state."""
+function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
-    return !cache_write(access, method, touched)
+    return !private_write(method, access, returned)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""
@@ -123,7 +161,7 @@ function findings(facts::FactSet)::Vector{Finding}
     effects, package = facts.effects, facts.package
     (isnothing(effects) || isnothing(package)) && return Finding[]
     modules, found = package.modules, Finding[]
-    touched = owners(effects, modules)
+    returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)
         isnothing(callee) && continue
@@ -136,7 +174,7 @@ function findings(facts::FactSet)::Vector{Finding}
             # Flag, not `callee`: closure over function value compiles once per function.
             iterating = callee === iterate
             # Base names higher-order functions without `!` (`map`, `foreach`): callable argument owns its writes.
-            kept = [access for access in method.writes if !access.callback && state_write(access, method.site.method, touched) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
+            kept = [access for access in method.writes if !access.callback && state_write(method, access, returned) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
             writes = sort(kept; by = access -> access.cause.first_byte)
             isempty(writes) || push!(found, missing_finding(method, callee, first(writes), modules))
         end

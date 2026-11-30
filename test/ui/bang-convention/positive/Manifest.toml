@@ -1,0 +1,25 @@
+# This file is machine-generated - editing it directly is not advised
+
+julia_version = "1.13.4"
+manifest_format = "2.1"
+project_hash = "3ca64f7905fb536694ce1550d73e93b8227091ba"
+
+[[deps.BangConventionPositive]]
+deps = ["Random", "StoreCases"]
+path = "."
+uuid = "76d06030-c9f7-4384-8a82-4fe3344dd6ca"
+version = "0.0.0"
+
+[[deps.Random]]
+deps = ["SHA"]
+uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+version = "1.11.0"
+
+[[deps.SHA]]
+uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+version = "1.0.0"
+
+[[deps.StoreCases]]
+path = "StoreCases"
+uuid = "2b6ebeb9-c9d8-488c-a39b-0baee9a5c39f"
+version = "0.1.0"

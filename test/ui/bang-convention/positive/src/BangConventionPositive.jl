@@ -2,6 +2,7 @@
 module BangConventionPositive
 
 using Random: AbstractRNG
+using StoreCases: StoreCases
 
 # Writes argument without `!`.
 normalize(v::Vector{Float64}) = (v ./= sum(v); v)
@@ -23,10 +24,31 @@ update(state::Base.RefValue{Int}, samples::Vector{Int}) = _rand!(state, samples)
 _rand!(rng::AbstractRNG, state::Base.RefValue{Int}, samples::Vector{Int}) = (state[] += rand(rng, samples); state)
 update_with(rng::AbstractRNG, state::Base.RefValue{Int}, samples::Vector{Int}) = _rand!(rng, state, samples)
 
-# Writes package global that other method reads.
-const TOTAL = Ref(0)
-record(x::Int) = (TOTAL[] += x; nothing)
-total() = TOTAL[]
+# Writes private global that other method returns: caller holds it.
+const TOTALS = Int[]
+record(x::Int) = (push!(TOTALS, x); nothing)
+totals() = TOTALS
+
+# Two const bindings of one vector: result holds `SHOWN`, so write through `HIDDEN` needs `!`.
+const HIDDEN = Int[]
+const SHOWN = HIDDEN
+shown() = SHOWN
+fill_hidden() = (push!(HIDDEN, 1); nothing)
+
+# Non-const binding holds other vector now, but code can rebind it to `SHOWN`: write into it needs `!`.
+pending = Int[]
+add_pending(x::Int) = (push!(pending, x); nothing)
+
+# Writes exported global.
+export LIMIT
+const LIMIT = Ref(0)
+limit(n::Int) = (LIMIT[] = n; nothing)
+
+# Writes private global of dependency through its accessor: caller of accessor holds it.
+clear_entries() = (empty!(StoreCases.entries()); nothing)
+
+# Calls dependency `!` function: its name promises write callers see.
+reset_store() = StoreCases.clear!()
 
 # Call of `!` function on argument writes it too.
 append_one(items::Vector{Int}) = (push!(items, 1); items)
