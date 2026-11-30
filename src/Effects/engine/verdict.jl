@@ -72,7 +72,7 @@ Rule that asks whether result holds package global cannot tell.
 """
 function blind_alias_spots(summary::Summary, method::Method, span::Span)::Vector{BlindSpot}
     owner = Base.moduleroot(method.module)
-    globals(places::Vector{Place.Type})::Set{GlobalRef} = Set{GlobalRef}(ref for ref in map(root_global, places) if !isnothing(ref) && Base.moduleroot(ref.mod) === owner)
+    globals(places::AbstractVector{Place.Type})::Set{GlobalRef} = Set{GlobalRef}(ref for ref in map(root_global, places) if !isnothing(ref) && Base.moduleroot(ref.mod) === owner)
     return isempty(setdiff(globals(reached_places(summary, true)), globals(result_aliases(summary)))) ? BlindSpot[] : [BlindSpot(ALIAS, span)]
 end
 
