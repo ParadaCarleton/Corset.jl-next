@@ -59,6 +59,12 @@ function included_paths(expression::Any, name::String)::Vector{String}
     return String[]
 end
 
+"""
+`included_paths` of producer file by path below `src` and digest of its text: parse dominates `producer_digest`, and
+each check calls it several times.
+"""
+const INCLUDES = Base.Lockable(Dict{Tuple{String, String}, Vector{String}}())
+
 """Files of `source` that `entries` load: each entry and every file it includes, transitively, sorted. Missing file throws."""
 function producer_files(source::String, entries::Tuple{Vararg{String}})::Vector{String}
     pending, found = normpath.(joinpath.(source, collect(entries))), Set{String}()
@@ -66,7 +72,9 @@ function producer_files(source::String, entries::Tuple{Vararg{String}})::Vector{
         file = pop!(pending)
         file in found && continue
         push!(found, file)
-        append!(pending, normpath.(joinpath.(dirname(file), included_paths(Meta.parseall(read(file, String); filename = file), relpath(file, source)))))
+        text, name = read(file, String), relpath(file, source)
+        included = lock(memo -> get!(() -> included_paths(Meta.parseall(text; filename = file), name), memo, (name, bytes2hex(sha256(text)))), INCLUDES)
+        append!(pending, normpath.(joinpath.(dirname(file), included)))
     end
     return sort!(collect(found))
 end
