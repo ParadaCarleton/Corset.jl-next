@@ -9,7 +9,7 @@ module Summaries
 using EnumX: @enumx
 using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
-using ...Facts: PackageFacts, text_order, MethodSite, Access, DrawSite, UnguardedHold, Callee, methods_callee, callee_methods, Step, Root, Place, PlaceSteps, NO_STEPS, PATH_DEPTH, BlindSpot, Confidence, Span, Precision, line_starts, EffectKind, rng_positions, rng_keyword, reads_argument, takes_every_rng, tuple_parameters, matching_methods
+using ...Facts: PackageFacts, text_order, MethodSite, Access, DrawSite, UnguardedHold, Callee, methods_callee, callee_methods, Step, Root, Place, PlaceSteps, NO_STEPS, PATH_DEPTH, BlindSpot, Confidence, Span, Precision, line_starts, EffectKind, rng_positions, rng_keyword, reads_argument, takes_every_rng, tuple_parameters, matching_methods, root_global
 using ...Inference: Inference, TypedCode, Units, Journal, start_record, finish_record, record!, method_label, holds_stand_in, never_returning, throw_helper, called, dead_calls
 using ...StandIns: StandIns, FunctionStandIn, model_type
 using ...Cache: Cache, serialized, deserialized

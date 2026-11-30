@@ -206,6 +206,7 @@ function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
     writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, typed.provenance)
     held_writes, held_blind = lock_writes(summary, span_of, kind_of)
     unguarded, spots = unguarded_holds(summary, span_of)
+    append!(spots, blind_alias_spots(summary, first(root).def::Method, typed.site.span))
     reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, typed.provenance)
     chosen = chosen_rng_arguments(run, root)
     cut = summary.cut ? cut_span(run, typed, root) : nothing

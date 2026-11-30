@@ -70,6 +70,8 @@ Engine code lives in `src/Effects/engine/`, module `Effects.Summaries`.
 - Access below fresh object covers caller objects in its slots: open call on `(x,)` writes below `x`.
 - Caller maps callee `deep` place: caller place below argument keeps access certainty. Caller object inside fresh argument gives `blind`: callee may leave it unchanged.
 - Summary also gives result origins as parameter and global paths: result aliases. Fresh result keeps its fields: `view(A, 1:2)` result holds `A`.
+- Result alias follows links below `blind` only. Inexact merge links objects that code keeps apart: alias through it is blind spot.
+- Result that reaches package global through `blind` links only gives blind spot `alias` at method.
 - Summary gives stores callee makes between caller objects: `push!(v, x)` puts `x` into `v`, so caller write through `v[1]` writes `x`.
 - Caller maps writes through result onto those paths, so write through result that aliases global is global write.
 - Must-alias: two values whose points-to sets hold same single exact origin, and that origin is one object per call.

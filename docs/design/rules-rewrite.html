@@ -1132,6 +1132,8 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Access below fresh object covers caller objects in its slots: open call on <code>(x,)</code> writes below <code>x</code>.</li>
 <li>Caller maps callee <code>deep</code> place: caller place below argument keeps access certainty. Caller object inside fresh argument gives <code>blind</code>: callee may leave it unchanged.</li>
 <li>Summary also gives result origins as parameter and global paths: result aliases. Fresh result keeps its fields: <code>view(A, 1:2)</code> result holds <code>A</code>.</li>
+<li>Result alias follows links below <code>blind</code> only. Inexact merge links objects that code keeps apart: alias through it is blind spot.</li>
+<li>Result that reaches package global through <code>blind</code> links only gives blind spot <code>alias</code> at method.</li>
 <li>Summary gives stores callee makes between caller objects: <code>push!(v, x)</code> puts <code>x</code> into <code>v</code>, so caller write through <code>v[1]</code> writes <code>x</code>.</li>
 <li>Caller maps writes through result onto those paths, so write through result that aliases global is global write.</li>
 <li>Must-alias: two values whose points-to sets hold same single exact origin, and that origin is one object per call.</li>
