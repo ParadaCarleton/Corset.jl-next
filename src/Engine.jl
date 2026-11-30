@@ -162,7 +162,7 @@ function journaled(stages::Function, directory::String, timings::Union{Nothing, 
     start = isfile(log) ? filesize(log) : 0
     journal = Inference.open_journal(directory)
     # Copy of descriptor 2 keeps writing where stderr wrote before redirect.
-    live = isnothing(timings) || timings.io !== stderr ? nothing : fdio(reinterpret(Cint, Libc.dup(RawFD(2))), true)
+    live = isnothing(timings) || timings.io !== stderr ? nothing : open(Libc.dup(RawFD(2)))
     try
         sink = isnothing(live) ? timings : Sink(live, timings.times)
         return open(stream -> redirect_stderr(() -> stages(journal, sink), stream), log, "a")
