@@ -17,7 +17,8 @@ Method with keywords passes when package callee of its keyword body (`#f#1`) get
 Method that writes global it reads passes: `bang-convention` covers it.
 
 ## Rationale
-Result depends on state caller cannot see or set. Test cannot fix seed per call, and concurrent callers race on state.
+Result depends on state caller cannot see or set. Test cannot fix seed per call.
+Concurrent callers race on package global that other method writes.
 
 ## Example
 ```julia
@@ -470,7 +471,7 @@ function input_finding(method::MethodEffects, entry::Hidden)::Finding
         return Finding(
             NAME, :rng, access.confidence, "method draws from default RNG", Label(access.cause, "reads default RNG"),
             isnothing(site) ? [own] : [own, Label(site.span, "dependency draws without RNG")],
-            "caller cannot seed draws or pass own RNG; concurrent tasks share stream", manual_fix(fix),
+            "caller cannot seed draws or pass own RNG", manual_fix(fix),
         )
     end
     writing, write, certainty = something(match)
