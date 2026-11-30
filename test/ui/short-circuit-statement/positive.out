@@ -110,3 +110,13 @@ warning[short-circuit-statement]: `&&` chain runs code as statement
    = fix: rewrite as `if` statement   [safe]
    = docs: corset explain short-circuit-statement
 
+warning[short-circuit-statement]: `||` chain runs code as statement
+  --> positive.jl:40:5
+   |
+40 |     (isempty(flags) ? defaults : flags)[1] || return false
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ hides `if`
+   |
+   = why: project prefers `if` for code that runs on condition; chain reads as `Bool` expression
+   = fix: rewrite as `if` statement   [safe]
+   = docs: corset explain short-circuit-statement
+

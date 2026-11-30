@@ -80,8 +80,8 @@ body_text(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
 function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
     negation(node) && return operand(file, children_of(node)[2], operator)
     text = bare(file, node)
-    # `!` and leading `=` lex as one operator: `!==(a, b)` reads as `!==`.
-    return precedence(file, node) == TIGHTEST && !startswith(text, '=') ? "!" * text : "!($text)"
+    # `!` and leading `=` lex as one operator (`!==(a, b)`); `!(` opens call, so `!(a)[1]` indexes result of `!`.
+    return precedence(file, node) == TIGHTEST && !startswith(text, '=') && !startswith(text, '(') ? "!" * text : "!($text)"
 end
 
 """Condition text that holds when every term of `nodes` is false: `!a && !b`; `&&` term turns into `||` of negated terms."""
