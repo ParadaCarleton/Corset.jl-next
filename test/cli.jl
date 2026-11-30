@@ -569,6 +569,15 @@ end
     mktempdir(@__DIR__; prefix = ".jl_") do scratch
         Scratch.with_scratch_directory(scratch) do
             launched(args::String...) = (out = IOBuffer(); err = IOBuffer(); code = Corset.CLI.execute(String[args...], out, err; launch = true, cache = Corset.Cache.directory()); (code, String(take!(out)), String(take!(err))))
+            # Stderr to file is buffered `IOStream`, which relaunched process shares: text order shows missing flush.
+            function filed(args::String...)::Tuple{Int, String, String}
+                return mktemp() do path, stream
+                    out = IOBuffer()
+                    code = Corset.CLI.execute(String[args...], out, stream; launch = true, cache = Corset.Cache.directory())
+                    close(stream)
+                    return code, String(take!(out)), read(path, String)
+                end
+            end
             box = "\"\"\"Package only relaunched process loads.\"\"\"\nmodule Relaunched\n\"\"\"Number in box.\"\"\"\nstruct Box\n    number::Int\nend\nlength(box::Box)::Int = box.number\nend\n"
             mktempdir(@__DIR__; prefix = ".jl_") do root
                 uuid, helper = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
@@ -657,8 +666,10 @@ end
                 write(joinpath(root, "Project.toml"), "name = \"Crashing\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\n\n[preferences.Corset]\nkind = \"library\"\n")
                 mkpath(joinpath(root, "src"))
                 write(joinpath(root, "src", "Crashing.jl"), crashing)
-                code, out, err = launched("check", root)
+                code, out, err = filed("check", root)
                 @test code == 0 && occursin("corset: Julia crashed inferring Crashing.outer at Crashing.jl:9; running again without it", err)
+                # Crash note precedes stage lines of process that runs again.
+                @test first(findfirst("corset: Julia crashed", err)) < first(findlast("corset: stage package load started", err))
                 # Several threads in relaunched process: `outer` crashes beside `other`, so next run infers each alone first.
                 relaunched = `$(Corset.Launch.threaded(Base.julia_cmd(), Corset.Launch.requested_threads())) --startup-file=no -e "print(Threads.nthreads(:default))"`
                 @test occursin("inferences at once; running each alone", err) == (parse(Int, read(relaunched, String)) > 1)
