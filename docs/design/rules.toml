@@ -327,6 +327,10 @@ footguns = [105]
 note = "ExplicitImports.jl."
 
 [[rule]]
+name = "ignored-import"
+footguns = [118]
+
+[[rule]]
 name = "threadid-buffer"
 footguns = [68]
 
