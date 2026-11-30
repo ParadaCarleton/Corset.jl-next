@@ -274,15 +274,25 @@ later flag wins, so relaunched process writes no `.cov` or `.mem` files into tre
 """
 untracked(julia::Cmd)::Cmd = `$julia --code-coverage=none --track-allocation=none`
 
-"""Command `julia` with thread counts of running process: `Base.julia_cmd()` copies none, so child would run one thread."""
-threaded(julia::Cmd)::Cmd = `$julia --threads=$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))`
+"""
+Thread counts (default, interactive) of running process when its user set them with `-t` or `JULIA_NUM_THREADS`;
+`nothing` when process took Julia's default of one thread.
+"""
+requested_threads()::Union{Nothing, Tuple{Int, Int}} =
+    Base.JLOptions().nthreads == 0 && !haskey(ENV, "JULIA_NUM_THREADS") ? nothing : (Threads.nthreads(:default), Threads.nthreads(:interactive))
+
+"""
+Command `julia` on thread `counts`, or on all cores for `nothing`, as Cargo does. `Base.julia_cmd()` copies no thread
+count, so child would run one thread.
+"""
+threaded(julia::Cmd, counts::Union{Nothing, Tuple{Int, Int}})::Cmd = isnothing(counts) ? `$julia --threads=auto` : `$julia --threads=$(counts[1]),$(counts[2])`
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
 loading only from `env` and `@stdlib`.
 """
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
-    command = `$(threaded(untracked(Base.julia_cmd()))) --startup-file=no --project=$env -e $(child(cache, journal)) -- $args`
+    command = `$(threaded(untracked(Base.julia_cmd()), requested_threads())) --startup-file=no --project=$env -e $(child(cache, journal)) -- $args`
     return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
 end
 

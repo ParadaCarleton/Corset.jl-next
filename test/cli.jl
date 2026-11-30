@@ -496,9 +496,15 @@ end
     options = "print(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log)"
     @test read(`$tracked --startup-file=no -e $options`, String) == "11"
     @test read(`$(Corset.Launch.untracked(tracked)) --startup-file=no -e $options`, String) == "00"
-    # Relaunched process runs on as many threads as this one.
+    # Relaunched process runs on thread counts user set, else on all cores.
     counts = "print(Threads.nthreads(:default), ',', Threads.nthreads(:interactive))"
-    @test read(`$(Corset.Launch.threaded(Base.julia_cmd())) --startup-file=no -e $counts`, String) == "$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))"
+    @test read(`$(Corset.Launch.threaded(Base.julia_cmd(), (3, 1))) --startup-file=no -e $counts`, String) == "3,1"
+    @test "--threads=auto" in Corset.Launch.threaded(Base.julia_cmd(), nothing).exec
+    asked = "using Corset: Corset; print(Corset.Launch.requested_threads())"
+    plain = addenv(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $asked`, "JULIA_NUM_THREADS" => nothing)
+    @test read(plain, String) == "nothing"
+    @test read(`$(Base.julia_cmd()) --startup-file=no --threads=2,1 --project=$(Base.active_project()) -e $asked`, String) == "(2, 1)"
+    @test read(addenv(plain, "JULIA_NUM_THREADS" => "2"), String) == "(2, 1)"
     # App starts Julia on all cores: Julia default is one thread, so inference and effects would run on one.
     @test TOML.parsefile(joinpath(pkgdir(Corset), "Project.toml"))["apps"]["corset"]["julia_flags"] == ["--threads=auto"]
 end
@@ -647,8 +653,9 @@ end
                 write(joinpath(root, "src", "Crashing.jl"), crashing)
                 code, out, err = launched("check", root)
                 @test code == 0 && occursin("corset: Julia crashed inferring Crashing.outer at Crashing.jl:9; running again without it", err)
-                # Several threads: `outer` crashes beside `other`, so next run infers each alone first.
-                @test occursin("inferences at once; running each alone", err) == (Threads.nthreads(:default) > 1)
+                # Several threads in relaunched process: `outer` crashes beside `other`, so next run infers each alone first.
+                relaunched = `$(Corset.Launch.threaded(Base.julia_cmd(), Corset.Launch.requested_threads())) --startup-file=no -e "print(Threads.nthreads(:default))"`
+                @test occursin("inferences at once; running each alone", err) == (parse(Int, read(relaunched, String)) > 1)
                 @test occursin("inference crashed process: 1", out) && !occursin("signal", err)
                 # Crash beside other inferences adds note before alone rerun names crash; both notes give one report.
                 report = only(unique(last(split(line, "Report: ")) for line in split(err, '\n') if contains(line, "Report: ")))
