@@ -8,8 +8,9 @@ Reports package method whose function name has no `!`, but whose code writes cal
 IO, RNG, synchronization and iteration writes need no `!`.
 Write to private global needs no `!`: binding is not public, no package method result holds its state, and code of
 global's own package writes it: method there, or call to methods there only whose names have no `!`. Result holds
-global's state when it holds global or const binding of same object. Result that holds non-const binding may hold
-any global's state. Write into object of non-const global may reach any held state: code can rebind global to it.
+global's state when it holds global or binding of same object. Result that holds non-const binding of same package
+may hold any global's state: package code can rebind it. Write into object of non-const global may reach any held
+state: code can rebind global to it.
 Write to non-const global of bits type (`global calls::Int += 1`) assigns binding and stays private.
 Method added to Base function may write its subject (first argument not declared callable) when callers trust name
 for it: IO function on `IO`, RNG function on `AbstractRNG`, `iterate` on stateful iterator, synchronization function.
@@ -38,6 +39,7 @@ Constructor and callable object pass: their name cannot take `!`. `__init__` pas
 Macro passes: it owns expression it rewrites. `iterate` may write its state: loop passes state back and sees nothing else.
 Write that only may happen (`possible`) gives no finding.
 Global whose object sits inside container that package result holds (`const C = (A,)`) counts as private.
+Global whose object package code hands to other module counts as private: rule does not follow object there.
 `spurious` needs compiler proof of no write for every unit. Method that always throws on stand-ins passes.
 """
 module BangConvention
@@ -68,7 +70,8 @@ held_object(ref::GlobalRef)::Union{Nothing, Some{Any}} = isdefinedglobal(ref.mod
 
 """
 Whether write to `place` of global `ref` assigns binding itself: place has no steps, and binding type is bits type, so
-no object sits there (`global calls::Int += 1`). Facts give `Ref` contents place of binding too (`COUNTER[] = 0`).
+no object sits there (`global calls::Int += 1`). Place without steps is also object that binding holds: `Ref`
+contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
     steps = place_steps(place)
@@ -76,9 +79,10 @@ function binding_write(ref::GlobalRef, place::Place.Type)::Bool
 end
 
 """
-Whether package method result can hold state that write to `place` of global `ref` changes: result holds `ref`, const
-binding of same object, or non-const binding, which may hold any object later. Code can rebind non-const `ref` to
-object that result holds, so write into its object may reach any held state. Bits binding assignment reaches none.
+Whether package method result can hold state that write to `place` of global `ref` changes: result holds `ref`, binding
+of same object, or non-const binding of package of `ref`, which its code may rebind to any object later. Code can rebind
+non-const `ref` to object that result holds, so write into its object may reach any held state. Bits binding
+assignment reaches none.
 """
 function exposed(ref::GlobalRef, place::Place.Type, returned::AbstractSet{GlobalRef})::Bool
     binding_write(ref, place) && return false
@@ -86,7 +90,7 @@ function exposed(ref::GlobalRef, place::Place.Type, returned::AbstractSet{Global
     !isempty(returned) && !isconst(ref.mod, ref.name) && return true
     held = held_object(ref)
     same(other::GlobalRef)::Bool = (object = held_object(other); !isnothing(held) && !isnothing(object) && something(object) === something(held))
-    return any(other -> !isconst(other.mod, other.name) || same(other), returned)
+    return any(other -> (!isconst(other.mod, other.name) && same_package(other.mod, ref)) || same(other), returned)
 end
 
 """Whether module `owner` belongs to package of global `ref`: same root module."""
