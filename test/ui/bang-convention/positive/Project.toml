@@ -3,3 +3,7 @@ uuid = "76d06030-c9f7-4384-8a82-4fe3344dd6ca"
 
 [deps]
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+StoreCases = "2b6ebeb9-c9d8-488c-a39b-0baee9a5c39f"
+
+[sources]
+StoreCases = {path = "StoreCases"}

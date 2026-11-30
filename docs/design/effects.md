@@ -11,13 +11,16 @@
       <div class="down">no ↓</div>
       <div class="q"><div class="ask">Is only write advance of RNG?<small>any <code>AbstractRNG</code>: global, task-local or argument</small></div><div class="out">yes → no <code>!</code></div></div>
       <div class="down">no ↓</div>
-      <div class="q"><div class="ask">Is only write cache with cheap proof?<small>known memo macro, or one owner method and non-public binding</small></div><div class="out">yes → no <code>!</code></div></div>
+      <div class="q"><div class="ask">Is only write private state?<small>known memo macro, or global that is not public and that no package method returns</small></div><div class="out">yes → no <code>!</code></div></div>
       <div class="down">no ↓</div>
       <div class="q"><div class="ask">Writes argument, global, or result that aliases global state</div><div class="out bad">require <code>!</code></div></div>
     </div>
 
 - Known memo forms: `@memoize` (Memoize.jl, Memoization.jl), `@cached` (Caching.jl), `get!` on LRUCache.jl `LRU`.
 - Known dependency caches: Mooncake interpreter of each mode with its inference caches (`GLOBAL_INTERPRETERS`).
+- Private global: binding is not public, and no package method result holds its state. Globals of every module count.
+- Result holds global's state when it holds global, or const binding of same object. Result that holds non-const binding may hold any global's state. Write into object of non-const global may reach any held state: code can rebind global to held object. Assignment to bits-type binding (`global calls::Int += 1`) changes no object; facts give `Ref` contents same place as binding, so other empty-step write counts as object write. Container that holds object is limit: global inside it counts as private.
+- Code of global's own package writes it: method there, or call to methods there only whose names have no `!`. Write through dependency accessor or dependency `!` function needs `!`.
 - Other caches need opt-out comment with reason. Do not invest in deep invisibility proofs.
 - Same cache exemption applies to `hidden-input`: cache read is invisible to caller.
 - Callee name is write evidence (Name trust). Argument order tells which argument changes.
@@ -198,7 +201,7 @@ Facts keep hold count per resource at normal exit and at each statement that may
 
 ### `!` scope
 
-Argument and global writes. IO and RNG exempt. Memo caches exempt with cheap proof only.
+Argument and global writes. IO, RNG and private state exempt: private global is not public, no package method returns it, and its own package writes it.
 
 ### Borrow checking
 
