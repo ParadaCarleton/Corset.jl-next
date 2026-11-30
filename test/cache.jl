@@ -462,7 +462,7 @@ end
             write_files(directory, "Project.toml" => "[deps]\n", "a.jl" => "total = 1.0\ntotal ≈ 0\n")
             checked = realpath(directory)
             @test isnothing(Corset.Engine.cached(directory, Flags(), cache, Base.load_path()))
-            @test length(Corset.check(directory; cache).diagnostics) == 1
+            @test length(Corset.Engine.check(directory; cache).diagnostics) == 1
             settings, stored = Corset.Engine.cached(directory, Flags(), cache, Base.load_path())
             @test settings.confidence == Corset.Facts.Confidence.definite && stored.files == [joinpath(checked, "a.jl")]
             @test isnothing(Corset.Engine.cached(directory, Flags(; deny_warnings = true), cache, Base.load_path()))
@@ -471,23 +471,23 @@ end
             key = readline(entry)
             @test entry == Cache.entry(cache, key)
             Cache.store!(cache, key, key, Corset.Engine.Analysis(checked, stored.files, [], [], [], []); root = checked)
-            @test isempty(Corset.check(directory; cache).diagnostics)
+            @test isempty(Corset.Engine.check(directory; cache).diagnostics)
             @test Corset.Engine.baseline(directory; cache) == 0
             write(joinpath(directory, "a.jl"), "total = 1.0\ntotal ≈ 0\n\n")
-            @test length(Corset.check(directory; cache).diagnostics) == 1
+            @test length(Corset.Engine.check(directory; cache).diagnostics) == 1
             @test length(readdir(cache)) == 2
         end
         # Copy of project in other directory takes entry of original, with paths below copy.
         mktempdir() do scratch
             cache, original, copied = joinpath.(scratch, ["cache", "original", "copied"])
             write_files(original, "Project.toml" => "[deps]\n", "a.jl" => "total = 1.0\ntotal ≈ 0\n")
-            found = Corset.check(original; cache).diagnostics
+            found = Corset.Engine.check(original; cache).diagnostics
             cp(original, copied)
             moved = realpath(copied)
             _, stored = something(Corset.Engine.cached(copied, Flags(), cache, Base.load_path()))
             @test stored.root == moved && stored.files == [joinpath(moved, "a.jl")]
             @test only(stored.leveled).finding.primary.span.file == joinpath(moved, "a.jl")
-            relocated = Corset.check(copied; cache).diagnostics
+            relocated = Corset.Engine.check(copied; cache).diagnostics
             @test [diagnostic.finding.message for diagnostic in relocated] == [diagnostic.finding.message for diagnostic in found]
             @test length(readdir(cache)) == 1
         end

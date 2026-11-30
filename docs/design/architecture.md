@@ -50,6 +50,13 @@ end
 
 - One process per run. Corset loads target into its own process, as Aqua.jl and JET do, so later stages read compiler state directly.
 - Fresh process only: no `Corset.check()` inside `runtests.jl`. Test code would change method table, and `--code-coverage` changes optimized IR, so findings would depend on what ran before.
+- REPL entry `Corset.check(path)` runs in calling process: no relaunch, no package images. Session keeps Corset code compiled and target loaded.
+- REPL check takes package that session loaded. Revise that tracks package applies edits first. Otherwise edit after package load fails check: loaded methods keep old code. Package without image fails check too: edits cannot show.
+- REPL check describes package files: package that holds methods defined at REPL prompt fails check. Guard is partial: `Core.eval` and methods on Base functions pass.
+- REPL check keeps own cache: session definitions can shape its entries, so `corset check` never reads them. REPL sessions share it: delete `Corset.Session.session_cache()` to drop entries that `Core.eval` methods shaped.
+- REPL check fails when coverage or allocation tracking covers checked path: tracking changes optimized code.
+- REPL check keeps crash journal of checked path across sessions. After Julia abort, next check prints note and skips crashed inference. Edit to any file that discovery finds starts new journal. Computed `include` resolves at load, so its edit alone keeps journal.
+- REPL check loads extension triggers into session. Other packages of session can add methods, so findings can differ from `corset check`.
 - Command line always builds temporary environment: nameless project that develops target by path, starts from target Manifest, and adds test dependencies and Corset by path. Every target version stays when Corset accepts it. Otherwise packages Corset shares with target move, fewest first: Corset direct dependencies, then its dependency closure. Build prints each move; coverage line counts each loaded package at other version than Manifest pins as blind spot. Target compat that blocks every move fails loud (exit 2). Cache environment by hash of Manifest, Project.toml, Julia version and Project.toml of each path package. Path packages: Manifest entries, Corset, test sources, and `[sources]` of each path package in turn. Key names no directory.
   Each run copies cached environment into new temporary directory. Copy points Manifest `path` entries at directories of this run, by uuid.
   Copy drops `[sources]`: Base loading reads Manifest only, and `[sources]` names root, which keys analysis apart. Copy of project elsewhere reuses environment and analysis.

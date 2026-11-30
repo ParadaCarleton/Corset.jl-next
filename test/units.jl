@@ -239,7 +239,7 @@ end
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         write(joinpath(directory, "a.jl"), "x ≈ 0\n")
         write(joinpath(directory, "notes.txt"), "x ≈ 0\n")
-        report = Corset.check(directory)
+        report = Corset.Engine.check(directory)
         @test [diagnostic.finding.rule for diagnostic in report.diagnostics] == [Symbol("approx-zero")]
         @test report.settings.kind == Kind.application
         @test Corset.Engine.failed(report)
@@ -320,7 +320,7 @@ end
         @test [relpath(entry, root) for entry in Corset.Discovery.discover(root; environment = nothing).entries] == ["src/Pkg.jl", "ext/FlatExt.jl", "ext/NestedExt/NestedExt.jl", "test/runtests.jl"]
         @test Corset.Discovery.discover(joinpath(root, "src", "a.jl"); environment = nothing).entries == [joinpath(root, "src", "a.jl")]
         @test isempty(Corset.Discovery.discover(joinpath(root, "scripts"); environment = nothing).entries)
-        @test sprint(Corset.Render.render_coverage, Corset.check(root; flags = SYNTAX_ONLY)) == """
+        @test sprint(Corset.Render.render_coverage, Corset.Engine.check(root; flags = SYNTAX_ONLY)) == """
             coverage: analyzed 7 files; skipped 2 (include of missing file: 1, include with computed path: 1)
               - src/Pkg.jl:5:1: include of missing file
               - src/Pkg.jl:4:1: include with computed path
@@ -333,7 +333,7 @@ end
         # Broken Project.toml stops every run inside project, as in Cargo.
         write(joinpath(root, "Project.toml"), "name = \"Pkg\"\n\n[weakdeps]\nC = \"$(Base.UUID(rand(UInt128)))\"\n\n[extensions]\nGoneExt = \"C\"\n\n[preferences.Corset]\nkind = \"library\"\n")
         @test_throws "extension GoneExt has no file ext/GoneExt.jl" Corset.Discovery.discover(root; environment = nothing)
-        @test_throws "extension GoneExt has no file ext/GoneExt.jl" Corset.check(joinpath(root, "src"); flags = SYNTAX_ONLY)
+        @test_throws "extension GoneExt has no file ext/GoneExt.jl" Corset.Engine.check(joinpath(root, "src"); flags = SYNTAX_ONLY)
         write(joinpath(root, "Project.toml"), "name = \"Pkg\"\n\n[weakdeps]\nA = \"$(Base.UUID(rand(UInt128)))\"\nB = \"$(Base.UUID(rand(UInt128)))\"\n\n[extensions]\nFlatExt = [\"A\", \"B\"]\n")
         @test [id.name for id in only(Corset.Discovery.project_facts(root; environment = nothing).extensions).triggers] == ["A", "B"]
         # TOML parses empty list as `Vector{Any}`; extension without trigger never loads.
@@ -401,7 +401,7 @@ end
         cp(joinpath(dirname(@__DIR__), "src"), joinpath(directory, "src"))
         write(joinpath(directory, "Project.toml"), "name = \"Corset\"\n\n[preferences.Corset]\nkind = \"library\"\n")
         # Corpus tests syntax stage only; copy has no dependencies, so it cannot load.
-        report = Corset.check(directory; flags = SYNTAX_ONLY)
+        report = Corset.Engine.check(directory; flags = SYNTAX_ONLY)
         @test !isempty(report.diagnostics)
         @test length(report.sources) == count(endswith(".jl"), [name for (_, _, names) in walkdir(joinpath(directory, "src")) for name in names])
         # `Package.load` loads target entry with `Base.include(container, entry)`: path is computed.
@@ -487,7 +487,7 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
 end
 
 @testset "levels and report" begin
-    report = Corset.check(joinpath(CONFIG, "library"))
+    report = Corset.Engine.check(joinpath(CONFIG, "library"))
     @test [(diagnostic.finding.rule, diagnostic.level) for diagnostic in report.diagnostics] ==
         [(Symbol("untyped-empty"), Level.warn), (Symbol("approx-zero"), Level.deny), (Symbol("approx-zero"), Level.deny)]
     @test Corset.Engine.failed(report)
@@ -527,7 +527,7 @@ end
 end
 
 @testset "opt-outs" begin
-    report = Corset.check(joinpath(@__DIR__, "optout", "cases.jl"))
+    report = Corset.Engine.check(joinpath(@__DIR__, "optout", "cases.jl"))
     lines = Dict(path => Corset.Facts.line_starts(text) for (path, text) in report.sources)
     located = [
         (diagnostic.finding.rule, diagnostic.finding.kind, searchsortedlast(lines[diagnostic.finding.primary.span.file], diagnostic.finding.primary.span.first_byte))
@@ -559,21 +559,21 @@ end
         source = "near(value::Real)::Bool = value ≈ 0\nfunction far(value::Real)::Bool\n    return value ≈ 0\nend\n"
         write(joinpath(directory, "a.jl"), source)
         @test Corset.Engine.baseline(directory) == 2
-        clean = Corset.check(directory)
+        clean = Corset.Engine.check(directory)
         @test isempty(clean.diagnostics) && clean.baselined == 2 && isempty(clean.stale) && !Corset.Engine.failed(clean)
         write(joinpath(directory, "a.jl"), "# moved down\n\n" * source * "extra(value::Real)::Bool = value ≈ 0\n")
-        moved = Corset.check(directory)
+        moved = Corset.Engine.check(directory)
         @test moved.baselined == 2
         definitions = Corset.Baseline.Definitions(Corset.Syntax.parse_file(joinpath(directory, "a.jl"), read(joinpath(directory, "a.jl"), String), Role.script))
         @test [Corset.Baseline.key(definitions, directory, d.finding).definition for d in moved.diagnostics] == ["extra"]
         write(joinpath(directory, "a.jl"), "near(value::Real)::Bool = value ≈ 0\n")
-        fixed = Corset.check(directory)
+        fixed = Corset.Engine.check(directory)
         @test fixed.baselined == 1 && [key.definition for key in fixed.stale] == ["far"] && Corset.Engine.failed(fixed)
         @test occursin("error[baseline]: 1 baseline entry matches no finding", sprint(io -> Corset.Render.render_all(io, fixed)))
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\n")
-        @test_throws ConfigError Corset.check(directory)
+        @test_throws ConfigError Corset.Engine.check(directory)
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\nfile = \"a.jl\"\ndefinition = \"\"\nsnippet = \"s\"\ncount = 1\n")
-        @test_throws ConfigError Corset.check(directory)
+        @test_throws ConfigError Corset.Engine.check(directory)
     end
 end
 
