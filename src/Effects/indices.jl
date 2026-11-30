@@ -403,7 +403,7 @@ struct ElementGroup
     array::Any
     operands::Any
     line::Int
-    ElementGroup(@nospecialize(array::Any), @nospecialize(operands::Any), line::Int) = new(array, operands, line)
+    ElementGroup(@nospecialize(array::Any), @nospecialize(operands::Any), line::Integer)::ElementGroup = new(array, operands, line)
 end
 
 """
