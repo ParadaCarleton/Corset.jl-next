@@ -61,10 +61,24 @@ end
 
 """
 Places result of `summary` aliases: caller places and `Elsewhere` (unknown object) it reaches, through slots of fresh
-objects too. `view(A, 1:2)` result holds `A`.
+objects too. `view(A, 1:2)` result holds `A`. Link with blind doubt stays out: inexact merge of fresh objects at call
+links objects that code keeps apart, so alias through it is blind spot only (`blind_alias_spots`).
 """
-function result_aliases(summary::Summary)::Vector{Place.Type}
-    found, seen, pending = Place.Type[], Set{Node.Type}(), collect(keys(summary.result))
+result_aliases(summary::Summary)::Vector{Place.Type} = reached_places(summary, false)
+
+"""
+Blind spot `ALIAS` at `span` when result of `summary` reaches global of package of `method` through blind links only.
+Rule that asks whether result holds package global cannot tell.
+"""
+function blind_alias_spots(summary::Summary, method::Method, span::Span)::Vector{BlindSpot}
+    owner = Base.moduleroot(method.module)
+    globals(places::Vector{Place.Type})::Set{GlobalRef} = Set{GlobalRef}(ref for ref in map(root_global, places) if !isnothing(ref) && Base.moduleroot(ref.mod) === owner)
+    return isempty(setdiff(globals(reached_places(summary, true)), globals(result_aliases(summary)))) ? BlindSpot[] : [BlindSpot(ALIAS, span)]
+end
+
+"""Caller places and `Elsewhere` that result of `summary` reaches through slots of fresh objects; `blind` takes blind links too."""
+function reached_places(summary::Summary, blind::Bool)::Vector{Place.Type}
+    found, seen, pending = Place.Type[], Set{Node.Type}(), linked_nodes(summary.result, blind)
     while !isempty(pending)
         node = pop!(pending)
         node in seen && continue
@@ -72,18 +86,24 @@ function result_aliases(summary::Summary)::Vector{Place.Type}
         @match node begin
             Node.Placed(place) => push!(found, place)
             Node.Outside() => push!(found, Place.At(Root.Elsewhere(), NO_STEPS))
-            Node.Fresh(_) => append!(pending, node_contents(summary, node))
+            Node.Fresh(_) => append!(pending, node_contents(summary, node, blind))
         end
     end
     return found
 end
 
-"""Nodes in every slot of `node` in exported graph of `summary`: fields, memory backing and unknown slot."""
-function node_contents(summary::Summary, node::Node.Type)::Vector{Node.Type}
-    found = Node.Type[node for ((holder, _), nodes) in summary.edges if holder == node for node in keys(nodes)]
-    append!(found, keys(get(summary.backing, node, Nodes())), keys(get(summary.spread, node, Nodes())))
+"""
+Nodes in every slot of `node` in exported graph of `summary`: fields, memory backing and unknown slot. Link with blind
+doubt counts only when `blind`.
+"""
+function node_contents(summary::Summary, node::Node.Type, blind::Bool)::Vector{Node.Type}
+    found = Node.Type[content for ((holder, _), nodes) in summary.edges if holder == node for content in linked_nodes(nodes, blind)]
+    append!(found, linked_nodes(get(summary.backing, node, Nodes()), blind), linked_nodes(get(summary.spread, node, Nodes()), blind))
     return found
 end
+
+"""Nodes of `nodes`: those with doubt below blind level, or every node when `blind`."""
+linked_nodes(nodes::Nodes, blind::Bool)::Vector{Node.Type} = Node.Type[node for (node, doubt) in nodes if blind || level_of(doubt) != Level.blind]
 
 """
 Lock writes of `summary`, cause spans from `span_of` and place kinds from `kind_of` (`engine.md`, Release balance): lock

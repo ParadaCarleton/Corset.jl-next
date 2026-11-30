@@ -269,6 +269,9 @@ same(first::Summary, second::Summary)::Bool = all(name -> getfield(first, name) 
 """Blind spot cause of access that still changes when call cycle summary widens (`widen`)."""
 const UNSETTLED = "unsettled call cycle"
 
+"""Cause of blind spot that alias through blind link gives: access, or package global that result may hold."""
+const ALIAS = "alias"
+
 """Union of `old` and `new` nodes; less doubt wins (`least`)."""
 union_nodes(old::Nodes, new::Nodes)::Nodes = mergewith(least, old, new)
 

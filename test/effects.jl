@@ -156,6 +156,10 @@ draw_chosen_root(values::Vector{Float64})::Vector{Float64} = CASES.draw_each(Ran
     twin = effects(:twin_write!, CASES.Box)
     @test isempty(twin.writes) && blind_shape(twin.blind_writes) == [(parameter(2), false, "alias")]
     @test any(spot -> spot.cause == "alias", SPOTS)
+    # Result that holds package global through blind link only: no alias, blind spot at method. Sure alias gives none.
+    shelf = effects(:shelf_view)
+    @test isempty(shelf.aliases) && BlindSpot("alias", shelf.site.span) in SPOTS
+    @test !(BlindSpot("alias", effects(:counter_ref).site.span) in SPOTS)
     # Stand-in cuts make method incomplete too ("stand-in cuts" testset).
     @test all(found -> !(found.site.method in UNITS.incomplete) || !found.complete, FACTS)
 end
