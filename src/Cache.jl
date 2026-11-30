@@ -73,8 +73,9 @@ function producer_files(source::String, entries::Tuple{Vararg{String}})::Vector{
         file in found && continue
         push!(found, file)
         text, name = read(file, String), relpath(file, source)
-        included = lock(memo -> get!(() -> included_paths(Meta.parseall(text; filename = file), name), memo, (name, bytes2hex(sha256(text)))), INCLUDES)
-        append!(pending, normpath.(joinpath.(dirname(file), included)))
+        parsed() = included_paths(Meta.parseall(text; filename = file), name)
+        # Lock body returns new paths: vector inside memo never leaves it.
+        append!(pending, lock(memo -> normpath.(joinpath.(dirname(file), get!(parsed, memo, (name, bytes2hex(sha256(text)))))), INCLUDES))
     end
     return sort!(collect(found))
 end
