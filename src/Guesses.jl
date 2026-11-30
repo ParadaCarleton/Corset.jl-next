@@ -145,18 +145,27 @@ end
 """Widest evidence text; wider parametric type prints name only (`Tuple{…}`)."""
 const EVIDENCE_WIDTH = 40
 
+"""Evidence text of `model` as `scope` prints it; wider parametric type prints name only (`EVIDENCE_WIDTH`)."""
+function evidence_text(model::Any, scope::Module)::String
+    text = sprint(show, model; context = :module => scope)
+    return length(text) > EVIDENCE_WIDTH && model isa DataType ? "$(nameof(model)){…}" : text
+end
+
+"""Evidence text by model and scope (`evidence_text`); guesses of one run share it, so each pair prints once."""
+const EvidenceTexts = IdDict{Tuple{Any, Module}, String}
+
 """
-Evidence for message: first three distinct `types` as `scope` prints them, stand-ins as models. Each distinct model prints
-once, and printing stops at third text: printing type searches loaded modules for alias.
+Evidence for message: first three distinct `types` as `scope` prints them, stand-ins as models. Text of each model comes
+from `known`, else prints once into it; printing stops at third text. Printing type searches loaded modules for alias.
 """
-function evidence(types::AbstractVector, scope::Module)::Vector{String}
+function evidence!(known::EvidenceTexts, types::AbstractVector, scope::Module)::Vector{String}
     texts, printed = String[], Base.IdSet{Any}()
     for type in types
         model = StandIns.model_type(type)
         model in printed && continue
         push!(printed, model)
-        text = sprint(show, model; context = :module => scope)
-        length(text) > EVIDENCE_WIDTH && model isa DataType && (text = "$(nameof(model)){…}")
+        key = (model, scope)
+        text = haskey(known, key) ? known[key] : (known[key] = evidence_text(model, scope))
         text in texts || push!(texts, text)
         length(texts) == 3 && break
     end
@@ -189,7 +198,7 @@ function annotation_guesses(package::PackageFacts, observed::IdDict{Method, <:Ab
         haskey(definitions, site.node) || push!(order, site.node)
         push!(get!(Vector{MethodSite}, definitions, site.node), site)
     end
-    found = AnnotationGuess[]
+    found, known = AnnotationGuess[], EvidenceTexts()
     for node in order
         sites = definitions[node]
         parts = signature(node)
@@ -213,7 +222,7 @@ function annotation_guesses(package::PackageFacts, observed::IdDict{Method, <:Ab
             text = isempty(types) ? nothing : annotation_text(types, scope)
             isnothing(text) && continue
             span = Facts.span(file, name)
-            push!(found, AnnotationGuess(span, Edit(span, "$(source(file, name))::$text"), text, evidence(types, scope), Tier.breaking))
+            push!(found, AnnotationGuess(span, Edit(span, "$(source(file, name))::$text"), text, evidence!(known, types, scope), Tier.breaking))
         end
         parts.typed && continue
         results = Any[result for (_, result) in seen if result !== Union{}]
@@ -222,7 +231,7 @@ function annotation_guesses(package::PackageFacts, observed::IdDict{Method, <:Ab
         call = Facts.span(file, parts.call)
         seen_all = isempty(keywords) && all(site -> covered(site) && !(site.method in incomplete), sites)
         tier = seen_all ? Tier.likely : Tier.breaking
-        push!(found, AnnotationGuess(call, Edit(Span(call.file, call.last_byte + 1, call.last_byte, call.precision), "::$text"), text, evidence(results, scope), tier))
+        push!(found, AnnotationGuess(call, Edit(Span(call.file, call.last_byte + 1, call.last_byte, call.precision), "::$text"), text, evidence!(known, results, scope), tier))
     end
     return found
 end
