@@ -182,6 +182,8 @@ end
         @test Set(found[1] for file in files for found in eachmatch(r"\.\.+([A-Z]\w*)", read(file, String))) ⊆ producers
         @test "Inference" in producers && "Effects" in producers && isdisjoint(producers, ("Rules", "Engine", "CLI", "Launch"))
         @test joinpath(source, "Inference", "failures.jl") in files && Cache.producer_digest() == Cache.producer_digest()
+        # Warm call parses no file: it allocates 2.6 MiB; parse of every file allocates 30 MiB.
+        @test (@allocated Cache.producer_digest()) < 10 * 2^20
         @test all(occursin(string(call), read(joinpath(source, name), String)) for (name, call) in Cache.CHECKED_LOADS)
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             # Literal include counts in block and function body; docstring and quote hold text. Self-include ends walk.
