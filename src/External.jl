@@ -11,14 +11,14 @@ it skips code (`include` it cannot follow, file it cannot parse); each becomes b
 module External
 
 using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsing, ExplicitImport, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot
-using ..Facts: children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
+using ..Facts: signature_text, children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
 using Aqua: Aqua
 using ExplicitImports: ExplicitImports
 using Logging: AbstractLogger, Warn, current_logger, handle_message, with_logger
 using Test: Test, LogRecord, TestLogger
 
 """Source order of method site: file, first byte, then signature text for sites on one line."""
-source_order(site::MethodSite)::Tuple{String, Int, String} = (site.span.file, site.span.first_byte, string(site.method.sig))
+source_order(site::MethodSite)::Tuple{String, Int, String} = (site.span.file, site.span.first_byte, signature_text(site.method))
 
 """
 Pairs of `package` method sites `Test.detect_ambiguities` reports: earlier site first, pairs sorted by later site.

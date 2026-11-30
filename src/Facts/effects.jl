@@ -413,7 +413,7 @@ callee_key(method::Method)::Tuple{String, Symbol, Int32, Symbol, Int32} = (strin
 Callee `Methods` of `methods`, each once, in source order (`callee_key`, then signature). Dispatch and unit merge give
 methods in varying order, so facts and their equality depend on none.
 """
-methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(tie_order(unique(methods), callee_key, method -> string(method.sig)))
+methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(tie_order(unique(methods), callee_key, signature_text))
 
 """Name of function `callee` calls: method name shared by every method, or builtin name; else `nothing`."""
 callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin

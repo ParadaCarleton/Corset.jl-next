@@ -11,8 +11,8 @@ end
 
 """
 `items` sorted by `key`, then by `tie` among items with equal key. Key runs once per item, and `tie` once per item that
-shares its key: printed signature is costly `tie`, since printing type searches loaded modules for alias. Shared keys
-take key and tie order first, so ties of different keys never compare; stable sort by key keeps it. Key and tie vectors stay concrete, as in `text_order`.
+shares its key. Shared keys take key and tie order first, so ties of different keys never compare; stable sort by key
+keeps it. Key and tie vectors stay concrete, as in `text_order`.
 """
 function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T, F <: Function, G <: Function}
     keys = [key(item) for item in items]
@@ -25,3 +25,9 @@ function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T
     order[shared] = shared[sortperm([(keys[index], tie(items[index])) for index in shared])]
     return items[order[sortperm(keys[order])]]
 end
+
+"""
+Signature text of `method`, as sort tie: type aliases stay expanded, and type names carry module path from `Core`.
+Loaded modules and `Main` imports change none of it. `string` searches every loaded module for alias, 60 times slower.
+"""
+signature_text(method::Method)::String = sprint(show, method.sig; context = (:compact => false, :module => Core))
