@@ -32,3 +32,19 @@ error[hidden-input]: method draws from default RNG
    = fix: take `rng::AbstractRNG` argument and pass it to each draw; report upstream if dependency still draws default RNG   [manual]
    = docs: corset explain hidden-input
 
+error[hidden-input]: method draws from default RNG
+  --> src/HiddenInputLibrary.jl:17:1
+   |
+17 | nets(count::Int, copies::Int) = [DrawCases.fill_points!(zeros(count), 100) for _ in 1:copies]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
+   | --------------------------------------------------------------------------------------------- takes no RNG argument
+   |
+  ::: $TEST/effects/DrawCases/src/DrawCases.jl:8:5
+   |
+ 8 |     length(values) > limit && return Random.rand!(values)
+   |     ----------------------------------------------------- dependency draws without RNG
+   |
+   = why: caller cannot seed draws or pass own RNG; concurrent tasks share stream
+   = fix: dependency draws without RNG; report upstream or allow with reason   [manual]
+   = docs: corset explain hidden-input
+
