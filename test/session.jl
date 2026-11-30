@@ -1,0 +1,103 @@
+using Corset: Corset
+using Corset.Session: tracking, tracks, revised, revision, session_cache, journal_prefix, crash_note, REVISE
+using Corset.Inference: open_journal, record!, start_record
+using Scratch: Scratch
+using Test: @test, @testset, @test_throws
+
+@testset "session tracking" begin
+    # Modes: 0 off, 1 user code, 2 all code, 3 code under tracked path.
+    @test !tracking(0, 0, "", "/pkg")
+    @test tracking(1, 0, "", "/pkg") && tracking(0, 2, "", "/pkg")
+    @test tracking(3, 0, "/pkg/src", "/pkg") && tracking(0, 3, "/pkg", "/pkg/src/a.jl")
+    @test !tracking(3, 3, "/corset/src", "/pkg")
+end
+
+@testset "session revise and crash note" begin
+    # Stand-in Revise records keyword it gets and tracks one package.
+    tracked = Base.PkgId(Base.UUID(rand(UInt128)), "Tracked")
+    stand_in = Module(:Revise)
+    Core.eval(stand_in, :(const pkgdatas = Dict($tracked => nothing)))
+    Core.eval(stand_in, :(revise(; throw::Bool)::Nothing = (global thrown = throw; nothing)))
+    @test revised(Dict(REVISE => stand_in)) === stand_in && stand_in.thrown
+    @test isnothing(revised(Dict{Base.PkgId, Module}()))
+    @test tracks(stand_in, tracked) && !tracks(stand_in, Base.PkgId(Base.UUID(rand(UInt128)), "Other")) && !tracks(nothing, tracked)
+    @test occursin("crashed during 2 inferences at once; check runs each alone", crash_note([start_record("a", "f()", false), start_record("b", "g()", false)], "/journal"))
+end
+
+"""Stderr text and result of `f`."""
+function with_stderr(f::Function)::Tuple{String, Any}
+    path, io = mktemp()
+    result = try
+        redirect_stderr(f, io)
+    finally
+        close(io)
+    end
+    return read(path, String), result
+end
+
+"""Library package `name` in `parent` with source `code`; returns its root and source file."""
+function sample_package(parent::String, name::String, code::String)::Tuple{String, String}
+    root = mkpath(joinpath(parent, name, "src"))
+    write(joinpath(parent, name, "Project.toml"), "name = \"$name\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+    source = joinpath(root, "$name.jl")
+    write(source, code)
+    return dirname(root), source
+end
+
+"""Journal names under `crashes` of in-process runs on `root`."""
+journals(crashes::String, root::String)::Vector{String} = filter(startswith(journal_prefix(realpath(root))), readdir(crashes))
+
+@testset "session check" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do scratch
+        Scratch.with_scratch_directory(scratch) do
+            crashes, cache = Scratch.get_scratch!(Corset, "crashes"), joinpath(scratch, "cache")
+            root, source = sample_package(scratch, "SessionSample", "module SessionSample\n\"\"\"Whether `x` is zero.\"\"\"\nnear(x::Float64)::Bool = x ≈ 0\nend\n")
+            # Journal of earlier revision with crash: first check drops it and prints no note.
+            stale = joinpath(crashes, journal_prefix(realpath(root)) * "0"^16)
+            opened = open_journal(mkpath(stale))
+            record!(opened, start_record("key", "near(::Float64)", true))
+            close(opened.io)
+            plain, _ = sample_package(scratch, "PlainSample", "__precompile__(false)\nmodule PlainSample\n\"\"\"Twice `x`.\"\"\"\ntwice(x::Int)::Int = 2x\nend\n")
+            append!(LOAD_PATH, [root, plain])
+            try
+                cold_err, cold = with_stderr(() -> @timed Corset.check(root; cache))
+                text = repr(MIME"text/plain"(), cold.value)
+                @test !occursin("earlier session", cold_err)
+                # Report shows as `corset check` text of same analysis.
+                @test text == sprint(Corset.CLI.write_report, Corset.Engine.check(root), "text") && occursin("approx-zero", text)
+                # In-process checks and `corset check` keep separate caches.
+                @test session_cache() != Corset.Cache.directory()
+                # Run without crash leaves no journal.
+                @test isempty(journals(crashes, root))
+                # Second check reads cached analysis.
+                warm = @timed Corset.check(root; cache)
+                println("session check allocations: cold ", cold.bytes, ", warm ", warm.bytes)
+                # Warm check measured 10.1 MB (cold 3.7 GB) on laptop.
+                @test repr(MIME"text/plain"(), warm.value) == text
+                @test warm.bytes <= 2 * 10_070_528
+                # Crash of earlier session at this revision stays in journal: check notes it and keeps journal.
+                journal = joinpath(crashes, journal_prefix(realpath(root)) * revision(last(Corset.Engine.inputs(realpath(root), Corset.Config.Flags()))))
+                opened = open_journal(mkpath(journal))
+                record!(opened, start_record("key", "near(::Float64)", true))
+                close(opened.io)
+                err, _ = with_stderr(() -> Corset.check(root; cache))
+                @test occursin("earlier session crashed inferring near(::Float64); check skips it", err) && isdir(journal)
+                # Method that session adds at REPL to package function: check describes files, so it refuses.
+                sample = only(filter(loaded -> nameof(loaded) === :SessionSample, collect(values(Base.loaded_modules))))
+                # REPL parse puts prompt name in every line node; quoted definition names this file instead.
+                swap(part) = part === :SAMPLE ? sample : part isa Expr ? Expr(part.head, map(swap, part.args)...) : part
+                Core.eval(Main, swap(Base.parse_input_line("SAMPLE.near(x::Int)::Bool = x == 0"; filename = "REPL[1]")))
+                @test_throws "SessionSample holds methods defined at REPL" Corset.check(root; cache)
+                # Edit after load: loaded methods keep old code; new revision names other journal.
+                write(source, replace(read(source, String), "x ≈ 0" => "iszero(x)"))
+                @test revision(last(Corset.Engine.inputs(realpath(root), Corset.Config.Flags()))) != last(split(basename(journal), '-'))
+                @test_throws "SessionSample loaded before edits to $(realpath(source))" Corset.check(root; cache)
+                # Package without image: first check loads it, later check cannot see edits.
+                Corset.check(plain; cache)
+                @test_throws "PlainSample loaded without package image" Corset.check(plain; cache)
+            finally
+                filter!(path -> !startswith(path, scratch), LOAD_PATH)
+            end
+        end
+    end
+end

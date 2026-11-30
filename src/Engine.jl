@@ -255,8 +255,12 @@ prunes cache.
 Crash `journal` directory of relaunched process records inferences (`stage_facts`); `nothing` records none.
 Stage times go to `timings` unless `nothing`.
 """
-function analysis(path::String, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis}
-    real, settings, sources = timed(() -> inputs(path, flags), timings, "discovery")
+analysis(path::String, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis} =
+    analysis(timed(() -> inputs(path, flags), timings, "discovery"), flags, cache, journal, timings)
+
+"""Settings and analysis as `analysis` of path gives, from its real path, settings and sources `found` (`inputs`)."""
+function analysis(found::Tuple{String, Settings, Discovery.Sources}, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis}
+    real, settings, sources = found
     isnothing(cache) && return settings, last(analyze(real, settings, sources, nothing, journal, timings))
     key, root, stored = timed(timings, "cache lookup") do
         entry, anchor = cache_key(real, flags, sources, Base.load_path(), cache)

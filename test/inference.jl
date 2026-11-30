@@ -374,7 +374,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         stages = (Corset.Facts.Stage.inference, Corset.Facts.Stage.effects, Corset.Facts.Stage.lifecycle)
         rules = [entry.name for entry in Corset.Rules.REGISTRY if entry.fix_stage in stages]
         causes(level::Corset.Config.Level.T)::Set{String} = Set(
-            spot.cause for spot in Corset.check(CASE; flags = Corset.Config.Flags(; levels = [string(rule) => level for rule in rules])).blind_spots
+            spot.cause for spot in Corset.Engine.check(CASE; flags = Corset.Config.Flags(; levels = [string(rule) => level for rule in rules])).blind_spots
         )
         push!(LOAD_PATH, CASE)
         try

@@ -32,9 +32,10 @@ include("Render.jl")
 include("Output.jl")
 include("Skill.jl")
 include("CLI.jl")
+include("Session.jl")
 include("PackageSample.jl")
 
-using .Engine: check
+using .Session: check
 public check
 using PrecompileTools: @compile_workload, @setup_workload
 
