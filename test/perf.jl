@@ -83,6 +83,16 @@ end
         foreach(run -> run(), uses)
         @test (@allocated last(uses)()) / (@allocated first(uses)()) < 8
     end
+    @testset "argument uses test callee type once" begin
+        # Subtype tests against every inexact key once ran for each call; calls repeat callee types.
+        method = only(methods(sin, (Float64,)))
+        targets = Corset.Package.Targets(IdDict{Type, Vector{Method}}(), Type[Function], Method[method], IdDict{Type, Vector{Method}}())
+        found = Corset.Package.targets!(targets, sin)
+        @test found == [method]
+        @test Corset.Package.targets!(targets, sin) === found
+        @test collect(keys(targets.reached)) == [typeof(sin)]
+        @test isempty(Corset.Package.targets!(targets, nothing))
+    end
     @testset "package facts compile independent of package" begin
         # Closure over type value, `Ref(type)`, `Some(value)` and hash set of types compiled again for each type.
         # Measured `package_facts` on Distributions: 116 s cold, 1.8 s warm.

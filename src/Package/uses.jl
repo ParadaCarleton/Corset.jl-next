@@ -173,10 +173,31 @@ function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @no
 end
 
 """
-Steps of `method` with lowered `code` for `argument_uses`: fixed uses of operand origins, and links from origin to entry
-`key` of other methods. `targets` gives package methods callee value can run.
+Package methods by callee type for `argument_uses`: `exact` by concrete callee type, `inexact_keys` with
+`inexact_methods` for other keys, and `reached` by each callee type `targets!` saw. Calls repeat callee types, so
+subtype tests run once per type.
 """
-function use_steps(code::AbstractVector{Any}, method::Method, targets::Function, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
+struct Targets
+    exact::IdDict{Type, Vector{Method}}
+    inexact_keys::Vector{Type}
+    inexact_methods::Vector{Method}
+    reached::IdDict{Type, Vector{Method}}
+end
+
+"""Package methods call of `callee` value can run (`Targets`); first call of each callee type stores them in `reached`."""
+function targets!(targets::Targets, @nospecialize(callee::Any))::Vector{Method}
+    isnothing(callee) && return Method[]
+    type = Core.Typeof(callee)
+    haskey(targets.reached, type) && return targets.reached[type]
+    # Broadcast: closure over callee type compiles once per type (`perf.jl`).
+    return targets.reached[type] = [get(targets.exact, type, Method[]); targets.inexact_methods[Ref{Type}(type) .<: targets.inexact_keys]]
+end
+
+"""
+Steps of `method` with lowered `code` for `argument_uses`: fixed uses of operand origins, and links from origin to entry
+`key` of other methods. `targets!` gives package methods callee value can run.
+"""
+function use_steps!(code::AbstractVector{Any}, method::Method, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
     fixed, links = Tuple{Origin, ArgumentUse}[], Tuple{Origin, Vector{Method}, Int}[]
     nargs, locals = Int(method.nargs), body_locals(code, method)
     for (index, callee, head, operands) in lowered_calls(code)
@@ -194,7 +215,7 @@ function use_steps(code::AbstractVector{Any}, method::Method, targets::Function,
         constant = constant_value(code, locals, head)
         # Open callee and splat hide callee or its positions (`ArgumentUse` blind spots).
         (isnothing(constant) || splat_call(code, index)) && continue
-        candidates = targets(something(constant))
+        candidates = targets!(targets, something(constant))
         # Broadcast over `Ref{Type}`: closure over signature, or `Ref(signature)`, compiles once per signature (`perf.jl`).
         callees = candidates[typeintersect.(Ref{Type}(Tuple{Any, types...}), Type[target.sig for target in candidates]) .!== Union{}]
         for (position, reached) in pairs(held), origin in reached
@@ -236,16 +257,11 @@ function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any
         wrapper = Base.unwrap_unionall(key)
         wrapper isa DataType && wrapper <: Function && push!(get!(Vector{Method}, closures, wrapper.name), method)
     end
-    function targets(@nospecialize(callee::Any))::Vector{Method}
-        isnothing(callee) && return Method[]
-        type = Core.Typeof(callee)
-        # Broadcast: closure over callee type compiles once per type (`perf.jl`).
-        return [get(exact, type, Method[]); inexact_methods[Ref{Type}(type) .<: inexact_keys]]
-    end
+    targets = Targets(exact, inexact_keys, inexact_methods, IdDict{Type, Vector{Method}}())
     uses = IdDict{Method, Uses}(method => Uses() for (method, _, _) in bodies)
     links = Tuple{Uses, Origin, Vector{Method}, Int}[]
     for (method, code, _) in bodies
-        fixed, own = use_steps(code, method, targets, closures, modules)
+        fixed, own = use_steps!(code, method, targets, closures, modules)
         foreach(((found, use),) -> record!(uses[method], found, use), fixed)
         append!(links, [(uses[method], found, callees, key) for (found, callees, key) in own])
     end
