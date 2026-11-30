@@ -776,14 +776,10 @@ end
 
 """
 Type of argument `position` of `method`, wrapped in signature `where`: element type for `Vararg`, bound for type variable.
-`nothing` when method has no such argument.
+`nothing` when method has no such argument. Julia reduces `T where T <: Walk` to `Walk`, and drops type variables
+argument does not use. One line: inlined calls leave `function` line of longer form uncovered.
 """
-function argument_type(method::Method, position::Integer)::Union{Nothing, Type}
-    parameters = tuple_parameters(method.sig)
-    length(parameters) > position || return nothing
-    # Julia reduces `T where T <: Walk` to `Walk`, and drops type variables argument does not use.
-    return Base.rewrap_unionall(Base.unwrapva(parameters[position + 1]), method.sig)
-end
+argument_type(method::Method, position::Integer)::Union{Nothing, Type} = (parameters = tuple_parameters(method.sig); length(parameters) > position ? Base.rewrap_unionall(Base.unwrapva(parameters[position + 1]), method.sig) : nothing)
 
 """
 Argument of `method` that name trust can let call write (`effects.md`, Writes, source 3): first argument not declared
