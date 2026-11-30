@@ -335,6 +335,8 @@ function supervise(env::String, args::AbstractVector{String}, cache::Union{Nothi
         else
             println(err, "corset: Julia crashed during ", length(crash), " inferences at once; running each alone. Report: ", log_file(journal))
         end
+        # Relaunched process writes to same stream; note must come first. File stderr buffers until flush.
+        flush(err)
     end
     error("relaunched process crashed $(limit + 1) times, over limit $limit; reports in $(log_file(journal))")
 end
