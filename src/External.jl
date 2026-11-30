@@ -61,8 +61,8 @@ const EXPLICIT_OFF = "#! explicit-imports: off"
 """Comment line that ends lines ExplicitImports.jl drops (`EXPLICIT_OFF`); it keeps this line."""
 const EXPLICIT_ON = "#! explicit-imports: on"
 
-"""Whether comment of `file` starts with `EXPLICIT_OFF`; it reads comment ranges, so check scans no text."""
-explicit_off(file::SyntaxFile)::Bool = any(range -> startswith(SubString(file.text, first(range)), EXPLICIT_OFF), file.comments)
+"""Whether `file` text holds `EXPLICIT_OFF`: ExplicitImports.jl matches marker lines by text, in strings too."""
+explicit_off(file::SyntaxFile)::Bool = occursin(EXPLICIT_OFF, file.text)
 
 """
 Line of `text` that ExplicitImports.jl names `line`: it drops each `EXPLICIT_OFF` line and lines after it up to

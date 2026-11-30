@@ -182,9 +182,11 @@ end
     rows = Dict("long.jl" => long)
     @test long.starts == Facts.line_starts(long.text) && Corset.External.location_span("long.jl:501:1", "x", rows) == Span("long.jl", 3001, 3001, Precision.exact)
     @test @allocated(Corset.External.location_span("long.jl:501:1", "x", rows)) < 2000
-    # Off marker shifts ExplicitImports.jl line numbers; marker check reads comment ranges only.
+    # Off marker shifts ExplicitImports.jl line numbers, marker lines inside string too.
     marked = Corset.Syntax.parse_file("marked.jl", "#! explicit-imports: off\na = 1\n#! explicit-imports: on\nx = 1\n", Role.package)
     @test Corset.External.location_span("marked.jl:2:1", "x", Dict("marked.jl" => marked)) == Span("marked.jl", 56, 56, Precision.exact)
+    quoted = Corset.Syntax.parse_file("quoted.jl", "s = \"\"\"\n#! explicit-imports: off\nhidden\n#! explicit-imports: on\n\"\"\"\nx = 1\n", Role.package)
+    @test Corset.External.location_span("quoted.jl:4:1", "x", Dict("quoted.jl" => quoted)) == Span("quoted.jl", 69, 69, Precision.exact)
     @test !Corset.External.explicit_off(long)
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
