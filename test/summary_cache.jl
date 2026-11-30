@@ -359,11 +359,12 @@ end
         # One lookup serves every record: each callee signature costs one method table search per run.
         lookup = MethodLookup(Base.get_world_counter())
         frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
-        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame)), lookup, frame)
+        analyzed = Set(file.path for file in FILES)
+        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, analyzed)), lookup, frame)
         @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in something(callee_methods(fact.callee), Method[]))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame)), lookup, frame), RECORDS, frames)
+        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, analyzed)), lookup, frame), RECORDS, frames)
         decode_all(lookup)
         # Warm decode allocates 7.1 MB on 1, 4 and 16 threads; bound keeps twice that.
         @test @allocated(decode_all(lookup)) < 14_000_000
@@ -393,6 +394,15 @@ end
         @test any(fact -> intrinsic_callee(fact.callee), calls)
         @test isnothing(round_trip(nothing, first(frames)))
         @test_throws ArgumentError unit_record!(UInt8[], lookup, first(frames))
+        # Draw line in dependency keeps its bytes when method lines move; draw line in analyzed file keeps record out.
+        position = findfirst(record -> !isnothing(record) && !isempty(record.writes), RECORDS)
+        verdict, frame = something(RECORDS[position]), frames[position]
+        access, site = first(verdict.writes), Facts.DrawSite(Facts.Span("/dependency/Draws.jl", 40, 40, Facts.Precision.line), false)
+        drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site); verdict.writes[2:end]]
+        drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
+        loaded = unit_record!(something(record_bytes(drawn, frame, analyzed)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
+        @test first(something(loaded).writes).site == site
+        @test isnothing(record_bytes(drawn, frame, Set([analyzed..., "/dependency/Draws.jl"])))
     end
 
     @testset "stored units" begin

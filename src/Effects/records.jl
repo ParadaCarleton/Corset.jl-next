@@ -39,15 +39,16 @@ const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallFact, Any}}
 """
 Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`), spans counted from `frame`;
 `nothing` for both marks unit without record (`Summaries.codeless_record`). One record without other throws: both
-tiers judge same units. Span outside frame gives `nothing`: entry cannot keep record.
+tiers judge same units. Span outside frame in one of `analyzed` files gives `nothing`: entry cannot keep record.
+Dependency line (`DrawSite`) keeps its bytes (`Cache.framed`).
 """
-function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame)::Union{Nothing, Vector{UInt8}}
+function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
     isnothing(record) == isnothing(verdict) || throw(ArgumentError(isnothing(record) ? "unit has engine verdict without name record" : "unit has name record without engine verdict"))
     isnothing(record) && return Summaries.codeless_record()
-    engine = Summaries.record_bytes(verdict, frame)
+    engine = Summaries.record_bytes(verdict, frame, analyzed)
     isnothing(engine) && return nothing
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return framed((with_calls(record, UnitCalls()), calls, something(engine)), frame)
+    return framed((with_calls(record, UnitCalls()), calls, something(engine)), frame, analyzed)
 end
 
 """Unit record and engine verdict that method store entry keeps (`unit_record!`); `nothing` for unit without record."""

@@ -330,17 +330,17 @@ effects stage; entry drops when they are unknown (`Inference.with_edges!`). Gene
 Stored entries keep theirs.
 """
 function with_records(used::Inference.Store, units::Inference.Units, run::StageRun, files::AbstractVector{SyntaxFile}, package::PackageFacts, journal::Union{Nothing, Inference.Journal})::Inference.Store
-    bytes, read = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}()
+    bytes, read, by_path = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}(), Dict(file.path => file for file in files)
     for (typed, record, verdict, unit_edges) in zip(units.typed, run.fresh, run.verdicts, run.edges)
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
         isnothing(record) && haskey(bytes, key) && continue
         entry = get(used, key, nothing)
         isnothing(entry) && continue
-        # Record with span outside entry scope stays out: next `effects` run infers its unit again.
-        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(entry.source, typed.site)), UInt8[]), unit_edges
+        # Record with span in analyzed file outside entry scope stays out: next `effects` run infers its unit again.
+        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(entry.source, typed.site), keys(by_path)), UInt8[]), unit_edges
     end
-    none, by_path, memo = Summaries.codeless_record(), Dict(file.path => file for file in files), Inference.StoreMemo(package, IdDict{Method, String}())
+    none, memo = Summaries.codeless_record(), Inference.StoreMemo(package, IdDict{Method, String}())
     filled(key::String, entry::Inference.Entry)::Union{Nothing, Inference.Entry} = Inference.with_edges!(memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, get(bytes, key, none)), get(read, key, Any[]), by_path, journal)
     store = Inference.Store()
     for (key, entry) in used
