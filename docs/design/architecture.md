@@ -20,7 +20,7 @@ Each stage is one module that produces facts. Rules read facts through one API. 
 | `External` | `external` stage: Aqua.jl, `Test.detect_ambiguities` and ExplicitImports.jl output as facts; jscpd later. |
 | `Facts` | Fact types and query API. Only module rule code may import. |
 | `Rules` | One pure function per rule; registry as data. |
-| `Engine` | Salsa.jl query graph: pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline. |
+| `Engine` | Pick stages that enabled rules need; run them; apply levels, confidence, opt-outs, baseline. Moves to Salsa.jl queries (`incremental.md`). |
 | `Fix` | Apply edits to lossless tree; filter by tier. Fix that edits several files applies whole or not at all. |
 | `Report` | Render text, JSON, SARIF; `explain`. |
 | `Cache` | Disk cache keys and storage. |
@@ -174,9 +174,8 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Run checks each entry against its source text, names, lowered code and generated code; infers only invalid ones; writes store with entries this run used.
 - Result stays serialized until entry proves valid: it can name closure type that edit removed.
 - Edit of one method invalidates its entries and entries that read its code.
-- Later, engine runs on Salsa.jl (julia-vscode, MIT; JuliaWorkspaces.jl uses it): inputs are file texts and Project.toml; derived queries are parse trees, facts and findings. Edit recomputes only dependents; early cutoff stops at unchanged facts. Salsa keeps tables in memory only; disk cache starts new process warm.
-- Inference runs inside compiler, outside Salsa tracking: typed dependencies come from compiler edges between methods.
-- Later: warm daemon keeps Salsa tables and loaded package, so edit costs only its dependents.
+- Method store, effects records and library cache are hand-written caches. Salsa.jl queries replace them, one stage per PR (`incremental.md`).
+- Effects verdicts, facts, external and rules have no cache yet: warm run recomputes them for whole package.
 
 ### Reference linters
 
