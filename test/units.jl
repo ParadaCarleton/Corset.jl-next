@@ -99,7 +99,11 @@ end
         # Warning with no place: blind spot at module file.
         limit = LogRecord(Logging.Warn, "default_param_context reached recursion limit", Corset.External.ExplicitImports, nothing, :id, "", 0, (leaf = 1,))
         @test Corset.External.skip_spot(limit, main, none).span == Span(main, 1, 1, Precision.line)
-        @test !Corset.External.skip_record(LogRecord(Logging.Warn, "other", Base, nothing, :id, "", 0, NamedTuple()))
+        # Record of other module passes on to outer logger.
+        other, outer = LogRecord(Logging.Warn, "other", Base, nothing, :id, "", 0, NamedTuple()), TestLogger(; min_level = Logging.Warn)
+        @test !Corset.External.skip_record(other)
+        @test Corset.External.import_spots!(outer, [logger.logs; other], main, analyzed) == spots
+        @test only(outer.logs).message == "other" && only(outer.logs)._module === Base
         # ExplicitImports.jl drops lines from off marker up to on marker, so it numbers later lines lower.
         marked = joinpath(directory, "marked.jl")
         write(marked, "module N\n#! explicit-imports: off\nusing Hidden\n#! explicit-imports: on\ninclude(name)\nend\n")

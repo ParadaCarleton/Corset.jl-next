@@ -14,7 +14,7 @@ using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsin
 using ..Facts: children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
 using Aqua: Aqua
 using ExplicitImports: ExplicitImports
-using Logging: Warn, current_logger, handle_message, with_logger
+using Logging: AbstractLogger, Warn, current_logger, handle_message, with_logger
 using Test: Test, LogRecord, TestLogger
 
 """Source order of method site: file, first byte, then signature text for sites on one line."""
@@ -304,17 +304,24 @@ function skip_spot(record::LogRecord, entry::String, files::ImportFiles)::BlindS
     return BlindSpot(IMPORT_SKIP, something(site, Span(entry, 1, 1, Precision.line)))
 end
 
+"""
+Blind spots of ExplicitImports.jl warnings in `records` (`skip_spot`) of package with module file `entry` and
+analyzed `files`; `logger` gets every other record.
+"""
+function import_spots!(logger::AbstractLogger, records::AbstractVector{LogRecord}, entry::String, files::ImportFiles)::Vector{BlindSpot}
+    for record in Iterators.filter(!skip_record, records)
+        handle_message(logger, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
+    end
+    return unique!([skip_spot(record, entry, files) for record in records if skip_record(record)])
+end
+
 """External facts of loaded `package` with module file `entry` and analyzed `files`."""
 function external_facts(package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile})::ExternalFacts
     # ExplicitImports.jl warnings become blind spots; record of other module passes on.
     outer, captured = current_logger(), TestLogger(; min_level = Warn)
     imported = ImportFiles(files)
     internal, bare, explicit = with_logger(() -> import_facts(package, entry, imported), captured)
-    for record in Iterators.filter(!skip_record, captured.logs)
-        handle_message(outer, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
-    end
-    spots = unique!([skip_spot(record, entry, imported) for record in captured.logs if skip_record(record)])
-    return ExternalFacts(ambiguities(package), piracies(package), internal, bare, explicit, spots)
+    return ExternalFacts(ambiguities(package), piracies(package), internal, bare, explicit, import_spots!(outer, captured.logs, entry, imported))
 end
 
 """Internal accesses, bare `using` statements and explicit imports of `external_facts`."""
