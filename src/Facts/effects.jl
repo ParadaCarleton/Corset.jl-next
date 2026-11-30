@@ -404,10 +404,16 @@ end
 @derive Callee[Hash, Eq, Show]
 
 """
-Callee `Methods` of `methods`, each once, in source order: module, file, line, signature. Dispatch and unit merge give
+Source order key of `method`: module, file, line, name, argument count. Default arguments and keywords give methods on one
+line; name and argument count tell them apart without printed signature.
+"""
+callee_key(method::Method)::Tuple{String, Symbol, Int32, Symbol, Int32} = (string(method.module), method.file, method.line, method.name, method.nargs)
+
+"""
+Callee `Methods` of `methods`, each once, in source order (`callee_key`, then signature). Dispatch and unit merge give
 methods in varying order, so facts and their equality depend on none.
 """
-methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(tie_order(unique(methods), method -> (string(method.module), string(method.file), method.line), method -> string(method.sig)))
+methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(tie_order(unique(methods), callee_key, method -> string(method.sig)))
 
 """Name of function `callee` calls: method name shared by every method, or builtin name; else `nothing`."""
 callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin

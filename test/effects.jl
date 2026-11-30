@@ -329,6 +329,9 @@ never_called(x::Int)::Int = x + 2
 """Method whose source test removes."""
 sourceless(x::Int)::Int = x + 3
 
+"""Methods on one line: default argument and keyword give two positional and two keyword methods."""
+same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
+
 @testset "compiler effects" begin
     definite = Confidence.definite
     run = start_run(nothing, Module[CASES])
@@ -1506,6 +1509,11 @@ four_way(x::Symbol) = x
     @test tie_order(Symbol[], repr, repr) == Symbol[]
     # Ties compare within one key only: `Int` and `String` ties of different keys never meet.
     @test tie_order([(2, "b"), (1, 3), (2, "a"), (1, 2)], first, last) == [(1, 2), (1, 3), (2, "a"), (2, "b")]
+    # Methods of one line differ in key, so callee order prints no signature.
+    one_line = [collect(methods(same_line)); collect(methods(Core.kwcall, (NamedTuple, typeof(same_line), Vararg{Any})))]
+    @test length(one_line) == 4
+    @test allunique(map(Facts.callee_key, one_line))
+    @test methods_callee(reverse(one_line)) == methods_callee(one_line)
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
