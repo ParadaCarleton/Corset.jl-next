@@ -498,6 +498,11 @@ dead_start(flag::Bool) = flag ? iterate(nothing) : nothing
 @noinline twin_boxes() = (Box[], Box[])
 twin_write!(box::Box) = (pair = twin_boxes(); push!(pair[1], box); pair[2][1].value = 0; nothing)
 
+# Caller merges both vectors, so result holds `SHELF` through blind link only: blind spot (`alias`).
+const SHELF = Box[]
+@noinline shelf_twins() = (Box[], [SHELF])
+shelf_view() = shelf_twins()[2]
+
 # Caller passes default RNG to RNG argument: draw reads `Task` state, yet method draws from its argument.
 # Stand-in for `values` makes each `*_default` call a unit with `TaskLocalRNG` argument.
 draw_from(rng::Random.AbstractRNG, values::AbstractVector)::Float64 = rand(rng) * length(values)

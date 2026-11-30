@@ -27,6 +27,12 @@ square(n::Int) = get!(() -> n^2, SQUARES, n)
 # Result may hold non-const `Core._parse` of other module, which package code never rebinds: `SQUARES` stays private.
 parsed(text::String) = Meta.parse(text)
 
+# One call fills memo and regex state of `normpath`: Corset merges both into one object, which regex result may hold.
+# Alias through merge is blind spot, so `LINES` stays private.
+const LINES = Base.Lockable(Dict{String, Vector{String}}())
+clean_lines(text::String) = lock(memo -> normpath.(get!(() -> String.(split(text, '\n')), memo, text)), LINES)
+first_word(text::String) = (clean_lines(text); match(r"\w+", text))
+
 # Private global that two methods touch: `total` returns its contents, never global itself.
 const TOTAL = Ref(0)
 record(x::Int) = (TOTAL[] += x; nothing)

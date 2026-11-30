@@ -446,7 +446,7 @@ blind chain gives cause `alias` unless effect is blind already.
 """
 function access!(table::OriginAccesses, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
     for (origin, doubt) in objects
-        reason = level_of(effect.doubt) == Level.blind ? effect.reason : level_of(doubt) == Level.blind ? "alias" : ""
+        reason = level_of(effect.doubt) == Level.blind ? effect.reason : level_of(doubt) == Level.blind ? ALIAS : ""
         found = Effect(most(effect.doubt, doubt), effect.cause, reason)
         key = (origin, below, kind)
         table[key] = haskey(table, key) ? stronger(table[key], found) : found
