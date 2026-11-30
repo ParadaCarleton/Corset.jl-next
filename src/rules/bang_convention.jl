@@ -100,8 +100,12 @@ Dependency `!` function promises visible write, so its caller needs `!` too.
 function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
     same_package(method.site.method.module, ref) && return true
     hidden(callee::Method)::Bool = same_package(callee.module, ref) && !endswith(string(callee.name), '!')
-    reached = [callee_methods(call.callee) for call in method.calls if call.span == access.cause]
-    return any(callees -> !isnothing(callees) && !isempty(callees) && all(hidden, callees), reached)
+    function hidden_call(call::CallFact)::Bool
+        call.span == access.cause || return false
+        callees = callee_methods(call.callee)
+        return !isnothing(callees) && !isempty(callees) && all(hidden, callees)
+    end
+    return any(hidden_call, method.calls)
 end
 
 """
