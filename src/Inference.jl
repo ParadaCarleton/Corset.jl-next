@@ -922,8 +922,8 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
                     )
                 end
-                entry = isnothing(runtime) ? nothing : entry!(store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes, journal)
                 isnothing(journal) || record!(journal, finish_record(key))
+                entry = isnothing(runtime) ? nothing : journaled_entry(journal, key, store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(entry) || keep_summary!(something(runtime), key, method_id(site.method), something(entry))
             else
                 source, bytes, record = something(kept)

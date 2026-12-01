@@ -12,8 +12,9 @@ struct StoreMemo
     codes::Dict{String, String}
 end
 
-"""Store memo of `package` that starts with method `ids` (`method_index`)."""
-StoreMemo(package::PackageFacts, ids::IdDict{Method, String})::StoreMemo = StoreMemo(Set(package.modules), meanings(package), IdDict{Any, Bool}(), ids, Dict{String, String}())
+"""Store memo of `package` that starts with id of each method of `index` (`method_index`)."""
+StoreMemo(package::PackageFacts, index::AbstractDict{String, Method})::StoreMemo =
+    StoreMemo(Set(package.modules), meanings(package), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
 
 """Method instance compiler edge `edge` stands for; `nothing` for other edge (binding, method-table lookup)."""
 function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInstance}
@@ -415,14 +416,14 @@ function binding_text(mod::Module, name::Symbol)::String
 end
 
 """
-Methods package `modules` define in analyzed `files` by `method_id`, keyword bodies and closures included; `ids` keeps
-each one's id. Replaced module leaves its methods live under same ids, so methods of other modules stay out. Index
-holds live methods only: method table keeps replaced and deleted methods (`dispatch_status` 0), which have old code.
+Methods package `modules` define in analyzed `files` by `method_id`, keyword bodies and closures included. Replaced
+module leaves its methods live under same ids, so methods of other modules stay out. Index holds live methods only:
+method table keeps replaced and deleted methods (`dispatch_status` 0), which have old code.
 """
-function method_index(files::AbstractDict{String, SyntaxFile}, modules::AbstractSet{Module})::Tuple{Dict{String, Method}, IdDict{Method, String}}
-    ids = IdDict{Method, String}()
-    Base.visit(method -> method.module in modules && haskey(files, string(method.file)) && (ids[method] = method_id(method)), Core.methodtable)
-    return Dict(id => method for (method, id) in ids if method.dispatch_status != 0), ids
+function method_index(files::AbstractDict{String, SyntaxFile}, modules::AbstractSet{Module})::Dict{String, Method}
+    index = Dict{String, Method}()
+    Base.visit(method -> method.module in modules && method.dispatch_status != 0 && haskey(files, string(method.file)) && (index[method_id(method)] = method), Core.methodtable)
+    return index
 end
 
 """
@@ -540,6 +541,21 @@ function journaled_digest(journal::Union{Nothing, Journal}, specialized::Core.Me
     code = staged_digest(specialized, modules)
     record!(journal, finish_record(marked))
     return code
+end
+
+"""
+`entry!` of unit `key` between start and finish records of `"entry "` plus `key` in crash `journal`: walk infers edges
+(`edges_of`), and generators run. Abort there costs entry only: unit keeps its findings. `nothing` when earlier run
+crashed there.
+"""
+function journaled_entry(journal::Union{Nothing, Journal}, key::String, memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
+    isnothing(journal) && return entry!(memo, site, signature, inferred, edges, files, hashes, journal)
+    marked = "entry " * key
+    marked in journal.crashed && return nothing
+    record!(journal, start_record(marked, method_label(site.method) * " store entry", true))
+    entry = entry!(memo, site, signature, inferred, edges, files, hashes, journal)
+    record!(journal, finish_record(marked))
+    return entry
 end
 
 """

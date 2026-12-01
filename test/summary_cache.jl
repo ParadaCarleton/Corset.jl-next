@@ -415,8 +415,10 @@ end
     end
 
     @testset "stored units" begin
+        # Run that keeps records needs store: check before stages run.
+        @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
         @test isempty(stored_keys(saved_store(RUNTIME), unit_record))
-        Corset.Effects.store_records!(RUNTIME, UNITS, RUN, nothing)
+        Corset.Effects.store_records!(RUNTIME, UNITS, RUN)
         filled = saved_store(RUNTIME)
         @test stored_keys(filled, unit_record) == stored_keys(filled, unit_summary)
         units, runtime = inferred(filled)
@@ -451,7 +453,7 @@ end
             package, files = reloaded("", "2", "2")
             _, _, units, runtime = stage(package, files, nothing)
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
-            invokelatest(Corset.Effects.store_records!, something(runtime), units, run, nothing)
+            invokelatest(Corset.Effects.store_records!, something(runtime), units, run)
             context, filled = Inference.store_context(something(runtime)), invokelatest(saved_store, something(runtime))
             @test !isempty(units.typed) && keys(context.records) == keys(context.fresh) && all(((_, entry),) -> entry.source.scope == Inference.Scope.region, values(context.fresh))
             # Two definitions on one line leave site without node; region is statement on that line.
@@ -460,8 +462,8 @@ end
             package, files = reloaded("# moved\n\n", "2", "2")
             # Old module keeps its methods live under same ids; index holds methods of new module only.
             # Latest world: testset world predates new module, so its bindings warn there.
-            _, ids = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
-            @test length(ids) == length(Set(values(ids))) && all(method -> method.module in package.modules, keys(ids))
+            index = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
+            @test !isempty(index) && all(method -> method.module in package.modules, values(index))
             facts, spots, again, _ = stage(package, files, filled)
             fresh, fresh_spots, fresh_units, _ = uncached(package, files)
             @test isempty(again.typed) && length(again.stored) == length(units.typed)

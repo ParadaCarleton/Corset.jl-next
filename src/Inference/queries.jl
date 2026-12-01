@@ -130,8 +130,8 @@ Context of store run on `package` with analyzed `files` by path, file `hashes` a
 inference shares, and crash `journal`. Store reads package methods of `method_index` only.
 """
 function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal})::StoreContext
-    index, ids = method_index(files, Set(package.modules))
-    return StoreContext(StoreMemo(package, ids), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}())
+    index = method_index(files, Set(package.modules))
+    return StoreContext(StoreMemo(package, index), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}())
 end
 
 """Context of store `runtime`."""

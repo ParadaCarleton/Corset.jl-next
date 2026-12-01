@@ -464,9 +464,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         Core.eval(Redefined, :(@generated leveled(x) = :(2)))
         @test staged_digest(old, Set([Redefined])) != staged_digest(invokelatest(generated), Set([Redefined]))
         # Index holds methods of analyzed files only, keyword bodies and closures included.
-        index, ids = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
+        index = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
         @test all(method -> any(file -> file.path == string(method.file), FILES), values(index)) && length(index) > length(PACKAGE.methods)
-        @test all(site -> haskey(ids, site.method), PACKAGE.methods) && all(ids[method] == id for (id, method) in index)
+        @test all(site -> haskey(Corset.Inference.StoreMemo(PACKAGE, index).ids, site.method), PACKAGE.methods)
         # Revise edits leave replaced methods of same id in table, and deleted ones; index names live method only.
         path = first(FILES).path
         replaced = Module()
@@ -474,8 +474,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         include_string(replaced, "g(x::Int) = 1", path)
         Base.delete_method(invokelatest(() -> only(methods(getglobal(replaced, :g)))))
         live = invokelatest(() -> only(methods(getglobal(replaced, :f))))
-        index, ids = method_index(Dict(path => first(FILES)), Set([replaced]))
-        @test length(ids) == length(definitions) + 1 && only(values(index)) === live
+        index = method_index(Dict(path => first(FILES)), Set([replaced]))
+        dead = Method[]
+        Base.visit(method -> method.module === replaced && method.dispatch_status == 0 && push!(dead, method), Core.methodtable)
+        @test length(dead) == length(definitions) && only(values(index)) === live
+        # Memo guard matches index, which store inputs read: digest of replaced or deleted method drops entry.
+        memo = Corset.Inference.StoreMemo(PACKAGE, index)
+        @test all(method -> isnothing(method_digests!(memo, [method])), dead) && !isnothing(method_digests!(memo, [live]))
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
@@ -516,6 +521,19 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test !any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
             # Open cut torn tail, so records of run after it stay readable.
             @test length(records(directory)) > whole && crashed(records(directory)) == Set([key])
+        end
+        # Crash in store entry costs entry only: next run keeps unit and its findings, and stores no summary of it.
+        mktempdir() do directory
+            journal = open_journal(directory)
+            _, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
+            close(journal.io)
+            key = first(sort!(collect(stored_keys(saved_store(something(runtime)), unit_summary))))
+            @test any(record -> record.key == "entry " * key && record.finished, records(directory))
+            again = Corset.Inference.Journal(open(journal_file(directory), "a"), Set(["entry " * key]), Set{String}())
+            _, again_spots, units, again_runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
+            close(again.io)
+            @test again_spots == spots && any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
+            @test key ∉ stored_keys(saved_store(something(again_runtime)), unit_summary)
         end
         # Crash beside other inferences: next run infers each inference in flight alone; each finishes.
         mktempdir() do directory

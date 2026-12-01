@@ -140,16 +140,17 @@ end
 """
 Facts and blind spots of `inference` stage on `package` with method `store` request, store runtime of this run
 (`nothing` without `store`), `effects` stage run when `effects` (`Effects.StageRun`) with `library` cache, and
-`lifecycle` stage facts when `lifecycle` too. Runtime takes effects records when run `keep`s store. Crash `journal`
-covers effects stage and store records too: index proof infers again, engine infers library instances, and records run
-generators. Stage times go to `timings` unless `nothing`.
+`lifecycle` stage facts when `lifecycle` too. Runtime takes effects records when run `keep`s store; `keep` without
+`store` throws. Crash `journal` covers effects stage and store records too: index proof infers again, engine infers
+library instances, and records run generators. Stage times go to `timings` unless `nothing`.
 """
 function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
+    keep && isnothing(store) && throw(ArgumentError("run that keeps store records needs store request"))
     facts, spots, units, runtime = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
     effects || return facts, spots, runtime, nothing, nothing
     run = stage(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
     # Run without cache saves no store, so it keeps no records.
-    keep && timed(() -> Effects.store_records!(something(runtime), units, run, journal), timings, "method store update")
+    keep && timed(() -> Effects.store_records!(something(runtime), units, run), timings, "method store update")
     return facts, spots, runtime, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
 end
 

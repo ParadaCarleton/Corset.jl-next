@@ -237,9 +237,9 @@ end
     salsa = Corset.Inference.Salsa
     recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.unit_record)}((key,)))
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
-    Effects.store_records!(RUNTIME, UNITS, failed_run, nothing)
+    Effects.store_records!(RUNTIME, UNITS, failed_run)
     @test !recorded()
-    Effects.store_records!(RUNTIME, UNITS, RUN, nothing)
+    Effects.store_records!(RUNTIME, UNITS, RUN)
     @test recorded()
 end
 
@@ -256,7 +256,7 @@ end
         # Generator that aborted earlier run gives no digest, so entry that needs it drops.
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set(["staged " * staged_key]), Set{String}())
         files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
-        memo = Corset.Inference.StoreMemo(PACKAGE, last(Corset.Inference.method_index(files, Set(PACKAGE.modules))))
+        memo = Corset.Inference.StoreMemo(PACKAGE, Corset.Inference.method_index(files, Set(PACKAGE.modules)))
         @test haskey(memo.ids, specialized.def) && isnothing(Corset.Inference.staged_record(memo, specialized, crashed))
         close(crashed.io)
     end

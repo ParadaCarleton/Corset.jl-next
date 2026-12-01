@@ -327,9 +327,10 @@ end
 Keep effects record of each unit that inference stage of store `runtime` inferred (`Inference.keep_record!`): typed unit
 of `units` its name record and engine verdict in effects `run`, other unit (no code) `codeless_record`. Record also
 reads methods behind compiler edges of its effects stage; unit keeps no record when they are unknown
-(`Inference.with_edges!`). Generators run under crash `journal`. Units store served keep their records.
+(`Inference.with_edges!`). Generators run under crash journal of store context, as lazy inputs do. Units store served
+keep their records.
 """
-function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun, journal::Union{Nothing, Inference.Journal})::Nothing
+function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun)::Nothing
     context = Inference.store_context(runtime)
     bytes, read = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}()
     for (typed, record, verdict, unit_edges) in zip(units.typed, run.fresh, run.verdicts, run.edges)
@@ -345,7 +346,7 @@ function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units,
     for (key, (id, entry)) in context.fresh
         record = get(bytes, key, none)
         isempty(record) && continue
-        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, record), get(read, key, Any[]), context.files, journal)
+        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, record), get(read, key, Any[]), context.files, context.journal)
         isnothing(filled) || Inference.keep_record!(runtime, key, id, something(filled))
     end
     return nothing
