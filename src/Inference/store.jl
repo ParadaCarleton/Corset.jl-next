@@ -234,7 +234,7 @@ end
 """Store key of `method` on `signature`: digest of both."""
 entry_key(method::Method, signature::Type)::String = memo_key!((method, signature))
 
-"""Store name of `method`: digest of its signature, which no other method shares."""
+"""Store name of `method`: digest of its signature. Replaced method (Revise edit, overwrite) shares it with its replacement."""
 method_id(method::Method)::String = memo_key!(method)
 
 """
@@ -416,12 +416,13 @@ end
 
 """
 Methods package `modules` define in analyzed `files` by `method_id`, keyword bodies and closures included; `ids` keeps
-each one's id. Replaced module leaves its methods live under same ids, so methods of other modules stay out.
+each one's id. Replaced module leaves its methods live under same ids, so methods of other modules stay out. Index
+holds live methods only: method table keeps replaced and deleted methods (`dispatch_status` 0), which have old code.
 """
 function method_index(files::AbstractDict{String, SyntaxFile}, modules::AbstractSet{Module})::Tuple{Dict{String, Method}, IdDict{Method, String}}
     ids = IdDict{Method, String}()
     Base.visit(method -> method.module in modules && haskey(files, string(method.file)) && (ids[method] = method_id(method)), Core.methodtable)
-    return Dict(id => method for (method, id) in ids), ids
+    return Dict(id => method for (method, id) in ids if method.dispatch_status != 0), ids
 end
 
 # corset: allow bang-convention -- memo of code digests; result never changes
