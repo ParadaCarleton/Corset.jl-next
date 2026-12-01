@@ -397,7 +397,7 @@ materializes to.
 """
 function type_text(type::Type)::String
     type <: Base.Broadcast.Broadcasted && (type = CC._return_type(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type}))
-    return string(StandIns.model_type(type))
+    return string(Facts.canonical_type(StandIns.model_type(type)))
 end
 
 """Line precision span of line where `span` starts in `file`."""
