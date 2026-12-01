@@ -425,8 +425,15 @@ function load(sources::Sources)::Loaded
         return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)])
     end
     errors, blind_spots = load_extensions(mod, project, files)
+    # Load binds package names after this call began: `names` lists them in latest world only.
+    return Base.invokelatest(loaded, mod, sources, errors, [blind_spots; moved_versions(project)])::Loaded
+end
+
+"""`Loaded` of package module `mod` of `sources`: facts of its modules, with method sites in files load included."""
+function loaded(mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+    project = sources.project::ProjectFacts
     resolved = Discovery.resolve(sources, included_files(entry_modules(mod, project, sources.entries)))
-    return Loaded(resolved, package_facts(package_modules(mod, project), resolved.files), errors, [blind_spots; moved_versions(project)])
+    return Loaded(resolved, package_facts(package_modules(mod, project), resolved.files), errors, blind_spots)
 end
 
 """Functions that answer whether function takes arguments."""
