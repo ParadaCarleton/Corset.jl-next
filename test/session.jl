@@ -21,8 +21,9 @@ end
             @test readline(holder) == "held"
             notes = IOBuffer()
             waiting = @async file_locked(() -> :acquired, path, "other process holds lock", notes)
-            # Note shows that waiter met held lock; then it polls.
-            @test timedwait(() -> bytesavailable(notes) > 0, 60) === :ok && !istaskdone(waiting)
+            # Note shows that waiter met held lock; then it polls. Write moves buffer position, so no bytes stay available.
+            @test timedwait(() -> position(notes) > 0, 60) === :ok
+            @test !istaskdone(waiting)
             # Kill as Julia abort ends process: kernel frees lock at once, with no stale age to wait out.
             kill(holder, Base.SIGKILL)
             @test timedwait(() -> istaskdone(waiting), 10) === :ok && fetch(waiting) === :acquired

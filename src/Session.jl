@@ -127,7 +127,7 @@ else
     function try_lock(io::IOStream)::Bool
         # LOCK_EX | LOCK_NB: same values on Linux and macOS.
         @ccall(flock(fd(io)::RawFD, 6::Cint)::Cint) == 0 && return true
-        Libc.errno() == Libc.EAGAIN || Base.systemerror(:flock)
+        Libc.errno() == Libc.EAGAIN || throw(SystemError("flock"))
         return false
     end
 end
