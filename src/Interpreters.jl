@@ -36,6 +36,15 @@ CC.get_inference_cache(interpreter::Interpreter) = interpreter.results
 CC.method_table(interpreter::Interpreter) = interpreter.methods
 CC.cache_owner(::Interpreter) = OWNER[]
 
+"""
+Keep `code` in Corset code cache. Native insert also lists entry for package image (`jl_push_newly_inferred`); entry
+names owner of image build, so image would carry dead entries of precompile workload.
+"""
+function CC.cache_result!(::Interpreter, result::CC.InferenceResult, code::Core.CodeInstance)
+    ccall(:jl_mi_cache_insert, Cvoid, (Any, Any), result.linfo, code)
+    return nothing
+end
+
 """Code instance that Corset inference gives `instance` at `world`: cached one, else new inference; `nothing` when none."""
 code_instance(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
     CC.typeinf_ext(Interpreter(world), instance, CC.SOURCE_MODE_NOT_REQUIRED)

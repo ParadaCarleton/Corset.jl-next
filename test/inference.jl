@@ -37,6 +37,27 @@ for name in (:Primed, :Unprimed)
     end
 end
 Primed.g(0.5)
+# Native run gives `natively_run(::Float64)` native code instance and no Corset one.
+natively_run(x::Float64) = x + 1.0
+natively_run(0.5)
+"""Corset code instance of `instance` at current world; `nothing` when Corset cache holds none."""
+corset_code(instance::Core.MethodInstance)::Union{Nothing, Core.CodeInstance} =
+    Core.Compiler.get(Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter())), instance, nothing)
+"""Corset code instances of other owner than this load: package image would carry them from precompile workload."""
+function stale_codes()::Int
+    stale = 0
+    Base.visit(Core.methodtable) do method
+        method isa Method || return
+        for instance in Base.specializations(method)
+            code = isdefined(instance, :cache) ? instance.cache : nothing
+            while !isnothing(code)
+                stale += code.owner isa Corset.Interpreters.Owner && code.owner !== Corset.Interpreters.OWNER[]
+                code = isdefined(code, :next) ? code.next : nothing
+            end
+        end
+    end
+    return stale
+end
 """Return type that inference with `interpreter` gives `cdf(::Float64)` of `twin` module."""
 twin_cdf(twin::Module, interpreter::Core.Compiler.AbstractInterpreter)::Type = Core.Compiler.widenconst(
     Core.Compiler.ignorelimited(Core.Compiler.typeinf_frame(interpreter, Base.method_instance(twin.cdf, (Float64,)), false).result.result),
@@ -204,6 +225,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test twin_cdf(Primed, Core.Compiler.NativeInterpreter()) != twin_cdf(Unprimed, Core.Compiler.NativeInterpreter())
         @test something(infer(only(methods(Primed.cdf)), Tuple{typeof(Primed.cdf), Float64})).returned ==
             something(infer(only(methods(Unprimed.cdf)), Tuple{typeof(Unprimed.cdf), Float64})).returned
+        # Store edges come from Corset inference: native entry of called method stays unread.
+        run = Base.method_instance(natively_run, (Float64,))
+        @test isdefined(run, :cache) && isnothing(corset_code(run))
+        @test Corset.Inference.edges_of(run) === something(corset_code(run)).edges
+        @test stale_codes() == 0
     end
     @testset "stand-in signatures infer" begin
         @test typed("scale", FloatStandIn, IntStandIn).result == FloatStandIn
