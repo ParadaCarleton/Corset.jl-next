@@ -10,6 +10,7 @@ module Package
 using ..Facts: Facts, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
+using CodeTracking: CodeTracking
 
 """Rule name load failures report under."""
 const LOAD_ERROR = Symbol("load-error")
@@ -148,15 +149,18 @@ function fits(node::SyntaxNode, method::Method)::Bool
 end
 
 """
-Site of `method` in `file`: exact when one definition of its source name and fitting arity (`fits`) starts on method
-line, line precision otherwise.
+Site of `method` in `file` at `line`, method line in current text: exact when one definition of its source name and
+fitting arity (`fits`) starts on that line, line precision otherwise.
 """
-function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
-    candidates = filter(node -> defined_name(file, node) == source_name(method) && fits(node, method), get(lines.definitions, method.line, SyntaxNode[]))
+function method_site(method::Method, file::SyntaxFile, lines::Lines, line::Integer)::MethodSite
+    candidates = filter(node -> defined_name(file, node) == source_name(method) && fits(node, method), get(lines.definitions, line, SyntaxNode[]))
     length(candidates) == 1 && return MethodSite(method, file, only(candidates), Facts.span(file, only(candidates)))
-    start = file.starts[method.line]
+    start = file.starts[line]
     return MethodSite(method, file, nothing, Span(file.path, start, start, Precision.line))
 end
+
+"""Site of `method` in `file` at method line: method `inference` reaches."""
+method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite = method_site(method, file, lines, method.line)
 
 """
 Keyword body that wrapper `method` calls, or `nothing` for method without keywords. Lowering ends wrapper with call
@@ -201,15 +205,23 @@ function module_methods(modules::AbstractVector{Module})::Vector{Method}
     return methods
 end
 
-"""Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
+# Revise sessions: methods with lines of older text, and replaced methods of older code.
+include("Package/revise.jl")
+
+"""
+Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out. Signature
+keeps methods `kept_definitions` gives, at their lines in current text.
+"""
 function method_sites(methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile})::Vector{MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
+    groups = signature_groups(filter(method -> !generated(method) && haskey(by_path, string(method.file)), methods))
+    places, revised = Dict{String, Dict{Tuple{Symbol, Int}, Vector{Expr}}}(), revised_files()
     sites = MethodSite[]
-    for method in methods
-        generated(method) && continue
-        file = get(by_path, string(method.file), nothing)
-        isnothing(file) || method.line > length(file.starts) || push!(sites, method_site(method, file, lines[file.path]))
+    for group in groups, (method, moves) in kept_definitions(group, by_path, places, revised)
+        file = by_path[string(method.file)]
+        line = isnothing(moves) ? Int32(method.line) : moves[Int32(method.line)]
+        line <= length(file.starts) && push!(sites, method_site(method, file, lines[file.path], line))
     end
     # Printed signature orders methods of one definition.
     return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> signature_text(site.method))

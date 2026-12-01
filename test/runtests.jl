@@ -6,7 +6,7 @@ using Supposition: Supposition
 const FILES = [
     "units.jl", "standins.jl", "signatures.jl", "inference.jl", "widening.jl", "hard_arrays.jl", "guesses.jl", "narrowing.jl",
     "own_code.jl", "specialize.jl", "effects.jl", "summary_cache.jl", "names.jl", "indices.jl", "lifecycle.jl", "registry.jl", "ui.jl", "properties.jl", "cli.jl", "session.jl", "skill.jl",
-    "cache.jl", "invalidation.jl", "perf.jl",
+    "revise.jl", "cache.jl", "invalidation.jl", "perf.jl",
 ]
 
 """Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` and `src` trees."""
@@ -56,12 +56,17 @@ const THREADED = ["ui.jl", "cli.jl"]
 """Threads of each `THREADED` worker: those files share threads of this process, but crash test needs two at least."""
 const FILE_THREADS = max(2, Threads.nthreads(:default) ÷ length(THREADED))
 
+"""Files that load Revise: own worker keeps Revise from tracking packages later files load in pool worker."""
+const ALONE = ["revise.jl"]
+
 """
-Worker for test `name`: own worker with `FILE_THREADS` for `THREADED` file, which runner stops once file ends. `nothing`
-sends other files to pool workers, which run one thread each: thread per worker in pool would oversubscribe cores.
+Worker for test `name`: own worker with `FILE_THREADS` for `THREADED` file, and own worker for `ALONE` file; runner stops
+it once file ends. `nothing` sends other files to pool workers, which run one thread each: thread per worker in pool
+would oversubscribe cores.
 """
 file_worker(name::String)::Union{Nothing, ParallelTestRunner.PTRWorker} =
-    name in THREADED ? ParallelTestRunner.addworker(; exeflags = ["--threads=$FILE_THREADS"]) : nothing
+    name in THREADED ? ParallelTestRunner.addworker(; exeflags = ["--threads=$FILE_THREADS"]) :
+    name in ALONE ? ParallelTestRunner.addworker() : nothing
 
 println("test threads of $(join(THREADED, " and ")) workers: $FILE_THREADS each")
 ParallelTestRunner.runtests(Corset, ARGS; testsuite = SUITE, serial = SERIAL, serial_position = :after, test_worker = file_worker, init_code = INIT)

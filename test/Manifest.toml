@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "b14981fbd70f1ad8136a988c41db346329cca3e7"
+project_hash = "4c2feb9a3e42b7a03fa2d253242dbb85c90d05cc"
 
 [[deps.Aqua]]
 deps = ["Compat", "Pkg", "Test"]
@@ -43,6 +43,10 @@ version = "2.3.0"
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 version = "1.11.0"
 
+[[deps.CRC32c]]
+uuid = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
+version = "1.11.0"
+
 [[deps.CodeTracking]]
 deps = ["InteractiveUtils", "REPL", "UUIDs"]
 git-tree-sha1 = "cfb7a2e89e245a9d5016b70323db412b3a7438d5"
@@ -61,6 +65,12 @@ weakdeps = ["Dates", "LinearAlgebra"]
     [deps.Compat.extensions]
     CompatLinearAlgebraExt = "LinearAlgebra"
 
+[[deps.Compiler]]
+git-tree-sha1 = "382d79bfe72a406294faca39ef0c3cef6e6ce1f1"
+registries = "General"
+uuid = "807dbc54-b67e-4c79-8afb-eafe4df6f2e1"
+version = "0.1.1"
+
 [[deps.CompilerSupportLibraries_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
@@ -74,7 +84,7 @@ uuid = "5218b696-f38b-4ac9-8b61-a12ec717816d"
 version = "0.17.8"
 
 [[deps.Corset]]
-deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
+deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "CodeTracking", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
 path = ".."
 uuid = "09bf9df1-bea6-4267-acd1-e930da7492cc"
 version = "0.6.0-DEV"
@@ -215,6 +225,13 @@ registries = "General"
 uuid = "ae98c720-c025-4a4a-838c-29b094483192"
 version = "0.2.1"
 
+[[deps.JuliaInterpreter]]
+deps = ["CodeTracking", "InteractiveUtils", "PrecompileTools", "Random"]
+git-tree-sha1 = "bd036e78799a88c34f47f4568cee8ac592ae15ea"
+registries = "General"
+uuid = "aa1ae85d-cabe-5617-a682-6adf51b2e16a"
+version = "0.12.4"
+
 [[deps.JuliaSyntax]]
 git-tree-sha1 = "0d4b3dab95018bcf3925204475693d9f09dc45b8"
 registries = "General"
@@ -263,6 +280,13 @@ version = "1.13.0"
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
 version = "1.11.0"
+
+[[deps.LoweredCodeUtils]]
+deps = ["CodeTracking", "Compiler", "JuliaInterpreter"]
+git-tree-sha1 = "b3383cd2b17d8ad4ab7becf07cea43ad692c58bf"
+registries = "General"
+uuid = "6f1432cf-f94c-5a45-995e-cdbf5db27b0b"
+version = "3.10.2"
 
 [[deps.MacroTools]]
 git-tree-sha1 = "1e0228a030642014fe5cfe68c2c0a818f9e3f522"
@@ -401,6 +425,17 @@ git-tree-sha1 = "f4e7fec4fa52d0919f18fec552d2fabf9e94811d"
 registries = "General"
 uuid = "97f35ef4-7bc5-4ec1-a41a-dcc69c7308c6"
 version = "0.1.7"
+
+[[deps.Revise]]
+deps = ["CRC32c", "CodeTracking", "FileWatching", "JuliaInterpreter", "LibGit2", "LoweredCodeUtils", "OrderedCollections", "Preferences", "REPL", "Serialization", "UUIDs"]
+git-tree-sha1 = "da47b1bd8be0a3f80073d9b8bf0c614a3c474d58"
+registries = "General"
+uuid = "295af30f-e4ad-537b-8983-00126c2a3abe"
+version = "3.18.0"
+weakdeps = ["Distributed"]
+
+    [deps.Revise.extensions]
+    DistributedExt = "Distributed"
 
 [[deps.RuntimeGeneratedFunctions]]
 deps = ["ExprTools", "PrecompileTools", "SHA", "Serialization"]
