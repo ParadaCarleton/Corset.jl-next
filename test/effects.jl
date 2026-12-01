@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -335,6 +335,8 @@ sourceless(x::Int)::Int = x + 3
 
 """Methods on one line: default argument and keyword give two positional and two keyword methods."""
 same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
+# Signature with alias (`Vector{ComplexF64}`) and type outside `Core` (`Complex`), for `signature_text`.
+aliased(values::Vector{ComplexF64})::Int = length(values)
 
 @testset "compiler effects" begin
     definite = Confidence.definite
@@ -1507,7 +1509,7 @@ four_way(x::Symbol) = x
     keyed = Ref(0)
     @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
     @test text_order(Symbol[], repr) == Symbol[]
-    # Tie runs once per item that shares its key, and only then: printing signature searches loaded modules.
+    # Tie runs once per item that shares its key, and only then: tie costs more than key.
     tied = Ref(0)
     @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
     @test tie_order(Symbol[], repr, repr) == Symbol[]
@@ -1518,6 +1520,8 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
+    @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
