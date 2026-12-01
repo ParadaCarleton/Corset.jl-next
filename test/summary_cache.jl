@@ -37,7 +37,7 @@ end
 
 """Saved method store `saved` where file input of each method in `methods` changed: their units infer again."""
 function moved(saved::Vector{UInt8}, methods::AbstractVector{Method})::Vector{UInt8}
-    loaded = Inference.Salsa.load(IOBuffer(saved); version = Inference.STORE_VERSION)
+    loaded = Inference.store_runtime(Inference.store_context(RUNTIME), saved)
     foreach(method -> Inference.set_method_file!(loaded, Inference.method_id(method), "moved"), methods)
     io = IOBuffer()
     Inference.Salsa.save(io, loaded; version = Inference.STORE_VERSION)

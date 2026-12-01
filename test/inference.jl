@@ -411,7 +411,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test all(files -> repr(run_on(files, saved)[1:2]) == repr(run_on(files, nothing)[1:2]), (appended, doubled, both))
         # Saved store whose inputs `change!` sets: units that read changed input infer again.
         function tampered(change!::Function)::Vector{UInt8}
-            loaded = Salsa.load(IOBuffer(saved); version = STORE_VERSION)
+            loaded = Corset.Inference.store_runtime(store_context(something(runtime)), saved)
             change!(loaded)
             io = IOBuffer()
             Salsa.save(io, loaded; version = STORE_VERSION)
