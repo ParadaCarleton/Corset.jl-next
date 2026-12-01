@@ -228,6 +228,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Store edges come from Corset inference: native entry of called method stays unread.
         run = Base.method_instance(natively_run, (Float64,))
         @test isdefined(run, :cache) && isnothing(corset_code(run)) && isempty(Corset.Inference.edges_of(run))
+        @test_throws KeyError Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run]
         code = Core.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), run, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
         @test corset_code(run) === code && Corset.Inference.edges_of(run) === code.edges && !isempty(code.edges)
         @test chained_codes() == 0

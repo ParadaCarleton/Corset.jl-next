@@ -44,8 +44,11 @@ function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, 
     return isnothing(code) ? default : code
 end
 Base.haskey(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
-Base.getindex(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Core.CodeInstance =
-    something(get(view, instance, nothing), KeyError(instance))
+function Base.getindex(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Core.CodeInstance
+    code = get(view, instance, nothing)
+    isnothing(code) && throw(KeyError(instance))
+    return code
+end
 function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, instance::Core.MethodInstance)::CC.WorldView{CodeCache}
     code.owner === view.cache || throw(ArgumentError("code instance of other owner than Corset code cache"))
     part = shard(view.cache, instance)
