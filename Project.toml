@@ -34,8 +34,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TypedSyntax = "d265eb64-f81a-44ad-a842-4247ee1503de"
 
 [sources]
-# Fork: save, load, sweep, `valid_value` (julia-vscode/Salsa.jl#72, #73) and trace ids from own RNG until upstream has them.
-Salsa = {url = "https://github.com/ParadaCarleton/Salsa.jl", rev = "b5ede08e8d4c99129731f0421f2bdefc96a758e6"}
+Salsa = {rev = "b5ede08e8d4c99129731f0421f2bdefc96a758e6", url = "https://github.com/ParadaCarleton/Salsa.jl"}
 
 [compat]
 Aqua = "0.8.16"

@@ -41,14 +41,27 @@ end
 """Meaning of package `name` (`meanings`); `""` when package has none."""
 name_meaning_now(context::StoreContext, name::String)::String = get(context.memo.meanings, name, "")
 
+"""Signature type that `bytes` serialize; `nothing` when it names binding that no longer exists (edit deleted type)."""
+function stored_signature(bytes::AbstractVector{UInt8})::Union{Nothing, Type}
+    return try
+        deserialized(Type, IOBuffer(bytes))
+    catch error
+        error isa UndefVarError || rethrow()
+        nothing
+    end
+end
+
 """
 Digest of code that generator of package method `id` gives for serialized `signature` (`staged_digest`), under staged
-`key` in crash journal; `""` when method is gone, signature has no instance, or generator crashed earlier run.
+`key` in crash journal; `""` when method is gone, signature names deleted binding or has no instance, or generator
+crashed earlier run.
 """
 function generated_code_now!(context::StoreContext, key::String, id::String, signature::AbstractVector{UInt8})::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
-    specialized = instance(method, deserialized(Type, IOBuffer(signature)))
+    type = stored_signature(signature)
+    isnothing(type) && return ""
+    specialized = instance(method, type)
     isnothing(specialized) && return ""
     return something(cached_digest(context.memo, context.journal, specialized, key), "")
 end
