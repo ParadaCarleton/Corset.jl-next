@@ -10,6 +10,7 @@ using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
+using ..Interpreters: Interpreter
 
 export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, Weak, Exit, EffectKind
 export Span, Label, Edit, Fix, Finding, BlindSpot, RuleEntry
@@ -799,7 +800,7 @@ Return type inference finds in `world` for `trait(x)` over values `x` of struct 
 """
 function trait_type(trait::Type, type::Type, world::UInt)::Type
     arguments = Base.rewrap_unionall(Tuple{Base.unwrap_unionall(type)}, type)
-    return Base.infer_return_type(trait, arguments; world)  # corset: allow inference-dependent -- rules read inference; wide trait passes
+    return Base.infer_return_type(trait, arguments; world, interp = Interpreter(world))  # corset: allow inference-dependent -- rules read inference; wide trait passes
 end
 
 """Call of `name` with argument types of tuple type `signature` after callee, as call writes it: `area(::Int64, ::T) where T<:Real`."""

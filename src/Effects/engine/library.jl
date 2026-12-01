@@ -38,12 +38,16 @@ function helper!(run::Run, instance::Core.MethodInstance, @nospecialize(callee::
 end
 
 """
-Node of `instance` in native edge graph: its cached code instance, else `instance` when run inferred it (`inferred!`);
-else `nothing`, since edges are unknown.
+Node of `instance` in native edge graph: its code instance in Corset code cache, else in native cache (edge can name
+callee instance that package image inferred), else `instance` when run inferred it (`inferred!`); else `nothing`, since
+edges are unknown.
 """
 function instance_node(run::Run, instance::Core.MethodInstance)::Any
     code = CC.get(CC.code_cache(run.interpreter), instance, nothing)
     code isa Core.CodeInstance && return code
+    # Native cache has owner `nothing`; view reads it without native interpreter.
+    native = CC.get(CC.WorldView(CC.InternalCodeCache(nothing), run.world), instance, nothing)
+    native isa Core.CodeInstance && return native
     return haskey(run.cache.edges, instance) ? instance : nothing
 end
 
