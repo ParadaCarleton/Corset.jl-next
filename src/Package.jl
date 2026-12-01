@@ -7,7 +7,7 @@ Each extension whose triggers environment can load gets them loaded; extension t
 """
 module Package
 
-using ..Facts: Facts, tie_order, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -212,7 +212,7 @@ function method_sites(methods::AbstractVector{Method}, files::AbstractVector{Syn
         isnothing(file) || method.line > length(file.starts) || push!(sites, method_site(method, file, lines[file.path]))
     end
     # Printed signature orders methods of one definition.
-    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> string(site.method.sig))
+    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> signature_text(site.method))
 end
 
 """Type name of struct that constructor `method` builds; `nothing` for other method."""

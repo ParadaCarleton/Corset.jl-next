@@ -11,10 +11,11 @@ using Corset.Widening: statement_call, code_argextype
 using Corset.Inference: reached
 using Base.Broadcast: broadcasted
 using Corset.Inference:
-    Store, Entry, Staged, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
+    Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
+    set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
     Inferred, Source, Scope, framed_result, region
 using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, module_text, held_modules, plain_digest, type_layout, short
-using Corset.Inference: start_record, records, crashed, suspects, unfinished, finished_store, open_journal, record!, method_label, log_file, journal_file
+using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
 
@@ -435,42 +436,67 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
     end
     @testset "method store" begin
-        facts, spots, units, used = infer_package(PACKAGE, FILES, Store(), nothing)
-        fresh = units.typed
-        stored(code::TypedCode)::Bool = haskey(used, entry_key(code.site.method, code.signature))
+        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), nothing)
+        fresh, saved = units.typed, saved_store!(something(runtime))
+        kept = stored_keys(saved, unit_summary!)
+        stored(code::TypedCode)::Bool = entry_key(code.site.method, code.signature) in kept
         named(codes)::Vector{String} = sort!(unique([source_name(code.site.method) for code in codes]))
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
-        again = infer_package(PACKAGE, FILES, used, nothing)
-        @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && keys(again[4]) == keys(used) && !any(stored, again[3].typed)
+        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false), nothing)
+        @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        refreshed(files::Vector{SyntaxFile}, store::Store)::Vector{String} = named(code for code in infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, store, nothing)[3].typed if stored(code))
-        # Edit outside method lines keeps entries; edit in its lines invalidates that method alone.
+        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false), nothing)
+        refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
+        # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         edited(change::Function) = [basename(file.path) == "callees.jl" ? Corset.Syntax.parse_file(file.path, change(file.text), file.role) : file for file in FILES]
-        @test isempty(refreshed(edited(text -> text * "\n"), used))
-        @test refreshed(edited(text -> replace(text, "2x\n" => "2x # doubled\n")), used) == ["step_of"]
-        # Method whose code changed invalidates callers that read it, through `map` too.
-        function stale(name::String)::Store
-            id = method_id(only(methods(getglobal(MODULE, Symbol(name)))))
-            return Store(key => Entry(entry.source, [read => (read == id ? "stale" : code) for (read, code) in entry.methods], entry.staged, entry.names, entry.inferred, entry.effects) for (key, entry) in used)
+        appended, doubled = edited(text -> text * "\n"), edited(text -> replace(text, "2x\n" => "2x # doubled\n"))
+        both = edited(text -> replace(text, "2x\n" => "2x # doubled\n", "x + 1\n" => "x + 1 # plus one\n"))
+        @test isempty(refreshed(appended, saved)) && refreshed(doubled, saved) == ["step_of"]
+        # Two-function edit reruns summaries of edited units alone: callers read code, which comment keeps.
+        @test refreshed(both, saved) == ["increment", "step_of"]
+        @test length(store_context(something(run_on(both, saved)[4])).fresh) == count(code -> stored(code) && source_name(code.site.method) in ("increment", "step_of"), fresh)
+        # Rerun after edit gives answer of run without store.
+        @test all(files -> repr(run_on(files, saved)[1:2]) == repr(run_on(files, nothing)[1:2]), (appended, doubled, both))
+        # Saved store whose inputs `change!` sets: units that read changed input infer again.
+        function tampered(change!::Function)::Vector{UInt8}
+            loaded = Corset.Inference.store_runtime(store_context(something(runtime)), saved)
+            change!(loaded)
+            io = IOBuffer()
+            Salsa.save(io, loaded; version = STORE_VERSION)
+            return take!(io)
         end
+        inputs, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(something(runtime)))
+        input_args(input::Function)::Vector{Tuple} = [key.args for key in keys(inputs) if key isa Salsa.InputKey{typeof(input)}]
+        # Method whose code changed invalidates callers that read it, through `map` too.
+        stale(name::String)::Vector{UInt8} = tampered(loaded -> set_method_code!(loaded, method_id(only(methods(getglobal(MODULE, Symbol(name))))), "stale"))
         @test refreshed(FILES, stale("increment")) == ["increment", "stepped"] && refreshed(FILES, stale("step_of")) == ["mapped", "step_of"]
-        # Generator that gives other code invalidates entries that read its output.
-        regenerated = Store(key => Entry(entry.source, entry.methods, [Staged(staged.method, staged.signature, staged.key, "stale") for staged in entry.staged], entry.names, entry.inferred, entry.effects) for (key, entry) in used)
-        @test refreshed(FILES, regenerated) == ["doubled", "redoubled"]
-        # Entry keeps meaning of package names it read: callees, and types of signature and walked instances.
-        recorded(name::String)::Vector{String} = sort!(unique(first(pair) for code in fresh if stored(code) && source_name(code.site.method) == name for pair in used[entry_key(code.site.method, code.signature)].names))
+        # Generator that gives other code invalidates summaries that read its output.
+        @test refreshed(FILES, tampered(loaded -> foreach(args -> set_generated_code!(loaded, args..., "stale"), input_args(generated_code)))) == ["doubled", "redoubled"]
+        # Generator that crashed earlier run gives no digest: its readers infer again, and store keeps none of them.
+        mktempdir() do directory
+            journal = Corset.Inference.Journal(open(journal_file(directory), "a"), Set("staged " * first(args) for args in input_args(generated_code)), Set{String}())
+            _, _, rerun, kept_runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, false), journal)
+            close(journal.io)
+            readers = [code for code in rerun.typed if stored(code)]
+            @test named(readers) == ["doubled", "redoubled"]
+            @test isdisjoint(stored_keys(saved_store!(something(kept_runtime)), unit_summary!), [entry_key(code.site.method, code.signature) for code in readers])
+        end
+        # Summary reads meaning of package names: callees, and types of signature and walked instances.
+        reads(key::String)::Vector{String} = [only(read.args) for read in last(derived[Salsa.DerivedKey{typeof(unit_summary!)}((key,))]) if read isa Salsa.InputKey{typeof(name_meaning)}]
+        recorded(name::String)::Vector{String} = sort!(unique(read for code in fresh if stored(code) && source_name(code.site.method) == name for read in reads(entry_key(code.site.method, code.signature))))
         @test recorded("stepped") == ["call $MODULE.increment"] && recorded("mapped") == ["call $MODULE.step_of"] && recorded("radius_of") == ["type $MODULE.Circle"]
-        @test all(meaning == get(meanings(PACKAGE), name, "") for entry in values(used) for (name, meaning) in entry.names)
-        # Name whose meaning changed invalidates only entries that read it: new method of `increment` reaches `stepped` alone.
-        renamed = Store(key => Entry(entry.source, entry.methods, entry.staged, [name => (name == "call $MODULE.increment" ? "stale" : meaning) for (name, meaning) in entry.names], entry.inferred, entry.effects) for (key, entry) in used)
-        @test refreshed(FILES, renamed) == ["stepped"]
-        # Method gone from table: entries that read it, or its generated code, infer again.
-        gone = Store(key => Entry(entry.source, [entry.methods; "gone" => "code"], entry.staged, entry.names, entry.inferred, entry.effects) for (key, entry) in used)
-        signature = Corset.Cache.serialized(Tuple{Int})
-        gone_staged = Store(key => Entry(entry.source, entry.methods, [entry.staged; Staged("gone", signature, "gone", "code")], entry.names, entry.inferred, entry.effects) for (key, entry) in used)
-        @test length(infer_package(PACKAGE, FILES, gone, nothing)[3].typed) == length(infer_package(PACKAGE, FILES, gone_staged, nothing)[3].typed) == length(fresh)
+        @test all(inputs[Salsa.InputKey{typeof(name_meaning)}(args)].value == get(meanings(PACKAGE), only(args), "") for args in input_args(name_meaning))
+        # Name whose meaning changed invalidates only summaries that read it: new method of `increment` reaches `stepped` alone.
+        @test refreshed(FILES, tampered(loaded -> set_name_meaning!(loaded, "call $MODULE.increment", "stale"))) == ["stepped"]
+        # Method gone from table reads empty input, so summary that read it infers again. Entry never reads method outside index.
+        context, signature = store_context(something(runtime)), Corset.Cache.serialized(Tuple{Int})
+        @test method_code_now!(context, "gone") == method_file_now(context, "gone") == method_text_now!(context, "gone") == generated_code_now!(context, "gone", "gone", signature) == file_digest_now(context, "/gone.jl") == ""
+        # Query reads only entry this run made; store key without one throws.
+        @test_throws "run made no inference entry of store key gone" unit_summary!(Corset.Inference.StoreRuntime(context), "gone")
+        @test isnothing(method_digests!(context.memo, [only(methods(Redefined.f))]))
+        @test isnothing(staged_record(context.memo, something(instance(only(methods(Redefined.leveled)), Tuple{typeof(Redefined.leveled), Int})), nothing))
         # Redefined method keeps its id, so stored entry finds it; its code digest changes.
         before = only(methods(Redefined.f))
         Core.eval(Redefined, :(f(x::Int) = 2))
@@ -488,9 +514,23 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         Core.eval(Redefined, :(@generated leveled(x) = :(2)))
         @test staged_digest(old, Set([Redefined])) != staged_digest(invokelatest(generated), Set([Redefined]))
         # Index holds methods of analyzed files only, keyword bodies and closures included.
-        index, ids = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
+        index = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
         @test all(method -> any(file -> file.path == string(method.file), FILES), values(index)) && length(index) > length(PACKAGE.methods)
-        @test all(site -> haskey(ids, site.method), PACKAGE.methods) && all(ids[method] == id for (id, method) in index)
+        @test all(site -> haskey(Corset.Inference.StoreMemo(PACKAGE, index).ids, site.method), PACKAGE.methods)
+        # Revise edits leave replaced methods of same id in table, and deleted ones; index names live method only.
+        path = first(FILES).path
+        replaced = Module()
+        definitions = [include_string(replaced, "f(x::Int) = $value", path) for value in 1:20]
+        include_string(replaced, "g(x::Int) = 1", path)
+        Base.delete_method(invokelatest(() -> only(methods(getglobal(replaced, :g)))))
+        live = invokelatest(() -> only(methods(getglobal(replaced, :f))))
+        index = method_index(Dict(path => first(FILES)), Set([replaced]))
+        dead = Method[]
+        Base.visit(method -> method.module === replaced && method.dispatch_status == 0 && push!(dead, method), Core.methodtable)
+        @test length(dead) == length(definitions) && only(values(index)) === live
+        # Memo guard matches index, which store inputs read: digest of replaced or deleted method drops entry.
+        memo = Corset.Inference.StoreMemo(PACKAGE, index)
+        @test all(method -> isnothing(method_digests!(memo, [method])), dead) && !isnothing(method_digests!(memo, [live]))
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
@@ -505,10 +545,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test isempty(records(directory)) && isempty(unfinished(records(directory)))
             @test_throws ArgumentError infer_package(PACKAGE, FILES, nothing, open_journal(directory))
             journal = open_journal(directory)
-            facts, spots, _, used = infer_package(PACKAGE, FILES, Store(), journal)
-            # Each inference records start, then end with entry store keeps.
+            facts, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
+            # Each inference records start, then end.
             written = records(directory)
-            @test isempty(crashed(written)) && isempty(suspects(written)) && isempty(unfinished(written)) && keys(finished_store(written)) == keys(used)
+            @test isempty(crashed(written)) && isempty(suspects(written)) && isempty(unfinished(written)) && stored_keys(saved_store!(something(runtime)), unit_summary!) ⊆ Set(record.key for record in written if record.finished)
             @test count(record -> !record.finished, written) == count(record -> record.finished, written)
             # Start without end is crash; next run gives that key blind spot and no inference.
             site = only(sites("scale"))
@@ -525,12 +565,25 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test length(records(directory)) == whole
             again = open_journal(directory)
             @test again.crashed == Set([key]) && isempty(again.suspects)
-            facts, spots, units, _ = infer_package(PACKAGE, FILES, Store(), again)
+            facts, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
             close(again.io)
             @test only(spot.span for spot in spots if spot.cause == "inference crashed process") == site.span
             @test !any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
             # Open cut torn tail, so records of run after it stay readable.
             @test length(records(directory)) > whole && crashed(records(directory)) == Set([key])
+        end
+        # Crash in store entry costs entry only: next run keeps unit and its findings, and stores no summary of it.
+        mktempdir() do directory
+            journal = open_journal(directory)
+            _, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
+            close(journal.io)
+            key = first(sort!(collect(stored_keys(saved_store!(something(runtime)), unit_summary!))))
+            @test any(record -> record.key == "entry " * key && record.finished, records(directory))
+            again = Corset.Inference.Journal(open(journal_file(directory), "a"), Set(["entry " * key]), Set{String}())
+            _, again_spots, units, again_runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
+            close(again.io)
+            @test again_spots == spots && any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
+            @test key ∉ stored_keys(saved_store!(something(again_runtime)), unit_summary!)
         end
         # Crash beside other inferences: next run infers each inference in flight alone; each finishes.
         mktempdir() do directory
@@ -542,7 +595,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test [record.key for record in crash] == keys_in_flight && !any(record -> record.alone, crash)
             again = open_journal(directory)
             @test isempty(again.crashed) && again.suspects == Set(keys_in_flight)
-            _, spots, units, _ = infer_package(PACKAGE, FILES, Store(), again)
+            _, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
             close(again.io)
             written = records(directory)
             @test !any(spot -> spot.cause == "inference crashed process", spots) && isempty(crashed(written)) && isempty(suspects(written))

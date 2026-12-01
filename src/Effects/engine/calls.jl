@@ -88,6 +88,8 @@ const RUNTIME_EFFECTS = Dict{Symbol, CallEffects}(
     :utf8proc_category => CallEffects(),
     Symbol("llvm.prefetch") => CallEffects(),
     :uv_cwd => CallEffects(writes = [1, 2], reads = [2]),
+    # Records field value that package image stores for object: Base lazy holder fill (`once_init`) runs it.
+    :jl_set_precompile_field_replace => CallEffects(writes = [1]),
 )
 
 """

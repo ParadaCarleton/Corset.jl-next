@@ -4,7 +4,7 @@ using Test: @test, @testset, @test_throws
 using Corset: Corset
 using Corset.Cache: Cache, serialized, deserialized
 using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, callee_methods
-using Corset.Inference: Inference, infer_package, Store, entry_key, edge_instance
+using Corset.Inference: Inference, infer_package, StoreRequest, saved_store!, stored_keys, unit_summary!, effects_record!, entry_key, edge_instance
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, root_summary!, same, cached_effects,
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
@@ -29,10 +29,19 @@ end
 
 const CASES, FILES, PACKAGE = case_package()
 
-"""Units and used method store of inference run that `store` serves."""
-function inferred(store::Store)::Tuple{Inference.Units, Store}
-    _, _, units, used = infer_package(PACKAGE, FILES, store, nothing)
-    return units, something(used)
+"""Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
+function inferred(saved::Union{Nothing, Vector{UInt8}})::Tuple{Inference.Units, Inference.StoreRuntime}
+    _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true), nothing)
+    return units, something(runtime)
+end
+
+"""Saved method store `saved` where file input of each method in `methods` changed: their units infer again."""
+function moved(saved::Vector{UInt8}, methods::AbstractVector{Method})::Vector{UInt8}
+    loaded = Inference.store_runtime(Inference.store_context(RUNTIME), saved)
+    foreach(method -> Inference.set_method_file!(loaded, Inference.method_id(method), "moved"), methods)
+    io = IOBuffer()
+    Inference.Salsa.save(io, loaded; version = Inference.STORE_VERSION)
+    return take!(io)
 end
 
 """Stored verdicts of inference run that infers every unit: none."""
@@ -45,7 +54,7 @@ function mismatches(left::Vector{Union{Nothing, UnitVerdict}}, right::Vector{Uni
     return [(index, differing(x, y)) for (index, (x, y)) in enumerate(zip(left, right)) if repr(x) != repr(y)]
 end
 
-const UNITS, USED = inferred(Store())
+const UNITS, RUNTIME = inferred(nothing)
 const FACTS, SPOTS, RECORDS, LIBRARY = cached_effects(PACKAGE, UNITS, NONE_STORED, nothing, Library())
 
 """`effects` stage run of every unit without library cache: name tier records with engine verdicts."""
@@ -410,15 +419,19 @@ end
     end
 
     @testset "stored units" begin
-        filled = Corset.Effects.with_records(USED, UNITS, RUN, FILES, PACKAGE, nothing)
-        @test all(entry -> !isempty(entry.effects), values(filled)) && all(entry -> isempty(entry.effects), values(USED))
-        units, used = inferred(copy(filled))
-        @test isempty(units.typed) && !isempty(units.stored) && keys(used) == keys(filled)
+        # Run that keeps records needs store: check before stages run.
+        @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
+        @test isempty(stored_keys(saved_store!(RUNTIME), effects_record!))
+        Corset.Effects.store_records!(RUNTIME, UNITS, RUN)
+        filled = saved_store!(RUNTIME)
+        @test stored_keys(filled, effects_record!) == stored_keys(filled, unit_summary!)
+        units, runtime = inferred(filled)
+        @test isempty(units.typed) && !isempty(units.stored) && stored_keys(saved_store!(runtime), effects_record!) == stored_keys(filled, unit_summary!)
         run = Corset.Effects.effects_facts(PACKAGE, units, nothing, Library())
         @test fact_text(run.facts) == fact_text(RUN.facts) && run.spots == RUN.spots && isempty(run.fresh) && isempty(run.verdicts)
         # Callers infer again while their callees stay stored: callee keeps unit body, so facts agree.
-        callers = Set(entry_key(typed.site.method, typed.signature) for typed in UNITS.typed if startswith(string(typed.site.method.name), "call_"))
-        units, _ = inferred(filter(((key, _),) -> !(key in callers), filled))
+        callers = unique!([typed.site.method for typed in UNITS.typed if startswith(string(typed.site.method.name), "call_")])
+        units, _ = inferred(moved(filled, callers))
         @test !isempty(units.typed) && !isempty(units.stored)
         run = Corset.Effects.effects_facts(PACKAGE, units, nothing, reread(LIBRARY))
         @test fact_text(run.facts) == fact_text(RUN.facts) && run.spots == RUN.spots
@@ -439,22 +452,24 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, store::Union{Nothing, Store}) = invokelatest(infer_package, package, files, store, nothing)
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}) = invokelatest(infer_package, package, files, StoreRequest(saved, true), nothing)
+            uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded("", "2", "2")
-            _, _, units, used = stage(package, files, Store())
+            _, _, units, runtime = stage(package, files, nothing)
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
-            filled = invokelatest(Corset.Effects.with_records, something(used), units, run, files, package, nothing)
-            @test !isempty(units.typed) && keys(filled) == keys(something(used)) && all(entry -> entry.source.scope == Inference.Scope.region, values(filled))
+            invokelatest(Corset.Effects.store_records!, something(runtime), units, run)
+            context, filled = Inference.store_context(something(runtime)), invokelatest(saved_store!, something(runtime))
+            @test !isempty(units.typed) && keys(context.records) == keys(context.fresh) && all(((_, entry),) -> entry.source.scope == Inference.Scope.region, values(context.fresh))
             # Two definitions on one line leave site without node; region is statement on that line.
             twins = [site for site in package.methods if site.method.name === :twin]
             @test length(twins) == 2 && all(site -> isnothing(site.node) && site.file.text[something(Inference.region(site))] == "twin(x::Int) = x; twin(x::Float64) = x", twins)
             package, files = reloaded("# moved\n\n", "2", "2")
             # Old module keeps its methods live under same ids; index holds methods of new module only.
             # Latest world: testset world predates new module, so its bindings warn there.
-            _, ids = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
-            @test length(ids) == length(Set(values(ids))) && all(method -> method.module in package.modules, keys(ids))
+            index = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
+            @test !isempty(index) && all(method -> method.module in package.modules, values(index))
             facts, spots, again, _ = stage(package, files, filled)
-            fresh, fresh_spots, fresh_units, _ = stage(package, files, nothing)
+            fresh, fresh_spots, fresh_units, _ = uncached(package, files)
             @test isempty(again.typed) && length(again.stored) == length(units.typed)
             @test facts.failing == fresh.failing && spots == fresh_spots && !isempty(facts.failing)
             @test all(call -> call.span.first_byte > ncodeunits("# moved\n\n") || call.span.file == caller, facts.failing)
@@ -468,7 +483,7 @@ end
             @test isempty(effects.fresh) && isempty(effects.verdicts) && invokelatest(fact_text, effects.facts) == invokelatest(fact_text, fresh_effects.facts)
             package, files = reloaded("# moved\n\n", "\"text\"", "3")
             facts, _, edited, _ = stage(package, files, filled)
-            fresh, _, _, _ = stage(package, files, nothing)
+            fresh, _, _, _ = uncached(package, files)
             @test sort!([string(typed.site.method.name) for typed in edited.typed]) == ["@times", "multiplied", "scaled"]
             @test facts.failing == fresh.failing
         end
@@ -483,15 +498,15 @@ end
         mktempdir(@__DIR__; prefix = ".jl_") do cache
             staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, effects ? nothing : unread, nothing, nothing)
             entry = Corset.Engine.method_entry(CASE)
-            store() = Cache.lookup(Store, cache, entry, readline(Cache.entry(cache, entry)); root = nothing)
+            saved() = something(Cache.lookup(Vector{UInt8}, cache, entry, readline(Cache.entry(cache, entry)); root = nothing))
             # Inference run keeps no records; effects run infers their units again.
-            @test isnothing(staged(false)[3]) && all(found -> isempty(found.effects), values(store()))
+            @test isnothing(staged(false)[3]) && !isempty(stored_keys(saved(), unit_summary!)) && isempty(stored_keys(saved(), effects_record!))
             _, _, facts, spots = staged(true)
-            @test fact_text(facts) == fact_text(RUN.facts) && spots == RUN.spots && all(found -> !isempty(found.effects), values(store()))
+            @test fact_text(facts) == fact_text(RUN.facts) && spots == RUN.spots && stored_keys(saved(), effects_record!) == stored_keys(saved(), unit_summary!)
             @test length(readdir(Cache.library_directory(cache))) == 1
-            # Stored entries keep their records through inference run.
+            # Stored units keep their records through inference run.
             staged(false)
-            @test all(found -> !isempty(found.effects), values(store()))
+            @test stored_keys(saved(), effects_record!) == stored_keys(saved(), unit_summary!)
             # Fresh units with library summaries, then stored units only.
             rm(Cache.entry(cache, entry))
             @test fact_text(staged(true)[3]) == fact_text(RUN.facts)

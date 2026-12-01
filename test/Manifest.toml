@@ -74,7 +74,7 @@ uuid = "5218b696-f38b-4ac9-8b61-a12ec717816d"
 version = "0.17.8"
 
 [[deps.Corset]]
-deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
+deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
 path = ".."
 uuid = "09bf9df1-bea6-4267-acd1-e930da7492cc"
 version = "0.6.0-DEV"
@@ -113,6 +113,13 @@ git-tree-sha1 = "9cf26f4c5b5877a2264f6e9f7532a888a05858dc"
 registries = "General"
 uuid = "2841289f-1868-4ac6-8d7a-1afe267ffb4f"
 version = "1.0.1"
+
+[[deps.ExceptionUnwrapping]]
+deps = ["Test"]
+git-tree-sha1 = "4e468f521e1f9f86891cb07186de5df90360a666"
+registries = "General"
+uuid = "460bff9d-24e4-43bc-9d9f-a8973cb893f4"
+version = "0.1.12"
 
 [[deps.ExplicitImports]]
 deps = ["Markdown", "Pkg", "PrecompileTools", "TOML", "Test"]
@@ -425,6 +432,14 @@ version = "0.5.27"
 [[deps.SHA]]
 uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 version = "1.0.0"
+
+[[deps.Salsa]]
+deps = ["ExceptionUnwrapping", "Logging", "MacroTools", "Random", "Serialization"]
+git-tree-sha1 = "a975fb2f97c2e0fa967d90057ce93cb7d7b80999"
+repo-rev = "b5ede08e8d4c99129731f0421f2bdefc96a758e6"
+repo-url = "https://github.com/ParadaCarleton/Salsa.jl"
+uuid = "1fbf2c77-44e2-4d5d-8131-0fa618a5c278"
+version = "2.5.4-DEV"
 
 [[deps.ScopedValues]]
 deps = ["HashArrayMappedTries", "Logging"]

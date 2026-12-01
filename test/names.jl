@@ -9,8 +9,8 @@ include("coverage.jl")
 
 const CASE = joinpath(@__DIR__, "names", "NameCases")
 
-"""Fixture module, package facts, inference units and `effects` stage run of `NameCases`."""
-function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units, Effects.StageRun}
+"""Fixture module, package facts, inference units, `effects` stage run and method store runtime of `NameCases`."""
+function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units, Effects.StageRun, Corset.Inference.StoreRuntime}
     sources = Corset.Discovery.discover(CASE; environment = nothing)
     push!(LOAD_PATH, CASE)
     loaded = try
@@ -18,11 +18,11 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units,
     finally
         pop!(LOAD_PATH)
     end
-    _, _, units, _ = infer_package(loaded.facts, loaded.sources.files, nothing, nothing)
-    return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
+    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(nothing, true), nothing)
+    return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()), something(runtime)
 end
 
-const CASES, PACKAGE, UNITS, RUN = case_facts()
+const CASES, PACKAGE, UNITS, RUN, RUNTIME = case_facts()
 const FACTS, SPOTS, RECORDS, VERDICTS, EDGES = RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, RUN.edges
 
 """Effects of fixture method `name`; fixture names are unique."""
@@ -205,7 +205,7 @@ end
     @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position])
     files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
     entry = Corset.Inference.Entry(Corset.Inference.Source("file", Corset.Inference.Scope.file, "hash"), Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
-    memo = Corset.Inference.StoreMemo(PACKAGE, IdDict{Method, String}())
+    memo = Corset.Inference.store_context(RUNTIME).memo
     extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position], files, nothing))
     @test Corset.Inference.method_id(only(methods(CASES.offset_helper))) in first.(extended.methods)
     @test "call $(CASES).offset_helper" in first.(extended.names)
@@ -231,12 +231,16 @@ end
         @test length(starts) == 2 && all(record -> record.alone == (record.key == offset_key || Threads.nthreads(:default) == 1), starts)
     end
     @test isnothing(Corset.Inference.with_edges!(memo, entry, nothing, files, nothing))
-    key = Corset.Inference.entry_key(typed.site.method, typed.signature)
-    used, failed = Corset.Inference.Store(key => entry), copy(EDGES)
+    key, failed = Corset.Inference.entry_key(typed.site.method, typed.signature), copy(EDGES)
     failed[position] = nothing
     failed_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, failed, RUN.ordered, RUN.library, RUN.hits)
-    @test haskey(Corset.Effects.with_records(used, UNITS, RUN, collect(values(files)), PACKAGE, nothing), key)
-    @test isempty(Corset.Effects.with_records(used, UNITS, failed_run, collect(values(files)), PACKAGE, nothing))
+    salsa = Corset.Inference.Salsa
+    recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
+    @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
+    Effects.store_records!(RUNTIME, UNITS, failed_run)
+    @test !recorded()
+    Effects.store_records!(RUNTIME, UNITS, RUN)
+    @test recorded()
 end
 
 @testset "generator digest journal" begin
@@ -251,7 +255,9 @@ end
         @test [(record.key, record.finished) for record in Corset.Inference.records(directory)] == [("staged " * staged_key, false), ("staged " * staged_key, true)]
         # Generator that aborted earlier run gives no digest, so entry that needs it drops.
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set(["staged " * staged_key]), Set{String}())
-        @test isnothing(Corset.Inference.staged_record(Corset.Inference.StoreMemo(PACKAGE, IdDict{Method, String}()), specialized, crashed))
+        files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
+        memo = Corset.Inference.StoreMemo(PACKAGE, Corset.Inference.method_index(files, Set(PACKAGE.modules)))
+        @test haskey(memo.ids, specialized.def) && isnothing(Corset.Inference.staged_record(memo, specialized, crashed))
         close(crashed.io)
     end
 end

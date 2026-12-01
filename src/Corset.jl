@@ -108,8 +108,8 @@ function package_workload()::Nothing
     # Second run takes method store and library summaries from first, as rerun of `corset check` does.
     mktempdir() do cache
         Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing, nothing)
-        store = Cache.lookup(Inference.Store, cache, Engine.method_entry(path), Engine.store_key(path, package, files, cache); root = nothing)
-        isempty(something(store, Inference.Store())) && error("precompile workload: inference stage stored no sample method")
+        _, saved = Engine.read_store(path, package, files, cache)
+        (isnothing(saved) || isempty(Inference.stored_keys(something(saved), Inference.unit_summary!))) && error("precompile workload: inference stage stored no sample method")
         library = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
         isempty(library) && error("precompile workload: effects stage stored no library summary")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.

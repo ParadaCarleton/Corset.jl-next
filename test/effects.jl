@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -10,7 +10,7 @@ using Corset.Effects.Summaries:
     element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
-    special_kind, lazy_holder, memo_global, memo_state, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
+    special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
     beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
     after_successors, component_graph
@@ -335,6 +335,8 @@ sourceless(x::Int)::Int = x + 3
 
 """Methods on one line: default argument and keyword give two positional and two keyword methods."""
 same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
+# Signature with alias (`Vector{ComplexF64}`) and type outside `Core` (`Complex`), for `signature_text`.
+aliased(values::Vector{ComplexF64})::Int = length(values)
 
 @testset "compiler effects" begin
     definite = Confidence.definite
@@ -1507,7 +1509,7 @@ four_way(x::Symbol) = x
     keyed = Ref(0)
     @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
     @test text_order(Symbol[], repr) == Symbol[]
-    # Tie runs once per item that shares its key, and only then: printing signature searches loaded modules.
+    # Tie runs once per item that shares its key, and only then: tie costs more than key.
     tied = Ref(0)
     @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
     @test tie_order(Symbol[], repr, repr) == Symbol[]
@@ -1518,6 +1520,8 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
+    @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
@@ -2146,6 +2150,28 @@ counted_level() = Counted()[]
 hold!(l::ReentrantLock) = lock(l)
 matches(r::Regex, s::String) = occursin(r, s)
 text_of(s::LazyString) = String(s)
+
+"""Base lazy holders: first call fills holder; `push!` grows cached vector."""
+const LAZY_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[])
+const LAZY_THREAD = Base.OncePerThread{Vector{Int}}(() -> Int[])
+once_value()::Vector{Int} = LAZY_ONCE()
+thread_value()::Vector{Int} = LAZY_THREAD()
+once_push()::Vector{Int} = push!(LAZY_ONCE(), 1)
+thread_push()::Vector{Int} = push!(LAZY_THREAD(), 1)
+"""Package code that writes holder state or replaces holder: memory, though holder state is lazy init in Base fill."""
+clobber_once()::Nothing = (setfield!(LAZY_ONCE, :value, Int[]); nothing)
+global REPLACED_ONCE::Base.OncePerProcess{Vector{Int}} = Base.OncePerProcess{Vector{Int}}(() -> Int[])
+replace_once()::Nothing = (global REPLACED_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[]); nothing)
+field_replace(holder::Vector{Int})::Nothing = ccall(:jl_set_precompile_field_replace, Cvoid, (Any, Any, Any), holder, :ref, nothing)
+"""Initializer that writes other holder state, by name or through captured holder: memory, though Base fill runs it."""
+const INIT_CLOBBER = Base.OncePerProcess{Int}(() -> (clobber_once(); 1))
+init_clobber()::Int = INIT_CLOBBER()
+struct ClobberCaptured{F}
+    target::Base.OncePerProcess{Vector{Int}, F}
+end
+(captured::ClobberCaptured)()::Int = (setfield!(captured.target, :value, Int[]); 1)
+const CAPTURED_CLOBBER = Base.OncePerProcess{Int}(ClobberCaptured(LAZY_ONCE))
+captured_clobber()::Int = CAPTURED_CLOBBER()
 note(x::Int) = @info "note" x
 """Seconds `sum` of `x` takes: `@timed` turns lock profiling on, then off."""
 seconds_to_sum(x::Vector{Int}) = (@timed sum(x)).time
@@ -2439,6 +2465,22 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     @test lazy_holder(TOOLBOX_STAND_IN.LazyInitialized{Int})
     @test lazy_holder(TOOLBOX_STAND_IN.DictMemo)
     @test !lazy_holder(UNKNOWN_TOOLBOX.LazyInitialized{Int})
+    # Base lazy holder: first call fills holder; write to cached value persists across calls: memory.
+    once_root, thread_root = Root.Global(GlobalRef(@__MODULE__, :LAZY_ONCE)), Root.Global(GlobalRef(@__MODULE__, :LAZY_THREAD))
+    @test kinds_at(summary_of(once_value).writes, once_root) == kinds_at(summary_of(thread_value).writes, thread_root) == Set([EffectKind.lazy_init])
+    @test EffectKind.memory in kinds_at(summary_of(once_push).writes, once_root)
+    @test EffectKind.memory in kinds_at(summary_of(thread_push).writes, thread_root)
+    @test kinds_at(summary_of(clobber_once).writes, once_root) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(replace_once).writes, Root.Global(GlobalRef(@__MODULE__, :REPLACED_ONCE))) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(field_replace, Vector{Int}).writes, Root.Parameter(2)) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(init_clobber).writes, once_root) == Set([EffectKind.memory])
+    # Fill of own holder stays lazy init; write to captured holder is memory.
+    @test kinds_at(summary_of(captured_clobber).writes, Root.Global(GlobalRef(@__MODULE__, :CAPTURED_CLOBBER))) == Set([EffectKind.lazy_init, EffectKind.memory])
+    @test !once_init(only(methods(clobber_once))) && !once_init(which(foreach, (Any, Any)))
+    @test once_slot(typeof(LAZY_ONCE), Step.Type[]) && !once_slot(typeof(LAZY_ONCE), Step.Type[Step.Field(:value)])
+    @test once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs)]) && !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Element()])
+    @test !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs), Step.Element()])
+    @test !once_slot(Union{}, Step.Type[]) && !once_slot(1, Step.Type[]) && !once_slot(Vector{Int}, Step.Type[])
     @test !lazy_holder(Some{Int})
     @test !lazy_holder(Union{Int, String})
     # Channel wait changes Base task queues: synchronization, never memory.
