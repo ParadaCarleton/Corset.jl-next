@@ -206,29 +206,49 @@ function module_methods(modules::AbstractVector{Module})::Vector{Method}
 end
 
 """
-`methods` without those that source in `files` no longer defines; method table keeps them with `dispatch_status` 0.
-Revise deletes method of removed definition, and evaluates edited definition again at its line. Replaced method stays
-when replacement comes from other line, or line holds two definitions: `method-overwrite` reports it.
+Whether package `id` loaded from precompile cache or system image: constant it computes from host (F100) then holds
+value of build, as content key assumes (`package_content`). Package with method overwrite cannot precompile.
 """
-function source_methods(methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile})::Vector{Method}
-    by_path, lines = Dict(file.path => file for file in files), Dict{String, Lines}()
-    ordered = sort(methods; by = method -> method.primary_world)
-    gone = Base.IdSet{Method}(method for (index, method) in enumerate(ordered) if method.dispatch_status == 0 && left_source(ordered, index, by_path, lines))
-    return Method[method for method in methods if !(method in gone)]
+function precompiled(id::Base.PkgId)::Bool
+    origin = get(Base.pkgorigins, id, nothing)
+    return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
 """
-Whether replaced method at `index` of `ordered` (by `primary_world`) left source: no later method has its signature, or
-first one comes from same line, which holds at most one definition of it. Method outside `by_path` files counts one.
+`methods` without those that source in `files` no longer defines; method table keeps them with `dispatch_status` 0.
+Revise deletes method of removed definition and evaluates edited one again. `images` holds modules loaded from package
+image (`precompiled`).
 """
-function left_source(ordered::AbstractVector{Method}, index::Int, by_path::AbstractDict{String, SyntaxFile}, lines::Dict{String, Lines})::Bool
+function source_methods(methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile}, images::AbstractSet{Module})::Vector{Method}
+    by_path, lines = Dict(file.path => file for file in files), Dict{String, Lines}()
+    ordered = sort(methods; by = method -> method.primary_world)
+    gone = Base.IdSet{Method}(method for (index, method) in enumerate(ordered) if method.dispatch_status == 0 && left_source(ordered, index, by_path, lines, images))
+    return Method[method for method in methods if !(method in gone)]
+end
+
+"""Whether live method outside package has signature of replaced `method`: code outside package overwrote it."""
+replaced_outside(method::Method)::Bool = any(match -> match.method.sig == method.sig, Base._methods_by_ftype(method.sig, -1, Base.get_world_counter()))
+
+"""
+Whether replaced method at `index` of `ordered` (by `primary_world`) left source. Method stays when its line still
+defines it and method of other line replaced it, or next method of line replaced it, as in `f(x) = 1; f(x) = 2`.
+"""
+function left_source(ordered::AbstractVector{Method}, index::Int, by_path::AbstractDict{String, SyntaxFile}, lines::Dict{String, Lines}, images::AbstractSet{Module})::Bool
     method = ordered[index]
-    later = findnext(other -> other.name === method.name && other.sig == method.sig, ordered, index + 1)
-    isnothing(later) && return true
-    (ordered[later].file, ordered[later].line) == (method.file, method.line) || return false
+    later = Method[other for other in ordered[(index + 1):end] if other.name === method.name && other.sig == method.sig]
+    # Live method of signature is latest one; without it in package, Revise deleted method or code outside replaced it.
+    (isempty(later) || last(later).dispatch_status == 0) && return !replaced_outside(method)
+    # Package with overwrite cannot precompile, so Revise made replacement in module from image.
+    first(later).module in images && return true
     file = get(by_path, string(method.file), nothing)
     (isnothing(file) || method.line > length(file.starts)) && return true
-    return length(definitions_of(method, file, get!(() -> Lines(file), lines, file.path))) <= 1
+    file_lines = get!(() -> Lines(file), lines, file.path)
+    defined = length(generated(method) ? get(file_lines.definitions, method.line, SyntaxNode[]) : definitions_of(method, file, file_lines))
+    defined == 0 && return true
+    # Methods of its name that its line made later: line ran again, or holds second definition of signature.
+    rerun = Method[other for other in ordered[(index + 1):end] if other.name === method.name && other.file === method.file && other.line == method.line]
+    isempty(rerun) && return false
+    return !(defined >= 2 && first(rerun) === first(later) && count(other -> other.sig == method.sig, rerun) == 1)
 end
 
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
@@ -635,7 +655,7 @@ include("Package/uses.jl")
 
 """Facts of loaded package `modules`, root module first, with method and struct sites in `files`."""
 function package_facts(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile})::PackageFacts
-    methods = source_methods(module_methods(modules), files)
+    methods = source_methods(module_methods(modules), files, Set(filter(mod -> precompiled(Base.PkgId(Base.moduleroot(mod))), modules)))
     sites = method_sites(methods, files)
     # Argument uses follow closures and keyword bodies, which have no site; `probed` reads site methods only.
     bodies = lowered_bodies(methods)

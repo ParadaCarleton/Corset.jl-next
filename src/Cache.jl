@@ -13,6 +13,7 @@ using SHA: SHA, sha256
 using Scratch: get_scratch!
 using TOML: TOML
 using ..Facts: Span
+using ..Package: precompiled
 """Root directory of Corset package this process runs."""
 corset_root()::String = pkgdir(Base.moduleroot(@__MODULE__))
 
@@ -356,15 +357,6 @@ function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{Stri
         append!(found, inherited)
     end
     return texts[root] = sort!(unique!(found))
-end
-
-"""
-Whether package `id` loaded from precompile cache or system image: constant it computes from host (F100) then holds
-value of build, as content key assumes (`package_content`).
-"""
-function precompiled(id::Base.PkgId)::Bool
-    origin = get(Base.pkgorigins, id, nothing)
-    return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
 """Packages in `deps` of project file at package `root`; `nothing` without project file."""

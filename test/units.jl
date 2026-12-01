@@ -822,21 +822,73 @@ end
 
 @testset "methods that source no longer defines" begin
     path = joinpath(@__DIR__, "stale_cases.jl")
-    text = "edited(x::Int) = 1\ndeleted(x::Int) = 1\ntwice(x::Int) = 1\ntwice(x::Int) = 2\nboth(x::Int) = 1; both(x::Int) = 2\n"
     cases = Module(:StaleCases)
-    include_string(cases, text, path)
-    # Revise evaluates edited definition again at its line, and deletes removed one.
-    include_string(cases, "edited(x::Int) = 3", path)
+    run_at(line::Int, code::String) = include_string(cases, "\n"^(line - 1) * code, path)
+    run_at(
+        1, """
+        edited(x::Int) = 1
+        deleted(x::Int) = 1
+        twice(x::Int) = 1
+        twice(x::Int) = 2
+        both(x::Int) = 1; both(x::Int) = 2
+        pair(x::Int) = 1; pair(x::Float64) = 2
+        again(x::Int) = 1; again(x::Int) = 2
+        outer(x::Int) = 1
+        moved(x::Int) = 1
+        reordered(x::Int) = 1
+        reordered(x::Int) = 2
+        """
+    )
+    run_at(13, "kw(x::Int; k::Int = 1) = x")
+    run_at(14, "relocated(x::Int) = 1")
+    run_at(20, "tail(x::Int) = 1")
+    # Revise evaluates edited definition again at its line, moved one at new line, and deletes removed one.
+    run_at(1, "edited(x::Int) = 3")
     Base.delete_method(invokelatest(() -> only(methods(getglobal(cases, :deleted)))))
+    run_at(6, "pair(x::Int) = 10; pair(x::Float64) = 2")
+    run_at(7, "again(x::Int) = 1; again(x::Int) = 3")
+    run_at(9, "moved(x::Float64) = 1")
+    run_at(12, "moved(x::Int) = 2")
+    run_at(10, "reordered(x::Int) = 3")
+    run_at(13, "kw(x::Int; k::Int = 1) = x + k")
+    run_at(15, "relocated(x::Int) = 2")
+    run_at(20, "tail(x::Int) = 2")
+    Core.eval(Module(:Outside), :($cases.outer(x::Int) = 2))
+    text = """
+    edited(x::Int) = 3
+    # deleted
+    twice(x::Int) = 1
+    twice(x::Int) = 2
+    both(x::Int) = 1; both(x::Int) = 2
+    pair(x::Int) = 10; pair(x::Float64) = 2
+    again(x::Int) = 1; again(x::Int) = 3
+    outer(x::Int) = 1
+    moved(x::Float64) = 1
+    reordered(x::Int) = 3
+    reordered(x::Int) = 2
+    moved(x::Int) = 2
+    kw(x::Int; k::Int = 1) = x + k
+    # relocated
+    relocated(x::Int) = 2
+    """
     file = Corset.Syntax.parse_file(path, text, Role.package)
-    kept = Corset.Package.source_methods(Corset.Package.module_methods([cases]), [file])
-    @test sort!([(method.name, method.line) for method in kept]) == [(:both, 5), (:both, 5), (:edited, 1), (:twice, 3), (:twice, 4)]
-    @test only(method for method in kept if method.name === :edited).dispatch_status != 0
-    # Overwrite from other line, or from line with two definitions, stays a finding.
+    kept(images::Set{Module})::Vector{Method} = Corset.Package.source_methods(Corset.Package.module_methods([cases]), [file], images)
+    sites(found::Vector{Method})::Vector{Tuple{Symbol, Int32}} = sort!([(method.name, method.line) for method in found if !Corset.Package.generated(method)])
+    # Overwrite from other line, from line with two definitions, and from code outside package stays.
+    @test sites(kept(Set{Module}())) == [
+        (:again, 7), (:again, 7), (:both, 5), (:both, 5), (:edited, 1), (:kw, 13), (:moved, 9), (:moved, 12), (:outer, 8),
+        (:pair, 6), (:pair, 6), (:relocated, 15), (:reordered, 10), (:reordered, 11), (:tail, 20), (:twice, 3), (:twice, 4),
+    ]
+    @test count(method -> method.name === :kwcall, kept(Set{Module}())) == 1
     facts = Corset.Package.package_facts([cases], [file])
-    @test sort!([(earlier.method.name, earlier.method.line, later.method.line) for (earlier, later) in facts.overwrites]) == [(:both, 5, 5), (:twice, 3, 4)]
-    # Edited method of file outside run counts as left source.
-    @test !any(method -> method.name === :edited && method.dispatch_status == 0, Corset.Package.source_methods(Corset.Package.module_methods([cases]), Facts.SyntaxFile[]))
+    @test sort!([(earlier.method.name, earlier.method.line, later.method.line) for (earlier, later) in facts.overwrites]) == [(:again, 7, 7), (:both, 5, 5), (:reordered, 11, 10), (:twice, 3, 4)]
+    # Package with overwrite cannot precompile: replacement in image module comes from Revise.
+    @test sites(kept(Set([cases]))) == [
+        (:again, 7), (:both, 5), (:edited, 1), (:kw, 13), (:moved, 9), (:moved, 12), (:outer, 8), (:pair, 6), (:pair, 6),
+        (:relocated, 15), (:reordered, 10), (:tail, 20), (:twice, 4),
+    ]
+    # Replaced method of file outside run left source.
+    @test !any(method -> method.name === :edited && method.dispatch_status == 0, Corset.Package.source_methods(Corset.Package.module_methods([cases]), Facts.SyntaxFile[], Set{Module}()))
 end
 
 module WorldCases
