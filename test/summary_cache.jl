@@ -161,6 +161,10 @@ Lib.wide(x::Int32) = 4
 end
 """
 
+"""Infer `f` on argument `types` with Corset interpreter, so Corset code cache holds result: `precompile` fills native cache."""
+corset_precompile(f::Any, types::Type...)::Core.CodeInstance =
+    Base.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), instance_of(f, types...), Base.Compiler.SOURCE_MODE_NOT_REQUIRED)
+
 """Library cache entries of solve of `f` on `types` with empty cache, after round trip through bytes."""
 library_of(f::Any, types::Type...)::Library = reread(library_entries!(first(solved(Library(), Module[], f, types...))))
 
@@ -216,7 +220,7 @@ end
     @testset "closure keys" begin
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             lib, _ = load_package(scratch, "Lib", fresh_uuid(), LIB_SOURCE, "", String[])
-            precompile(lib.ping, (Int,))
+            corset_precompile(lib.ping, Int)
             run = start_run(nothing, Module[], Library())
             ping, pong = instance_of(lib.ping, Int), instance_of(lib.pong, Int)
             # Mutual recursion gives one component: either walk order gives same keys.
@@ -230,10 +234,10 @@ end
             @test isnothing(closure_key!(run, Closure(Base.IdSet{Core.MethodInstance}([pong])), ping))
             @test isnothing(closure_key!(start_run(nothing, [lib], Library()), fresh(), ping))
             # Caller of callee without key has no key either.
-            precompile(lib.call, (Int8,))
+            corset_precompile(lib.call, Int8)
             called = instance_of(lib.call, Int8)
             @test !isnothing(closure_key!(run, fresh(), called)) && isnothing(closure_key!(run, Closure(Base.IdSet{Core.MethodInstance}([instance_of(lib.target, Int8)])), called))
-            precompile(relay_add, (Int,))
+            corset_precompile(relay_add, Int)
             @test isnothing(closure_key!(run, fresh(), instance_of(relay_add, Int)))
             # Instance without node has no key until run infers it; then run edges give key.
             unused = instance_of(lib.unused, Int)
@@ -245,12 +249,12 @@ end
             @test missing_root in unshared!(missing_run, fresh()) && !(called_root in unshared!(called, fresh()))
         end
         # Compiler of system image is own root module without package directory: Julia version covers it, as Base.
-        precompile(Base.Compiler.widenconst, (Core.Const,))
+        corset_precompile(Base.Compiler.widenconst, Core.Const)
         @test !isnothing(closure_key!(start_run(nothing, Module[], Library()), fresh(), instance_of(Base.Compiler.widenconst, Core.Const)))
         # Other process with other loaded packages gives same key.
-        precompile(push!, (Vector{Int}, Int))
+        corset_precompile(push!, Vector{Int}, Int)
         here = closure_key!(start_run(nothing, Module[], Library()), fresh(), instance_of(push!, Vector{Int}, Int))
-        code = "using Corset.Effects.Summaries: Summaries; precompile(push!, (Vector{Int}, Int)); instance = Base.method_instance(push!, Tuple{Vector{Int}, Int}); print(Summaries.closure_key!(Summaries.start_run(nothing, Module[], Summaries.Library()), Summaries.Closure(Base.IdSet{Core.MethodInstance}()), instance))"
+        code = "using Corset: Corset; using Corset.Effects.Summaries: Summaries; instance = Base.method_instance(push!, Tuple{Vector{Int}, Int}); Base.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), instance, Base.Compiler.SOURCE_MODE_NOT_REQUIRED); print(Summaries.closure_key!(Summaries.start_run(nothing, Module[], Summaries.Library()), Summaries.Closure(Base.IdSet{Core.MethodInstance}()), instance))"
         @test !isnothing(here) && readchomp(`$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $code`) == here
     end
 
@@ -264,7 +268,7 @@ end
         @test key in warm.cache.hits && isempty(warm.codes) && isempty(warm.bodies) && same(root_summary!(warm, root), root_summary!(cold, root))
         @test isempty(library_entries!(warm))
         # Summary with callback record stays out.
-        precompile(CASES.call_setter!, (CASES.Setter, Int))
+        corset_precompile(CASES.call_setter!, CASES.Setter, Int)
         setter, setter_root = solved(Library(), Module[], CASES.call_setter!, CASES.Setter, Int)
         setter_key = variant_key!(setter, fresh(), setter_root)
         @test !isempty(held_summary(setter.slots, setter_root).callbacks) && !isnothing(setter_key) && !haskey(library_entries!(setter).entries, something(setter_key))
@@ -333,9 +337,9 @@ end
             lib_uuid = fresh_uuid()
             lib, lib_root = load_package(scratch, "Lib", lib_uuid, LIB_SOURCE, "", String[])
             _, other_root = load_package(scratch, "Other", fresh_uuid(), "module Other\nf() = 1\nend\n", "", String[])
-            precompile(lib.ping, (Int,))
-            precompile(lib.call, (Int8,))
-            precompile(lib.call_wide, (Vector{Signed},))
+            corset_precompile(lib.ping, Int)
+            corset_precompile(lib.call, Int8)
+            corset_precompile(lib.call_wide, Vector{Signed})
             pinged, called, widened = library_of(lib.ping, Int), library_of(lib.call, Int8), library_of(lib.call_wide, Vector{Signed})
             @test root_hit(pinged, lib.ping, Int) && root_hit(called, lib.call, Int8) && root_hit(widened, lib.call_wide, Vector{Signed})
             # Edit of unrelated package keeps hit; edit of package that owns reached method misses.
@@ -347,8 +351,8 @@ end
             @test root_hit(pinged, lib.ping, Int)
             # Method of other package changes dispatch of library call, and pushes other call past method limit.
             load_package(scratch, "Pirate", fresh_uuid(), PIRATE_SOURCE, "\n[deps]\nLib = \"$lib_uuid\"\n", [lib_root])
-            precompile(lib.call, (Int8,))
-            precompile(lib.call_wide, (Vector{Signed},))
+            corset_precompile(lib.call, Int8)
+            corset_precompile(lib.call_wide, Vector{Signed})
             @test !root_hit(called, lib.call, Int8)
             @test !root_hit(widened, lib.call_wide, Vector{Signed})
             @test root_hit(pinged, lib.ping, Int)
