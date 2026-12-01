@@ -1,10 +1,12 @@
 # Method store on Salsa.jl: lazy inputs digest package code; unit queries keep entries that run made and read inputs they name.
 
+using Salsa: Salsa, @declare_input, @derived
+
 """
 Context of method store runtime in one run (`Salsa.context`): store `memo`, package methods by `method_id` (`index`),
 analyzed files by path with their digests and line tables, method `sites` that inference shares, crash `journal`, and
 entries this run made, with method id, by store key: inference entry (`fresh`) and effects entry (`records`). Run reads
-and writes context from one task: inputs, `kept_unit` and `keep_summary!` run outside inference threads.
+and writes context from one task: inputs, `kept_unit!` and `keep_summary!` run outside inference threads.
 """
 struct StoreContext
     memo::StoreMemo
@@ -22,7 +24,7 @@ end
 const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
 
 """
-Method store request of inference run: bytes of saved store (`saved_store`; `nothing`: empty store), and whether run
+Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), and whether run
 needs effects record of each stored unit. Unit without record infers again, so `effects` stage has its typed code.
 """
 struct StoreRequest
@@ -31,7 +33,7 @@ struct StoreRequest
 end
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
-function method_code_now(context::StoreContext, id::String)::String
+function method_code_now!(context::StoreContext, id::String)::String
     method = get(context.index, id, nothing)
     return isnothing(method) ? "" : get!(() -> code_digest(method, context.memo.modules), context.memo.codes, id)
 end
@@ -43,7 +45,7 @@ name_meaning_now(context::StoreContext, name::String)::String = get(context.memo
 Digest of code that generator of package method `id` gives for serialized `signature` (`staged_digest`), under staged
 `key` in crash journal; `""` when method is gone, signature has no instance, or generator crashed earlier run.
 """
-function generated_code_now(context::StoreContext, key::String, id::String, signature::Vector{UInt8})::String
+function generated_code_now!(context::StoreContext, key::String, id::String, signature::AbstractVector{UInt8})::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
     specialized = instance(method, deserialized(Type, IOBuffer(signature)))
@@ -58,7 +60,7 @@ function method_file_now(context::StoreContext, id::String)::String
 end
 
 """Digest of lines of package method `id` (`region`); `""` when method is gone or has no lines."""
-function method_text_now(context::StoreContext, id::String)::String
+function method_text_now!(context::StoreContext, id::String)::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
     file = context.files[string(method.file)]
@@ -70,11 +72,11 @@ end
 file_digest_now(context::StoreContext, path::String)::String = get(context.hashes, path, "")
 
 # Lazy inputs: first read in run computes value. Value saved by earlier run holds while it equals that value.
-@declare_input method_code(rt, id::String)::String method_code_now
+@declare_input method_code(rt, id::String)::String method_code_now!
 @declare_input name_meaning(rt, name::String)::String name_meaning_now
-@declare_input generated_code(rt, key::String, id::String, signature::Vector{UInt8})::String generated_code_now
+@declare_input generated_code(rt, key::String, id::String, signature::Vector{UInt8})::String generated_code_now!
 @declare_input method_file(rt, id::String)::String method_file_now
-@declare_input method_text(rt, id::String)::String method_text_now
+@declare_input method_text(rt, id::String)::String method_text_now!
 @declare_input file_digest(rt, path::String)::String file_digest_now
 
 """
@@ -82,7 +84,7 @@ Read each input that `entry` of unit of method `id` names, so Salsa records it: 
 of each name, code of each method, generated code. Generators run last, since check of input stops at first change.
 Throw when input differs from entry: this run made both from same code.
 """
-function read_inputs(rt::Salsa.Runtime, id::String, entry::Entry)::Nothing
+function read_inputs!(rt::Salsa.Runtime, id::String, entry::Entry)::Nothing
     source = entry.source
     method_file(rt, id) == source.path || error("store entry of method $id holds other file than run reads")
     text = source.scope == Scope.file ? file_digest(rt, source.path) : method_text(rt, id)
@@ -105,12 +107,12 @@ made_entry(entries::AbstractDict{String, Tuple{String, Entry}}, key::String, wha
 
 """
 Summary that store keeps of unit under store `key`: `Source` and serialized `Inferred` of entry this run made (`fresh`).
-Summary holds until input that entry names changes (`read_inputs`). Run checks summary first (`kept_unit`); on miss it
+Summary holds until input that entry names changes (`read_inputs!`). Run checks summary first (`kept_unit!`); on miss it
 infers unit and makes entry, then reads summary.
 """
-@derived function unit_summary(rt, key::String)::Tuple{Source, Vector{UInt8}}
+@derived function unit_summary!(rt::StoreRuntime, key::String)::Tuple{Source, Vector{UInt8}}
     id, entry = made_entry(Salsa.context(rt).fresh, key, "inference")
-    read_inputs(rt, id, entry)
+    read_inputs!(rt, id, entry)
     return entry.source, entry.inferred
 end
 
@@ -118,10 +120,10 @@ end
 Effects record that store keeps of unit under store `key`: record of effects entry this run made (`records`). Record
 holds while unit summary and each input of entry hold.
 """
-@derived function unit_record(rt, key::String)::Vector{UInt8}
-    unit_summary(rt, key)
+@derived function effects_record!(rt::StoreRuntime, key::String)::Vector{UInt8}
+    unit_summary!(rt, key)
     id, entry = made_entry(Salsa.context(rt).records, key, "effects")
-    read_inputs(rt, id, entry)
+    read_inputs!(rt, id, entry)
     return entry.effects
 end
 
@@ -140,20 +142,20 @@ store_context(runtime::StoreRuntime)::StoreContext = Salsa.context(runtime)
 """Salsa version of saved store. Cache key of store (`Cache.method_key`) covers Corset and Salsa code."""
 const STORE_VERSION = "Corset method store"
 
-"""Store runtime of run with `context`: `saved` store loaded (`saved_store`), else empty."""
-store_runtime(context::StoreContext, saved::Union{Nothing, Vector{UInt8}})::StoreRuntime =
+"""Store runtime of run with `context`: `saved` store loaded (`saved_store!`), else empty."""
+store_runtime(context::StoreContext, saved::Union{Nothing, AbstractVector{UInt8}})::StoreRuntime =
     isnothing(saved) ? StoreRuntime(context) : Salsa.load(IOBuffer(saved); version = STORE_VERSION, context)
 
 """Bytes of store `runtime` for next run: values this run did not check drop first (`Salsa.sweep!`)."""
-function saved_store(runtime::StoreRuntime)::Vector{UInt8}
+function saved_store!(runtime::StoreRuntime)::Vector{UInt8}
     Salsa.sweep!(runtime)
     io = IOBuffer()
     Salsa.save(io, runtime; version = STORE_VERSION)
     return take!(io)
 end
 
-"""Store keys of units whose value of unit `query` (`unit_summary`, `unit_record`) `saved` store keeps."""
-function stored_keys(saved::Vector{UInt8}, query::Union{typeof(unit_summary), typeof(unit_record)})::Set{String}
+"""Store keys of units whose value of unit `query` (`unit_summary!`, `effects_record!`) `saved` store keeps."""
+function stored_keys(saved::AbstractVector{UInt8}, query::Union{typeof(unit_summary!), typeof(effects_record!)})::Set{String}
     _, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(Salsa.load(IOBuffer(saved); version = STORE_VERSION)))
     # Barrier: caller infers no `derived_keys` instance for abstract map.
     return Base.inferencebarrier(derived_keys)(derived, query)::Set{String}
@@ -163,10 +165,10 @@ end
 Store keys of `query` units in `derived` map of `Salsa.Inspect`. Callee of barrier: method compiles for concrete map
 only, since key iteration of abstract map takes `iterate` methods packages add (`test/invalidation.jl`).
 """
-derived_keys(derived::AbstractDict, query::Union{typeof(unit_summary), typeof(unit_record)})::Set{String} =
+derived_keys(derived::AbstractDict, query::Union{typeof(unit_summary!), typeof(effects_record!)})::Set{String} =
     Set{String}(only(key.args) for key in keys(derived) if key isa Salsa.DerivedKey{typeof(query)})
 
-"""Unit that method store keeps (`kept_unit`): source, serialized `Inferred` result and `effects` stage record."""
+"""Unit that method store keeps (`kept_unit!`): source, serialized `Inferred` result and `effects` stage record."""
 const Kept = Tuple{Source, Vector{UInt8}, Vector{UInt8}}
 
 """
@@ -174,26 +176,26 @@ Summary and effects record (empty without one) that store `runtime` keeps of uni
 `nothing` when summary does not hold, or record does not hold and run needs `effects`. Check of record keeps it for
 later effects run (`Salsa.sweep!`).
 """
-function kept_unit(runtime::StoreRuntime, key::String, effects::Bool)::Union{Nothing, Kept}
-    summary = Salsa.valid_value(unit_summary, runtime, key)
+function kept_unit!(runtime::StoreRuntime, key::String, effects::Bool)::Union{Nothing, Kept}
+    summary = Salsa.valid_value(unit_summary!, runtime, key)
     isnothing(summary) && return nothing
-    record = Salsa.valid_value(unit_record, runtime, key)
+    record = Salsa.valid_value(effects_record!, runtime, key)
     effects && isnothing(record) && return nothing
     source, inferred = something(summary)
     return source, inferred, isnothing(record) ? UInt8[] : something(record)
 end
 
-"""Keep inference `entry` of unit of method `id` under store `key` in `runtime` (`unit_summary`)."""
+"""Keep inference `entry` of unit of method `id` under store `key` in `runtime` (`unit_summary!`)."""
 function keep_summary!(runtime::StoreRuntime, key::String, id::String, entry::Entry)::Nothing
     store_context(runtime).fresh[key] = (id, entry)
-    unit_summary(runtime, key)
+    unit_summary!(runtime, key)
     return nothing
 end
 
-"""Keep effects `entry` of unit of method `id` under store `key` in `runtime` (`unit_record`); summary must hold."""
+"""Keep effects `entry` of unit of method `id` under store `key` in `runtime` (`effects_record!`); summary must hold."""
 function keep_record!(runtime::StoreRuntime, key::String, id::String, entry::Entry)::Nothing
     isempty(entry.effects) && throw(ArgumentError("effects entry of store key $key holds no record"))
     store_context(runtime).records[key] = (id, entry)
-    unit_record(runtime, key)
+    effects_record!(runtime, key)
     return nothing
 end

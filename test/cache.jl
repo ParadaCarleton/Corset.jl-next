@@ -548,7 +548,7 @@ end
                 span = Corset.Facts.Span(b, 1, 11, Corset.Facts.Precision.exact)
                 # Fakes keep inputs of their method, so edit in lines of `second_part` drops its fake. File scope keeps span in place.
                 reads_first = salsa.InputKey{typeof(inference.name_meaning)}(("call Stored.first_part",))
-                for held in values(salsa.storage(store).derived_function_maps[salsa.DerivedKey{typeof(inference.unit_summary), Tuple{String}}])
+                for held in values(salsa.storage(store).derived_function_maps[salsa.DerivedKey{typeof(inference.unit_summary!), Tuple{String}}])
                     source = first(held.value)
                     source.path == b || continue
                     fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)

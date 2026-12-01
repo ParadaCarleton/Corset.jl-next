@@ -43,24 +43,25 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 
 | Query | Reads | Saved |
 |---|---|---|
-| `syntax_tree(path)` | `file_text` | no (transparent) |
-| `syntax_findings(path)` | `syntax_tree` | yes |
-| `typed_code(id, signature)` | compiler | no (transparent) |
-| `unit_summary(key)` | `method_file`, `method_text` or `file_digest`, `method_code` and `name_meaning` of each compiler edge, `generated_code` | yes |
-| `unit_record(key)` | `unit_summary`, inputs of entry that effects stage edges extend | yes |
-| `call_components()` | `unit_summary` of all units | yes |
-| `component_verdicts(component)` | `unit_record` of members, `component_verdicts` of callee components, `library_summary` | yes |
-| `library_summary(closure_key)` | `environment` | yes |
-| `method_facts(id)` | `unit_summary`, `component_verdicts` of its units | yes |
-| `report()` | `method_facts` of all methods, `syntax_findings`, settings | no |
+| `syntax_tree!(path)` | `file_text` | no (transparent) |
+| `syntax_findings!(path)` | `syntax_tree!` | yes |
+| `typed_code!(id, signature)` | compiler | no (transparent) |
+| `unit_summary!(key)` | `method_file`, `method_text` or `file_digest`, `method_code` and `name_meaning` of each compiler edge, `generated_code` | yes |
+| `effects_record!(key)` | `unit_summary!`, inputs of entry that effects stage edges extend | yes |
+| `call_components!()` | `unit_summary!` of all units | yes |
+| `component_verdicts!(component)` | `effects_record!` of members, `component_verdicts!` of callee components, `library_summary!` | yes |
+| `library_summary!(closure_key)` | `environment` | yes |
+| `method_facts!(id)` | `unit_summary!`, `component_verdicts!` of its units | yes |
+| `report!()` | `method_facts!` of all methods, `syntax_findings!`, settings | no |
 
 - Unit queries take store key (`entry_key`: method id and signature).
-- Summary keeps spans relative to method start. Edit outside method lines keeps `method_text`, so `unit_summary` holds.
-- `typed_code` reads compiler. Compiler edges of inference enter as reads of `method_code` and `name_meaning` inside `unit_summary`.
+- Each query call writes runtime (memo, trace of reads), so derived query names end in `!` (`bang-convention`).
+- Summary keeps spans relative to method start. Edit outside method lines keeps `method_text`, so `unit_summary!` holds.
+- `typed_code!` reads compiler. Compiler edges of inference enter as reads of `method_code` and `name_meaning` inside `unit_summary!`.
 - Run checks saved summary with `Salsa.valid_value`. On miss it infers unit and puts entry in runtime context (`StoreContext`).
 - Unit query reads entry this run made, and reads each input that entry names. Input that differs from entry throws.
-- Solve iterates over recursive calls, and Salsa rejects query cycles. So one `component_verdicts` query per strongly connected component of call graph.
-- Edit seldom changes components. Then `call_components` recomputes to equal value, and only components that edit reaches solve again.
+- Solve iterates over recursive calls, and Salsa rejects query cycles. So one `component_verdicts!` query per strongly connected component of call graph.
+- Edit seldom changes components. Then `call_components!` recomputes to equal value, and only components that edit reaches solve again.
 
 ### Fork changes
 
@@ -78,7 +79,7 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 ### Fast path
 
 - Whole-run key (`Cache.jl`) stays: hit on unchanged inputs loads no package.
-- Miss loads package and runs `report()` on Salsa storage.
+- Miss loads package and runs `report!()` on Salsa storage.
 
 ### Tests
 
@@ -90,6 +91,6 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 
 One stage per PR; each PR deletes hand-written cache code it replaces.
 1. Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.
-2. Inference: `unit_summary` replaces method store. Done.
-3. Effects: `unit_record`, `component_verdicts`, `library_summary`.
+2. Inference: `unit_summary!` replaces method store. Done.
+3. Effects: `effects_record!`, `component_verdicts!`, `library_summary!`.
 4. External checks per module, when bench shows their work grows with package.

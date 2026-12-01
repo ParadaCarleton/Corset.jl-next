@@ -414,9 +414,9 @@ uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 version = "1.0.0"
 
 [[deps.Salsa]]
-deps = ["ExceptionUnwrapping", "Logging", "MacroTools", "Serialization"]
-git-tree-sha1 = "cce4327b9329ca41e9a91debbf92808af77e28c6"
-repo-rev = "b0680544416c0c0f6e4c862181c2c32bc5a7c1bd"
+deps = ["ExceptionUnwrapping", "Logging", "MacroTools", "Random", "Serialization"]
+git-tree-sha1 = "a975fb2f97c2e0fa967d90057ce93cb7d7b80999"
+repo-rev = "b5ede08e8d4c99129731f0421f2bdefc96a758e6"
 repo-url = "https://github.com/ParadaCarleton/Salsa.jl"
 uuid = "1fbf2c77-44e2-4d5d-8131-0fa618a5c278"
 version = "2.5.4-DEV"

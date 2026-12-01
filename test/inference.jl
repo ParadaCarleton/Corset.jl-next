@@ -11,8 +11,8 @@ using Corset.Widening: statement_call, code_argextype
 using Corset.Inference: reached
 using Base.Broadcast: broadcasted
 using Corset.Inference:
-    Salsa, StoreRequest, saved_store, stored_keys, store_context, STORE_VERSION, unit_summary, generated_code, name_meaning, set_method_code!, set_generated_code!,
-    set_name_meaning!, method_code_now, method_file_now, method_text_now, generated_code_now, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
+    Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
+    set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
     Inferred, Source, Scope, framed_result, region
 using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, module_text, held_modules, plain_digest, type_layout, short
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
@@ -387,15 +387,15 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
     end
     @testset "method store" begin
         facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), nothing)
-        fresh, saved = units.typed, saved_store(something(runtime))
-        kept = stored_keys(saved, unit_summary)
+        fresh, saved = units.typed, saved_store!(something(runtime))
+        kept = stored_keys(saved, unit_summary!)
         stored(code::TypedCode)::Bool = entry_key(code.site.method, code.signature) in kept
         named(codes)::Vector{String} = sort!(unique([source_name(code.site.method) for code in codes]))
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
         again = infer_package(PACKAGE, FILES, StoreRequest(saved, false), nothing)
-        @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store(something(again[4])), unit_summary) == kept && !any(stored, again[3].typed)
+        @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
         run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false), nothing)
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
@@ -431,10 +431,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             close(journal.io)
             readers = [code for code in rerun.typed if stored(code)]
             @test named(readers) == ["doubled", "redoubled"]
-            @test isdisjoint(stored_keys(saved_store(something(kept_runtime)), unit_summary), [entry_key(code.site.method, code.signature) for code in readers])
+            @test isdisjoint(stored_keys(saved_store!(something(kept_runtime)), unit_summary!), [entry_key(code.site.method, code.signature) for code in readers])
         end
         # Summary reads meaning of package names: callees, and types of signature and walked instances.
-        reads(key::String)::Vector{String} = [only(read.args) for read in last(derived[Salsa.DerivedKey{typeof(unit_summary)}((key,))]) if read isa Salsa.InputKey{typeof(name_meaning)}]
+        reads(key::String)::Vector{String} = [only(read.args) for read in last(derived[Salsa.DerivedKey{typeof(unit_summary!)}((key,))]) if read isa Salsa.InputKey{typeof(name_meaning)}]
         recorded(name::String)::Vector{String} = sort!(unique(read for code in fresh if stored(code) && source_name(code.site.method) == name for read in reads(entry_key(code.site.method, code.signature))))
         @test recorded("stepped") == ["call $MODULE.increment"] && recorded("mapped") == ["call $MODULE.step_of"] && recorded("radius_of") == ["type $MODULE.Circle"]
         @test all(inputs[Salsa.InputKey{typeof(name_meaning)}(args)].value == get(meanings(PACKAGE), only(args), "") for args in input_args(name_meaning))
@@ -442,9 +442,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test refreshed(FILES, tampered(loaded -> set_name_meaning!(loaded, "call $MODULE.increment", "stale"))) == ["stepped"]
         # Method gone from table reads empty input, so summary that read it infers again. Entry never reads method outside index.
         context, signature = store_context(something(runtime)), Corset.Cache.serialized(Tuple{Int})
-        @test method_code_now(context, "gone") == method_file_now(context, "gone") == method_text_now(context, "gone") == generated_code_now(context, "gone", "gone", signature) == file_digest_now(context, "/gone.jl") == ""
+        @test method_code_now!(context, "gone") == method_file_now(context, "gone") == method_text_now!(context, "gone") == generated_code_now!(context, "gone", "gone", signature) == file_digest_now(context, "/gone.jl") == ""
         # Query reads only entry this run made; store key without one throws.
-        @test_throws "run made no inference entry of store key gone" unit_summary(Corset.Inference.StoreRuntime(context), "gone")
+        @test_throws "run made no inference entry of store key gone" unit_summary!(Corset.Inference.StoreRuntime(context), "gone")
         @test isnothing(method_digests!(context.memo, [only(methods(Redefined.f))]))
         @test isnothing(staged_record(context.memo, something(instance(only(methods(Redefined.leveled)), Tuple{typeof(Redefined.leveled), Int})), nothing))
         # Redefined method keeps its id, so stored entry finds it; its code digest changes.
@@ -498,7 +498,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             facts, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
             # Each inference records start, then end.
             written = records(directory)
-            @test isempty(crashed(written)) && isempty(suspects(written)) && isempty(unfinished(written)) && stored_keys(saved_store(something(runtime)), unit_summary) ⊆ Set(record.key for record in written if record.finished)
+            @test isempty(crashed(written)) && isempty(suspects(written)) && isempty(unfinished(written)) && stored_keys(saved_store!(something(runtime)), unit_summary!) ⊆ Set(record.key for record in written if record.finished)
             @test count(record -> !record.finished, written) == count(record -> record.finished, written)
             # Start without end is crash; next run gives that key blind spot and no inference.
             site = only(sites("scale"))
@@ -527,13 +527,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             journal = open_journal(directory)
             _, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
             close(journal.io)
-            key = first(sort!(collect(stored_keys(saved_store(something(runtime)), unit_summary))))
+            key = first(sort!(collect(stored_keys(saved_store!(something(runtime)), unit_summary!))))
             @test any(record -> record.key == "entry " * key && record.finished, records(directory))
             again = Corset.Inference.Journal(open(journal_file(directory), "a"), Set(["entry " * key]), Set{String}())
             _, again_spots, units, again_runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
             close(again.io)
             @test again_spots == spots && any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
-            @test key ∉ stored_keys(saved_store(something(again_runtime)), unit_summary)
+            @test key ∉ stored_keys(saved_store!(something(again_runtime)), unit_summary!)
         end
         # Crash beside other inferences: next run infers each inference in flight alone; each finishes.
         mktempdir() do directory

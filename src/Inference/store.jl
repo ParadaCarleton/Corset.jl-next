@@ -479,7 +479,7 @@ end
 """Digest of `bytes` of `text`."""
 text_digest(text::String, bytes::UnitRange{<:Integer})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
 
-"""Frame that spans of entry with `source` count from in run where method has `site`; source must hold (`read_inputs`)."""
+"""Frame that spans of entry with `source` count from in run where method has `site`; source must hold (`read_inputs!`)."""
 function entry_frame(source::Source, site::MethodSite)::Frame
     return Frame(source.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
 end
@@ -548,7 +548,7 @@ end
 (`edges_of`), and generators run. Abort there costs entry only: unit keeps its findings. `nothing` when earlier run
 crashed there.
 """
-function journaled_entry(journal::Union{Nothing, Journal}, key::String, memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
+function journaled_entry!(journal::Union{Nothing, Journal}, key::String, memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
     isnothing(journal) && return entry!(memo, site, signature, inferred, edges, files, hashes, journal)
     marked = "entry " * key
     marked in journal.crashed && return nothing

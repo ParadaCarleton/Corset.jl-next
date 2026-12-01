@@ -235,7 +235,7 @@ end
     failed[position] = nothing
     failed_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, failed, RUN.ordered, RUN.library, RUN.hits)
     salsa = Corset.Inference.Salsa
-    recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.unit_record)}((key,)))
+    recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
     Effects.store_records!(RUNTIME, UNITS, failed_run)
     @test !recorded()

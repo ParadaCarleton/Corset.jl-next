@@ -50,7 +50,7 @@ Last start record of each key in `records` that no later finish record closes, o
 analysis and crash in next (`fix` checks again after edit). Crash of one run beside other inferences gives start of each
 inference in flight; crash alone gives its start, after starts of inferences it is part of.
 """
-function unfinished(records::AbstractVector{Record})::Vector{Record}
+function unfinished(records::AbstractVector{Record})::AbstractVector{Record}
     # Positions: equal start records of one key are `===`, so identity cannot tell last one.
     running = Dict{String, Int}()
     for (position, record) in pairs(records)
@@ -60,7 +60,7 @@ function unfinished(records::AbstractVector{Record})::Vector{Record}
             running[record.key] = position
         end
     end
-    return records[sort!(collect(values(running)))]
+    return @view(records[sort!(collect(values(running)))])
 end
 
 """Keys of inferences that crashed: unfinished start of `records` that ran alone."""

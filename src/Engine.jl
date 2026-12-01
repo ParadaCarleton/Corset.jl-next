@@ -104,7 +104,7 @@ store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.Synta
 
 """
 Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds
-(`Inference.saved_store`): `nothing` on miss.
+(`Inference.saved_store!`): `nothing` on miss.
 """
 function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Union{Nothing, Vector{UInt8}}}
     key = store_key(path, package, files, cache)
@@ -132,7 +132,7 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
     stages(journal::Union{Nothing, Inference.Journal}, sink::Union{Nothing, Sink}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, sink)
     facts, spots, runtime, run, lifecycle_found = isnothing(directory) ? stages(nothing, timings) : journaled(stages, directory, timings)
-    isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, Inference.saved_store(something(runtime)); root = nothing), timings, "method store write")
+    isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, Inference.saved_store!(something(runtime)); root = nothing), timings, "method store write")
     isnothing(cache) || isnothing(run) || timed(() -> Cache.keep_library!(library_directory, partition, run.library.entries, run.hits, Cache.LIBRARY_BYTES), timings, "library write")
     return isnothing(run) ? (facts, spots, nothing, BlindSpot[], lifecycle_found) : (facts, spots, run.facts, run.spots, lifecycle_found)
 end

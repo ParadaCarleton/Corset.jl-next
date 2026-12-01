@@ -108,7 +108,7 @@ function package_workload()::Nothing
     mktempdir() do cache
         Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing, nothing)
         _, saved = Engine.read_store(path, package, files, cache)
-        (isnothing(saved) || isempty(Inference.stored_keys(something(saved), Inference.unit_summary))) && error("precompile workload: inference stage stored no sample method")
+        (isnothing(saved) || isempty(Inference.stored_keys(something(saved), Inference.unit_summary!))) && error("precompile workload: inference stage stored no sample method")
         library = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
         isempty(library) && error("precompile workload: effects stage stored no library summary")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.

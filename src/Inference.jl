@@ -13,7 +13,6 @@ using ..Cache: Frame, serialized, deserialized, framed, write_serialized
 using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
-using Salsa: Salsa, @declare_input, @derived
 using TypedSyntax: TypedSyntax
 using ..Facts: Facts, PackageFacts, InferenceFacts, FailingCall, EndlessCycle, Label, Disruption, HardArray, NarrowingLoss, StatefulIterate, MethodSite, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Confidence, Weak, Exit
 using ..Facts: children_of, kind_name, identifier_name, source, signature, callee_node, call_arguments, name_span, parent_of, ancestors, base_macro, resolve_type
@@ -46,8 +45,8 @@ struct TypedCode
 end
 
 """
-Unit that method store served (`unit_summary`): method site, signature, serialized `effects` stage record (empty when
-store keeps none; `unit_record`), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
+Unit that method store served (`unit_summary!`): method site, signature, serialized `effects` stage record (empty when
+store keeps none; `effects_record!`), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
 `effects` stage keeps unit order.
 """
 struct StoredUnit
@@ -116,7 +115,7 @@ struct Source
 end
 
 """
-Method store entry that run makes for unit queries (`unit_summary`, `unit_record`): `Source` of method; `code_digest` of
+Method store entry that run makes for unit queries (`unit_summary!`, `effects_record!`): `Source` of method; `code_digest` of
 each package method inference read, by `method_id`; generated code it read; meaning of each package name it read
 (`meanings`); serialized `Inferred` result; and serialized `effects` stage record of unit (`effects.md`, Solve and
 cache), empty until `effects` run gives one. Both hold spans from scope start. Result stays bytes until query holds: it
@@ -791,7 +790,7 @@ end
 const WAVE = 4
 
 """
-Step for method of `site` on `call_signature`, with store key and unit store `runtime` keeps (`kept_unit`; record when
+Step for method of `site` on `call_signature`, with store key and unit store `runtime` keeps (`kept_unit!`; record when
 run needs `effects`); marks signature seen and counts it. Calls can reach one method with ever new types
 (`f(x) = f((x,))`), so reached signatures stop at limit.
 """
@@ -803,7 +802,7 @@ function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict
     counts[method] > LIMIT && return Step.over_limit, "", nothing
     key = isnothing(runtime) ? "" : entry_key(method, call_signature)
     isnothing(journal) || !(key in journal.crashed) || return Step.crashed, key, nothing
-    kept = isnothing(runtime) ? nothing : kept_unit(something(runtime), key, effects)
+    kept = isnothing(runtime) ? nothing : kept_unit!(something(runtime), key, effects)
     return isnothing(kept) ? Step.inferred : Step.stored, key, kept
 end
 
@@ -847,7 +846,7 @@ end
 
 """
 Run of inference stage: facts, blind spots, units (typed code of signatures it inferred, and units store served), and
-method store runtime that holds units of this run (`unit_summary`).
+method store runtime that holds units of this run (`unit_summary!`).
 Signatures: stand-in signatures of package methods in `files` and their keyword bodies, then those their calls reach. Blind spots: signatures over
 `LIMIT`, argument without stand-in, inference that gives no code, untyped method no call reaches, call that fails on
 stand-in only. Method `store` serves units whose code is unchanged; `nothing` turns store off and gives no runtime.
@@ -923,7 +922,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
-                entry = isnothing(runtime) ? nothing : journaled_entry(journal, key, store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes)
+                entry = isnothing(runtime) ? nothing : journaled_entry!(journal, key, store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(entry) || keep_summary!(something(runtime), key, method_id(site.method), something(entry))
             else
                 source, bytes, record = something(kept)
