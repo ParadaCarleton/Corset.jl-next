@@ -15,7 +15,7 @@ reads them.
 """
 const OWNER = Ref(Owner())
 
-__init__() = (OWNER[] = Owner(); nothing)
+__init__()::Nothing = (OWNER[] = Owner(); nothing)
 
 """Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`)."""
 struct Interpreter <: CC.AbstractInterpreter
@@ -27,20 +27,20 @@ struct Interpreter <: CC.AbstractInterpreter
 end
 
 """Corset inference at `world` with native parameters."""
-Interpreter(world::UInt) = Interpreter(world, CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+Interpreter(world::UInt)::Interpreter = Interpreter(world, CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
 
-CC.InferenceParams(interpreter::Interpreter) = interpreter.inference
-CC.OptimizationParams(interpreter::Interpreter) = interpreter.optimization
-CC.get_inference_world(interpreter::Interpreter) = interpreter.world
-CC.get_inference_cache(interpreter::Interpreter) = interpreter.results
-CC.method_table(interpreter::Interpreter) = interpreter.methods
-CC.cache_owner(::Interpreter) = OWNER[]
+CC.InferenceParams(interpreter::Interpreter)::CC.InferenceParams = interpreter.inference
+CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpreter.optimization
+CC.get_inference_world(interpreter::Interpreter)::UInt = interpreter.world
+CC.get_inference_cache(interpreter::Interpreter)::Vector{CC.InferenceResult} = interpreter.results
+CC.method_table(interpreter::Interpreter)::CC.CachedMethodTable{CC.InternalMethodTable} = interpreter.methods
+CC.cache_owner(::Interpreter)::Owner = OWNER[]
 
 """
 Keep `code` in Corset code cache. Native insert also lists entry for package image (`jl_push_newly_inferred`); entry
 names owner of image build, so image would carry dead entries of precompile workload.
 """
-function CC.cache_result!(::Interpreter, result::CC.InferenceResult, code::Core.CodeInstance)
+function CC.cache_result!(::Interpreter, result::CC.InferenceResult, code::Core.CodeInstance)::Nothing
     ccall(:jl_mi_cache_insert, Cvoid, (Any, Any), result.linfo, code)
     return nothing
 end
