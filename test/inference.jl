@@ -444,7 +444,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Revise edits leave replaced methods of same id in table; id names latest one, whatever table order.
         path = first(FILES).path
         replaced = Module()
-        definitions = [Core.eval(replaced, Expr(:block, LineNumberNode(1, Symbol(path)), :(f(x::Int) = $value))) for value in 1:20]
+        definitions = [include_string(replaced, "f(x::Int) = $value", path) for value in 1:20]
         live = invokelatest(() -> only(methods(replaced.f)))
         index, ids = method_index(Dict(path => first(FILES)), Set([replaced]))
         @test length(ids) == length(definitions) && only(values(index)) === live
