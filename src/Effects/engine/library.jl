@@ -45,7 +45,8 @@ edges are unknown.
 function instance_node(run::Run, instance::Core.MethodInstance)::Any
     code = CC.get(CC.code_cache(run.interpreter), instance, nothing)
     code isa Core.CodeInstance && return code
-    native = CC.get(CC.code_cache(CC.NativeInterpreter(run.world)), instance, nothing)
+    # Native cache has owner `nothing`; view reads it without native interpreter.
+    native = CC.get(CC.WorldView(CC.InternalCodeCache(nothing), run.world), instance, nothing)
     native isa Core.CodeInstance && return native
     return haskey(run.cache.edges, instance) ? instance : nothing
 end
