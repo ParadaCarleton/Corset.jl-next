@@ -131,9 +131,10 @@ module Layered
     read_held() = MODULES[1].C
 end
 
-"""Module whose type test renames in serialized bytes, as edit that deletes type would."""
+"""Module whose type test renames in serialized bytes, as edit that deletes or rebinds type would."""
 module Haunted
     struct Ghost end
+    Gh0st() = 1
 end
 """`bytes` with only run of first name swapped for second name of same length: serialized name edit."""
 function renamed(bytes::Vector{UInt8}, names::Pair{String, String})::Vector{UInt8}
@@ -453,10 +454,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Method gone from table reads empty input, so summary that read it infers again. Entry never reads method outside index.
         context, signature = store_context(something(runtime)), Corset.Cache.serialized(Tuple{Int})
         @test method_code_now!(context, "gone") == method_file_now(context, "gone") == method_text_now!(context, "gone") == generated_code_now!(context, "gone", "gone", signature) == file_digest_now(context, "/gone.jl") == ""
-        # Signature that names deleted type (`Ghost` renamed in bytes) reads empty input; other failure throws.
+        # Signature this world cannot rebuild reads empty input: deleted type, name bound to function, bytes cut short.
         id, ghost = minimum(keys(context.index)), Corset.Cache.serialized(Tuple{Haunted.Ghost})
         @test generated_code_now!(context, "ghost", id, renamed(ghost, "Ghost" => "Ghast")) == ""
-        @test_throws EOFError generated_code_now!(context, "ghost", id, ghost[1:(end - 4)])
+        @test generated_code_now!(context, "ghost", id, renamed(ghost, "Ghost" => "Gh0st")) == ""
+        @test generated_code_now!(context, "ghost", id, ghost[1:(end - 4)]) == ""
         # Query reads only entry this run made; store key without one throws.
         @test_throws "run made no inference entry of store key gone" unit_summary!(Corset.Inference.StoreRuntime(context), "gone")
         @test isnothing(method_digests!(context.memo, [only(methods(Redefined.f))]))
