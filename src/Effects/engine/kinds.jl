@@ -129,9 +129,15 @@ function memo_state(place::Place.Type)::Bool
 end
 
 """
-Whether `rest` steps below object of `type` name state that first call of Base lazy holder fills: `OncePerProcess`
-itself; `OncePerThread` itself, and its value and state memories (`xs`, `ss`). Cached value sits deeper, so write to it,
-as `push!` on cached vector, is memory.
+Whether `method` fills Base lazy holder on its first call (`init_perprocesss`, `init_perthread`): only its writes to
+holder state are lazy init (`once_slot`); other code that writes them, or replaces holder, writes memory.
+"""
+once_init(method::Method)::Bool = method.module === Base && method.name in (:init_perprocesss, :init_perthread)
+
+"""
+Whether `rest` steps below object of `type` name state that first call of Base lazy holder fills (`once_init`):
+`OncePerProcess` itself; `OncePerThread` itself, and its value and state memories (`xs`, `ss`). Cached value sits
+deeper, so write to it, as `push!` on cached vector, is memory.
 """
 function once_slot(@nospecialize(type::Any), rest::AbstractVector{Step.Type})::Bool
     (type isa Type && type !== Union{}) || return false
@@ -283,7 +289,7 @@ end
 """
 Kind of memory access to `place` in instance of `method` with IR `ir` (`engine.md`, Effect kinds): lazy init for state
 of `@memoize` cache (`memo_state`); audited global when `method` belongs to its package; else lazy init for state of
-Base lazy holder (`once_slot`), first special type or audited field along path, root first (JIT compile writes
+Base lazy holder in its fill method (`once_init`, `once_slot`), first special type or audited field along path, root first (JIT compile writes
 below `Regex` field); else memory. Package method that writes `Dict` from `parsed_toml` writes memory below Base cache.
 """
 function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind.T
@@ -298,8 +304,9 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
     end
     isnothing(global_kind) || return global_kind
     type = root_type(ir, root)
+    filling = once_init(method)
     for (index, step) in enumerate(steps)
-        once_slot(type, @view(steps[index:end])) && return EffectKind.lazy_init
+        filling && once_slot(type, @view(steps[index:end])) && return EffectKind.lazy_init
         found = special_kind(type)
         isnothing(found) || return found
         audited = @match step begin
@@ -310,7 +317,7 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
         type = step_type(type, step)
     end
     # Deep place reaches cached value too.
-    !deep && once_slot(type, Step.Type[]) && return EffectKind.lazy_init
+    filling && !deep && once_slot(type, Step.Type[]) && return EffectKind.lazy_init
     return something(special_kind(type), EffectKind.memory)
 end
 

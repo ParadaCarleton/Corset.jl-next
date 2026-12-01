@@ -10,7 +10,7 @@ using Corset.Effects.Summaries:
     element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
-    special_kind, lazy_holder, memo_global, memo_state, once_slot, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
+    special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
     beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
     after_successors, component_graph
@@ -2157,6 +2157,12 @@ const LAZY_THREAD = Base.OncePerThread{Vector{Int}}(() -> Int[])
 once_value()::Vector{Int} = LAZY_ONCE()
 thread_value()::Vector{Int} = LAZY_THREAD()
 once_push()::Vector{Int} = push!(LAZY_ONCE(), 1)
+thread_push()::Vector{Int} = push!(LAZY_THREAD(), 1)
+"""Package code that writes holder state or replaces holder: memory, though holder state is lazy init in Base fill."""
+clobber_once()::Nothing = (setfield!(LAZY_ONCE, :value, Int[]); nothing)
+global REPLACED_ONCE::Base.OncePerProcess{Vector{Int}} = Base.OncePerProcess{Vector{Int}}(() -> Int[])
+replace_once()::Nothing = (global REPLACED_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[]); nothing)
+field_replace(holder::Vector{Int})::Nothing = ccall(:jl_set_precompile_field_replace, Cvoid, (Any, Any, Any), holder, :ref, nothing)
 note(x::Int) = @info "note" x
 """Seconds `sum` of `x` takes: `@timed` turns lock profiling on, then off."""
 seconds_to_sum(x::Vector{Int}) = (@timed sum(x)).time
@@ -2454,6 +2460,11 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     once_root, thread_root = Root.Global(GlobalRef(@__MODULE__, :LAZY_ONCE)), Root.Global(GlobalRef(@__MODULE__, :LAZY_THREAD))
     @test kinds_at(summary_of(once_value).writes, once_root) == kinds_at(summary_of(thread_value).writes, thread_root) == Set([EffectKind.lazy_init])
     @test EffectKind.memory in kinds_at(summary_of(once_push).writes, once_root)
+    @test EffectKind.memory in kinds_at(summary_of(thread_push).writes, thread_root)
+    @test kinds_at(summary_of(clobber_once).writes, once_root) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(replace_once).writes, Root.Global(GlobalRef(@__MODULE__, :REPLACED_ONCE))) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(field_replace, Vector{Int}).writes, Root.Parameter(2)) == Set([EffectKind.memory])
+    @test !once_init(only(methods(clobber_once))) && !once_init(which(foreach, (Any, Any)))
     @test once_slot(typeof(LAZY_ONCE), Step.Type[]) && !once_slot(typeof(LAZY_ONCE), Step.Type[Step.Field(:value)])
     @test once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs)]) && !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Element()])
     @test !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs), Step.Element()])
