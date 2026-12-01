@@ -42,13 +42,28 @@ end
 name_meaning_now(context::StoreContext, name::String)::String = get(context.memo.meanings, name, "")
 
 """
+Signature type that `bytes` serialize; `nothing` when this world cannot rebuild it. Edit that deletes or rebinds name in
+signature, or changes parameters or fields of its type, makes read throw or lose its place in bytes.
+"""
+function stored_signature(bytes::AbstractVector{UInt8})::Union{Nothing, Type}
+    return try
+        deserialized(Type, IOBuffer(bytes))
+    catch error
+        error isa InterruptException ? rethrow() : nothing
+    end
+end
+
+"""
 Digest of code that generator of package method `id` gives for serialized `signature` (`staged_digest`), under staged
-`key` in crash journal; `""` when method is gone, signature has no instance, or generator crashed earlier run.
+`key` in crash journal; `""` when method is gone, this world cannot rebuild signature or it has no instance, or
+generator crashed earlier run.
 """
 function generated_code_now!(context::StoreContext, key::String, id::String, signature::AbstractVector{UInt8})::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
-    specialized = instance(method, deserialized(Type, IOBuffer(signature)))
+    type = stored_signature(signature)
+    isnothing(type) && return ""
+    specialized = instance(method, type)
     isnothing(specialized) && return ""
     return something(cached_digest(context.memo, context.journal, specialized, key), "")
 end

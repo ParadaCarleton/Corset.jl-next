@@ -27,6 +27,43 @@ boxed_call(x::Float64) = Ref(sin).x(x)
 argument_call(holder::Base.RefValue{typeof(sin)}, x::Float64) = holder.x(x)
 computed_call(name::Symbol, x::Float64) = getproperty(Base, name)(x)
 
+# Twin modules: nested `quadgk` hits recursion limit unless cached `g` spares walk into it. Only `Primed` runs `g`.
+for name in (:Primed, :Unprimed)
+    @eval module $name
+    using QuadGK: quadgk
+    g(x::Real) = 2x - quadgk(y -> exp(-y * (2x + y)), 0.0, Inf)[1]
+    pdf(x::Real) = g(x) * g(-x)
+    cdf(x::Real) = x < 0.0 ? cdfbar(-x) : 0.5 + quadgk(pdf, 0.0, x)[1]
+    cdfbar(x::Real) = x < 0.0 ? cdf(x) : quadgk(pdf, x, Inf)[1]
+    end
+end
+Primed.g(0.5)
+# Native run gives `natively_run(::Float64)` native code instance and no Corset one.
+natively_run(x::Float64) = x + 1.0
+natively_run(0.5)
+"""Corset code instance of `instance` at current world; `nothing` when Corset cache holds none."""
+corset_code(instance::Core.MethodInstance)::Union{Nothing, Core.CodeInstance} =
+    Core.Compiler.get(Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter())), instance, nothing)
+"""Corset code instances in native method instance chains: package image would carry them from precompile workload."""
+function chained_codes()::Int
+    chained = 0
+    Base.visit(Core.methodtable) do method
+        method isa Method || return
+        for instance in Base.specializations(method)
+            code = isdefined(instance, :cache) ? instance.cache : nothing
+            while !isnothing(code)
+                chained += code.owner isa Corset.Interpreters.CodeCache
+                code = isdefined(code, :next) ? code.next : nothing
+            end
+        end
+    end
+    return chained
+end
+"""Return type that inference with `interpreter` gives `cdf(::Float64)` of `twin` module."""
+twin_cdf(twin::Module, interpreter::Core.Compiler.AbstractInterpreter)::Type = Core.Compiler.widenconst(
+    Core.Compiler.ignorelimited(Core.Compiler.typeinf_frame(interpreter, Base.method_instance(twin.cdf, (Float64,)), false).result.result),
+)
+
 # Keyword body: full wrapper calls it; wrapper for omitted default and method without keywords have none.
 both(a, b = 1; k::Int = 2) = a + b + k
 summed(x) = sum(x)
@@ -131,6 +168,17 @@ module Layered
     read_held() = MODULES[1].C
 end
 
+"""Module whose type test renames in serialized bytes, as edit that deletes or rebinds type would."""
+module Haunted
+    struct Ghost end
+    Gh0st() = 1
+end
+"""`bytes` with only run of first name swapped for second name of same length: serialized name edit."""
+function renamed(bytes::Vector{UInt8}, names::Pair{String, String})::Vector{UInt8}
+    text = String(copy(bytes))
+    (count(first(names), text) == 1 && ncodeunits(first(names)) == ncodeunits(last(names))) || throw(ArgumentError("name must occur once, with same length"))
+    return Vector{UInt8}(codeunits(replace(text, names)))
+end
 """Code that tests redefine, as edit and reload would: struct `Point`, methods `f` and `leveled`. `Partial` leaves its field undefined."""
 module Redefined
     struct Point
@@ -184,6 +232,21 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
 ]
 
 @testset "inference stage" begin
+    @testset "native code cache leaves results alone" begin
+        # Fixture still shows native dependence: cached `g` of `Primed` gives other result.
+        @test twin_cdf(Primed, Core.Compiler.NativeInterpreter()) != twin_cdf(Unprimed, Core.Compiler.NativeInterpreter())
+        @test something(infer(only(methods(Primed.cdf)), Tuple{typeof(Primed.cdf), Float64})).returned ==
+            something(infer(only(methods(Unprimed.cdf)), Tuple{typeof(Unprimed.cdf), Float64})).returned
+        # Store edges come from Corset inference: native entry of called method stays unread.
+        run = Base.method_instance(natively_run, (Float64,))
+        @test isdefined(run, :cache) && isnothing(corset_code(run)) && isempty(Corset.Inference.edges_of(run))
+        @test_throws KeyError Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run]
+        code = Core.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), run, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+        @test corset_code(run) === code && Corset.Inference.edges_of(run) === code.edges && !isempty(code.edges)
+        # Compiler reads cached code by index only when other thread cached same instance first; read here so each run does.
+        @test Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run] === code
+        @test chained_codes() == 0
+    end
     @testset "stand-in signatures infer" begin
         @test typed("scale", FloatStandIn, IntStandIn).result == FloatStandIn
         @test typed("scale", IntStandIn, IntStandIn).result == IntStandIn
@@ -443,6 +506,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Method gone from table reads empty input, so summary that read it infers again. Entry never reads method outside index.
         context, signature = store_context(something(runtime)), Corset.Cache.serialized(Tuple{Int})
         @test method_code_now!(context, "gone") == method_file_now(context, "gone") == method_text_now!(context, "gone") == generated_code_now!(context, "gone", "gone", signature) == file_digest_now(context, "/gone.jl") == ""
+        # Signature this world cannot rebuild reads empty input: deleted type, name bound to function, bytes cut short.
+        id, ghost = minimum(keys(context.index)), Corset.Cache.serialized(Tuple{Haunted.Ghost})
+        @test generated_code_now!(context, "ghost", id, renamed(ghost, "Ghost" => "Ghast")) == ""
+        @test generated_code_now!(context, "ghost", id, renamed(ghost, "Ghost" => "Gh0st")) == ""
+        @test generated_code_now!(context, "ghost", id, ghost[1:(end - 4)]) == ""
         # Query reads only entry this run made; store key without one throws.
         @test_throws "run made no inference entry of store key gone" unit_summary!(Corset.Inference.StoreRuntime(context), "gone")
         @test isnothing(method_digests!(context.memo, [only(methods(Redefined.f))]))
