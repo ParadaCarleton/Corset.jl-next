@@ -444,6 +444,18 @@ end
     end
 end
 
+@testset "load lists submodules of package it loads" begin
+    # Load without precompile cache binds names after testset began; `names` in old world lists none of them.
+    mktempdir(@__DIR__; prefix = ".jl_") do parent
+        entry = "__precompile__(false)\nmodule Nested\nmodule Inner\nf(x) = 1\nend\ng(x) = 2\nend\n"
+        with_package(parent, "Nested", "src/Nested.jl" => entry) do package
+            loaded = Corset.Package.load(Corset.Discovery.discover(package; environment = nothing))
+            @test [nameof(mod) for mod in loaded.facts.modules] == [:Nested, :Inner]
+            @test sort!([site.method.name for site in loaded.facts.methods]) == [:f, :g]
+        end
+    end
+end
+
 @testset "pipeline runs on Corset sources" begin
     # Real code finds crashes that fixtures miss.
     mktempdir(@__DIR__; prefix = ".jl_") do directory
