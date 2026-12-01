@@ -441,6 +441,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         index, ids = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
         @test all(method -> any(file -> file.path == string(method.file), FILES), values(index)) && length(index) > length(PACKAGE.methods)
         @test all(site -> haskey(ids, site.method), PACKAGE.methods) && all(ids[method] == id for (id, method) in index)
+        # Revise edits leave replaced methods of same id in table; id names latest one, whatever table order.
+        path = first(FILES).path
+        replaced = Module()
+        definitions = [Core.eval(replaced, Expr(:block, LineNumberNode(1, Symbol(path)), :(f(x::Int) = $value))) for value in 1:20]
+        live = invokelatest(() -> only(methods(replaced.f)))
+        index, ids = method_index(Dict(path => first(FILES)), Set([replaced]))
+        @test length(ids) == length(definitions) && only(values(index)) === live
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
