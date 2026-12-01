@@ -24,7 +24,7 @@ spot. Own interpreter in `world`: units run on several tasks at once (`name_reco
 function unit_effects(typed::TypedCode, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{UnitEffects, Union{Nothing, Vector{Any}}}
     cut = isempty(typed.cuts) ? nothing : typed.spans[first(typed.cuts)]
     typed.result === Union{} && return UnitEffects(false, Access[], Access[], Place.Type[], UnguardedHold[], UnitCalls(), LoopWrite[], SelfAlias[], StatefulReuse[], IndexFacts(), ArrayLife[], [BlindSpot(ALWAYS_THROWS, typed.site.span)], false, false, cut), Any[]
-    interpreter = CC.NativeInterpreter(world)
+    interpreter = Interpreter(world)
     walk, lines, used, claimed = unit_walk(typed, modules, interpreter, world)
     ir = walk.ir
     walk_values!(walk, 2 * length(ir.stmts) + 10)
@@ -78,13 +78,13 @@ end
 Walk of unit `typed` before `walk_values!`, source line of each IR statement, use of each source line, and whether method
 claims `:effect_free` (`frame_walk`).
 """
-unit_walk(typed::TypedCode, modules::AbstractSet{Module}, interpreter::CC.NativeInterpreter, world::UInt)::Tuple{Walk, Vector{Int}, Vector{Bool}, Bool} = frame_walk(typed.frame, typed.site.method, modules, interpreter, world)
+unit_walk(typed::TypedCode, modules::AbstractSet{Module}, interpreter::Interpreter, world::UInt)::Tuple{Walk, Vector{Int}, Vector{Bool}, Bool} = frame_walk(typed.frame, typed.site.method, modules, interpreter, world)
 
 """
 Walk of inference `frame` of `method` before `walk_values!`, source line of each IR statement, use of each source line,
 and whether method claims `:effect_free`.
 """
-function frame_walk(frame::CC.InferenceState, method::Method, modules::AbstractSet{Module}, interpreter::CC.NativeInterpreter, world::UInt)::Tuple{Walk, Vector{Int}, Vector{Bool}, Bool}
+function frame_walk(frame::CC.InferenceState, method::Method, modules::AbstractSet{Module}, interpreter::Interpreter, world::UInt)::Tuple{Walk, Vector{Int}, Vector{Bool}, Bool}
     ir, lines, used = frame_ir(frame, interpreter, Bool[call_statement(statement) for statement in frame.src.code])
     # Source flags keep compiler `effect_free`, which `frame_ir` clears on kept calls. Claim in method voids proof.
     # Inferred flags reuse claim bits, so claim reads code before inference.

@@ -5,6 +5,7 @@ Stages build facts (`Facts`), rules turn facts into findings (`Rules`), `Config`
 """
 module Corset
 
+include("Interpreters.jl")
 include("Facts.jl")
 include("StandIns.jl")
 include("Signatures.jl")

@@ -394,7 +394,7 @@ reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Conf
     # Nested `zip(z, z)`: each operand starts at most twice per statement, so events grow with chain length only.
     @test reuse_shape(:reuse_zip_chain) == [(false, false, "itr", DEFINITE)]
     chain = only(typed for typed in UNITS.typed if typed.site.method.name == :reuse_zip_chain)
-    walk = first(Effects.unit_walk(chain, Set{Module}(PACKAGE.modules), Core.Compiler.NativeInterpreter(), Base.get_world_counter()))
+    walk = first(Effects.unit_walk(chain, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(Base.get_world_counter()), Base.get_world_counter()))
     @test sum(index -> length(Effects.iterator_events(walk, index)), 1:length(walk.ir.stmts)) <= 64
     # Shared part type of nested `zip(z, z)` answers once: 40 levels stay fast.
     nested = foldl((type, _) -> Iterators.Zip{Tuple{type, type}}, 1:40; init = Vector{Int})
@@ -537,7 +537,7 @@ end
 @testset "walk widens past round limit" begin
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
-    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Effects.CC.NativeInterpreter(world), world))
+    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
     Effects.walk_values!(walk, 1)
     # Widened value holds every root as root and `Deep`; next round settles.
     @test all(value -> value.fresh && Place.Deep(Root.Parameter(2)) in value.places && Place.Deep(Root.Parameter(3)) in value.inner, walk.values)

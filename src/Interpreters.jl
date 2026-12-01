@@ -1,0 +1,43 @@
+"""
+Corset type inference: native inference rules over own code cache. Native cache holds what package images and earlier
+calls in session inferred, and inference result depends on cache: cached callee escapes recursion limit.
+"""
+module Interpreters
+
+const CC = Core.Compiler
+
+"""Owner of Corset code cache entries (`CC.cache_owner`); each load makes new one (`__init__`)."""
+mutable struct Owner end
+
+"""
+Owner of this process. Entries that image of Corset holds (precompile workload) name owner of image build, so no run
+reads them.
+"""
+const OWNER = Ref(Owner())
+
+__init__() = (OWNER[] = Owner(); nothing)
+
+"""Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`)."""
+struct Interpreter <: CC.AbstractInterpreter
+    world::UInt
+    methods::CC.CachedMethodTable{CC.InternalMethodTable}
+    results::Vector{CC.InferenceResult}
+    inference::CC.InferenceParams
+    optimization::CC.OptimizationParams
+end
+
+"""Corset inference at `world` with native parameters."""
+Interpreter(world::UInt) = Interpreter(world, CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+
+CC.InferenceParams(interpreter::Interpreter) = interpreter.inference
+CC.OptimizationParams(interpreter::Interpreter) = interpreter.optimization
+CC.get_inference_world(interpreter::Interpreter) = interpreter.world
+CC.get_inference_cache(interpreter::Interpreter) = interpreter.results
+CC.method_table(interpreter::Interpreter) = interpreter.methods
+CC.cache_owner(::Interpreter) = OWNER[]
+
+"""Code instance that Corset inference gives `instance` at `world`: cached one, else new inference; `nothing` when none."""
+code_instance(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
+    CC.typeinf_ext(Interpreter(world), instance, CC.SOURCE_MODE_NOT_REQUIRED)
+
+end

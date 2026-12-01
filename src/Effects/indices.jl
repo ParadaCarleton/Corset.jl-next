@@ -67,7 +67,7 @@ function offset_axes!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
     type isa Type || return false
     (type !== Union{} && type <: AbstractArray) || return false
     return get!(cache, type) do
-        axes_type = Base.infer_return_type(axes, Tuple{type})  # corset: allow inference-dependent -- inferred axes type decides proof need by design
+        axes_type = Base.infer_return_type(axes, Tuple{type}; interp = Interpreter(Base.get_world_counter()))  # corset: allow inference-dependent -- inferred axes type decides proof need by design
         !(axes_type !== Union{} && axes_type <: Tuple{Vararg{Base.OneTo}})
     end
 end
@@ -914,7 +914,7 @@ stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on tha
 with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
 drop its indexing branch.
 """
-function unit_indices(typed::TypedCode, walk::Walk, interpreter::CC.NativeInterpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
+function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
