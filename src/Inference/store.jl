@@ -22,11 +22,14 @@ function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInst
     return edge isa Core.MethodInstance ? edge : nothing
 end
 
-"""Compiler edges of inference behind `edge`: those of code instance, or of Corset inference of method instance."""
+"""
+Compiler edges of inference behind `edge`: those of code instance, or of Corset code instance of method instance; none
+when Corset cache holds none. Edge to limited frame has none, and new inference of it would grow its type without end.
+"""
 function edges_of(@nospecialize(edge::Any))::Core.SimpleVector
     edge isa Core.CodeInstance && return edge.edges
     instance = edge_instance(edge)
-    code = isnothing(instance) ? nothing : code_instance(instance, Base.get_world_counter())
+    code = isnothing(instance) ? nothing : cached_code(instance, Base.get_world_counter())
     return isnothing(code) ? Core.svec() : code.edges
 end
 

@@ -6,16 +6,52 @@ module Interpreters
 
 const CC = Core.Compiler
 
-"""Owner of Corset code cache entries (`CC.cache_owner`); each load makes new one (`__init__`)."""
-mutable struct Owner end
+"""Code instances of one method instance, newest first, by method instance; lock guards table (`Base.Lockable`)."""
+const Shard = Base.Lockable{IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}, ReentrantLock}
 
 """
-Owner of this process. Entries that image of Corset holds (precompile workload) name owner of image build, so no run
-reads them.
+Corset code cache, split in shards by method instance. Cache also owns its entries (`CC.cache_owner`), so native
+cache never serves them, and native method instance chain never holds them.
 """
-const OWNER = Ref(Owner())
+mutable struct CodeCache
+    const shards::Vector{Shard}
+end
 
-__init__()::Nothing = (OWNER[] = Owner(); nothing)
+"""Shard count of `CodeCache`: power of two, so method instance id picks shard by mask."""
+const SHARDS = 64
+
+"""
+Code cache of this process. Each process starts empty one, so package image holds no entry of precompile workload, and
+no run reads entry that other load inferred.
+"""
+const CACHE = Base.OncePerProcess{CodeCache}(() -> CodeCache([Shard(IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}(), ReentrantLock()) for _ in 1:SHARDS]))
+
+"""Shard of `cache` that holds code instances of `instance`."""
+shard(cache::CodeCache, instance::Core.MethodInstance)::Shard = cache.shards[(objectid(instance) & (SHARDS - 1)) + 1]
+
+"""Newest inferred code instance in `codes` valid in every world of `worlds`; `nothing` when none."""
+function valid_code(codes::Vector{Core.CodeInstance}, worlds::CC.WorldRange)::Union{Nothing, Core.CodeInstance}
+    index = findfirst(code -> (@atomic :monotonic code.min_world) <= first(worlds) && last(worlds) <= (@atomic :monotonic code.max_world) && isdefined(code, :inferred), codes)
+    return isnothing(index) ? nothing : codes[index]
+end
+
+function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, default)
+    part = shard(view.cache, instance)
+    code = @lock part begin
+        codes = get(part[], instance, nothing)
+        isnothing(codes) ? nothing : valid_code(codes, view.worlds)
+    end
+    return isnothing(code) ? default : code
+end
+Base.haskey(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
+Base.getindex(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Core.CodeInstance =
+    something(get(view, instance, nothing), KeyError(instance))
+function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, instance::Core.MethodInstance)::CC.WorldView{CodeCache}
+    code.owner === view.cache || throw(ArgumentError("code instance of other owner than Corset code cache"))
+    part = shard(view.cache, instance)
+    @lock part pushfirst!(get!(Vector{Core.CodeInstance}, part[], instance), code)
+    return view
+end
 
 """Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`)."""
 struct Interpreter <: CC.AbstractInterpreter
@@ -34,19 +70,11 @@ CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpr
 CC.get_inference_world(interpreter::Interpreter)::UInt = interpreter.world
 CC.get_inference_cache(interpreter::Interpreter)::Vector{CC.InferenceResult} = interpreter.results
 CC.method_table(interpreter::Interpreter)::CC.CachedMethodTable{CC.InternalMethodTable} = interpreter.methods
-CC.cache_owner(::Interpreter)::Owner = OWNER[]
+CC.cache_owner(::Interpreter)::CodeCache = CACHE()
+CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(CACHE(), CC.WorldRange(interpreter.world))
 
-"""
-Keep `code` in Corset code cache. Native insert also lists entry for package image (`jl_push_newly_inferred`); entry
-names owner of image build, so image would carry dead entries of precompile workload.
-"""
-function CC.cache_result!(::Interpreter, result::CC.InferenceResult, code::Core.CodeInstance)::Nothing
-    ccall(:jl_mi_cache_insert, Cvoid, (Any, Any), result.linfo, code)
-    return nothing
-end
-
-"""Code instance that Corset inference gives `instance` at `world`: cached one, else new inference; `nothing` when none."""
-code_instance(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
-    CC.typeinf_ext(Interpreter(world), instance, CC.SOURCE_MODE_NOT_REQUIRED)
+"""Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
+cached_code(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
+    get(CC.WorldView(CACHE(), CC.WorldRange(world)), instance, nothing)
 
 end
