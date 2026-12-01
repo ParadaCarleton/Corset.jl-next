@@ -1395,3 +1395,12 @@ Corpus run on ssh-dev, main with #333 to #335: 9 definite findings.
 - Lifecycle findings same as audited run: `constant-array` 2, `slice-copy` 1, `temporary-array` 2.
 - After #337 one false finding stayed: `DistributionsTestExt` defines its own `__rand!`, and extension module has its own package id.
 - #341: fill helpers of owner package extensions keep sampler order (`Base.get_extension`). `possible` findings stay off.
+
+### Own code cache
+
+- Distributions `chernoff.jl:152-153` `type-disruption` pair came and went over cold runs of one Corset build.
+- Each run built Distributions image in own depot; image size changed per build.
+- Cause: cached `g` spares inference walk into nested `quadgk`, so recursion limit never fires. Limited result stays uncached.
+- Native cache holds package image entries and session calls. Call `cdf(Chernoff(), 0.5)` before check changed result too.
+- Fix #491: `Interpreters.Interpreter`, native rules over own cache owner. Owner changes on each load.
+- Open: cached callee still escapes limit, so unit result depends on units inferred before it (thread timing, warm run).
