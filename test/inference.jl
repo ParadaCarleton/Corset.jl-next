@@ -241,11 +241,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         run = Base.method_instance(natively_run, (Float64,))
         @test isdefined(run, :cache) && isnothing(corset_code(run)) && isempty(Corset.Inference.edges_of(run))
         @test_throws KeyError Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run]
-        # Compiler asks `haskey` only when other thread cached same instance first; ask here so each run covers it.
-        @test !haskey(Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter())), run)
         code = Core.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), run, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
         @test corset_code(run) === code && Corset.Inference.edges_of(run) === code.edges && !isempty(code.edges)
-        @test haskey(Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter())), run)
+        # Compiler reads cached code by index only when other thread cached same instance first; read here so each run does.
+        @test Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run] === code
         @test chained_codes() == 0
     end
     @testset "stand-in signatures infer" begin
