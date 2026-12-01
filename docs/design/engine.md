@@ -285,7 +285,7 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.
   - `Regex` compile cache, `LazyString`; Base logging, PCRE contexts, lock profiling switch of `@time` and `@timed`.
   - Base lazy holders `OncePerProcess`, `OncePerThread`: holder state that Base fill method writes on first call.
-    Other code that writes holder state or replaces holder writes memory. Write to cached value stays memory.
+    Other code that writes holder state or replaces holder writes memory, initializer that fill method runs too. Write to cached value stays memory.
   - IO bookkeeping: temporary path cleanup (`mktempdir`), libuv handles kept alive (`preserve_handle`).
   - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (`Artifacts.load_overrides`).
   - Synchronization: Base task queues (`Workqueues`, `Partr.heaps`) that `wait`, `yield` and `schedule` change.

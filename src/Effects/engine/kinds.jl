@@ -130,7 +130,8 @@ end
 
 """
 Whether `method` fills Base lazy holder on its first call (`init_perprocesss`, `init_perthread`): only its writes to
-holder state are lazy init (`once_slot`); other code that writes them, or replaces holder, writes memory.
+state of holder argument are lazy init (`once_slot`). Other code that writes holder state, or replaces holder, writes
+memory; so does initializer that fill method runs.
 """
 once_init(method::Method)::Bool = method.module === Base && method.name in (:init_perprocesss, :init_perthread)
 
@@ -304,9 +305,9 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
     end
     isnothing(global_kind) || return global_kind
     type = root_type(ir, root)
-    filling = once_init(method)
-    for (index, step) in enumerate(steps)
-        filling && once_slot(type, @view(steps[index:end])) && return EffectKind.lazy_init
+    # Fill method writes state of own holder argument; writes of initializer it runs keep their kind.
+    once_init(method) && !deep && root == Root.Parameter(2) && once_slot(type, steps) && return EffectKind.lazy_init
+    for step in steps
         found = special_kind(type)
         isnothing(found) || return found
         audited = @match step begin
@@ -316,8 +317,6 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
         isnothing(audited) || return audited
         type = step_type(type, step)
     end
-    # Deep place reaches cached value too.
-    filling && !deep && once_slot(type, Step.Type[]) && return EffectKind.lazy_init
     return something(special_kind(type), EffectKind.memory)
 end
 

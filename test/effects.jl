@@ -2163,6 +2163,15 @@ clobber_once()::Nothing = (setfield!(LAZY_ONCE, :value, Int[]); nothing)
 global REPLACED_ONCE::Base.OncePerProcess{Vector{Int}} = Base.OncePerProcess{Vector{Int}}(() -> Int[])
 replace_once()::Nothing = (global REPLACED_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[]); nothing)
 field_replace(holder::Vector{Int})::Nothing = ccall(:jl_set_precompile_field_replace, Cvoid, (Any, Any, Any), holder, :ref, nothing)
+"""Initializer that writes other holder state, by name or through captured holder: memory, though Base fill runs it."""
+const INIT_CLOBBER = Base.OncePerProcess{Int}(() -> (clobber_once(); 1))
+init_clobber()::Int = INIT_CLOBBER()
+struct ClobberCaptured{F}
+    target::Base.OncePerProcess{Vector{Int}, F}
+end
+(captured::ClobberCaptured)()::Int = (setfield!(captured.target, :value, Int[]); 1)
+const CAPTURED_CLOBBER = Base.OncePerProcess{Int}(ClobberCaptured(LAZY_ONCE))
+captured_clobber()::Int = CAPTURED_CLOBBER()
 note(x::Int) = @info "note" x
 """Seconds `sum` of `x` takes: `@timed` turns lock profiling on, then off."""
 seconds_to_sum(x::Vector{Int}) = (@timed sum(x)).time
@@ -2464,6 +2473,9 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     @test kinds_at(summary_of(clobber_once).writes, once_root) == Set([EffectKind.memory])
     @test kinds_at(summary_of(replace_once).writes, Root.Global(GlobalRef(@__MODULE__, :REPLACED_ONCE))) == Set([EffectKind.memory])
     @test kinds_at(summary_of(field_replace, Vector{Int}).writes, Root.Parameter(2)) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(init_clobber).writes, once_root) == Set([EffectKind.memory])
+    # Fill of own holder stays lazy init; write to captured holder is memory.
+    @test kinds_at(summary_of(captured_clobber).writes, Root.Global(GlobalRef(@__MODULE__, :CAPTURED_CLOBBER))) == Set([EffectKind.lazy_init, EffectKind.memory])
     @test !once_init(only(methods(clobber_once))) && !once_init(which(foreach, (Any, Any)))
     @test once_slot(typeof(LAZY_ONCE), Step.Type[]) && !once_slot(typeof(LAZY_ONCE), Step.Type[Step.Field(:value)])
     @test once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs)]) && !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Element()])
