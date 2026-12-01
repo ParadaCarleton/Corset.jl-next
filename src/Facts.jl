@@ -193,6 +193,7 @@ struct Ban
 end
 
 include("Facts/order.jl")
+include("Facts/type_names.jl")
 include("Facts/package.jl")
 
 """Package extension: name, file Julia loads (`ext/<name>.jl` or `ext/<name>/<name>.jl`), and trigger packages."""

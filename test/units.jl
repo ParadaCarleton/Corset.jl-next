@@ -284,6 +284,32 @@ end
     @test [Facts.source(tail, node) => Facts.discarded(node) for node in Facts.forms(tail, "call")] == ["f()" => false, "g()" => true, "h()" => false]
 end
 
+@testset "canonical type text" begin
+    text(type::Any)::String = string(Facts.canonical_type(type))
+    variable(name::String, bound::Any = Any)::TypeVar = TypeVar(Symbol(name), bound)
+    A, B, M = variable("A"), variable("B"), variable("M")
+    # Lowering numbers anonymous variables per session (`#s812`): text of each session must agree.
+    first_real, second_real = variable("#s812", Real), variable("#s5", Real)
+    @test text(UnionAll(first_real, Tuple{Vector{first_real}, first_real})) == "Tuple{Vector{var\"#s2\"}, var\"#s2\"} where var\"#s2\"<:Real"
+    @test text(UnionAll(second_real, Tuple{Vector{second_real}, second_real})) == "Tuple{Vector{var\"#s2\"}, var\"#s2\"} where var\"#s2\"<:Real"
+    # Variable takes name of parameter it fills; number tells two apart.
+    @test text(UnionAll(A, UnionAll(B, Tuple{Vector{A}, Set{B}}))) == "Tuple{Vector{T}, Set{T2}} where {T, T2}"
+    # Variable comes after variables its bound names.
+    bounded = TypeVar(:B, AbstractVector{A})
+    @test text(UnionAll(A, UnionAll(bounded, Tuple{Vector{bounded}, A}))) == "Tuple{Vector{T2}, T} where {T, T2<:AbstractVector{T}}"
+    @test text(UnionAll(A, UnionAll(M, Tuple{Vararg{A, M}}))) == "NTuple{N, T} where {T, N}"
+    @test text(UnionAll(A, Tuple{Vararg{A}})) == "Tuple{Vararg{T}} where T"
+    @test text(UnionAll(A, Union{Vector{A}, Set{A}})) == "Union{Set{T}, Vector{T}} where T"
+    inner = TypeVar(:W, A)
+    @test text(UnionAll(A, Tuple{A, UnionAll(inner, Vector{inner})})) == "Tuple{T, Vector{T2} where T2<:T} where T"
+    # Copy of type name becomes type name itself.
+    @test Facts.canonical_type(UnionAll(A, UnionAll(B, Array{A, B}))) === Array
+    @test Facts.canonical_type(UnionAll(A, Vector{A})) === Vector
+    for type in (Tuple{Int, Vector}, AbstractVecOrMat, Vector{<:Real}, Tuple{Vararg})
+        @test Facts.canonical_type(type) == type
+    end
+end
+
 @testset "engine" begin
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         write(joinpath(directory, "a.jl"), "x ≈ 0\n")
