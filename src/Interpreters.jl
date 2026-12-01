@@ -30,12 +30,12 @@ const CACHE = Base.OncePerProcess{CodeCache}(() -> CodeCache([Shard(IdDict{Core.
 shard(cache::CodeCache, instance::Core.MethodInstance)::Shard = cache.shards[(objectid(instance) & (SHARDS - 1)) + 1]
 
 """Newest inferred code instance in `codes` valid in every world of `worlds`; `nothing` when none."""
-function valid_code(codes::Vector{Core.CodeInstance}, worlds::CC.WorldRange)::Union{Nothing, Core.CodeInstance}
+function valid_code(codes::AbstractVector{Core.CodeInstance}, worlds::CC.WorldRange)::Union{Nothing, Core.CodeInstance}
     index = findfirst(code -> (@atomic :monotonic code.min_world) <= first(worlds) && last(worlds) <= (@atomic :monotonic code.max_world) && isdefined(code, :inferred), codes)
     return isnothing(index) ? nothing : codes[index]
 end
 
-function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, default)
+function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, default::Any)::Any
     part = shard(view.cache, instance)
     code = @lock part begin
         codes = get(part[], instance, nothing)
