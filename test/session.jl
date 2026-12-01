@@ -1,5 +1,5 @@
 using Corset: Corset
-using Corset.Session: tracking, tracks, revised, revision, session_cache, journal_prefix, crash_note, REVISE
+using Corset.Session: tracking, tracks, revised, revision, session_cache, journal_prefix, journal_lock, file_locked, crash_note, REVISE
 using Corset.Inference: open_journal, record!, start_record
 using Scratch: Scratch
 using Test: @test, @testset, @test_throws
@@ -10,6 +10,29 @@ using Test: @test, @testset, @test_throws
     @test tracking(1, 0, "", "/pkg") && tracking(0, 2, "", "/pkg")
     @test tracking(3, 0, "/pkg/src", "/pkg") && tracking(0, 3, "/pkg", "/pkg/src/a.jl")
     @test !tracking(3, 3, "/corset/src", "/pkg")
+end
+
+@testset "session file lock" begin
+    mktempdir() do directory
+        path = joinpath(directory, "probe.lock")
+        hold = "using Corset: Corset; Corset.Session.file_locked(() -> (println(\"held\"); flush(stdout); sleep(600)), ARGS[1], \"\", devnull)"
+        holder = open(`$(Base.julia_cmd()) --code-coverage=none --startup-file=no --project=$(Base.active_project()) -e $hold $path`)
+        try
+            @test readline(holder) == "held"
+            notes = IOBuffer()
+            waiting = @async file_locked(() -> :acquired, path, "other process holds lock", notes)
+            # Note shows that waiter met held lock; then it polls. Write moves buffer position, so no bytes stay available.
+            @test timedwait(() -> position(notes) > 0, 60) === :ok
+            @test !istaskdone(waiting)
+            # Kill as Julia abort ends process: kernel frees lock at once, with no stale age to wait out.
+            kill(holder, Base.SIGKILL)
+            @test timedwait(() -> istaskdone(waiting), 10) === :ok && fetch(waiting) === :acquired
+            @test String(take!(notes)) == "other process holds lock\n"
+        finally
+            kill(holder, Base.SIGKILL)
+            close(holder)
+        end
+    end
 end
 
 @testset "session revise and crash note" begin
@@ -75,6 +98,20 @@ journals(crashes::String, root::String)::Vector{String} = filter(startswith(jour
                 # Warm check measured 10.1 MB (cold 3.7 GB) on laptop.
                 @test repr(MIME"text/plain"(), warm.value) == text
                 @test warm.bytes <= 2 * 10_070_528
+                # Session that checks same path holds journal lock: check waits, since its in-flight start reads as crash.
+                release, held = Channel{Nothing}(1), Channel{Nothing}(1)
+                holder = @async file_locked(() -> (put!(held, nothing); take!(release)), journal_lock(realpath(root)), "holder waits", devnull)
+                @test timedwait(() -> isready(held), 10) === :ok
+                note = "corset: other session checks $(realpath(root)); waiting for it"
+                waited = mktemp() do log, io
+                    waiting = @async redirect_stderr(() -> Corset.check(root; cache), io)
+                    # Note shows that check met held lock; `file_locked` flushes it.
+                    @test timedwait(() -> occursin(note, read(log, String)), 120) === :ok && !istaskdone(waiting)
+                    put!(release, nothing)
+                    @test timedwait(() -> istaskdone(waiting) && istaskdone(holder), 60) === :ok
+                    fetch(waiting)
+                end
+                @test repr(MIME"text/plain"(), waited) == text
                 # Crash of earlier session at this revision stays in journal: check notes it and keeps journal.
                 journal = joinpath(crashes, journal_prefix(realpath(root)) * revision(last(Corset.Engine.inputs(realpath(root), Corset.Config.Flags()))))
                 opened = open_journal(mkpath(journal))
