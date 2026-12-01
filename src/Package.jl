@@ -10,7 +10,6 @@ module Package
 using ..Facts: Facts, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
-using CodeTracking: CodeTracking
 
 """Rule name load failures report under."""
 const LOAD_ERROR = Symbol("load-error")
@@ -195,34 +194,72 @@ keyword_body_sites(sites::AbstractVector{MethodSite})::Vector{MethodSite} = uniq
     site -> site.method, [MethodSite(body, site.file, site.node, site.span) for site in sites for body in (keyword_body(site.method),) if !isnothing(body)]
 )
 
-"""Methods of package `modules`, generated methods (closures, keyword bodies) included."""
-function module_methods(modules::AbstractVector{Module})::Vector{Method}
-    package = Set(modules)
-    methods = Method[]
-    Base.visit(Core.methodtable) do method
-        method.module in package && push!(methods, method)
+"""
+Calls `f` on each entry of method table tree `node` (`Core.methodtable.defs`), as `Base.visit` does on methods. Entry
+holds world range of its method.
+"""
+function visit_entries(f::Function, node::Any)::Nothing
+    # Loops, no closures: closure over reassigned `node` boxes it, and calls on box contents compile for `Any`.
+    if node isa Core.TypeMapEntry
+        entry = node
+        while entry isa Core.TypeMapEntry
+            f(entry)
+            entry = entry.next
+        end
+    elseif node isa Core.TypeMapLevel
+        for table in (node.targ, node.arg1, node.tname, node.name1, node.list, node.any)
+            visit_entries(f, table)
+        end
+    elseif node isa Memory{Any}
+        # Keys at odd indices, subtrees at even ones.
+        for index in 2:2:length(node)
+            isassigned(node, index) && visit_entries(f, node[index])
+        end
     end
-    return methods
+    return nothing
 end
+
+"""
+Method table entries of package `modules`. Entry of method that `Base.delete_method` deleted (Revise does on edit) ends
+its world range; overwritten method keeps open range.
+"""
+function module_entries(modules::AbstractVector{Module})::Vector{Core.TypeMapEntry}
+    package = Set(modules)
+    entries = Core.TypeMapEntry[]
+    visit_entries(Core.methodtable.defs) do entry
+        method = entry.func
+        method isa Method && method.module in package && push!(entries, entry)
+    end
+    return entries
+end
+
+"""Methods of package `modules`, generated methods (closures, keyword bodies) included; deleted methods left out."""
+module_methods(modules::AbstractVector{Module})::Vector{Method} =
+    Method[entry.func for entry in module_entries(modules) if entry.max_world == typemax(UInt)]
+
+"""Methods of package `modules` that `Base.delete_method` deleted."""
+deleted_methods(modules::AbstractVector{Module})::Vector{Method} =
+    Method[entry.func for entry in module_entries(modules) if entry.max_world != typemax(UInt)]
 
 # Revise sessions: methods with lines of older text, and replaced methods of older code.
 include("Package/revise.jl")
 
 """
 Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out. Signature
-keeps methods `kept_definitions` gives, at their lines in current text.
+keeps methods `kept_definitions` gives, at their lines in current text; `deleted` methods (`deleted_methods`) of package
+check that Revise lost no definition.
 """
-function method_sites(methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile})::Vector{MethodSite}
+function method_sites(methods::AbstractVector{Method}, deleted::AbstractVector{Method}, files::AbstractVector{SyntaxFile})::Vector{MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
-    groups = signature_groups(filter(method -> !generated(method) && haskey(by_path, string(method.file)), methods))
-    places, revised = Dict{String, Dict{Tuple{Symbol, Int}, Vector{Expr}}}(), revised_files()
-    sites = MethodSite[]
-    for group in groups, (method, moves) in kept_definitions(group, by_path, places, revised)
-        file = by_path[string(method.file)]
-        line = isnothing(moves) ? Int32(method.line) : moves[Int32(method.line)]
-        line <= length(file.starts) && push!(sites, method_site(method, file, lines[file.path], line))
-    end
+    analyzed(method::Method)::Bool = !generated(method) && haskey(by_path, string(method.file))
+    site_at(method::Method, line::Integer)::MethodSite = method_site(method, by_path[string(method.file)], lines[string(method.file)], line)
+    table = session_table(Set(keys(by_path)))
+    sited = filter(analyzed, methods)
+    # Without file Revise parsed, each method sits at line of text Julia loaded.
+    placed = isempty(table.parsed) ? [Placed(method, method.line) for method in sited] :
+        session_placed(sited, filter(analyzed, deleted), table, site_at)
+    sites = [site_at(place.method, place.line) for place in placed if 1 <= place.line <= length(by_path[string(place.method.file)].starts)]
     # Printed signature orders methods of one definition.
     return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> signature_text(site.method))
 end
@@ -625,7 +662,7 @@ include("Package/uses.jl")
 """Facts of loaded package `modules`, root module first, with method and struct sites in `files`."""
 function package_facts(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile})::PackageFacts
     methods = module_methods(modules)
-    sites = method_sites(methods, files)
+    sites = method_sites(methods, deleted_methods(modules), files)
     # Argument uses follow closures and keyword bodies, which have no site; `probed` reads site methods only.
     bodies = lowered_bodies(methods)
     sited = Base.IdSet{Method}(site.method for site in sites)

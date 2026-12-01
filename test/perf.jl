@@ -67,8 +67,9 @@ end
             Base.include(mod, path)
             files = [Corset.Syntax.parse_file(path, read(path, String), Role.package)]
             methods = Corset.Package.module_methods([mod])
-            Corset.Package.method_sites(methods, files)
-            @test (@allocated Corset.Package.method_sites(methods, files)) / 300 < 16_000
+            deleted = Corset.Package.deleted_methods([mod])
+            Corset.Package.method_sites(methods, deleted, files)
+            @test (@allocated Corset.Package.method_sites(methods, deleted, files)) / 300 < 16_000
         end
     end
     @testset "argument uses linear in chain of locals" begin
