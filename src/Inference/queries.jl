@@ -72,19 +72,20 @@ end
 file_digest_now(context::StoreContext, path::String)::String = get(context.hashes, path, "")
 
 # Lazy inputs: first read in run computes value. Value saved by earlier run holds while it equals that value.
-@declare_input method_code(rt, id::String)::String method_code_now!
-@declare_input name_meaning(rt, name::String)::String name_meaning_now
-@declare_input generated_code(rt, key::String, id::String, signature::Vector{UInt8})::String generated_code_now!
-@declare_input method_file(rt, id::String)::String method_file_now
-@declare_input method_text(rt, id::String)::String method_text_now!
-@declare_input file_digest(rt, path::String)::String file_digest_now
+# Typed runtime: `Any` argument would specialize on each value type (`specialize.jl`).
+@declare_input method_code(rt::StoreRuntime, id::String)::String method_code_now!
+@declare_input name_meaning(rt::StoreRuntime, name::String)::String name_meaning_now
+@declare_input generated_code(rt::StoreRuntime, key::String, id::String, signature::Vector{UInt8})::String generated_code_now!
+@declare_input method_file(rt::StoreRuntime, id::String)::String method_file_now
+@declare_input method_text(rt::StoreRuntime, id::String)::String method_text_now!
+@declare_input file_digest(rt::StoreRuntime, path::String)::String file_digest_now
 
 """
 Read each input that `entry` of unit of method `id` names, so Salsa records it: file and source text of method, meaning
 of each name, code of each method, generated code. Generators run last, since check of input stops at first change.
 Throw when input differs from entry: this run made both from same code.
 """
-function read_inputs!(rt::Salsa.Runtime, id::String, entry::Entry)::Nothing
+function read_inputs!(rt::StoreRuntime, id::String, entry::Entry)::Nothing
     source = entry.source
     method_file(rt, id) == source.path || error("store entry of method $id holds other file than run reads")
     text = source.scope == Scope.file ? file_digest(rt, source.path) : method_text(rt, id)
