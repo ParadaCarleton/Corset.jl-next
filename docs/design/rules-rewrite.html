@@ -1355,6 +1355,7 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Audited global sets kind only in methods of its own package. Caller that writes <code>Dict</code> from <code>parsed_toml</code> writes memory.</li>
 <li>Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.</li>
 <li><code>Regex</code> compile cache, <code>LazyString</code>; Base logging, PCRE contexts, lock profiling switch of <code>@time</code> and <code>@timed</code>.</li>
+<li>Base lazy holders <code>OncePerProcess</code>, <code>OncePerThread</code>: holder state that first call fills. Write to cached value stays memory.</li>
 <li>IO bookkeeping: temporary path cleanup (<code>mktempdir</code>), libuv handles kept alive (<code>preserve_handle</code>).</li>
 <li>Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (<code>Artifacts.load_overrides</code>).</li>
 <li>Synchronization: Base task queues (<code>Workqueues</code>, <code>Partr.heaps</code>) that <code>wait</code>, <code>yield</code> and <code>schedule</code> change.</li>
