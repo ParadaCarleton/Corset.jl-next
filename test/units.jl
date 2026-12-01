@@ -820,6 +820,25 @@ end
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
 end
 
+@testset "methods that source no longer defines" begin
+    path = joinpath(@__DIR__, "stale_cases.jl")
+    text = "edited(x::Int) = 1\ndeleted(x::Int) = 1\ntwice(x::Int) = 1\ntwice(x::Int) = 2\nboth(x::Int) = 1; both(x::Int) = 2\n"
+    cases = Module(:StaleCases)
+    include_string(cases, text, path)
+    # Revise evaluates edited definition again at its line, and deletes removed one.
+    include_string(cases, "edited(x::Int) = 3", path)
+    Base.delete_method(invokelatest(() -> only(methods(getglobal(cases, :deleted)))))
+    file = Corset.Syntax.parse_file(path, text, Role.package)
+    kept = Corset.Package.source_methods(Corset.Package.module_methods([cases]), [file])
+    @test sort!([(method.name, method.line) for method in kept]) == [(:both, 5), (:both, 5), (:edited, 1), (:twice, 3), (:twice, 4)]
+    @test only(method for method in kept if method.name === :edited).dispatch_status != 0
+    # Overwrite from other line, or from line with two definitions, stays a finding.
+    facts = Corset.Package.package_facts([cases], [file])
+    @test sort!([(earlier.method.name, earlier.method.line, later.method.line) for (earlier, later) in facts.overwrites]) == [(:both, 5, 5), (:twice, 3, 4)]
+    # Edited method of file outside run counts as left source.
+    @test !any(method -> method.name === :edited && method.dispatch_status == 0, Corset.Package.source_methods(Corset.Package.module_methods([cases]), Facts.SyntaxFile[]))
+end
+
 module WorldCases
     struct Point end
     shown(::Point) = 1

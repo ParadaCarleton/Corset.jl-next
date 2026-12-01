@@ -147,12 +147,16 @@ function fits(node::SyntaxNode, method::Method)::Bool
     return declared >= length(Facts.tuple_parameters(method.sig)) - 1
 end
 
+"""Definitions of source name of `method` with fitting arity (`fits`) that start on method line of `file`."""
+definitions_of(method::Method, file::SyntaxFile, lines::Lines)::Vector{SyntaxNode} =
+    filter(node -> defined_name(file, node) == source_name(method) && fits(node, method), get(lines.definitions, method.line, SyntaxNode[]))
+
 """
 Site of `method` in `file`: exact when one definition of its source name and fitting arity (`fits`) starts on method
 line, line precision otherwise.
 """
 function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
-    candidates = filter(node -> defined_name(file, node) == source_name(method) && fits(node, method), get(lines.definitions, method.line, SyntaxNode[]))
+    candidates = definitions_of(method, file, lines)
     length(candidates) == 1 && return MethodSite(method, file, only(candidates), Facts.span(file, only(candidates)))
     start = file.starts[method.line]
     return MethodSite(method, file, nothing, Span(file.path, start, start, Precision.line))
@@ -199,6 +203,32 @@ function module_methods(modules::AbstractVector{Module})::Vector{Method}
         method.module in package && push!(methods, method)
     end
     return methods
+end
+
+"""
+`methods` without those that source in `files` no longer defines; method table keeps them with `dispatch_status` 0.
+Revise deletes method of removed definition, and evaluates edited definition again at its line. Replaced method stays
+when replacement comes from other line, or line holds two definitions: `method-overwrite` reports it.
+"""
+function source_methods(methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile})::Vector{Method}
+    by_path, lines = Dict(file.path => file for file in files), Dict{String, Lines}()
+    ordered = sort(methods; by = method -> method.primary_world)
+    gone = Base.IdSet{Method}(method for (index, method) in enumerate(ordered) if method.dispatch_status == 0 && left_source(ordered, index, by_path, lines))
+    return Method[method for method in methods if !(method in gone)]
+end
+
+"""
+Whether replaced method at `index` of `ordered` (by `primary_world`) left source: no later method has its signature, or
+first one comes from same line, which holds at most one definition of it. Method outside `by_path` files counts one.
+"""
+function left_source(ordered::AbstractVector{Method}, index::Int, by_path::AbstractDict{String, SyntaxFile}, lines::Dict{String, Lines})::Bool
+    method = ordered[index]
+    later = findnext(other -> other.name === method.name && other.sig == method.sig, ordered, index + 1)
+    isnothing(later) && return true
+    (ordered[later].file, ordered[later].line) == (method.file, method.line) || return false
+    file = get(by_path, string(method.file), nothing)
+    (isnothing(file) || method.line > length(file.starts)) && return true
+    return length(definitions_of(method, file, get!(() -> Lines(file), lines, file.path))) <= 1
 end
 
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
@@ -605,7 +635,7 @@ include("Package/uses.jl")
 
 """Facts of loaded package `modules`, root module first, with method and struct sites in `files`."""
 function package_facts(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile})::PackageFacts
-    methods = module_methods(modules)
+    methods = source_methods(module_methods(modules), files)
     sites = method_sites(methods, files)
     # Argument uses follow closures and keyword bodies, which have no site; `probed` reads site methods only.
     bodies = lowered_bodies(methods)

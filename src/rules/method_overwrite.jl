@@ -22,6 +22,7 @@ area(side; scale = 1, units = :m) = scale * side^2
 
 ## Limitations
 Rule sees definitions in analyzed files of loaded package only.
+Definition that runs twice from one line, as in loop, counts as one: Revise evaluates edited definition again the same way.
 """
 module MethodOverwrite
 

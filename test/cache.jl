@@ -557,7 +557,6 @@ end
                 Cache.store!(cache, store_entry, key, store; root = nothing)
                 # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its entry.
                 # Rerun in process keeps loaded module (`Base.require`), so new lines run in it at their file lines.
-                # Rerun of old line would overwrite its method (`method-overwrite`).
                 added, a = "first_part(x::Int) = x - 1\nunrelated(x::Int) = x\n", joinpath(checked, "src", "a.jl")
                 write(a, first_part * added)
                 include_string(Base.root_module(Base.identify_package("Stored")), "\n" * added, a)
