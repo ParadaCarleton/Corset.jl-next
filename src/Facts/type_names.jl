@@ -22,7 +22,8 @@ function renamed(@nospecialize(type::Any), names::IdDict{TypeVar, TypeVar})::Any
     type isa Union && return Union{renamed(type.a, names), renamed(type.b, names)}
     type isa Core.TypeofVararg && isdefined(type, :N) && return Vararg{renamed(type.T, names), renamed(type.N, names)}
     type isa Core.TypeofVararg && isdefined(type, :T) && return Vararg{renamed(type.T, names)}
-    (type isa DataType && !isempty(type.parameters)) || return type
+    type isa DataType || return type
+    isempty(type.parameters) && return type
     parameters = Any[renamed(parameter, names) for parameter in type.parameters]
     all(index -> parameters[index] === type.parameters[index], eachindex(parameters)) && return type
     return Core.apply_type(type.name.wrapper, parameters...)
@@ -45,7 +46,7 @@ function canonical_where(type::UnionAll, outer::IdDict{TypeVar, TypeVar})::Union
         push!(taken, name)
         names[variable] = TypeVar(name, renamed(variable.lb, names), renamed(variable.ub, names))
     end
-    canonical = foldr(UnionAll, [names[variable] for variable in order]; init = renamed(body, names))::UnionAll
+    canonical = mapfoldr(variable -> names[variable], UnionAll, order; init = renamed(body, names))::UnionAll
     # Copy of type name prints in full: name itself replaces it.
     named = Base.unwrap_unionall(canonical)
     return named isa DataType && length(order) == length(named.parameters) && canonical == named.name.wrapper ? named.name.wrapper : canonical
@@ -65,7 +66,7 @@ function peeled(@nospecialize(type::Any))::Tuple{Vector{TypeVar}, Any}
 end
 
 """Adds `variable` to `order` after variables of `bound` that its bounds name; does nothing when `order` holds it."""
-function placed!(order::Vector{TypeVar}, variable::TypeVar, bound::Vector{TypeVar})::Nothing
+function placed!(order::AbstractVector{TypeVar}, variable::TypeVar, bound::AbstractVector{TypeVar})::Nothing
     variable in order && return nothing
     for (named, _) in uses!(uses!(Uses(), variable.lb, nothing), variable.ub, nothing)
         named in bound && named !== variable && placed!(order, named, bound)
@@ -103,7 +104,7 @@ end
 Name of `variable` outside `taken`: `#s` and number for anonymous variable, else name of first parameter it fills in
 `uses` (`T` when none), with number when taken.
 """
-function fresh_name(variable::TypeVar, uses::Uses, taken::Set{Symbol})::Symbol
+function fresh_name(variable::TypeVar, uses::Uses, taken::AbstractSet{Symbol})::Symbol
     filled = [name for (used, name) in uses if used === variable && !isnothing(name)]
     base = startswith(string(variable.name), '#') ? Symbol("#s") : isempty(filled) ? :T : first(filled)
     base === Symbol("#s") || base in taken || return base
