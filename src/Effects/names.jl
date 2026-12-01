@@ -866,7 +866,7 @@ function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Wa
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
     found = if isnothing(parts)
-        missing_result(Base.infer_return_type(Base.isdone, Tuple{type}; world = walk.world))  # corset: allow inference-dependent -- wide result gives `possible`
+        missing_result(Base.infer_return_type(Base.isdone, Tuple{type}; world = walk.world, interp = Interpreter(walk.world)))  # corset: allow inference-dependent -- wide result gives `possible`
     else
         answers = Union{Nothing, Confidence.T}[done_missing!(memo, walk, part) for part in parts]
         all(isnothing, answers) ? nothing : all(==(Confidence.definite), answers) ? Confidence.definite : Confidence.possible

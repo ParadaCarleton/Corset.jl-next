@@ -12,6 +12,7 @@ module Widening
 
 using ..Facts: Weak, Exit
 using ..StandIns: StandIns, FloatStandIn
+using ..Interpreters: Interpreter
 
 const CC = Core.Compiler
 
@@ -242,10 +243,11 @@ Result type of call with argument types `types`, callee first, over at most `MAT
 Adds instances it infers to compiler `edges`.
 """
 function call_result!(edges::AbstractVector{Any}, types::AbstractVector{Any})::Type
-    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
+    world = Base.get_world_counter()
+    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, world)
     matches isa Vector || return Any
     isempty(matches) && return Any
-    interpreter, result = CC.NativeInterpreter(), Union{}
+    interpreter, result = Interpreter(world), Union{}
     for match in matches
         instance = CC.specialize_method(match::Core.MethodMatch)
         push!(edges, instance)
@@ -349,7 +351,7 @@ Typed code of `instance` with each of `swaps` applied to copy of lowered code; `
 Adds compiler edges of inference to `edges`.
 """
 function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{Swap})::Union{Nothing, Core.CodeInfo}
-    interpreter = CC.NativeInterpreter()
+    interpreter = Interpreter(Base.get_world_counter())
     source = CC.retrieve_code_info(instance, CC.get_inference_world(interpreter))
     isnothing(source) && return nothing
     # Copy copies statement expressions too, so edits below leave method's code alone.

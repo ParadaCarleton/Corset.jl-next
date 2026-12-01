@@ -22,6 +22,7 @@ using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
+using ..Interpreters: Interpreter, cached_code
 using ..Signatures: LIMIT, Provenance, method_signatures, struct_stand_ins, argument_provenance
 
 const CC = Core.Compiler
@@ -218,7 +219,7 @@ end
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
     specialized = instance(method, signature)
     isnothing(specialized) && return nothing
-    frame = CC.typeinf_frame(CC.NativeInterpreter(), specialized, false)
+    frame = CC.typeinf_frame(Interpreter(Base.get_world_counter()), specialized, false)
     isnothing(frame) && return nothing
     return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
 end
@@ -395,7 +396,7 @@ Text of type `type` with stand-ins as their models (`StandIns.model_type`); lazy
 materializes to.
 """
 function type_text(type::Type)::String
-    type <: Base.Broadcast.Broadcasted && (type = CC.return_type(Tuple{typeof(Base.Broadcast.materialize), type}))
+    type <: Base.Broadcast.Broadcasted && (type = CC._return_type(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type}))
     return string(StandIns.model_type(type))
 end
 

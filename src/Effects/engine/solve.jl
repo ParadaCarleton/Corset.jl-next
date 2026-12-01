@@ -82,7 +82,7 @@ instance whether stand-ins cut its own code; instances whose reach compiler effe
 """
 struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache state nests in `Lookup`
     world::UInt
-    interpreter::CC.NativeInterpreter
+    interpreter::Interpreter
     journal::Union{Nothing, Journal}
     modules::Set{Module}
     bodies::IdDict{Core.MethodInstance, Union{Body, Shortcut, String}}
@@ -116,7 +116,7 @@ function start_run(journal::Union{Nothing, Journal}, modules::AbstractVector{Mod
     parameters, claims, catches = IdDict{Core.MethodInstance, Set{Int}}(), IdDict{Method, Bool}(), IdDict{Method, Bool}()
     helpers, cuts, trusted = IdDict{Any, Tuple{Bool, Vector{Any}}}(), IdDict{Core.MethodInstance, Bool}(), Base.IdSet{Core.MethodInstance}()
     return Run(
-        world, CC.NativeInterpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Dict{Variant, Code}(), Dict{Variant, Slot}(),
+        world, Interpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Dict{Variant, Code}(), Dict{Variant, Slot}(),
         Lookup(
             library, IdDict{Core.MethodInstance, String}(), IdDict{Any, Tuple{String, Vector{Module}}}(), IdDict{Module, Union{Nothing, Vector{String}}}(),
             IdDict{Module, Union{Nothing, String}}(), IdDict{Any, Tuple{String, Vector{Any}}}(), Closure(Base.IdSet{Core.MethodInstance}()), IdDict{Any, Bool}(), IdDict{Core.MethodInstance, Vector{Any}}(),
