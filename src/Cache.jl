@@ -29,15 +29,24 @@ const PRODUCERS = ("Cache.jl", "Config.jl", "Discovery.jl", "Effects/Effects.jl"
 directory()::String = get_scratch!(Base.moduleroot(@__MODULE__), "analyses")
 
 """
-Files under `root`, sorted. Names that start with dot stay out, with everything below them; so does directory `cache`,
-whose entries would change key they are stored under.
+Name of coverage or allocation output Julia writes beside source file (`a.jl.4242.cov`, `a.jl.4242.mem`), with source
+file name: process writes it at exit, so it can change key between store write and read of other process.
+"""
+const TOOL_OUTPUT = r"^(.+\.jl)\.\d+\.(?:cov|mem)$"
+
+"""Whether file `name` among directory file `names` is `TOOL_OUTPUT` of source file in `names`."""
+tool_output(name::String, names::AbstractVector{String})::Bool = (found = match(TOOL_OUTPUT, name); !isnothing(found) && something(found.captures[1]) in names)
+
+"""
+Files under `root`, sorted. Names that start with dot stay out, with everything below them; so do directory `cache`,
+whose entries would change key they are stored under, and `tool_output` files.
 """
 function tree_files(root::String, cache::String)::Vector{String}
     files = String[]
     for (directory, directories, names) in walkdir(root)
         filter!(name -> !startswith(name, '.') && joinpath(directory, name) != cache, directories)
         # Symbolic link to directory arrives in `names`; `isfile` drops it.
-        kept = [joinpath(directory, name) for name in names if !startswith(name, '.')]
+        kept = [joinpath(directory, name) for name in names if !startswith(name, '.') && !tool_output(name, names)]
         append!(files, filter(isfile, kept))
     end
     return sort!(files)
