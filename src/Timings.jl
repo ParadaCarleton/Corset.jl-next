@@ -5,11 +5,12 @@ seconds over wall seconds give threads stage kept busy.
 """
 module Timings
 
+using Base.ScopedValues: ScopedValue, with
 using Printf: @sprintf
 
 """
-Wall, processor (`processor_seconds`), compile and garbage collection seconds of `stage`, and bytes it allocates on all
-threads.
+Wall, processor (running time of stage tasks, `timed`), compile and garbage collection seconds of `stage`, and bytes it
+allocates on all threads.
 """
 struct Timing
     stage::String
@@ -21,28 +22,38 @@ struct Timing
 end
 
 """Timing of `stage` from `@timed` result `result` and `processor` seconds."""
-timing(stage::String, result::NamedTuple, processor::Float64)::Timing = Timing(stage, result.time, processor, result.compile_time, result.gctime, result.bytes)
+timing(stage::String, result::NamedTuple, processor::Real)::Timing = Timing(stage, result.time, processor, result.compile_time, result.gctime, result.bytes)
 
-"""Seconds and microseconds of libuv `uv_timeval_t`."""
-struct TimeValue
-    seconds::Clong
-    microseconds::Clong
+"""Tasks that one timed stage starts; spin lock, so `spawn` never yields (task inside inference must not)."""
+const Started = Base.Lockable{Vector{Task}, Threads.SpinLock}
+
+"""Task lists of timed stages around current task, innermost last (`timed`)."""
+const STARTED = ScopedValue{Vector{Started}}(Started[])
+
+"""
+Task that runs `work()` on any thread, as `Threads.@spawn` does; each timed stage around caller counts its running
+time. Corset starts every task with it (`own_code.jl` test).
+"""
+function spawn(work::Function)::Task
+    task = Threads.@spawn work()
+    foreach(started -> @lock(started, push!(started[], task)), STARTED[])
+    return task
 end
 
-"""libuv `uv_rusage_t`: user and system time, then 14 counters."""
-struct ResourceUse
-    user::TimeValue
-    system::TimeValue
-    counters::NTuple{14, UInt64}
+"""Running seconds of `task` so far; `nothing` for task that started while task metrics were off."""
+function running_seconds(task::Task)::Union{Nothing, Float64}
+    nanoseconds = Base.Experimental.task_running_time_ns(task)
+    return isnothing(nanoseconds) ? nothing : nanoseconds / 1.0e9
 end
 
-"""User and system seconds that this process spent on all threads so far (`uv_getrusage`)."""
-function processor_seconds()::Float64
-    use = Ref{ResourceUse}()
-    status = ccall(:uv_getrusage, Cint, (Ref{ResourceUse},), use)
-    status == 0 || error("uv_getrusage failed with status $status")
-    seconds(time::TimeValue)::Float64 = time.seconds + time.microseconds / 1.0e6
-    return seconds(use[].user) + seconds(use[].system)
+"""Value of finished `task`; its exception rethrown as is, with task failure as cause, so callers catch same type."""
+function waited(task::Task)::Any
+    try
+        return fetch(task)
+    catch failure
+        failure isa TaskFailedException || rethrow()
+        throw(failure.task.exception)
+    end
 end
 
 """
@@ -70,12 +81,29 @@ function print_timing(sink::Sink, timing::Timing)::Nothing
     return nothing
 end
 
-"""Value of `work()`; prints its timing under `stage` to `sink` when sink takes times (`print_timing`)."""
+"""
+Value of `work()`; prints its timing under `stage` to `sink` when sink takes times (`print_timing`). Processor seconds
+sum running time of current task and of tasks that `work` starts (`spawn`). Task that started while task metrics were
+off has no running time, such as REPL task: `work` then runs in new task.
+"""
 function timed(work::Function, sink::Union{Nothing, Sink}, stage::String)::Any
     (isnothing(sink) || !sink.times) && return work()
-    start = processor_seconds()
-    result = @timed work()
-    print_timing(sink, timing(stage, result, processor_seconds() - start))
+    Base.Experimental.task_metrics(true)
+    try
+        isnothing(running_seconds(current_task())) || return measured(work, sink, stage)
+        return waited(spawn(() -> measured(work, sink, stage)))
+    finally
+        Base.Experimental.task_metrics(false)
+    end
+end
+
+"""Value of `work()` on task that has running time; prints its timing under `stage` to `sink` (`timed`)."""
+function measured(work::Function, sink::Sink, stage::String)::Any
+    started, start = Started(Task[], Threads.SpinLock()), something(running_seconds(current_task()))
+    result = with(() -> @timed(work()), STARTED => [STARTED[]; started])
+    tasks = @lock started copy(started[])
+    processor = something(running_seconds(current_task())) - start + sum(task -> something(running_seconds(task)), tasks; init = 0.0)
+    print_timing(sink, timing(stage, result, processor))
     return result.value
 end
 

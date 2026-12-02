@@ -294,7 +294,7 @@ Verdict record of each unit of `typed` in solved `run`, `nothing` for unit whose
 threads.
 """
 function unit_verdicts!(run::Run, typed::AbstractVector{TypedCode}, typed_of::IdDict{Core.MethodInstance, TypedCode})::Vector{Union{Nothing, UnitVerdict}}
-    tasks = Union{Nothing, Task}[typed_of[unit.frame.linfo] === unit ? Threads.@spawn(unit_verdict!(run, unit, (unit.frame.linfo, Pair{Int, Any}[]))) : nothing for unit in typed]
+    tasks = Union{Nothing, Task}[typed_of[unit.frame.linfo] === unit ? spawn(() -> unit_verdict!(run, unit, (unit.frame.linfo, Pair{Int, Any}[]))) : nothing for unit in typed]
     return Union{Nothing, UnitVerdict}[isnothing(task) ? nothing : fetch(task)::UnitVerdict for task in tasks]
 end
 

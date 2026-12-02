@@ -19,6 +19,7 @@ using ..Facts: children_of, kind_name, identifier_name, source, signature, calle
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
+using ..Timings: spawn
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
@@ -828,7 +829,7 @@ function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tu
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
     single = Dict{Int, Union{Nothing, JobOutput}}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
-    shared = Dict(position => Threads.@spawn(journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
+    shared = Dict(position => spawn(() -> journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
     return Union{Nothing, JobOutput}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
 end
 

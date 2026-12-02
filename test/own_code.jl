@@ -60,6 +60,9 @@ end
 """Stock serializer functions: they write no intrinsic function, so Corset code calls `Cache.serialized`."""
 const STOCK_SERIALIZERS = (Serialization.serialize, Serialization.deserialize)
 
+"""Task starts: `@spawn`, `@async` and `Task` start by `schedule`; `@threads` runs `threading_run`."""
+const TASK_STARTS = (Base.schedule, Threads.threading_run)
+
 """Native interpreter infers over native code cache, which package images and session calls fill (`Interpreters`)."""
 const NATIVE_INFERENCE = (Core.Compiler.NativeInterpreter,)
 
@@ -109,4 +112,12 @@ end
 @testset "native inference" begin
     @test names_target(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Corset.Inference, :CC), QuoteNode(:NativeInterpreter)), NATIVE_INFERENCE)
     @test isempty(target_methods(modules_of(Corset), NATIVE_INFERENCE))
+end
+
+@testset "task starts" begin
+    # `Timings.spawn` starts every Corset task, so timed stage counts running time of each one.
+    @test !isempty(target_methods([Corset.Timings], TASK_STARTS))
+    # Effects engine compares callee with `threading_run` to model `@threads`; it starts no task.
+    modeled = ["$(method.file):$(method.line)" for method in methods(Corset.Effects.Summaries.resolve)]
+    @test isempty(setdiff(target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS), modeled))
 end

@@ -327,9 +327,17 @@ end
     started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
     @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
     @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
-    # Processor seconds count work of process so far: positive, never fall.
-    before = Corset.Timings.processor_seconds()
-    @test 0 < before <= Corset.Timings.processor_seconds()
+    # Stage counts running time of tasks it starts. Test task started with metrics off, so outer stage runs in own
+    # task; inner stage runs on that task, which has running time.
+    spin() = (start = time(); while time() - start < 0.2 end)
+    sink = Corset.Timings.Sink(io, true)
+    Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
+    rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s cpu", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
+    processor = Dict(row[1] => parse(Float64, row[2]) for row in rows)
+    @test processor["inner"] >= 0.35
+    @test processor["outer"] >= processor["inner"]
+    # Stage exception reaches caller as is, also from own task.
+    @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
 end
 
 @testset "external stage" begin

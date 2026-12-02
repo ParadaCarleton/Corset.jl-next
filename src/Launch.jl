@@ -26,10 +26,10 @@ const LOAD_PATH = "@:@stdlib"
 """
 Code relaunched process runs: same command line, without relaunch, with cache directory `cache` of relaunching process
 and crash `journal` directory. Process times own load of Corset, which slow cold start can hide in; its processor
-seconds count Julia start too.
+seconds (running time of root task) count Julia start too.
 """
 child(cache::Union{Nothing, String}, journal::String)::String =
-    "loading = @timed @eval(using Corset: Corset); exit(Corset.CLI.execute(ARGS, stdout, stderr; launch = false, cache = $(repr(cache)), journal = $(repr(journal)), loading = Corset.Timings.timing(\"load Corset\", loading, Corset.Timings.processor_seconds())))"
+    "loading = @timed @eval(using Corset: Corset); exit(Corset.CLI.execute(ARGS, stdout, stderr; launch = false, cache = $(repr(cache)), journal = $(repr(journal)), loading = Corset.Timings.timing(\"load Corset\", loading, something(Corset.Timings.running_seconds(current_task())))))"
 
 """`Base.load_path()` of process that `relaunch` starts in `env`: `LOAD_PATH` expanded."""
 load_path(env::String)::Vector{String} = [joinpath(env, "Project.toml"), Sys.STDLIB]
@@ -290,10 +290,10 @@ threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isn
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
-loading only from `env` and `@stdlib`.
+loading only from `env` and `@stdlib`. Task metrics are on from start, so root task has running time (`Timings.timed`).
 """
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
-    command = `$(threaded(untracked(Base.julia_cmd()), requested_threads())) --startup-file=no --project=$env -e $(child(cache, journal)) -- $args`
+    command = `$(threaded(untracked(Base.julia_cmd()), requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
     return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
 end
 

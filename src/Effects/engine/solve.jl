@@ -802,7 +802,7 @@ function after_successors(step::Function, successors::AbstractVector{<:AbstractV
     queue = SolveQueue(Channel{Int}(Inf), callers, [Threads.Atomic{Int}(length(targets)) for targets in successors], Threads.Atomic{Int}(length(successors)))
     foreach(vertex -> isempty(successors[vertex]) && put!(queue.ready, vertex), eachindex(successors))
     isempty(successors) && return nothing
-    waitall([Threads.@spawn(work!(step, queue)) for _ in 1:min(workers, length(successors))]; failfast = false)
+    waitall([spawn(() -> work!(step, queue)) for _ in 1:min(workers, length(successors))]; failfast = false)
     return nothing
 end
 
