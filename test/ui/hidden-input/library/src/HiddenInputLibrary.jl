@@ -19,4 +19,16 @@ nets(count::Int, copies::Int) = [DrawCases.fill_points!(zeros(count), 100) for _
 # Keyword method over package helper: helper reports draw, so keyword method passes.
 outer(count::Int; copies::Int = 1) = nets(count, copies)
 
+# Comprehension over package callee that reports draw: caller passes.
+uniforms(count::Int, copies::Int) = [points(count) for _ in 1:copies]
+
+# Closure over package callee that reports draw: caller passes.
+mapped(counts::Vector{Int}) = map(count -> points(count), counts)
+
+# Keyword wrapper over package caller of reported draw: wrapper passes.
+frozen(count::Int; copies::Int = 1) = uniforms(count, copies)
+
+# Reported callee, then own draw: own draw keeps finding.
+noisy(count::Int) = points(count) .+ rand()
+
 end
