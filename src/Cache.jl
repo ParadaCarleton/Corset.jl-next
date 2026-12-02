@@ -116,6 +116,9 @@ struct Naming
     manifests::Set{String}
 end
 
+"""Label of project root in key and in method store paths (`anchored`)."""
+const ROOT_LABEL = "@root"
+
 """Whether `file` holds text `path`."""
 names_path(file::String, path::String)::Bool = isfile(file) && !isnothing(findfirst(codeunits(path), read(file)))
 
@@ -130,7 +133,7 @@ function naming(root::Union{Nothing, String}, load_path::AbstractVector{String},
     manifests = Set{String}(real_path(manifest) for manifest in Base.project_file_manifest_path.(environments) if !isnothing(manifest))
     real = isnothing(root) ? nothing : realpath(root)
     named = !isnothing(real) && any(file -> !(file in manifests) && names_path(file, real), files)
-    anchors = isnothing(real) ? Pair{String, String}[] : [real => (named ? real : "@root")]
+    anchors = isnothing(real) ? Pair{String, String}[] : [real => (named ? real : ROOT_LABEL)]
     for (position, environment) in enumerate(load_path), file in (environment in environments ? environment_files(environment) : String[])
         push!(anchors, real_path(file) => "@environment$position/" * basename(file))
     end
@@ -139,11 +142,11 @@ end
 
 """Real project root whose copy shares key of `naming`; `nothing` when root does not anchor."""
 function relocated_root(naming::Naming)::Union{Nothing, String}
-    position = findfirst(anchor -> last(anchor) == "@root", naming.anchors)
+    position = findfirst(anchor -> last(anchor) == ROOT_LABEL, naming.anchors)
     return isnothing(position) ? nothing : first(naming.anchors[position])
 end
 
-"""Name of real `path` in key: relative to first of `anchors` that holds it, else `path` itself."""
+"""Name of real `path` in key: relative to first of `anchors` that holds it, else `path` itself (`unanchored` inverts)."""
 function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::String
     for (directory, label) in anchors
         path == directory && return label
@@ -151,6 +154,16 @@ function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::
         startswith(path, prefix) && return label * "/" * chopprefix(path, prefix)
     end
     return path
+end
+
+"""Real path of `name` that `anchored` gave with `anchors`: label and rest become directory and rest."""
+function unanchored(name::String, anchors::AbstractVector{Pair{String, String}})::String
+    for (directory, label) in anchors
+        name == label && return directory
+        prefix = label * "/"
+        startswith(name, prefix) && return joinpath(directory, chopprefix(name, prefix))
+    end
+    return name
 end
 
 """
@@ -236,6 +249,7 @@ Key line of method store of checked `path`: Julia version, cache flags, `path`, 
 (`producer_digest`), environment (`environment_inputs`), analyzed `files` by path, package `shape`, and files of project `root` that package code loads from (`src`, `ext`,
 `deps`) but `files` leave out. Store entries count analyzed files by content, so Manifest `path` entry of `root` stays out.
 Environments count by load path position (`naming`): relaunch copies environment to new temporary directory each run.
+Paths below `root` count relative to it (`ROOT_LABEL`), so copy of project shares key; store entries check code of each method.
 """
 function method_key(path::String, root::String, files::AbstractVector{String}, shape::AbstractVector{String}, load_path::AbstractVector{String}, cache::String)::String
     parts, listed, trees = environment_inputs(load_path)
@@ -243,10 +257,12 @@ function method_key(path::String, root::String, files::AbstractVector{String}, s
     kept = [filter(tree -> !(ispath(tree) && realpath(tree) == root), trees); joinpath.(root, ["src", "ext", "deps"])]
     analyzed = Set(real_path(file) for file in files)
     outside = filter(file -> !(file in analyzed), found_files(listed, kept, cache))
-    named = naming(nothing, load_path, String[])
+    environment = naming(nothing, load_path, String[])
+    named = Naming([root => ROOT_LABEL; environment.anchors], environment.manifests)
     labeled = [anchored(real_path(part), named.anchors) for part in parts]
+    relative = [anchored(real_path(file), named.anchors) for file in files]
     # Digest counts producer files even when checked package is Corset: `outside` drops analyzed files.
-    return digest([string(VERSION), repr(Base.CacheFlags()), path, producer_digest(), labeled..., files..., shape...], outside, named)
+    return digest([string(VERSION), repr(Base.CacheFlags()), anchored(path, named.anchors), producer_digest(), labeled..., relative..., shape...], outside, named)
 end
 
 """
@@ -477,11 +493,23 @@ struct Frame
 end
 
 """
+Files whose spans store entry keeps only inside its frame: analyzed `files` and every file below project `root`. Store
+names them relative to root, so span outside frame there would name file of original in copy of project (`owns`).
+"""
+struct Owned{S <: AbstractSet{String}}
+    files::S
+    root::String
+end
+
+"""Whether `owned` holds `file`: analyzed file, or file below project root."""
+owns(owned::Owned, file::String)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
+
+"""
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
-it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`). `stable` makes it write
+it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). `stable` makes it write
 global and type names with ranks for lowering counters (`stable_name`): digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
@@ -494,11 +522,11 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     from::P
     to::String
     frame::Union{Nothing, Frame}
-    analyzed::Union{Nothing, AbstractSet{String}}
+    owned::Union{Nothing, Owned}
     stable::Bool
 end
 
-"""Span that framed write meets outside its frame in analyzed file: bytes would not survive edit there."""
+"""Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
 struct OutsideFrame <: Exception end
 
 """`CacheSerializer` that replaces project root in strings."""
@@ -509,11 +537,11 @@ CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
     CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false)
 
 """
-`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `analyzed`
+`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `owned`
 files; read and write without frame take `nothing`.
 """
-function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, analyzed::Union{Nothing, AbstractSet{String}})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, analyzed, false)
+function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned})::CacheSerializer{<:IO, Nothing}
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned, false)
 end
 
 """
@@ -649,11 +677,11 @@ end
 
 """
 Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of
-`analyzed` files: such bytes would not survive edit there. Span in other file keeps its bytes.
+`owned` files (`Owned`): such bytes would not survive edit or copy. Span in other file keeps its bytes.
 """
-function framed(@nospecialize(data::Any), frame::Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
+function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Nothing, Vector{UInt8}}
     buffer = IOBuffer()
-    serializer = CacheSerializer(buffer, frame, analyzed)
+    serializer = CacheSerializer(buffer, frame, owned)
     Serialization.writeheader(serializer)
     try
         serialize(serializer, data)
@@ -674,7 +702,7 @@ function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothi
     isnothing(frame) && return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, span)
     inside = span.file == frame.path && first(frame.bytes) <= span.first_byte && span.last_byte <= last(frame.bytes)
     if !inside
-        (span.file == frame.path || span.file in something(serializer.analyzed)) && throw(OutsideFrame())
+        (span.file == frame.path || owns(something(serializer.owned), span.file)) && throw(OutsideFrame())
         kept = Span(portable_file(span.file, DEPOT_PATH), span.first_byte, span.last_byte, span.precision)
         return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, kept)
     end

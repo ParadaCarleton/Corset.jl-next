@@ -1,4 +1,4 @@
-using ..Cache: Frame, deserialized, framed
+using ..Cache: Cache, Frame, deserialized, framed
 
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
 const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallFact}}
@@ -39,16 +39,16 @@ const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallFact, Any}}
 """
 Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`), spans counted from `frame`;
 `nothing` for both marks unit without record (`Summaries.codeless_record`). One record without other throws: both
-tiers judge same units. Span outside frame in one of `analyzed` files gives `nothing`: entry cannot keep record.
+tiers judge same units. Span outside frame in one of `owned` files (`Cache.Owned`) gives `nothing`: entry cannot keep record.
 Dependency line (`DrawSite`) keeps its bytes (`Cache.framed`).
 """
-function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
+function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame, owned::Cache.Owned)::Union{Nothing, Vector{UInt8}}
     isnothing(record) == isnothing(verdict) || throw(ArgumentError(isnothing(record) ? "unit has engine verdict without name record" : "unit has name record without engine verdict"))
     isnothing(record) && return Summaries.codeless_record()
-    engine = Summaries.record_bytes(verdict, frame, analyzed)
+    engine = Summaries.record_bytes(verdict, frame, owned)
     isnothing(engine) && return nothing
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return framed((with_calls(record, UnitCalls()), calls, something(engine)), frame, analyzed)
+    return framed((with_calls(record, UnitCalls()), calls, something(engine)), frame, owned)
 end
 
 """Unit record and engine verdict that method store entry keeps (`unit_record!`); `nothing` for unit without record."""
@@ -74,7 +74,7 @@ thread. Each chunk has own `MethodLookup` of `world`, so tasks share no lookup.
 """
 function stored_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt)::Vector{KeptRecord}
     size = max(1, cld(length(stored), Threads.nthreads(:default)))
-    tasks = [Threads.@spawn chunk_records(stored[chunk], world) for chunk in Iterators.partition(eachindex(stored), size)]
+    tasks = [spawn(() -> chunk_records(stored[chunk], world)) for chunk in Iterators.partition(eachindex(stored), size)]
     return KeptRecord[record for task in tasks for record in fetch(task)::Vector{KeptRecord}]
 end
 

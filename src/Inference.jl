@@ -9,7 +9,7 @@ and code it read stay same.
 """
 module Inference
 
-using ..Cache: Frame, serialized, deserialized, framed, write_serialized, digest_bytes, slot_name, stable_name
+using ..Cache: Cache, Frame, serialized, deserialized, framed, write_serialized, digest_bytes, slot_name, stable_name
 using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
@@ -19,6 +19,7 @@ using ..Facts: children_of, kind_name, identifier_name, source, signature, calle
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
+using ..Timings: spawn
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
@@ -106,7 +107,7 @@ end
 @enumx Scope region file
 
 """
-Source of method store entry: file of method, `Scope` of entry spans, and digest of text in scope. Entry holds while
+Source of method store entry: file of method by store path (`stored_path`), `Scope` of entry spans, and digest of text in scope. Entry holds while
 that text stays same: edit outside scope moves spans with scope start (`Cache.Frame`).
 """
 struct Source
@@ -750,15 +751,15 @@ end
 """
 Package shape that method store key hashes (`architecture.md`, Method store): text of each file that holds method whose
 signature names no package type (piracy), and id of each method on callee of other module or on any callee (`foreign_callee`).
-Walk sees no edge to them: call in Base code can reach them.
+Walk sees no edge to them: call in Base code can reach them. Files count by store path below project `root` (`stored_path`).
 """
-function shape(package::PackageFacts)::Vector{String}
+function shape(package::PackageFacts, root::String)::Vector{String}
     modules, named, parts = Set(package.modules), IdDict{Any, Bool}(), String[]
     for site in Iterators.flatten((package.methods, package.keyword_bodies))
         if !names_package!(named, site.method.sig, modules)
-            push!(parts, "piracy $(site.file.path) $(bytes2hex(sha256(site.file.text)))")
+            push!(parts, "piracy $(stored_path(site.file.path, root)) $(bytes2hex(sha256(site.file.text)))")
         elseif foreign_callee(site.method.sig, modules)
-            push!(parts, "foreign $(site.file.path) $(method_id(site.method))")
+            push!(parts, "foreign $(stored_path(site.file.path, root)) $(method_id(site.method))")
         end
     end
     return unique!(parts)
@@ -828,7 +829,7 @@ function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tu
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
     single = Dict{Int, Union{Nothing, JobOutput}}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
-    shared = Dict(position => Threads.@spawn(journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
+    shared = Dict(position => spawn(() -> journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
     return Union{Nothing, JobOutput}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
 end
 
@@ -876,7 +877,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
-    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal), something(store).saved)
+    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root), something(store).saved)
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
     hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()

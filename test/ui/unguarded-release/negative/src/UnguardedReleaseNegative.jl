@@ -103,6 +103,16 @@ function appended(path::String, text::String)::Int
     end
 end
 
+# `@lock` inside outer `try`: throwing `unlock` leaves lock free, so outer `finally` holds nothing.
+function copied(guard::ReentrantLock, held::Vector{Int}, key::String)::Int
+    try
+        found = @lock guard copy(held)
+        return parse(Int, key) + length(found)
+    finally
+        println("done")
+    end
+end
+
 # Limitation: helper that acquires for caller gives caller no finding.
 hold!(cache_lock::ReentrantLock) = lock(cache_lock)
 function store_held!(cache::Dict{String, Int}, cache_lock::ReentrantLock, key::String)

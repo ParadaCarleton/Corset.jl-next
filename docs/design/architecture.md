@@ -99,7 +99,7 @@ Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rus
 
 Analysis prints `corset: stage <name> started` to stderr as each top-level stage starts: package load, inference, effects, external, rules. Cold run of large package takes hours; start lines show stage it is in. Cache hit prints none.
 
-`--timings` prints wall, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.
+`--timings` prints wall, task, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Task seconds are running time of stage tasks (Julia task metrics): time current task and every task it starts held thread, blocking calls included. Corset starts each task with `Timings.spawn`, so stage counts it; `own_code.jl` test guards. Relaunched process starts with task metrics on. Stage stays on caller task: new task would drop locks caller holds and deadlock. Task created while task metrics were off (REPL task of Julia started without `--task-metrics=yes`) has no running time, so its stages print `-` task seconds and check prints note. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.
 
 Install: `pkg> app add Corset` puts `corset` on PATH (Julia app); `julia -m Corset` runs same entry point. App starts Julia on all cores (`--threads=auto`); `corset --threads=N --` sets other count. Text output ends with count line (errors, warnings, baselined), then coverage line. JSON report has version field; SARIF 2.1.0 log counts columns in code points and carries byte offsets, related locations and fixes.
 
@@ -155,6 +155,9 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Run that analyzes without method store of checked path prints one note: first analysis can be slow; later runs reuse cache.
 - Later: `syntax` stage findings per file, keyed by file content hash.
 - `inference` stage keeps method store per checked path beside analysis entry. Store holds one entry per inferred method and signature: reached signatures, stage facts and blind spots.
+- Store entry name holds package name, UUID and checked path below project root. Store key, package shape and store paths count from root too.
+- So copy of project in other directory reads store of original. Edited copy infers again only edited methods.
+- Entry with span outside its scope in file below root, analyzed or not, stays out of store: copy would name file of original.
 - `effects` run adds effects record of unit to each entry (`effects.md`, Units and IR).
 - Entry holds plain data: spans, names, call signatures. Typed code stays inside stage, so no rule reads data that store leaves out.
 - Entry depends on text of lines of its method definition. Store writes spans as offsets from first byte of these lines.

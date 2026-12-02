@@ -15,8 +15,11 @@ end
 """Hold counts by resource on one path; absent resource holds exact 0."""
 const Counts = Dict{Resource, Hold}
 
-"""Change of call to hold of resource: step of count, or `nothing` when count becomes unknown."""
-const Change = Pair{Resource, Union{Nothing, Int}}
+"""Change of call to hold of `resource`: `step` of count, or `nothing` when count becomes unknown."""
+struct HoldChange
+    resource::Resource
+    step::Union{Nothing, Int}
+end
 
 """Acquire and release functions of one operand, by function: kind of resource, then step of count."""
 const PRIMITIVES = IdDict{Any, Tuple{EffectKind.T, Int}}(
@@ -79,20 +82,20 @@ end
 Hold change of statement `index` of `walk`: acquire or release of one operand (`PRIMITIVES`), or `open` that gives file.
 Function form (`lock(f, l)`, `open(f, path)`) releases inside callee. `trylock` forks path (`unguarded_holds`).
 """
-function hold_change(walk::Walk, index::Integer)::Union{Nothing, Change}
+function hold_change(walk::Walk, index::Integer)::Union{Nothing, HoldChange}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
     callee, operands = call_parts(walk, statement)
     (isnothing(operands) || isempty(operands) || callable(walk, operands[1])) && return nothing
-    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ? (index, EffectKind.io) => 1 : nothing
+    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ? HoldChange((index, EffectKind.io), 1) : nothing
     entry = get(PRIMITIVES, callee, nothing)
     (isnothing(entry) || length(operands) != 1) && return nothing
     kind, step = entry
     kind === EffectKind.io && !(operand_type(walk, operands[1]) <: IOStream) && return nothing
     identity = resource_identity(walk, operands[1])
     # Acquire of literal object starts hold of unknown count; its release ends hold of no tracked resource.
-    return isnothing(identity) ? (index, kind) => (step > 0 ? nothing : step) : (identity, kind) => step
+    return isnothing(identity) ? HoldChange((index, kind), step > 0 ? nothing : step) : HoldChange((identity, kind), step)
 end
 
 """Resource that `trylock` statement `index` of `walk` tries; `nothing` for other statement or literal lock."""
@@ -284,8 +287,8 @@ end
 Apply `change` of statement `index` to `counts`: exact sum, unknown step gives unknown count. Release of resource
 path does not hold may release any hold of its kind, so those counts become unknown.
 """
-function apply_change!(counts::Counts, change::Pair{<:Resource, <:Union{Nothing, Integer}}, index::Integer)::Nothing
-    resource, step = change
+function apply_change!(counts::Counts, change::HoldChange, index::Integer)::Nothing
+    (; resource, step) = change
     old = get(counts, resource, nothing)
     if isnothing(old) && something(step, 0) < 0
         foreach(key -> last(key) == last(resource) && forget!(counts, key), collect(keys(counts)))
@@ -442,8 +445,8 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                     delete!(known, Core.SSAValue(index))
                     delete!(path.dropped, Core.SSAValue(index))
                     change = hold_change(walk, index)
-                    target = isnothing(change) ? nothing : first(change)
-                    untracked = !isnothing(change) && something(last(change), 0) < 0 && !haskey(state, target)
+                    target = isnothing(change) ? nothing : change.resource
+                    untracked = !isnothing(change) && something(change.step, 0) < 0 && !haskey(state, target)
                     foreach(resource -> resource == target || forget!(state, resource), handed(walk, index, state, trusted, reach))
                     if may_throw(ir, index) && !isempty(state)
                         destination = catch_block(ir, handlers, index)
@@ -456,10 +459,16 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                                 (isnothing(old) || fact[1:2] < old[1:2]) && (found[resource] = fact)
                             end
                         else
-                            add_path!(entries[destination], path) && push!(pending, destination)
+                            # Release that throws leaves its resource free: catch block sees it released.
+                            thrown = path
+                            if change isa HoldChange && something(change.step, 0) < 0
+                                thrown = copy_path(path)
+                                apply_change!(thrown.counts, change, index)
+                            end
+                            add_path!(entries[destination], thrown) && push!(pending, destination)
                         end
                     end
-                    isnothing(change) || apply_change!(state, something(change), index)
+                    isnothing(change) || apply_change!(state, change, index)
                     negated = only_operand(walk, index, !)
                     if !isnothing(negated) && haskey(known, something(negated))
                         known[Core.SSAValue(index)] = !known[something(negated)]
@@ -469,10 +478,10 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                         forked += 1
                         push!(forks, (Path(copy(state), merge(known, Dict{Any, Bool}(Core.SSAValue(index) => false)), copy(path.dropped), path.blurred), index + 1))
                         known[Core.SSAValue(index)] = true
-                        apply_change!(state, something(tried) => 1, index)
+                        apply_change!(state, HoldChange(something(tried), 1), index)
                     elseif !isnothing(tried)
                         # Forks past limit: success and failure share path, so count is unknown.
-                        apply_change!(state, something(tried) => nothing, index)
+                        apply_change!(state, HoldChange(something(tried), nothing), index)
                     end
                 end
                 for (successor, taken) in path_successors(ir, block, path)

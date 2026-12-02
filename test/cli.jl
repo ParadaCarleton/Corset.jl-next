@@ -309,11 +309,11 @@ end
 
 @testset "timings lines" begin
     # Sub-second stage keeps milliseconds, so fast lookups stay apart; allocation keeps tenths of mebibyte.
-    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 6.8, 21.84, 5 * 2^30)]
+    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0456, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 1200.5, 6.8, 21.84, 5 * 2^30)]
     printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing), timings))
     lines = [
-        "corset: stage cache lookup             0.012 s wall     0.000 s compile     0.000 s gc       0.1 MiB alloc",
-        "corset: stage method store update    275.810 s wall     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
+        "corset: stage cache lookup             0.012 s wall     0.046 s tasks     0.000 s compile     0.000 s gc       0.1 MiB alloc",
+        "corset: stage method store update    275.810 s wall  1200.500 s tasks     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
@@ -327,6 +327,29 @@ end
     started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
     @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
     @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
+    # Stage counts running time of its task and of tasks it starts: stages run on task spawned with metrics on.
+    spin() = (start = time(); while time() - start < 0.2 end)
+    sink = Corset.Timings.Sink(io, true)
+    Base.Experimental.task_metrics(true)
+    measured = Threads.@spawn Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
+    Base.Experimental.task_metrics(false)
+    wait(measured)
+    rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s tasks", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
+    held = Dict(row[1] => parse(Float64, row[2]) for row in rows)
+    @test held["inner"] >= 0.35
+    @test held["outer"] >= held["inner"]
+    # Task spawned while metrics are off has no running time, also in Julia started with `--task-metrics=yes`: metrics
+    # switch counts calls, so one `false` turns them off.
+    Base.Experimental.task_metrics(false)
+    unmeasured = Threads.@spawn (value = Corset.Timings.timed(() -> 7, sink, "unmeasured"), note = Corset.Timings.metrics_note(current_task()))
+    Base.Experimental.task_metrics(true)
+    spawned = fetch(unmeasured)
+    @test spawned.value == 7
+    @test occursin(r"stage unmeasured +[\d.]+ s wall +- s tasks", String(take!(io)))
+    @test occursin("--task-metrics=yes", something(spawned.note))
+    @test isnothing(Corset.Timings.metrics_note(measured))
+    # Stage exception reaches caller as is.
+    @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
 end
 
 @testset "external stage" begin

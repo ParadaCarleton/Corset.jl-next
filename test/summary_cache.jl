@@ -31,7 +31,7 @@ const CASES, FILES, PACKAGE = case_package()
 
 """Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
 function inferred(saved::Union{Nothing, Vector{UInt8}})::Tuple{Inference.Units, Inference.StoreRuntime}
-    _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true), nothing)
+    _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE)), nothing)
     return units, something(runtime)
 end
 
@@ -372,12 +372,12 @@ end
         # One lookup serves every record: each callee signature costs one method table search per run.
         lookup = MethodLookup(Base.get_world_counter())
         frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
-        analyzed = Set(file.path for file in FILES)
-        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, analyzed)), lookup, frame)
+        owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
+        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
         @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in something(callee_methods(fact.callee), Method[]))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, analyzed)), lookup, frame), RECORDS, frames)
+        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, owned)), lookup, frame), RECORDS, frames)
         decode_all(lookup)
         # Warm decode allocates 7.1 MB on 1, 4 and 16 threads; bound keeps twice that.
         @test @allocated(decode_all(lookup)) < 14_000_000
@@ -413,9 +413,9 @@ end
         access, site = first(verdict.writes), Facts.DrawSite(Facts.Span("/dependency/Draws.jl", 40, 40, Facts.Precision.line), false)
         drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site, access.through); verdict.writes[2:end]]
         drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
-        loaded = unit_record!(something(record_bytes(drawn, frame, analyzed)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
+        loaded = unit_record!(something(record_bytes(drawn, frame, owned)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
         @test first(something(loaded).writes).site == site
-        @test isnothing(record_bytes(drawn, frame, Set([analyzed..., "/dependency/Draws.jl"])))
+        @test isnothing(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)))
     end
 
     @testset "stored units" begin
@@ -440,10 +440,12 @@ end
     @testset "comment edit" begin
         # Comment lines above methods move their lines: entries hold, spans move, and run infers and solves nothing. Constant
         # or macro edit changes code of methods that read it: they infer again, as does edited macro method.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
-            callee, caller = joinpath(directory, "callee.jl"), joinpath(directory, "caller.jl")
-            write(caller, "fails(x::Int) = shifted(x) + \"text\"\ngrown(xs::Vector{Int}) = grow!(xs)\n")
-            function reloaded(prefix::String, scale::String, factor::String)::Tuple{Facts.PackageFacts, Vector{Facts.SyntaxFile}}
+        mktempdir(@__DIR__; prefix = ".jl_") do scratch
+            original, copied = joinpath.(realpath(scratch), ["original", "copied"])
+            # Package files of project at `directory`: run reads it as root.
+            function reloaded(directory::String, prefix::String, scale::String, factor::String)::Tuple{Facts.PackageFacts, Vector{Facts.SyntaxFile}}
+                callee, caller = joinpath(mkpath(directory), "callee.jl"), joinpath(directory, "caller.jl")
+                write(caller, "fails(x::Int) = shifted(x) + \"text\"\ngrown(xs::Vector{Int}) = grow!(xs)\n")
                 definitions = "const SCALE = $scale\nmacro times(x)\n    return esc(:($factor * \$x))\nend\n"
                 functions = "shifted(x::Int) = x + 1\nfailing(x::Int) = x + \"text\"\ntwin(x::Int) = x; twin(x::Float64) = x\nscaled(x::Int) = x * SCALE\nmultiplied(x::Int) = @times x\n"
                 write(callee, prefix * definitions * functions * "function grow!(xs::Vector{Int})\n    push!(xs, shifted(1))\n    return xs\nend\n")
@@ -452,9 +454,9 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}) = invokelatest(infer_package, package, files, StoreRequest(saved, true), nothing)
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
             uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
-            package, files = reloaded("", "2", "2")
+            package, files = reloaded(original, "", "2", "2")
             _, _, units, runtime = stage(package, files, nothing)
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
             invokelatest(Corset.Effects.store_records!, something(runtime), units, run)
@@ -463,7 +465,7 @@ end
             # Two definitions on one line leave site without node; region is statement on that line.
             twins = [site for site in package.methods if site.method.name === :twin]
             @test length(twins) == 2 && all(site -> isnothing(site.node) && site.file.text[something(Inference.region(site))] == "twin(x::Int) = x; twin(x::Float64) = x", twins)
-            package, files = reloaded("# moved\n\n", "2", "2")
+            package, files = reloaded(original, "# moved\n\n", "2", "2")
             # Old module keeps its methods live under same ids; index holds methods of new module only.
             # Latest world: testset world predates new module, so its bindings warn there.
             index = invokelatest(Inference.method_index, Dict(file.path => file for file in files), Set(package.modules))
@@ -472,7 +474,7 @@ end
             fresh, fresh_spots, fresh_units, _ = uncached(package, files)
             @test isempty(again.typed) && length(again.stored) == length(units.typed)
             @test facts.failing == fresh.failing && spots == fresh_spots && !isempty(facts.failing)
-            @test all(call -> call.span.first_byte > ncodeunits("# moved\n\n") || call.span.file == caller, facts.failing)
+            @test all(call -> call.span.first_byte > ncodeunits("# moved\n\n") || call.span.file == joinpath(original, "caller.jl"), facts.failing)
             effects = invokelatest(Corset.Effects.effects_facts, package, again, nothing, Library())
             fresh_effects = invokelatest(Corset.Effects.effects_facts, package, fresh_units, nothing, Library())
             # Bounds keep twice measured bytes, same on 1, 4 and 16 threads: inference from store 2.0 MB,
@@ -481,7 +483,14 @@ end
             @test @allocated(invokelatest(Corset.Effects.effects_facts, package, again, nothing, Library())) < 700_000
             # Latest world: `repr` of method reads its binding, newer than testset world.
             @test isempty(effects.fresh) && isempty(effects.verdicts) && invokelatest(fact_text, effects.facts) == invokelatest(fact_text, fresh_effects.facts)
-            package, files = reloaded("# moved\n\n", "\"text\"", "3")
+            # Copy of project reads store of original: store paths count from root, and spans land in copy.
+            package, files = reloaded(copied, "# moved\n\n", "2", "2")
+            facts, spots, relocated, _ = stage(package, files, filled, copied)
+            fresh, fresh_spots, _, _ = uncached(package, files)
+            @test isempty(relocated.typed)
+            @test length(relocated.stored) == length(units.typed)
+            @test facts.failing == fresh.failing && spots == fresh_spots && all(call -> startswith(call.span.file, copied), facts.failing)
+            package, files = reloaded(original, "# moved\n\n", "\"text\"", "3")
             facts, _, edited, _ = stage(package, files, filled)
             fresh, _, _, _ = uncached(package, files)
             @test sort!([string(typed.site.method.name) for typed in edited.typed]) == ["@times", "multiplied", "scaled"]

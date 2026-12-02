@@ -13,7 +13,7 @@ using ...Facts: PackageFacts, text_order, MethodSite, Access, DrawSite, Unguarde
 using ...Inference: Inference, TypedCode, Units, Journal, start_record, finish_record, record!, method_label, holds_stand_in, never_returning, throw_helper, called, dead_calls
 using ...StandIns: StandIns, FunctionStandIn, model_type
 using ...Cache: Cache, serialized, deserialized
-using ...Timings: Sink, timed
+using ...Timings: Sink, spawn, timed
 using ...Interpreters: Interpreter
 
 const CC = Core.Compiler

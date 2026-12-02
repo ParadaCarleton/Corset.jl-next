@@ -1,6 +1,6 @@
 # Unit records and method facts of name tier (`effects.md`, Units and IR, Facts).
 
-using ..Timings: Sink, timed
+using ..Timings: Sink, spawn, timed
 
 """Blind spot cause of unit that always throws on stand-ins: it shows no behavior of declared signature."""
 const ALWAYS_THROWS = "always throws on stand-ins"
@@ -300,7 +300,7 @@ function name_records(units::AbstractVector{TypedCode}, modules::AbstractSet{Mod
     firsts = unique(position -> units[position].frame.linfo, eachindex(units))
     alone = Dict(position => Threads.nthreads(:default) == 1 || offset_suspect(units[position], journal) for position in firsts)
     single = Dict(position => unit_effects(units[position], modules, world, journal, true) for position in firsts if alone[position])
-    shared = Dict(position => Threads.@spawn(unit_effects(units[position], modules, world, journal, false)) for position in firsts if !alone[position])
+    shared = Dict(position => spawn(() -> unit_effects(units[position], modules, world, journal, false)) for position in firsts if !alone[position])
     found = Tuple{Union{Nothing, UnitEffects}, Union{Nothing, Vector{Any}}}[
         haskey(single, position) ? single[position] : haskey(shared, position) ? fetch(shared[position]) : (nothing, Any[]) for position in eachindex(units)
     ]
@@ -339,8 +339,8 @@ function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units,
         isnothing(record) && haskey(bytes, key) && continue
         made = get(context.fresh, key, nothing)
         isnothing(made) && continue
-        # Record with span in analyzed file outside entry scope stays out: next `effects` run infers its unit again.
-        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), keys(context.files)), UInt8[]), unit_edges
+        # Record with span in owned file outside entry scope stays out: next `effects` run infers its unit again.
+        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root)), UInt8[]), unit_edges
     end
     none = Summaries.codeless_record()
     for (key, (id, entry)) in context.fresh
