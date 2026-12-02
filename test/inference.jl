@@ -192,6 +192,9 @@ module Redefined
     end
 end
 
+"""Holder of module `Twice` that test loads twice from one text: second lowering numbers gensyms on."""
+module Relowered end
+
 """Method whose signature holds intrinsic function as type parameter, as Mooncake rules do."""
 module IntrinsicSignature
     translate(::Val{Core.Intrinsics.add_int}) = 1
@@ -782,6 +785,34 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # `names_package!` walks parameters without cycle guard: bound that names own variable must stay invalid.
         @test_throws UndefVarError Core.eval(Module(), :(struct Holder{T <: AbstractVector{T}} end))
         @test_throws UndefVarError Core.eval(Module(), :(held(x::T) where {T <: AbstractVector{T}} = x))
+    end
+    @testset "lowering counter" begin
+        # Lowering numbers gensyms per module (keyword body, temporary slot, macro hygiene): edit that adds one renumbers
+        # later ones. Store keys of unedited methods skip the number.
+        methods_below = quote
+            kw(x::Int; by::Int = 1) = x + by
+            mapped(xs::Vector{Int}) = map(x -> x + 1, xs)
+            locked(guard::ReentrantLock, xs::Vector{Int}) = @lock guard copy(xs)
+        end
+        loaded(added::Expr)::Module = redirect_stderr(() -> Core.eval(Relowered, Expr(:module, true, :Twice, Expr(:block, added, methods_below.args...))), devnull)
+        functions(mod::Module)::Vector{Symbol} = [name for name in names(mod; all = true) if isdefined(mod, name) && getglobal(mod, name) isa Function && !(name in (:eval, :include, :added))]
+        function store_keys(mod::Module)::Vector{Tuple{Int, String, String}}
+            found = Tuple{Int, String, String}[]
+            for name in functions(mod), method in methods(getglobal(mod, name))
+                method.module === mod && push!(found, (Int(method.line), method_id(method), code_digest(method, Set([mod]))))
+            end
+            return sort!(found)
+        end
+        callees(mod::Module)::Vector{Union{Nothing, String}} = sort!([package_callee(:call => typeof(getglobal(mod, name)).name, Set([mod])) for name in functions(mod)]; by = string)
+        texts(mod::Module)::Vector{String} = sort!([binding_text(mod, name) for name in functions(mod)])
+        before = loaded(:(added(xs::Vector{Int}) = sum(xs)))
+        after = loaded(:(added(xs::Vector{Int}) = sum(x -> 2x, xs)))
+        @test invokelatest(functions, before) != invokelatest(functions, after)
+        @test invokelatest(store_keys, before) == invokelatest(store_keys, after)
+        @test invokelatest(callees, before) == invokelatest(callees, after)
+        @test invokelatest(texts, before) == invokelatest(texts, after)
+        # Closure names count per function, so two closures of one function keep two names.
+        @test digest(Symbol("#f##0#f##1")) != digest(Symbol("#f##2#f##3"))
     end
     @testset "failing call helpers" begin
         helper(callee::Any)::Bool = first(throw_helper(callee))

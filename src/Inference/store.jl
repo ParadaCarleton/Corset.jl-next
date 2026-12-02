@@ -137,7 +137,7 @@ function package_callee(callee::Union{Nothing, Pair{Symbol, Core.TypeName}}, mod
     isnothing(callee) && return nothing
     kind, name = callee
     name.module in modules || return nothing
-    return "$kind $(name.module).$(name.singletonname)"
+    return "$kind $(name.module).$(stable_text(name.singletonname))"
 end
 
 """Whether `type` is type of function bound under its name (`typeof(f)`): it has no layout, and calls name it."""
@@ -181,7 +181,7 @@ end
 
 """Meaning of each package name of `callees` and `types` (`meanings`), by store name, in name order."""
 function read_names(memo::StoreMemo, callees::AbstractSet{Pair{Symbol, Core.TypeName}}, types::AbstractSet{Core.TypeName})::Vector{Pair{String, String}}
-    labels = ["type $(name.module).$(name.singletonname)" for name in types]
+    labels = ["type $(name.module).$(stable_text(name.singletonname))" for name in types]
     for callee in callees
         label = package_callee(callee, memo.modules)
         isnothing(label) || push!(labels, label)
@@ -414,9 +414,10 @@ end
 
 """Text of binding `name` of `mod` inference reads: shape text of constant (`constant_text`), type of global, or none."""
 function binding_text(mod::Module, name::Symbol)::String
-    isdefined(mod, name) || return "$mod.$name"
-    isconst(mod, name) && return "$mod.$name constant $(constant_text(getglobal(mod, name)))"
-    return "$mod.$name global $(digest(Core.get_binding_type(mod, name)))"
+    label = "$mod.$(stable_text(name))"
+    isdefined(mod, name) || return label
+    isconst(mod, name) && return "$label constant $(constant_text(getglobal(mod, name)))"
+    return "$label global $(digest(Core.get_binding_type(mod, name)))"
 end
 
 """
@@ -582,10 +583,10 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
 end
 
 """
-Digest of serialized `data`: printed types depend on `Main` imports. Vector of `Any` compiles serializer once; tuple of
-types would compile it once per tuple type.
+Digest of serialized `data`, names without lowering counter (`digest_bytes`): printed types depend on `Main` imports.
+Vector of `Any` compiles serializer once; tuple of types would compile it once per tuple type.
 """
-digest(@nospecialize(data::Any))::String = bytes2hex(sha256(serialized(Any[data])))
+digest(@nospecialize(data::Any))::String = bytes2hex(sha256(digest_bytes(Any[data])))
 
 """Leading 16 hex digits of `digest`: name meaning (`meanings`) only has to change when name changes."""
 short(digest::String)::String = first(digest, 16)

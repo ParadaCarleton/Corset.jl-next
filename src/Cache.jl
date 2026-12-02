@@ -481,7 +481,8 @@ Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicNam
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`).
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`). `stable` makes it write
+symbols without lowering counter (`stable_name`): digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -494,6 +495,7 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     to::String
     frame::Union{Nothing, Frame}
     analyzed::Union{Nothing, AbstractSet{String}}
+    stable::Bool
 end
 
 """Span that framed write meets outside its frame in analyzed file: bytes would not survive edit there."""
@@ -504,14 +506,31 @@ const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false)
 
 """
 `CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `analyzed`
 files; read and write without frame take `nothing`.
 """
 function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, analyzed::Union{Nothing, AbstractSet{String}})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, analyzed)
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, analyzed, false)
+end
+
+"""
+Counter that lowering puts in names: gensym `#12`, macro hygiene `#12#x`, keyword body `#f#12`. Lowering counts per
+module, so edit that adds one renumbers later ones. Closure name `#f##0#f##1` counts per function: `##` keeps it.
+"""
+const LOWERING_COUNTER = r"(?<!#)#\d+(?=#|$)"
+
+"""Text of `name` without lowering counter (`LOWERING_COUNTER`)."""
+stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#")
+
+"""`name` without lowering counter (`LOWERING_COUNTER`); name without `#` stays."""
+stable_name(name::Symbol)::Symbol = contains(String(name), '#') ? Symbol(stable_text(name)) : name
+
+function Serialization.serialize(serializer::CacheSerializer, name::Symbol)::Nothing
+    invoke(serialize, Tuple{AbstractSerializer, Symbol}, serializer, serializer.stable ? stable_name(name) : name)
+    return nothing
 end
 
 """
@@ -538,8 +557,18 @@ function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
     return nothing
 end
 
-"""Bytes that `write_serialized` writes for `data`: store entries, library entries and digests."""
+"""Bytes that `write_serialized` writes for `data`: store entries and library entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
+
+"""Bytes of `data` that digests hash: `serialized` with symbols without lowering counter (`stable_name`)."""
+function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
+    buffer = IOBuffer()
+    serializer = CacheSerializer(buffer, nothing, nothing)
+    serializer.stable = true
+    Serialization.writeheader(serializer)
+    serialize(serializer, data)
+    return take!(buffer)
+end
 
 """
 Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of

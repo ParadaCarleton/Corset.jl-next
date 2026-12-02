@@ -166,6 +166,8 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.
 - Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.
 - Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.
+- Digests and name labels drop lowering counter (`#12`, `#12#x`, `#f#12`). Lowering counts per module, so new gensym renumbers later ones.
+- Closure name (`#f##0#f##1`) counts per function and keeps its number.
 - Edge walk passes through dependency method whose specialization names package type or function: `map(f, xs)` with package `f` depends on `f`.
 - Entry also depends on meaning of each package name it read. Callee name (`call M.f`, `new M.T`) means ids of its package methods. Type name (`type M.T`) means layout.
 - Entry reads callee of each call its code makes and of each walked instance; reads package types of signatures and their field types.
