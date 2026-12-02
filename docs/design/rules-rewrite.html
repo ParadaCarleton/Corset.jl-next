@@ -1565,6 +1565,8 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
 <li>Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code>, and that write acts on array itself, not through view.</li>
 <li>Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (<code>.f</code>, <code>:f</code>, <code>getfield</code>) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.</li>
+<li>Such method fails every field of struct that its argument type meets or can hold (<code>Any</code> too): generated code can load field by computed name.</li>
+<li>Field of struct that package struct sites lack fails proof.</li>
 <li>Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as <code>internal-access</code> treats names.</li>
 <li>Constructor or <code>setfield!</code> call can put caller array in field. Proof treats that array as struct contents: caller handed it over.</li>
 </ul>

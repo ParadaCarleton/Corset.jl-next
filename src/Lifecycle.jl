@@ -2,8 +2,8 @@
 module Lifecycle
 
 using AutoHashEquals: @auto_hash_equals
-using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, PackageFacts, Rebind, Span
-using ..Effects: UnitEffects
+using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, PackageFacts, Rebind, Span, StructSite, argument_type, tuple_parameters, type_key
+using ..Effects: HOLD_DEPTH, UnitEffects, can_hold
 
 """Blind spot cause of array in generated method: units lower other code, so no statement names one array over them."""
 const GENERATED_ARRAY = "generated method allocates or loads array"
@@ -100,14 +100,29 @@ function names_field(site::MethodSite, name::Symbol)::Bool
 end
 
 """
-Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
-`refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field.
+Whether package method `site` can reach value of struct `type` through argument: argument type meets struct, or can
+hold it (`Any` does both).
 """
-function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::AbstractVector{MethodSite})::Vector{FieldKey}
+function reaches_struct(site::MethodSite, @nospecialize(type::Type))::Bool
+    arguments = length(tuple_parameters(site.method.sig)) - 1
+    reaches(argument::Type)::Bool = typeintersect(argument, type) !== Union{} || can_hold(argument, type, HOLD_DEPTH)
+    return any(position -> reaches(something(argument_type(site.method, position))), 1:arguments)
+end
+
+"""
+Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
+`refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field or reach
+struct (`reaches_struct`). Field of struct missing from `structs` fails.
+"""
+function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::AbstractVector{MethodSite}, structs::AbstractVector{StructSite})::Vector{FieldKey}
     loads = [something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field]
     failed = Set{FieldKey}(something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field && !refilled(array))
     dynamic = Set{String}(key.type for key in loads if isnothing(key.name))
-    kept(key::FieldKey)::Bool = !(key in failed) && !(key.type in dynamic) && !any(site -> names_field(site, something(key.name)), unproven)
+    types = Dict{String, Type}(type_key(Base.unwrap_unionall(site.type)::DataType) => site.type for site in structs)
+    function kept(key::FieldKey)::Bool
+        (key in failed || key.type in dynamic || !haskey(types, key.type)) && return false
+        return !any(site -> names_field(site, something(key.name)) || reaches_struct(site, types[key.type]), unproven)
+    end
     return sort!(unique!(filter!(kept, filter(key -> !isnothing(key.name), loads))); by = key -> (key.type, something(key.name)))
 end
 
@@ -136,7 +151,7 @@ function lifecycle_facts(package::PackageFacts, records::AbstractVector{Pair{Met
     end
     analyzed = Base.IdSet{Method}(first(record) for record in records)
     unproven = MethodSite[site for site in package.methods if site.method in unverified || Base.hasgenerator(site.method) || !(site.method in analyzed)]
-    return LifecycleFacts(methods, scratch_fields(methods, unproven), BlindSpot[BlindSpot(GENERATED_ARRAY, site.span) for site in package.methods if site.method in generated])
+    return LifecycleFacts(methods, scratch_fields(methods, unproven, package.structs), BlindSpot[BlindSpot(GENERATED_ARRAY, site.span) for site in package.methods if site.method in generated])
 end
 
 end

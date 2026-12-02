@@ -10,7 +10,7 @@ include("compilation.jl")
 const CASE = joinpath(@__DIR__, "lifecycle", "LifecycleCases")
 
 """Fixture module, package facts and `lifecycle` stage facts of `LifecycleCases`."""
-function case_facts()::Tuple{Module, Facts.PackageFacts, Facts.LifecycleFacts}
+function case_facts()::@NamedTuple{cases::Module, package::Facts.PackageFacts, lifecycle::Facts.LifecycleFacts}
     sources = Corset.Discovery.discover(CASE; environment = nothing)
     push!(LOAD_PATH, CASE)
     loaded = try
@@ -20,10 +20,11 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Facts.LifecycleFacts}
     end
     _, _, units, _ = infer_package(loaded.facts, loaded.sources.files, nothing, nothing)
     run = Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
-    return first(loaded.facts.modules), loaded.facts, lifecycle_facts(loaded.facts, run.ordered)
+    return (; cases = first(loaded.facts.modules), package = loaded.facts, lifecycle = lifecycle_facts(loaded.facts, run.ordered))
 end
 
-const CASES, PACKAGE, FACTS = case_facts()
+const FOUND = case_facts()
+const CASES, PACKAGE, FACTS = FOUND.cases, FOUND.package, FOUND.lifecycle
 
 """Arrays that fixture method `name` allocates; fixture names are unique."""
 arrays(name::Symbol)::Vector{ArrayLife} = only(found for found in FACTS.methods if found.site.method.name == name).arrays
@@ -219,13 +220,20 @@ end
     site(name::Symbol)::Facts.MethodSite = only(site for site in PACKAGE.methods if site.method.name == name)
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
-    @test Corset.Lifecycle.scratch_fields(FACTS.methods, Facts.MethodSite[]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
-    @test Corset.Lifecycle.scratch_fields(FACTS.methods, [site(:staged_read), site(:scratch_sum)]) == [key("Circle", :corners), key("Square", :corners)]
+    scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
+    @test scratch(Facts.MethodSite[]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
+    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Circle", :corners), key("Square", :corners)]
+    # Unproven method that can reach struct through argument fails its fields, named or not.
+    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
+    # Abstract argument can hold any struct; concrete struct without such field holds none.
+    @test isempty(scratch([site(:corner_total)])) && scratch([site(:memo_first)]) == scratch(Facts.MethodSite[])
+    # Struct missing from package structs: proof fails.
+    @test isempty(Corset.Lifecycle.scratch_fields(FACTS.methods, Facts.MethodSite[], Facts.StructSite[]))
     @test Corset.Lifecycle.refilled(loaded)
     @test Corset.Lifecycle.refilled(again)
     @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
     @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
-    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0
+    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.work_size(CASES.Work(zeros(2), 2)) == 2
     @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
     @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)
     @test Corset.Lifecycle.names_field(site(:dynamic_load), :size) && !Corset.Lifecycle.names_field(site(:memo_first), :buffer)
