@@ -1890,7 +1890,10 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.</li>
 <li>Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.</li>
 <li>Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.</li>
-<li>Digests and name labels drop lowering counter (<code>#12</code>, <code>#12#x</code>, <code>#f#12</code>). Lowering counts per module, so new gensym renumbers later ones.</li>
+<li>Lowering numbers gensyms (<code>#12</code>, <code>#12#x</code>, <code>#f#12</code>) in one count, so new gensym renumbers later ones.</li>
+<li>Digests and name labels replace counter of global and type name with its rank among same-shaped names of its module.</li>
+<li>Counter only grows, so new name never moves rank of older one; distinct names keep distinct ranks.</li>
+<li>Slot names drop counter: code reads slots by number. Symbol literals and type parameters keep counter.</li>
 <li>Closure name (<code>#f##0#f##1</code>) counts per function and keeps its number.</li>
 <li>Edge walk passes through dependency method whose specialization names package type or function: <code>map(f, xs)</code> with package <code>f</code> depends on <code>f</code>.</li>
 <li>Entry also depends on meaning of each package name it read. Callee name (<code>call M.f</code>, <code>new M.T</code>) means ids of its package methods. Type name (<code>type M.T</code>) means layout.</li>

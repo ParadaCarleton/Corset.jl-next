@@ -482,7 +482,7 @@ matches of `from` with `to` in each string it writes or reads (`Relocating`): en
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
 `OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`). `stable` makes it write
-global and type names without lowering counter (`stable_name`): digest bytes only, since read would give other names.
+global and type names with ranks for lowering counters (`stable_name`): digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -525,15 +525,60 @@ const LOWERING_COUNTER = r"(?<!#)#\d+(?=#|$)"
 """Text of `name` without lowering counter (`LOWERING_COUNTER`)."""
 stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#")
 
-"""`name` without lowering counter (`LOWERING_COUNTER`); name without `#` stays."""
-stable_name(name::Symbol)::Symbol = contains(String(name), '#') ? Symbol(stable_text(name)) : name
+"""
+Slot `name` without lowering counter (`LOWERING_COUNTER`). Code reads slots by number, so two slots that this maps to
+one name stay distinct.
+"""
+slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
+
+"""Lowering counters in `name` (`LOWERING_COUNTER`), in order."""
+counters(name::Symbol)::Vector{Int} = [parse(Int, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
+
+"""
+Stable name of each name of `mod` with lowering counter: its `stable_text`, `_#`, and its rank among names of that text
+in counter order. Lowering counts up, so new name never moves rank of older one; output keeps counter shape, so no
+name without counter equals it.
+"""
+function ranked_names(mod::Module)::Dict{Symbol, Symbol}
+    groups = Dict{String, Vector{Symbol}}()
+    for name in names(mod; all = true, imported = true)
+        text = stable_text(name)
+        text == String(name) || push!(get!(Vector{Symbol}, groups, text), name)
+    end
+    return Dict{Symbol, Symbol}(name => Symbol("$(text)_#$rank") for (text, group) in groups for (rank, name) in enumerate(sort!(group; by = counters)))
+end
+
+"""Stable names of module (`ranked_names`) at `world`."""
+struct NameRanks
+    world::UInt
+    names::Dict{Symbol, Symbol}
+end
+
+"""`NameRanks` of each module that `stable_name` met; threads digest at once."""
+const NAME_RANKS = Base.Lockable(IdDict{Module, NameRanks}())
+
+"""
+Stable name of global `name` of `mod` (`ranked_names`): edit that renumbers lowering names keeps it, and distinct names
+stay distinct. Name that `mod` lacks keeps its counter. New binding moves world, so miss at old world rebuilds ranks.
+"""
+function stable_name(mod::Module, name::Symbol)::Symbol
+    stable_text(name) == String(name) && return name
+    return lock(NAME_RANKS) do table
+        ranks = get(table, mod, nothing)
+        world = Base.get_world_counter()
+        if isnothing(ranks) || (!haskey(ranks.names, name) && ranks.world < world)
+            ranks = table[mod] = NameRanks(world, ranked_names(mod))
+        end
+        get(ranks.names, name, name)
+    end
+end
 
 # Symbol literals and type parameters keep their counter: `:var"#1"` and `:var"#2"` are other values.
 function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
     serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, GlobalRef}, serializer, global_ref)
     Serialization.writetag(serializer.io, Serialization.GLOBALREF_TAG)
     serialize(serializer, global_ref.mod)
-    serialize(serializer, stable_name(global_ref.name))
+    serialize(serializer, stable_name(global_ref.mod, global_ref.name))
     return nothing
 end
 
@@ -542,7 +587,7 @@ function Serialization.serialize_type_data(serializer::CacheSerializer, @nospeci
     (serializer.stable && !whole) || return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
     Serialization.serialize_cycle(serializer, type) && return nothing
     Serialization.writetag(serializer.io, Serialization.DATATYPE_TAG)
-    serialize(serializer, stable_name(nameof(type)))
+    serialize(serializer, stable_name(parentmodule(type), nameof(type)))
     serialize(serializer, parentmodule(type))
     wrapper = type === Base.unwrap_unionall(type.name.wrapper)
     isempty(type.parameters) && return nothing
@@ -578,7 +623,7 @@ end
 """Bytes that `write_serialized` writes for `data`: store entries and library entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
-"""Bytes of `data` that digests hash: `serialized` with global and type names without lowering counter (`stable_name`)."""
+"""Bytes of `data` that digests hash: `serialized` with global and type names ranked (`stable_name`)."""
 function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
     buffer = IOBuffer()
     serializer = CacheSerializer(buffer, nothing, nothing)

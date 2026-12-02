@@ -137,7 +137,7 @@ function package_callee(callee::Union{Nothing, Pair{Symbol, Core.TypeName}}, mod
     isnothing(callee) && return nothing
     kind, name = callee
     name.module in modules || return nothing
-    return "$kind $(name.module).$(stable_text(name.singletonname))"
+    return "$kind $(name.module).$(stable_name(name.module, name.singletonname))"
 end
 
 """Whether `type` is type of function bound under its name (`typeof(f)`): it has no layout, and calls name it."""
@@ -181,7 +181,7 @@ end
 
 """Meaning of each package name of `callees` and `types` (`meanings`), by store name, in name order."""
 function read_names(memo::StoreMemo, callees::AbstractSet{Pair{Symbol, Core.TypeName}}, types::AbstractSet{Core.TypeName})::Vector{Pair{String, String}}
-    labels = ["type $(name.module).$(stable_text(name.singletonname))" for name in types]
+    labels = ["type $(name.module).$(stable_name(name.module, name.singletonname))" for name in types]
     for callee in callees
         label = package_callee(callee, memo.modules)
         isnothing(label) || push!(labels, label)
@@ -251,12 +251,12 @@ code_digest(method::Method, modules::AbstractSet{Module})::String = (code = Base
 
 """
 Copy of lowered `code` without line table, which maps statements to file lines, and without lowering counter in slot
-names (`stable_name`).
+names (`slot_name`).
 """
 function lineless(code::Core.CodeInfo)::Core.CodeInfo
     copied = copy(code)
     copied.debuginfo = Core.DebugInfo(code.debuginfo.def)
-    copied.slotnames = map(stable_name, code.slotnames)
+    copied.slotnames = map(slot_name, code.slotnames)
     return copied
 end
 
@@ -422,7 +422,7 @@ end
 
 """Text of binding `name` of `mod` inference reads: shape text of constant (`constant_text`), type of global, or none."""
 function binding_text(mod::Module, name::Symbol)::String
-    label = "$mod.$(stable_text(name))"
+    label = "$mod.$(stable_name(mod, name))"
     isdefined(mod, name) || return label
     isconst(mod, name) && return "$label constant $(constant_text(getglobal(mod, name)))"
     return "$label global $(digest(Core.get_binding_type(mod, name)))"

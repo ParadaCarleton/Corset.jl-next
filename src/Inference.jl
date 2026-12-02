@@ -9,7 +9,7 @@ and code it read stay same.
 """
 module Inference
 
-using ..Cache: Frame, serialized, deserialized, framed, write_serialized, digest_bytes, stable_name, stable_text
+using ..Cache: Frame, serialized, deserialized, framed, write_serialized, digest_bytes, slot_name, stable_name
 using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
@@ -741,7 +741,7 @@ value (`plain_digest`), else type. Inference reads constants (`const op = +`).
 """
 function constant_text(@nospecialize(value::Any))::String
     # Closure value would serialize its methods with their lines; name is stable.
-    value isa Union{Function, Module} && return "$(parentmodule(value)).$(stable_text(nameof(value)))"
+    value isa Union{Function, Module} && return "$(parentmodule(value)).$(stable_name(parentmodule(value), nameof(value)))"
     value isa Type && return type_layout(value)
     text = plain_digest(value)
     return isnothing(text) ? digest(typeof(value)) : text
@@ -779,7 +779,7 @@ function meanings(package::PackageFacts)::Dict{String, String}
     for mod in package.modules, name in names(mod; all = true)
         (isdefined(mod, name) && isconst(mod, name)) || continue
         value = getglobal(mod, name)
-        value isa Type && (found["type $mod.$(stable_text(name))"] = short(type_layout(value)))
+        value isa Type && (found["type $mod.$(stable_name(mod, name))"] = short(type_layout(value)))
     end
     return found
 end
