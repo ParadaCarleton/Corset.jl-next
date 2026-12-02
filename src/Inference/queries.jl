@@ -24,12 +24,14 @@ end
 const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
 
 """
-Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), and whether run
-needs effects record of each stored unit. Unit without record infers again, so `effects` stage has its typed code.
+Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), whether run
+needs effects record of each stored unit, and real project `root` that store paths count from (`stored_path`). Unit
+without record infers again, so `effects` stage has its typed code.
 """
 struct StoreRequest
     saved::Union{Nothing, Vector{UInt8}}
     effects::Bool
+    root::String
 end
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
@@ -68,10 +70,10 @@ function generated_code_now!(context::StoreContext, key::String, id::String, sig
     return something(cached_digest(context.memo, context.journal, specialized, key), "")
 end
 
-"""Path of analyzed file that defines package method `id`; `""` when method is gone."""
+"""Store path (`stored_path`) of analyzed file that defines package method `id`; `""` when method is gone."""
 function method_file_now(context::StoreContext, id::String)::String
     method = get(context.index, id, nothing)
-    return isnothing(method) ? "" : string(method.file)
+    return isnothing(method) ? "" : stored_path(string(method.file), context.memo.root)
 end
 
 """Digest of lines of package method `id` (`region`); `""` when method is gone or has no lines."""
@@ -83,8 +85,8 @@ function method_text_now!(context::StoreContext, id::String)::String
     return isnothing(lines) ? "" : text_digest(file.text, lines)
 end
 
-"""Digest of analyzed file `path`; `""` when run analyzes no such file."""
-file_digest_now(context::StoreContext, path::String)::String = get(context.hashes, path, "")
+"""Digest of analyzed file of store path `path` (`stored_path`); `""` when run analyzes no such file."""
+file_digest_now(context::StoreContext, path::String)::String = get(context.hashes, run_path(path, context.memo.root), "")
 
 # Lazy inputs: first read in run computes value. Value saved by earlier run holds while it equals that value.
 # Typed runtime: `Any` argument would specialize on each value type (`specialize.jl`).
@@ -145,11 +147,11 @@ end
 
 """
 Context of store run on `package` with analyzed `files` by path, file `hashes` and `lines` by path, method `sites` that
-inference shares, and crash `journal`. Store reads package methods of `method_index` only.
+inference shares, crash `journal`, and real project `root` (`StoreMemo`). Store reads package methods of `method_index` only.
 """
-function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal})::StoreContext
+function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal}, root::String)::StoreContext
     index = method_index(files, Set(package.modules))
-    return StoreContext(StoreMemo(package, index), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}())
+    return StoreContext(StoreMemo(package, index, root), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}())
 end
 
 """Context of store `runtime`."""
