@@ -1,7 +1,7 @@
 # Facts of `lifecycle` stage (`lifecycle.md`): arrays that package methods allocate, and events on each.
 
-"""Kind of array allocation (`lifecycle.md`, Allocations)."""
-@enumx AllocationKind undef filled broadcast collected slice copied
+"""Kind of array allocation (`lifecycle.md`, Allocations); `field` is load of field array (`lifecycle.md`, Field arrays)."""
+@enumx AllocationKind undef filled broadcast collected slice copied field
 
 """
 Kind of array event (`lifecycle.md`, Events): `shape` read, element `read`, `write`, `resize`, `escape`, or `joined` by
@@ -50,13 +50,27 @@ struct Rebind
 end
 
 """
-Array that package method allocates: allocation span, source statement of allocation (`statement`: same in each unit),
-kind, constant dimensions (`nothing`: unknown), events in source statement order, and rebind pair (`nothing`: none).
+Field of package struct (`lifecycle.md`, Field arrays): name of struct family (`type_key`) and field name. Load with
+field name that is no constant has name `nothing`: it can load any field.
+"""
+@auto_hash_equals struct FieldKey
+    type::String
+    name::Union{Nothing, Symbol}
+end
+
+"""Key of struct family of `type` in `FieldKey`: module path and name, same for each parameter and for copy of module."""
+type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
+
+"""
+Array that package method allocates or loads from field: allocation span, source statement of allocation (`statement`:
+same in each unit), kind, loaded field (`nothing` for allocation), constant dimensions (`nothing`: unknown), events in
+source statement order, and rebind pair (`nothing`: none).
 """
 struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
+    field::Union{Nothing, FieldKey}
     dimensions::Union{Nothing, Vector{Int}}
     events::Vector{ArrayEvent}
     rebind::Union{Nothing, Rebind}
@@ -68,8 +82,12 @@ struct MethodArrays
     arrays::Vector{ArrayLife}
 end
 
-"""`lifecycle` stage facts: arrays of each package method that allocates one, and blind spots of stage."""
+"""
+`lifecycle` stage facts: arrays of each package method that allocates or loads one, scratch fields of package
+(`lifecycle.md`, Field arrays) in key order, and blind spots of stage.
+"""
 struct LifecycleFacts
     methods::Vector{MethodArrays}
+    scratch::Vector{FieldKey}
     blind_spots::Vector{BlindSpot}
 end

@@ -96,4 +96,21 @@ rebound(x::Vector{Float64}, n::Int) = (y = zeros(length(x)); for _ in 1:n; y = y
 scaled(x::Vector{Float64}, n::Int) = (y = copy(x); for _ in 1:n; y = 2 .* y; end; y)
 shared(n::Int) = (y = ones(2); kept = Vector{Float64}[]; for _ in 1:n; y = 2 .* y; push!(kept, y); end; kept)
 
+# Field arrays: scratch field, memo, escape, view write, load with name that is no constant, generated method.
+struct Work; buffer::Vector{Float64}; size::Int; end
+scratch_sum(w::Work, x::Vector{Float64}) = (b = w.buffer; length(b); fill!(b, 0.0); b[1] = 1.0; b .= x; sum(b))
+scratch_again(w::Work) = (b = getfield(w, 1); copyto!(b, 1:length(b)); b[1] = 2.0; fill!(b, 1.0); sum(b))
+struct Memo; cache::Vector{Float64}; end
+memo_first(m::Memo) = (c = m.cache; isempty(c) ? 0.0 : c[1])
+struct Leaky; leak::Vector{Float64}; end
+leaked(l::Leaky) = (b = l.leak; fill!(b, 0.0); b)
+struct Viewed; viewed::Vector{Float64}; end
+view_filled(v::Viewed) = (b = v.viewed; fill!(view(b, :), 0.0); sum(b))
+struct Dynamic; dynamic::Vector{Float64}; end
+dynamic_filled(d::Dynamic) = (b = d.dynamic; fill!(b, 0.0); sum(b))
+dynamic_load(d::Dynamic, name::Symbol) = getfield(d, name)
+struct Staged; staged::Vector{Float64}; end
+staged_filled(s::Staged) = (b = s.staged; fill!(b, 0.0); sum(b))
+@generated staged_read(s::Staged) = :(sum(s.staged))
+
 end

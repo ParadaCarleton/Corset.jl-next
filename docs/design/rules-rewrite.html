@@ -1559,12 +1559,14 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 </div><div class="decision"><h3>Field arrays</h3>
 <p>Field array: array that unit loads from field of package struct (<code>x.f</code>, <code>getfield(x, :f)</code>). Key: struct type name and field name. <code>bang-convention</code> reads scratch fields (<code>effects.md</code>, <code>!</code> scope).</p>
 <ul>
-<li>Load: <code>getfield</code> with constant field name on value of package struct type, with <code>AbstractArray</code> result type. Load gets events and paths as allocation does.</li>
+<li>Load: <code>getfield</code>, or <code>getproperty</code> of Base default method, with constant field name on value of package struct type, with <code>AbstractArray</code> result type. Load gets events and paths as allocation does.</li>
+<li>Load with field name that is no constant, or package <code>getproperty</code> method, can load any field: it fails proof of every field of its struct.</li>
 <li>Extent of loaded array is unknown: write that needs size proof (<code>copyto!</code> from other array, prefix write) covers <code>unknown</code>.</li>
 <li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
 <li>Scratch field: no package method lets its array escape (return, store, call that can hold it). Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code>, and that write acts on array itself, not through view.</li>
-<li>Package method without lifecycle facts (blind spot, generated method) whose body names field (<code>.f</code>, <code>:f</code>) fails proof of that field.</li>
+<li>Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (<code>.f</code>, <code>:f</code>, <code>getfield</code>) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.</li>
 <li>Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as <code>internal-access</code> treats names.</li>
+<li>Constructor or <code>setfield!</code> call can put caller array in field. Proof treats that array as struct contents: caller handed it over.</li>
 </ul>
 </div><div class="decision"><h3>Identity</h3>
 <ul>
@@ -1637,7 +1639,7 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <ul>
 <li>Per package method: <code>ArrayLife</code> per allocation: site span, source statement, kind, constant dimensions, events in order, rebind pair.</li>
 <li>Per package: scratch fields, by struct type name and field name (Field arrays).</li>
-<li>Units of method merge by allocation span and source statement: mapping can give two allocations one span. Array of generated method is <code>lifecycle</code> blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.</li>
+<li>Units of method merge by allocation span, source statement and loaded field: mapping can give two allocations one span, and units of abstract argument can load fields of other structs. Array of generated method is <code>lifecycle</code> blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.</li>
 <li>Event that one unit lacks is <code>branch</code> at best: that unit skips it.</li>
 <li>Dimensions and rebind pair stay only when all units agree. Each rebind condition holds only when it holds in each unit.</li>
 <li>Definite verdict reads <code>sure</code> events only. <code>branch</code>, <code>loop</code> or <code>view</code> event that can change verdict gives <code>possible</code>.</li>

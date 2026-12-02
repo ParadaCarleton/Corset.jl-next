@@ -2,14 +2,20 @@
 module Lifecycle
 
 using AutoHashEquals: @auto_hash_equals
-using ..Facts: ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, LifecycleFacts, MethodArrays, PackageFacts, Rebind, Span
+using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, PackageFacts, Rebind, Span
 using ..Effects: UnitEffects
 
 """Blind spot cause of array in generated method: units lower other code, so no statement names one array over them."""
-const GENERATED_ARRAY = "generated method allocates array"
+const GENERATED_ARRAY = "generated method allocates or loads array"
 
-"""Merge key of array over units: allocation span bytes and source statement; mapping can give two allocations one span."""
-array_key(array::ArrayLife)::Tuple{String, Int, Int, Int} = (array.site.file, array.site.first_byte, array.site.last_byte, array.statement)
+"""
+Merge key of array over units: allocation span bytes, source statement, and loaded field. Mapping can give two
+allocations one span; units of abstract argument can load field of other struct at one statement.
+"""
+array_key(array::ArrayLife)::ArrayKey = (array.site.file, array.site.first_byte, array.site.last_byte, array.statement, array.field)
+
+"""Type of `array_key`."""
+const ArrayKey = Tuple{String, Int, Int, Int, Union{Nothing, FieldKey}}
 
 """
 Merge key of event over units: every field but path. Concrete struct, so hash table code compiles once for any mix of
@@ -57,22 +63,57 @@ function merged_array(units::AbstractVector{ArrayLife})::ArrayLife
     end
     ordered = sort!(collect(values(events)); by = event -> (event.order, event.span.first_byte, event.span.last_byte, Int(event.kind)))
     dimensions = allequal(unit.dimensions for unit in units) ? first(units).dimensions : nothing
-    return ArrayLife(first(units).site, first(units).statement, first(units).kind, dimensions, ordered, merged_rebind(Union{Nothing, Rebind}[unit.rebind for unit in units]))
+    return ArrayLife(first(units).site, first(units).statement, first(units).kind, first(units).field, dimensions, ordered, merged_rebind(Union{Nothing, Rebind}[unit.rebind for unit in units]))
+end
+
+"""
+Whether field array of each load `array` holds no state between calls (`lifecycle.md`, Field arrays): no escape or
+join, and `sure` `whole` write on array itself before first `read`.
+"""
+function refilled(array::ArrayLife)::Bool
+    any(event -> event.kind in (ArrayEventKind.escape, ArrayEventKind.joined), array.events) && return false
+    filled(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.write && event.coverage == Coverage.whole && event.path == ArrayPath.sure && !event.view
+    first_fill = findfirst(filled, array.events)
+    unread = isnothing(first_fill) ? array.events : @view(array.events[1:(something(first_fill) - 1)])
+    return !any(event -> event.kind == ArrayEventKind.read, unread)
+end
+
+"""
+Whether text of package method `site` can name field `name`: `.name`, `:name`, or `getfield` or `getproperty` call,
+whose name operand can be any field.
+"""
+function names_field(site::MethodSite, name::Symbol)::Bool
+    text = site.file.text[site.span.first_byte:site.span.last_byte]
+    return occursin(Regex("[.:]\\s*\\Q$(name)\\E(?![\\p{L}\\p{N}_!])|\\bget(field|property)\\b"), text)
+end
+
+"""
+Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
+`refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field.
+"""
+function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::AbstractVector{MethodSite})::Vector{FieldKey}
+    loads = [something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field]
+    failed = Set{FieldKey}(something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field && !refilled(array))
+    dynamic = Set{String}(key.type for key in loads if isnothing(key.name))
+    kept(key::FieldKey)::Bool = !(key in failed) && !(key.type in dynamic) && !any(site -> names_field(site, something(key.name)), unproven)
+    return sort!(unique!(filter!(kept, filter(key -> !isnothing(key.name), loads))); by = key -> (key.type, something(key.name)))
 end
 
 """
 `lifecycle` stage facts of `package` from effects records of its units with their methods, in inference order
-(`Effects.effects_facts`). Units without verdict give no arrays. Arrays of generated method give one blind spot.
+(`Effects.effects_facts`). Units without verdict give no arrays, and leave their method unproven for scratch fields,
+as do generated methods and methods without units. Arrays of generated method give one blind spot.
 """
 function lifecycle_facts(package::PackageFacts, records::AbstractVector{Pair{Method, Union{Nothing, UnitEffects}}})::LifecycleFacts
-    found, generated = IdDict{Method, Dict{Tuple{String, Int, Int, Int}, Vector{ArrayLife}}}(), Base.IdSet{Method}()
+    found, generated, unverified = IdDict{Method, Dict{ArrayKey, Vector{ArrayLife}}}(), Base.IdSet{Method}(), Base.IdSet{Method}()
     for (method, record) in records
-        (isnothing(record) || !record.verdict || isempty(record.arrays)) && continue
+        (isnothing(record) || !record.verdict) && (push!(unverified, method); continue)
+        isempty(record.arrays) && continue
         if Base.hasgenerator(method)
             push!(generated, method)
             continue
         end
-        arrays = get!(Dict{Tuple{String, Int, Int, Int}, Vector{ArrayLife}}, found, method)
+        arrays = get!(Dict{ArrayKey, Vector{ArrayLife}}, found, method)
         foreach(array -> push!(get!(Vector{ArrayLife}, arrays, array_key(array)), array), record.arrays)
     end
     methods = MethodArrays[]
@@ -81,7 +122,9 @@ function lifecycle_facts(package::PackageFacts, records::AbstractVector{Pair{Met
         (isnothing(arrays) || isempty(arrays)) && continue
         push!(methods, MethodArrays(site, ArrayLife[merged_array(arrays[key]) for key in sort!(collect(keys(arrays)))]))
     end
-    return LifecycleFacts(methods, BlindSpot[BlindSpot(GENERATED_ARRAY, site.span) for site in package.methods if site.method in generated])
+    analyzed = Base.IdSet{Method}(first(record) for record in records)
+    unproven = MethodSite[site for site in package.methods if site.method in unverified || Base.hasgenerator(site.method) || !(site.method in analyzed)]
+    return LifecycleFacts(methods, scratch_fields(methods, unproven), BlindSpot[BlindSpot(GENERATED_ARRAY, site.span) for site in package.methods if site.method in generated])
 end
 
 end

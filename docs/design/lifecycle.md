@@ -28,12 +28,14 @@ Allocation: statement whose result is new array that unit code alone holds. Base
 
 Field array: array that unit loads from field of package struct (`x.f`, `getfield(x, :f)`). Key: struct type name and field name. `bang-convention` reads scratch fields (`effects.md`, `!` scope).
 
-- Load: `getfield` with constant field name on value of package struct type, with `AbstractArray` result type. Load gets events and paths as allocation does.
+- Load: `getfield`, or `getproperty` of Base default method, with constant field name on value of package struct type, with `AbstractArray` result type. Load gets events and paths as allocation does.
+- Load with field name that is no constant, or package `getproperty` method, can load any field: it fails proof of every field of its struct.
 - Extent of loaded array is unknown: write that needs size proof (`copyto!` from other array, prefix write) covers `unknown`.
 - Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.
 - Scratch field: no package method lets its array escape (return, store, call that can hold it). Each load in each package method has `sure` `whole` write before its first `read`, and that write acts on array itself, not through view.
-- Package method without lifecycle facts (blind spot, generated method) whose body names field (`.f`, `:f`) fails proof of that field.
+- Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (`.f`, `:f`, `getfield`) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.
 - Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as `internal-access` treats names.
+- Constructor or `setfield!` call can put caller array in field. Proof treats that array as struct contents: caller handed it over.
 
 ### Identity
 
@@ -99,7 +101,7 @@ Rebind pair: loop header `φ` joins allocation before loop with broadcast in loo
 
 - Per package method: `ArrayLife` per allocation: site span, source statement, kind, constant dimensions, events in order, rebind pair.
 - Per package: scratch fields, by struct type name and field name (Field arrays).
-- Units of method merge by allocation span and source statement: mapping can give two allocations one span. Array of generated method is `lifecycle` blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.
+- Units of method merge by allocation span, source statement and loaded field: mapping can give two allocations one span, and units of abstract argument can load fields of other structs. Array of generated method is `lifecycle` blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.
 - Event that one unit lacks is `branch` at best: that unit skips it.
 - Dimensions and rebind pair stay only when all units agree. Each rebind condition holds only when it holds in each unit.
 - Definite verdict reads `sure` events only. `branch`, `loop` or `view` event that can change verdict gives `possible`.
