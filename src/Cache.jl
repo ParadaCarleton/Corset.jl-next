@@ -519,8 +519,9 @@ end
 """
 Counter that lowering puts in names: gensym `#12`, macro hygiene `#12#x`, keyword body `#f#12`. Lowering counts per
 module, so edit that adds one renumbers later ones. Closure name `#f##0#f##1` counts per function: `##` keeps it.
+ASCII digits only: `\d` matches Unicode digits too (`var"#١"`), which no counter holds.
 """
-const LOWERING_COUNTER = r"(?<!#)#\d+(?=#|$)"
+const LOWERING_COUNTER = r"(?<!#)#[0-9]+(?=#|$)"
 
 """Text of `name` without lowering counter (`LOWERING_COUNTER`)."""
 stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#")
