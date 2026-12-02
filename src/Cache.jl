@@ -482,7 +482,7 @@ matches of `from` with `to` in each string it writes or reads (`Relocating`): en
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
 `OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`). `stable` makes it write
-symbols without lowering counter (`stable_name`): digest bytes only, since read would give other names.
+global and type names without lowering counter (`stable_name`): digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -528,8 +528,26 @@ stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#
 """`name` without lowering counter (`LOWERING_COUNTER`); name without `#` stays."""
 stable_name(name::Symbol)::Symbol = contains(String(name), '#') ? Symbol(stable_text(name)) : name
 
-function Serialization.serialize(serializer::CacheSerializer, name::Symbol)::Nothing
-    invoke(serialize, Tuple{AbstractSerializer, Symbol}, serializer, serializer.stable ? stable_name(name) : name)
+# Symbol literals and type parameters keep their counter: `:var"#1"` and `:var"#2"` are other values.
+function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
+    serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, GlobalRef}, serializer, global_ref)
+    Serialization.writetag(serializer.io, Serialization.GLOBALREF_TAG)
+    serialize(serializer, global_ref.mod)
+    serialize(serializer, stable_name(global_ref.name))
+    return nothing
+end
+
+function Serialization.serialize_type_data(serializer::CacheSerializer, @nospecialize(type::DataType))::Nothing
+    whole = Serialization.should_send_whole_type(serializer, type)
+    (serializer.stable && !whole) || return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
+    Serialization.serialize_cycle(serializer, type) && return nothing
+    Serialization.writetag(serializer.io, Serialization.DATATYPE_TAG)
+    serialize(serializer, stable_name(nameof(type)))
+    serialize(serializer, parentmodule(type))
+    wrapper = type === Base.unwrap_unionall(type.name.wrapper)
+    isempty(type.parameters) && return nothing
+    write(serializer.io, Int32(wrapper ? 0 : length(type.parameters)))
+    wrapper || foreach(parameter -> serialize(serializer, parameter), type.parameters)
     return nothing
 end
 
@@ -560,7 +578,7 @@ end
 """Bytes that `write_serialized` writes for `data`: store entries and library entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
-"""Bytes of `data` that digests hash: `serialized` with symbols without lowering counter (`stable_name`)."""
+"""Bytes of `data` that digests hash: `serialized` with global and type names without lowering counter (`stable_name`)."""
 function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
     buffer = IOBuffer()
     serializer = CacheSerializer(buffer, nothing, nothing)

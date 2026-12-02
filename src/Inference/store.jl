@@ -249,8 +249,16 @@ name means. Lines stay out (`lineless`): edit above method moves them, and entry
 """
 code_digest(method::Method, modules::AbstractSet{Module})::String = (code = Base.uncompressed_ast(method); digest(Any[lineless(code), package_reads(code, modules)]))
 
-"""Copy of lowered `code` without line table, which maps statements to file lines."""
-lineless(code::Core.CodeInfo)::Core.CodeInfo = (copied = copy(code); copied.debuginfo = Core.DebugInfo(code.debuginfo.def); copied)
+"""
+Copy of lowered `code` without line table, which maps statements to file lines, and without lowering counter in slot
+names (`stable_name`).
+"""
+function lineless(code::Core.CodeInfo)::Core.CodeInfo
+    copied = copy(code)
+    copied.debuginfo = Core.DebugInfo(code.debuginfo.def)
+    copied.slotnames = map(stable_name, code.slotnames)
+    return copied
+end
 
 """
 Digest of code generator of `@generated` method gives for `instance`, with package bindings it reads (`package_reads`);

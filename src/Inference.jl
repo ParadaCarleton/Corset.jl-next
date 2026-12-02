@@ -9,7 +9,7 @@ and code it read stay same.
 """
 module Inference
 
-using ..Cache: Frame, serialized, deserialized, framed, write_serialized, digest_bytes, stable_text
+using ..Cache: Frame, serialized, deserialized, framed, write_serialized, digest_bytes, stable_name, stable_text
 using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx

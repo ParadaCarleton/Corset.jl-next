@@ -14,7 +14,7 @@ using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
     set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
     Inferred, Source, Scope, framed_result, region
-using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, module_text, held_modules, plain_digest, type_layout, short
+using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
@@ -812,7 +812,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test invokelatest(callees, before) == invokelatest(callees, after)
         @test invokelatest(texts, before) == invokelatest(texts, after)
         # Closure names count per function, so two closures of one function keep two names.
-        @test digest(Symbol("#f##0#f##1")) != digest(Symbol("#f##2#f##3"))
+        @test stable_name(Symbol("#f##0#f##1")) != stable_name(Symbol("#f##2#f##3"))
+        # Symbol literals and type parameters are values: their counter stays.
+        @test digest(Symbol("#1")) != digest(Symbol("#2")) && digest(Val{Symbol("#1")}) != digest(Val{Symbol("#2")})
+        literals = Core.eval(Relowered, :(module Literals; first_literal() = $(QuoteNode(Symbol("#1"))); second_literal() = $(QuoteNode(Symbol("#2"))); end))
+        @test code_digest(only(methods(literals.first_literal)), Set([literals])) != code_digest(only(methods(literals.second_literal)), Set([literals]))
     end
     @testset "failing call helpers" begin
         helper(callee::Any)::Bool = first(throw_helper(callee))
