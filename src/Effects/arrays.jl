@@ -81,6 +81,59 @@ function allocation(walk::Walk, index::Integer)::Union{Nothing, Tuple{Allocation
     return isnothing(kind) ? nothing : (something(kind), callee, operands)
 end
 
+"""Struct family of `type` when package struct defines it (`lifecycle.md`, Field arrays); `nothing` else."""
+function package_struct(walk::Walk, @nospecialize(type::Any))::Union{Nothing, DataType}
+    body = Base.unwrap_unionall(type)
+    body isa DataType || return nothing
+    (isabstracttype(body) || body <: Union{Tuple, NamedTuple}) && return nothing
+    return body.name.module in walk.modules ? body : nothing
+end
+
+"""Whether field load from `type` can read struct that no single key names: `Union`, abstract type or `Any`."""
+function open_receiver(@nospecialize(type::Any))::Bool
+    body = Base.unwrap_unionall(type)
+    return (body isa Union || (body isa DataType && isabstracttype(body))) && !(type <: Union{Type, Module})
+end
+
+"""
+Receiver types of package `getproperty` methods that call on `object` can run (`Any` when match fails): name there can
+mean any field. Methods of other modules read no package field: proof treats fields as package internals.
+"""
+function package_getproperty(walk::Walk, @nospecialize(object::Type))::Type
+    matches = Base._methods_by_ftype(Tuple{typeof(getproperty), object, Symbol}, -1, walk.world)
+    matches isa Vector || return Any
+    return Union{(something(argument_type(match.method, 1)) for match in matches if match.method.module in walk.modules)...}
+end
+
+"""
+Field that statement `index` of `walk` loads from package struct (`lifecycle.md`, Field arrays): `getfield`, or
+`getproperty` that only Base default method serves, with constant name and result that can be array (`Any` too). Name
+that is no constant, or package `getproperty` method, gives key without name. Receiver of several structs
+(`open_receiver`) gives `OpenLoad` when result can be array; position name gives `nothing` name there, and package
+`getproperty` receivers go in its `custom` type. `nothing` for other statement.
+"""
+function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLoad}
+    statement = walk.ir.stmts[index][:stmt]
+    (statement isa Expr && statement.head === :call) || return nothing
+    callee, operands = call_parts(walk, statement)
+    (callee in (getfield, getproperty) && !isnothing(operands) && length(something(operands)) >= 2) || return nothing
+    object = operand_type(walk, something(operands)[1])
+    body = package_struct(walk, object)
+    array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
+    if isnothing(body)
+        (array && open_receiver(object)) || return nothing
+        constant = constant_value(walk, something(operands)[2])
+        return OpenLoad(object, constant isa Symbol ? constant : nothing, callee === getproperty ? package_getproperty(walk, object) : Union{})
+    end
+    default = callee === getfield || generic_match(walk, Tuple{typeof(getproperty), object, Symbol}, Tuple{typeof(getproperty), Any, Symbol}) == Confidence.definite
+    name = default ? constant_value(walk, something(operands)[2]) : nothing
+    key = type_key(something(body))
+    generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
+    name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
+    name isa Symbol || return FieldKey(key, nothing)
+    return array ? FieldKey(key, name) : nothing
+end
+
 """
 Size operands of `undef` or `filled` allocation call `callee` with `operands`: operands after array, value, `undef`
 and element type operands. `nothing` for other kind, or `similar` that copies size of its array.
@@ -585,9 +638,9 @@ end
 Array that statement `index` of `walk` allocates with `kind` by call `callee` with `operands`: events of uses of its
 value, of `π` nodes, `identity` and `typeassert` of it, and of views and wrappers of it (`view`); fill loop replaces
 its `setindex!` event with whole write. `lines` and `spans` give source statement and span of each IR statement;
-`written` holds roots that `!` calls write (`written_roots`).
+`written` holds roots that `!` calls write (`written_roots`). Field load (`field`) has unknown extent.
 """
-function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
+function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, field::Union{Nothing, FieldKey, OpenLoad}, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
     ir, value = walk.ir, Core.SSAValue(index)
     block = CC.block_for_inst(ir.cfg, index)
     path_of(statement::Integer)::ArrayPath.T = event_path(flow, block, CC.block_for_inst(ir.cfg, statement))
@@ -619,18 +672,38 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
     sort!(events; by = ((statement, event),) -> (event.order, statement))
     dimensions = isnothing(sizes) ? nothing : constant_dimensions(walk, something(sizes))
     pair = kind == AllocationKind.broadcast ? rebind_pair(walk, flow, users, spans, written, index, block) : nothing
-    return ArrayLife(spans[index], lines[index], kind, dimensions, ArrayEvent[event for (_, event) in events], pair)
+    return ArrayLife(spans[index], lines[index], kind, field, dimensions, ArrayEvent[event for (_, event) in events], pair)
 end
 
-"""Arrays that unit `walk` allocates (`lifecycle.md`), with source statement (`lines`) and span (`spans`) of each IR statement."""
+"""Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
+struct ArraySource
+    statement::Int
+    kind::AllocationKind.T
+    field::Union{Nothing, FieldKey, OpenLoad}
+    callee::Any
+    operands::Vector{Any}
+end
+
+"""
+Arrays that unit `walk` allocates or loads from package struct field (`lifecycle.md`), with source statement (`lines`)
+and span (`spans`) of each IR statement.
+"""
 function unit_arrays(walk::Walk, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Vector{ArrayLife}
     Base.require_one_based_indexing(lines, spans)
-    found = Tuple{Int, Tuple{AllocationKind.T, Any, Vector{Any}}}[]
+    found = ArraySource[]
     for index in 1:length(walk.ir.stmts)
         allocated = allocation(walk, index)
-        isnothing(allocated) || push!(found, (index, something(allocated)))
+        if !isnothing(allocated)
+            kind, callee, operands = something(allocated)
+            push!(found, ArraySource(index, kind, nothing, callee, operands))
+            continue
+        end
+        field = field_load(walk, index)
+        isnothing(field) && continue
+        callee, operands = call_parts(walk, walk.ir.stmts[index][:stmt])
+        push!(found, ArraySource(index, AllocationKind.field, field, callee, something(operands)))
     end
     isempty(found) && return ArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)
-    return ArrayLife[array_life(walk, flow, users, lines, spans, written, index, allocated...) for (index, allocated) in found]
+    return ArrayLife[array_life(walk, flow, users, lines, spans, written, source.statement, source.kind, source.field, source.callee, source.operands) for source in found]
 end

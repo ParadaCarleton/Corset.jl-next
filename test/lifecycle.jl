@@ -9,8 +9,8 @@ include("compilation.jl")
 
 const CASE = joinpath(@__DIR__, "lifecycle", "LifecycleCases")
 
-"""Fixture module and `lifecycle` stage facts of `LifecycleCases`."""
-function case_facts()::Tuple{Module, Facts.LifecycleFacts}
+"""Fixture module, package facts and `lifecycle` stage facts of `LifecycleCases`."""
+function case_facts()::@NamedTuple{cases::Module, package::Facts.PackageFacts, lifecycle::Facts.LifecycleFacts}
     sources = Corset.Discovery.discover(CASE; environment = nothing)
     push!(LOAD_PATH, CASE)
     loaded = try
@@ -20,10 +20,11 @@ function case_facts()::Tuple{Module, Facts.LifecycleFacts}
     end
     _, _, units, _ = infer_package(loaded.facts, loaded.sources.files, nothing, nothing)
     run = Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
-    return first(loaded.facts.modules), lifecycle_facts(loaded.facts, run.ordered)
+    return (; cases = first(loaded.facts.modules), package = loaded.facts, lifecycle = lifecycle_facts(loaded.facts, run.ordered))
 end
 
-const CASES, FACTS = case_facts()
+const FOUND = case_facts()
+const CASES, PACKAGE, FACTS = FOUND.cases, FOUND.package, FOUND.lifecycle
 
 """Arrays that fixture method `name` allocates; fixture names are unique."""
 arrays(name::Symbol)::Vector{ArrayLife} = only(found for found in FACTS.methods if found.site.method.name == name).arrays
@@ -55,7 +56,7 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     @test !any(found -> found.site.method.name == :from_helper, FACTS.methods)
     # Generated method lowers other code per unit: its arrays are blind spot.
     @test !any(found -> found.site.method.name == :generated_sum, FACTS.methods) && CASES.generated_sum([1.0]) == 1.0
-    @test [spot.cause for spot in FACTS.blind_spots] == [Corset.Lifecycle.GENERATED_ARRAY]
+    @test [spot.cause for spot in FACTS.blind_spots] == fill(Corset.Lifecycle.GENERATED_ARRAY, 2)
     @test only_events(:helper) == [(ESCAPE, UNKNOWN, Int[], SURE, false)]
     @test all(found -> all(array -> issorted(event.order for event in array.events), found.arrays), FACTS.methods)
 end
@@ -178,7 +179,7 @@ end
     event(path::ArrayPath.T)::Facts.ArrayEvent = Facts.ArrayEvent(span(5), READ, WHOLE, Int[], path, :sum, 1, nothing, false, 2)
     write = Facts.ArrayEvent(span(3), WRITE, ELEMENT, [1], SURE, :setindex!, 1, nothing, false, 1)
     life(dimensions::Vector{Int}, events::Vector{Facts.ArrayEvent}, rebind::Union{Nothing, Facts.Rebind})::ArrayLife =
-        ArrayLife(span(1), 1, AllocationKind.filled, dimensions, events, rebind)
+        ArrayLife(span(1), 1, AllocationKind.filled, nothing, dimensions, events, rebind)
     merged = Corset.Lifecycle.merged_array([life([2], [event(SURE)], Facts.Rebind(span(9), true, true, false)), life([3], [event(LOOP), write], Facts.Rebind(span(9), false, true, true))])
     # Each event once with its worst path, in statement order; event that one unit lacks is `branch` at best.
     @test events(merged) == [(WRITE, ELEMENT, [1], BRANCH, false), (READ, WHOLE, Int[], LOOP, false)]
@@ -190,12 +191,73 @@ end
     @test specializations(Corset, Base) == before
     @test events(merged_bare) == [(WRITE, ELEMENT, [2], SURE, false)]
     # Source statement tells apart allocations of one span, also when unit lacks one of them.
-    @test Corset.Lifecycle.array_key(life([2], [write], nothing)) != Corset.Lifecycle.array_key(ArrayLife(span(1), 2, AllocationKind.filled, [2], [write], nothing))
+    @test Corset.Lifecycle.array_key(life([2], [write], nothing)) != Corset.Lifecycle.array_key(ArrayLife(span(1), 2, AllocationKind.filled, nothing, [2], [write], nothing))
     # Dimensions only when units agree.
     @test isnothing(merged.dimensions) && merged.rebind == Facts.Rebind(span(9), false, true, false)
     @test Corset.Lifecycle.merged_array([life([2], [event(BRANCH)], nothing), life([2], [event(SURE)], nothing)]).dimensions == [2]
     @test isnothing(Corset.Lifecycle.merged_rebind(Union{Nothing, Facts.Rebind}[Facts.Rebind(span(9), true, true, true), nothing]))
     @test isnothing(Corset.Lifecycle.merged_rebind(Union{Nothing, Facts.Rebind}[Facts.Rebind(span(9), true, true, true), Facts.Rebind(span(8), true, true, true)]))
+end
+
+@testset "field arrays" begin
+    key(type::String, name::Union{Nothing, Symbol})::Facts.FieldKey = Facts.FieldKey("LifecycleCases.$type", name)
+    loaded = only(arrays(:scratch_sum))
+    @test loaded.kind == AllocationKind.field && loaded.field == key("Work", :buffer) && isnothing(loaded.dimensions)
+    @test events(loaded) == [(SHAPE, UNKNOWN, Int[], SURE, false), (WRITE, WHOLE, Int[], SURE, false), (WRITE, ELEMENT, [1], SURE, false), (WRITE, WHOLE, Int[], SURE, false), (READ, WHOLE, Int[], SURE, false)]
+    # Position names field too; source of other extent writes unknown part.
+    again = only(arrays(:scratch_again))
+    @test again.field == key("Work", :buffer) && first(events(again)) == (SHAPE, UNKNOWN, Int[], SURE, false) && events(again)[2][1:2] == (WRITE, UNKNOWN)
+    @test only(arrays(:dynamic_load)).field == key("Dynamic", nothing)
+    @test only(arrays(:leaked)).field == key("Leaky", :leak)
+    # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
+    @test FACTS.scratch == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Work", :buffer)]
+    # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
+    @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
+    # Load of `Any` field can be array: its read fails field that other method fills.
+    @test only(arrays(:held_read)).field == key("Holder", :held) && Corset.Lifecycle.refilled(only(arrays(:held_filled)))
+    # Parameter field bounded by `Vector` through other parameter counts as `Array`.
+    @test key("Bounded", :bounded) in FACTS.scratch
+    # Field not declared `Array`: write can change length of other array type, so refilled load still fails field.
+    @test only(arrays(:tape_sum)).field == key("Tape", :strip) && Corset.Lifecycle.refilled(only(arrays(:tape_sum)))
+    # Receiver of several structs (union, abstract field, `Any`): open load fails field of its name in each struct it
+    # meets, unless refilled. Package `getproperty` that receiver can run makes name unknown: it fails every field.
+    open_field(name::Symbol)::Facts.OpenLoad = only(arrays(name)).field
+    @test open_field(:union_read) == Facts.OpenLoad(Union{CASES.Plate, CASES.Dish}, :plate, Union{}) && open_field(:rack_read) == Facts.OpenLoad(CASES.Tray, :rim, Union{})
+    @test open_field(:union_read).custom == Union{} && open_field(:any_read) == Facts.OpenLoad(Any, :lid, CASES.Knob)
+    @test open_field(:panel_fill) == Facts.OpenLoad(CASES.Dial, :knob, CASES.Knob) && Corset.Lifecycle.refilled(only(arrays(:knob_fill)))
+    @test !any(in(FACTS.scratch), [key("Plate", :plate), key("Cup", :rim), key("Pot", :lid), key("Knob", :knob)])
+    @test Corset.Lifecycle.refilled(only(arrays(:union_fill))) && Corset.Lifecycle.refilled(only(arrays(:panel_fill)))
+    # Length persists between calls: resize fails field.
+    @test first(events(only(arrays(:resized_fill))))[1] == RESIZE && !Corset.Lifecycle.refilled(only(arrays(:resized_fill)))
+    # `isassigned` reads slot state that earlier fill leaves: it fails field before refill.
+    @test first(events(only(arrays(:slots_seen))))[1] == SHAPE && !Corset.Lifecycle.refilled(only(arrays(:slots_seen)))
+    site(name::Symbol)::Facts.MethodSite = only(site for site in PACKAGE.methods if site.method.name == name)
+    @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
+    # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
+    scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
+    @test scratch(Facts.MethodSite[]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
+    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners)]
+    # Unproven method that can reach struct through argument fails its fields, named or not.
+    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged)]
+    # Callable object reaches own struct.
+    callable = only(site for site in PACKAGE.methods if site.method.sig <: Tuple{CASES.Work})
+    @test scratch([callable]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged)]
+    # Abstract argument can hold any struct; concrete struct without such field holds none.
+    @test isempty(scratch([site(:corner_total)])) && scratch([site(:memo_first)]) == scratch(Facts.MethodSite[])
+    # Struct missing from package structs: proof fails.
+    @test isempty(Corset.Lifecycle.scratch_fields(FACTS.methods, Facts.MethodSite[], Facts.StructSite[]))
+    @test Corset.Lifecycle.refilled(loaded)
+    @test Corset.Lifecycle.refilled(again)
+    @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
+    @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
+    @test !CASES.slots_seen(CASES.Slots(Vector{String}(undef, 1)))
+    @test CASES.union_read(CASES.Plate([1.0]), CASES.Dish([2.0]), false) == 2.0 == CASES.rack_read(CASES.Rack(CASES.Cup([2.0]))) == CASES.any_read(CASES.Pot([2.0]))
+    @test CASES.union_fill(CASES.Pan(zeros(2)), CASES.Cup(zeros(2)), true) == 2.0 == CASES.panel_fill(CASES.Panel(CASES.Knob(ones(2)))) + 2.0
+    @test CASES.plate_fill(CASES.Plate(ones(2))) == CASES.cup_fill(CASES.Cup(ones(2))) == CASES.pot_fill(CASES.Pot(ones(2))) == CASES.pan_fill(CASES.Pan(ones(2))) == CASES.gauge_fill(CASES.Gauge(ones(2))) == CASES.knob_fill(CASES.Knob(ones(2))) == 0.0
+    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.tape_sum(CASES.Tape(CASES.Strip(ones(3), 2))) == 0.0 == CASES.bounded_sum(CASES.Bounded{Vector{Float64}, Vector{Float64}}(ones(2))) && CASES.work_size(CASES.Work(zeros(2), 2)) == 2 == CASES.Work(zeros(2), 2)()
+    @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
+    @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)
+    @test Corset.Lifecycle.names_field(site(:dynamic_load), :size) && !Corset.Lifecycle.names_field(site(:memo_first), :buffer)
 end
 
 @testset "holder types" begin
