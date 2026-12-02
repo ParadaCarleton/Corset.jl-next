@@ -99,7 +99,8 @@ end
 
 """Whether Julia generated `method`: closure, keyword body or keyword sorter. Signatures there repeat user methods."""
 function generated(method::Method)::Bool
-    startswith(string(method.name), '#') && return true
+    # Keyword body alone has keyword slots; inner constructor body has name `_`.
+    (startswith(string(method.name), '#') || method.nkw > 0) && return true
     signature = Base.unwrap_unionall(method.sig)
     return !isempty(signature.parameters) && signature.parameters[1] === typeof(Core.kwcall)
 end
@@ -617,8 +618,13 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     # Argument uses follow closures and keyword bodies, which have no site; `probed` reads site methods only.
     bodies = lowered_bodies(methods)
     sited = Base.IdSet{Method}(site.method for site in sites)
+    keyword_bodies = keyword_body_sites(sites)
+    # Method with two sites gives two store regions.
+    for site in keyword_bodies
+        site.method in sited && error("keyword body $(site.method) has site of its own")
+    end
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_body_sites(sites), overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end
