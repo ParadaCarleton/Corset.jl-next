@@ -303,7 +303,7 @@ end
             file = joinpath(depot, "packages", "Lib", "slug", "src", "Lib.jl")
             mkpath(dirname(file))
             write(file, "draw() = rand()\n")
-            empty = Summaries.empty_summary(false)
+            empty = Summaries.empty_summary(false, true)
             drawing = Summary((name === :rng ? Summaries.DefaultRng(false, true, LineNumberNode(1, Symbol(file)), Method[], 1) : getfield(empty, name) for name in fieldnames(Summary))...)
             pushfirst!(DEPOT_PATH, depot)
             try

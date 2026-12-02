@@ -245,7 +245,9 @@ end
 Transfer call at `index` that reaches variants of `callees` (`engine.md`, Calls, steps 3 to 5): one applies its
 summary, or leaves callback record for caller when `defers`; more join their summaries and resolve their records here.
 Access every member makes keeps most doubt among them; access only some make takes doubt of dispatch between them
-(`open_doubt`). Accesses go into `writes` and `reads`. `task`: call runs body of new task (`apply!`).
+(`open_doubt`). Member that never returns ends caller outside catching `try` and task body: access it lacks still
+takes place whenever call returns.
+Accesses go into `writes` and `reads`. `task`: call runs body of new task (`apply!`).
 """
 function dispatch!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees, defers::Bool, task::Bool)::Nothing
     variants = callees.variants[index]
@@ -260,8 +262,10 @@ function dispatch!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, in
         apply!(flow, member_writes[member], member_reads[member], index, summary!(callees, variant), variant, operands, false, callees, task)
     end
     partial = open_doubt(flow, operands)
-    join_accesses!(writes, member_writes, partial)
-    join_accesses!(reads, member_reads, partial)
+    ends = !task && !(index in flow.caught)
+    returns = [!ends || summary!(callees, variant).returns for variant in variants]
+    join_accesses!(writes, member_writes, returns, partial)
+    join_accesses!(reads, member_reads, returns, partial)
     return nothing
 end
 
@@ -297,17 +301,20 @@ end
 
 """
 Record in `table` join of accesses of each member in `members`: most doubt among members, cause of first member with
-most doubtful level. Access absent from some member is at least `partial`: operand types decide which member runs.
+most doubtful level. Access absent from some member that `returns` is at least `partial`: operand types decide which
+member runs. Members that never return count when none returns.
 Blind access counts as absent beside exact one: blind spot of one member leaves write of other `possible`.
 """
-function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, partial::Doubt)::Nothing
+function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
+    counted = any(returns) ? returns : fill(true, length(members))
     for key in union(keys.(members)...)
         present = [member[key] for member in members if haskey(member, key)]
         exact = [effect for effect in present if level_of(effect.doubt) != Level.blind]
         found = isempty(exact) ? present : exact
         first_worst = reduce((first, second) -> level_of(second.doubt) > level_of(first.doubt) ? second : first, found)
         doubt = reduce(most, (effect.doubt for effect in found))
-        length(found) == length(members) || (doubt = most(doubt, partial))
+        makes(member::OriginAccesses)::Bool = haskey(member, key) && (isempty(exact) || level_of(member[key].doubt) != Level.blind)
+        all(makes(member) for (member, count) in zip(members, counted) if count) || (doubt = most(doubt, partial))
         effect = Effect(doubt, first_worst.cause, first_worst.reason)
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
     end

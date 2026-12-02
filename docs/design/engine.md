@@ -133,6 +133,9 @@ Resolution of each call statement, first match wins:
 5. Run-time dispatch in package code with at most 3 matching methods: join their summaries. All agree: their certainty. Disagree: `possible`.
    Access that some members lack takes sources of open operands, as open dispatch does: operand types pick member.
    Blind access of one member and exact access of another disagree: join gives `possible`.
+   Union argument splits as Julia inference does (`max_union_splitting`): instance per member combination, library code too.
+   Member with inferred return type `Union{}` never returns: access it lacks keeps certainty of other members.
+   Call inside catching `try`, or in task body, counts every member: throw there need not end caller.
 6. Base interface function with documented contract (`setindex!` writes collection; `length` reads only; `view` result lies within array). Breach in package method is finding.
 7. Else open: `possible` write on operands; result may point into operands, one direction, and to `unknown`.
    `TaskLocalRNG` holds no object: operand that is or holds one gets open call `possible` default RNG write on `unknown`.
@@ -384,7 +387,8 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Local cache shares that limit between runs with other `ENV`. Julia precompile cache also never checks host values.
 - Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.
 - No key: package code, `Main` code, root without project file, unknown edge form, or edge target without node.
-- Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.
+- Solve of shared variant stays inside native edges of its node. Folded call and callee limit can leave them.
+- Dispatch splits union arguments and widens `@nospecializeinfer` signatures as Julia inference does: those instances are native edges.
 - Core methods of `!==` and `>:` count as inside: inference reads them as `===` and `<:`. Closure key holds their other methods.
 - Variant whose solve reaches package code or unshared variant stays out. Summary with callback record stays out: caller needs record variants too.
 - Throw helper verdict reads every method of callee. Entry keeps each verdict its closure read; hit checks each again.

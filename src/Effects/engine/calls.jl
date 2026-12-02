@@ -320,14 +320,31 @@ Limit 8 reached 20 times more instances on Distances. Library code joins none (`
 """
 const JOIN_LIMIT = 3
 
+"""Most union member combinations native inference splits call into (`CC.find_method_matches`)."""
+const UNION_SPLITS = CC.InferenceParams().max_union_splitting
+
+"""Instance native inference specializes `match` to: signature widened for `@nospecializeinfer` method."""
+function specialized(match::Core.MethodMatch)::Core.MethodInstance
+    method = match.method
+    signature = CC.is_nospecializeinfer(method) ? CC.get_nospecializeinfer_sig(method, match.spec_types, match.sparams) : match.spec_types
+    return CC.specialize_method(method, signature, match.sparams)
+end
+
 """
-Instances of methods call with argument `types` can reach in `world`, each specialized to call; `nothing` past
-`limit` methods.
+Instances of methods call with argument `types` can reach in `world`, as native inference specializes them
+(`specialized`); `nothing` past `limit` methods. Union arguments that native inference splits give instance per
+member combination, so library cache closure keys (native edges) name them.
 """
 function dispatch(types::AbstractVector{Any}, world::UInt, limit::Integer)::Union{Nothing, Vector{Core.MethodInstance}}
     matches = Base._methods_by_ftype(Tuple{types...}, limit, world)
     matches isa Vector || return nothing
-    return Core.MethodInstance[CC.specialize_method(match::Core.MethodMatch) for match in matches]
+    # CC takes `Vector{Any}`; `convert` returns `types` itself when it is one.
+    arguments = convert(Vector{Any}, types)
+    CC.is_union_split_eligible(CC.fallback_lattice, arguments, UNION_SPLITS) || return Core.MethodInstance[specialized(match) for match in matches]
+    # Combination matches subset of methods of unsplit call, so it stays within `limit`. Split mutates
+    # its input while it runs, so it takes copy: caller vector can be shared between tasks.
+    splits = (Base._methods_by_ftype(CC.argtypes_to_type(combination), limit, world)::Vector for combination in CC.switchtupleunion(CC.fallback_lattice, copy(arguments)))
+    return unique!(Core.MethodInstance[specialized(match) for found in splits for match in found])
 end
 
 """

@@ -1198,7 +1198,10 @@ Branch on <code>===</code> of two constants folds too: <code>getproperty(::Task,
 <li>Static call on callable holding object below caller parameter: callee stores and result apply now. Accesses go into callback record for caller.</li>
 <li>Run-time dispatch in package code with at most 3 matching methods: join their summaries. All agree: their certainty. Disagree: <code>possible</code>.
 Access that some members lack takes sources of open operands, as open dispatch does: operand types pick member.
-Blind access of one member and exact access of another disagree: join gives <code>possible</code>.</li>
+Blind access of one member and exact access of another disagree: join gives <code>possible</code>.
+Union argument splits as Julia inference does (<code>max_union_splitting</code>): instance per member combination, library code too.
+Member with inferred return type <code>Union{}</code> never returns: access it lacks keeps certainty of other members.
+Call inside catching <code>try</code>, or in task body, counts every member: throw there need not end caller.</li>
 <li>Base interface function with documented contract (<code>setindex!</code> writes collection; <code>length</code> reads only; <code>view</code> result lies within array). Breach in package method is finding.</li>
 <li>Else open: <code>possible</code> write on operands; result may point into operands, one direction, and to <code>unknown</code>.
 <code>TaskLocalRNG</code> holds no object: operand that is or holds one gets open call <code>possible</code> default RNG write on <code>unknown</code>.
@@ -1460,7 +1463,8 @@ Other code that writes holder state or replaces holder writes memory, initialize
 <li>Local cache shares that limit between runs with other <code>ENV</code>. Julia precompile cache also never checks host values.</li>
 <li>Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.</li>
 <li>No key: package code, <code>Main</code> code, root without project file, unknown edge form, or edge target without node.</li>
-<li>Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.</li>
+<li>Solve of shared variant stays inside native edges of its node. Folded call and callee limit can leave them.</li>
+<li>Dispatch splits union arguments and widens <code>@nospecializeinfer</code> signatures as Julia inference does: those instances are native edges.</li>
 <li>Core methods of <code>!==</code> and <code>&gt;:</code> count as inside: inference reads them as <code>===</code> and <code>&lt;:</code>. Closure key holds their other methods.</li>
 <li>Variant whose solve reaches package code or unshared variant stays out. Summary with callback record stays out: caller needs record variants too.</li>
 <li>Throw helper verdict reads every method of callee. Entry keeps each verdict its closure read; hit checks each again.</li>
