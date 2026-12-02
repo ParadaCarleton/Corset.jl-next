@@ -58,19 +58,29 @@ field name that is no constant has name `nothing`: it can load any field.
     name::Union{Nothing, Symbol}
 end
 
+"""
+Field load whose receiver can be several structs (`Union`, abstract type, `Any`): receiver type, field name (`nothing`:
+any field), and `custom` receiver types that package `getproperty` methods serve (name there can mean any field).
+"""
+@auto_hash_equals struct OpenLoad
+    receiver::Type
+    name::Union{Nothing, Symbol}
+    custom::Type
+end
+
 """Key of struct family of `type` in `FieldKey`: module path and name, same for each parameter and for copy of module."""
 type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
 
 """
 Array that package method allocates or loads from field: allocation span, source statement of allocation (`statement`:
-same in each unit), kind, loaded field (`nothing` for allocation), constant dimensions (`nothing`: unknown), events in
+same in each unit), kind, loaded field (`nothing` for allocation; `OpenLoad` for receiver of several structs), constant dimensions (`nothing`: unknown), events in
 source statement order, and rebind pair (`nothing`: none).
 """
 struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
-    field::Union{Nothing, FieldKey}
+    field::Union{Nothing, FieldKey, OpenLoad}
     dimensions::Union{Nothing, Vector{Int}}
     events::Vector{ArrayEvent}
     rebind::Union{Nothing, Rebind}

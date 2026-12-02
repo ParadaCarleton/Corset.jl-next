@@ -132,6 +132,30 @@ struct Square <: Shape; corners::Vector{Float64}; end
 struct Circle <: Shape; corners::Vector{Float64}; end
 corner_total(s::Shape) = (b = s.corners; fill!(b, 1.0); sum(b))
 struct Slots; slots::Vector{String}; end
+# Open loads: receiver of several structs (union, abstract field, `Any`).
+struct Plate; plate::Vector{Float64}; end
+struct Dish; plate::Vector{Float64}; end
+plate_fill(p::Plate) = (b = p.plate; fill!(b, 0.0); sum(b))
+union_read(p::Plate, d::Dish, flag::Bool) = (flag ? p : d).plate[1]
+abstract type Tray end
+struct Cup <: Tray; rim::Vector{Float64}; end
+cup_fill(c::Cup) = (b = c.rim; fill!(b, 0.0); sum(b))
+struct Rack; tray::Tray; end
+rack_read(r::Rack) = r.tray.rim[1]
+struct Pot; lid::Vector{Float64}; end
+pot_fill(p::Pot) = (b = p.lid; fill!(b, 0.0); sum(b))
+any_read(x::Any) = x.lid[1]
+struct Pan; pan::Vector{Float64}; end
+pan_fill(p::Pan) = (b = p.pan; fill!(b, 0.0); sum(b))
+union_fill(p::Pan, c::Cup, flag::Bool) = (b = (flag ? p : c).pan; fill!(b, 1.0); sum(b))
+abstract type Dial end
+struct Knob <: Dial; knob::Vector{Float64}; end
+Base.getproperty(k::Knob, name::Symbol) = getfield(k, name)
+knob_fill(k::Knob) = (b = getfield(k, :knob); fill!(b, 0.0); sum(b))
+struct Gauge <: Dial; gauge::Vector{Float64}; end
+gauge_fill(g::Gauge) = (b = g.gauge; fill!(b, 0.0); sum(b))
+struct Panel; dial::Dial; end
+panel_fill(p::Panel) = (b = p.dial.knob; fill!(b, 0.0); sum(b))
 slots_seen(s::Slots) = (b = s.slots; seen = isassigned(b, 1); fill!(b, ""); seen)
 
 end

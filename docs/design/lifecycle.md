@@ -30,6 +30,7 @@ Field array: array that unit loads from field of package struct (`x.f`, `getfiel
 
 - Load: `getfield`, or `getproperty` of Base default method, with constant field name on value of package struct type, with result type that can be array (`Any` too). Load gets events and paths as allocation does.
 - Load with field name that is no constant, or package `getproperty` method, can load any field: it fails proof of every field of its struct.
+- Load from receiver of several structs (`Union`, abstract type, `Any`) with result that can be array is open load. Open load that is not refilled fails field of its name in each package struct that receiver meets; open load without constant name fails every field of those structs. Struct whose package `getproperty` method open load can run fails every field.
 - Extent of loaded array is unknown: write that needs size proof (`copyto!` from other array, prefix write) covers `unknown`.
 - Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.
 - Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has `sure` `whole` write before its first `read` or `isassigned` (slot state persists), and that write acts on array itself, not through view.

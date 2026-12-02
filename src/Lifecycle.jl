@@ -2,7 +2,7 @@
 module Lifecycle
 
 using AutoHashEquals: @auto_hash_equals
-using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, PackageFacts, Rebind, Span, StructSite, argument_type, tuple_parameters, type_key
+using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, OpenLoad, PackageFacts, Rebind, Span, StructSite, argument_type, tuple_parameters, type_key
 using ..Effects: HOLD_DEPTH, UnitEffects, can_hold
 
 """Blind spot cause of array in generated method: units lower other code, so no statement names one array over them."""
@@ -17,16 +17,20 @@ allocations one span; units of abstract argument can load field of other struct 
     first_byte::Int
     last_byte::Int
     statement::Int
-    field::Union{Nothing, FieldKey}
+    field::Union{Nothing, FieldKey, OpenLoad}
 end
 
 """Merge key of `array` (`ArrayKey`)."""
 array_key(array::ArrayLife)::ArrayKey = ArrayKey(array.site.file, array.site.first_byte, array.site.last_byte, array.statement, array.field)
 
-"""Order of `key`: `FieldKey` has no `isless`, so loads from two structs at one statement compare by type and name."""
-function sort_key(key::ArrayKey)::Tuple{String, Int, Int, Int, String, String}
-    field = isnothing(key.field) ? ("", "") : (something(key.field).type, string(something(key.field).name))
-    return (key.file, key.first_byte, key.last_byte, key.statement, field...)
+"""
+Order of `key`: `FieldKey` has no `isless`, so loads from two structs at one statement compare by type and name;
+`OpenLoad` comes after, by receiver text.
+"""
+function sort_key(key::ArrayKey)::Tuple{String, Int, Int, Int, Int, String, String}
+    field = key.field
+    loaded = field isa FieldKey ? (0, field.type, string(field.name)) : field isa OpenLoad ? (1, string(field.receiver), string(field.name)) : (0, "", "")
+    return (key.file, key.first_byte, key.last_byte, key.statement, loaded...)
 end
 
 """
@@ -114,16 +118,24 @@ end
 """
 Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
 `refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field or reach
-struct (`reaches_struct`). Field of struct missing from `structs` fails, as does field not declared `Array`: write
-that proof cannot see can change length of other array type, and shape read before refill sees it.
+struct (`reaches_struct`). `OpenLoad` that is not refilled, or has no name, fails field of its name (any field) in each
+struct its receiver meets; struct that its `custom` type meets fails every field. Field of struct missing from `structs`
+fails, as does field not declared `Array`: write that proof cannot see can change length of other array type, and shape
+read before refill sees it.
 """
 function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::AbstractVector{MethodSite}, structs::AbstractVector{StructSite})::Vector{FieldKey}
-    loads = [something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field]
-    failed = Set{FieldKey}(something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field && !refilled(array))
+    found = [(field = array.field, full = refilled(array)) for method in methods for array in method.arrays if array.kind == AllocationKind.field]
+    loads = FieldKey[field for (; field) in found if field isa FieldKey]
+    failed = Set{FieldKey}(field for (; field, full) in found if field isa FieldKey && !full)
+    open = [(; load = field, full) for (; field, full) in found if field isa OpenLoad]
     dynamic = Set{String}(key.type for key in loads if isnothing(key.name))
     types = Dict{String, Type}(type_key(Base.unwrap_unionall(site.type)::DataType) => site.type for site in structs)
+    function opened(key::FieldKey)::Bool
+        meets(type::Type)::Bool = typeintersect(type, types[key.type]) !== Union{}
+        return any(((; load, full),) -> meets(load.receiver) && (isnothing(load.name) || meets(load.custom) || load.name === key.name && !full), open)
+    end
     function kept(key::FieldKey)::Bool
-        (key in failed || key.type in dynamic || !haskey(types, key.type)) && return false
+        (key in failed || key.type in dynamic || !haskey(types, key.type) || opened(key)) && return false
         declared = fieldtype(Base.unwrap_unionall(types[key.type])::DataType, something(key.name))
         # Parameter field (`buffer::T` with `T <: Vector`, or `T <: S <: Vector`) holds subtype of its bound.
         bound = declared

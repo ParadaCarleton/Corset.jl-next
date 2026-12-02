@@ -1561,6 +1561,7 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <ul>
 <li>Load: <code>getfield</code>, or <code>getproperty</code> of Base default method, with constant field name on value of package struct type, with result type that can be array (<code>Any</code> too). Load gets events and paths as allocation does.</li>
 <li>Load with field name that is no constant, or package <code>getproperty</code> method, can load any field: it fails proof of every field of its struct.</li>
+<li>Load from receiver of several structs (<code>Union</code>, abstract type, <code>Any</code>) with result that can be array is open load. Open load that is not refilled fails field of its name in each package struct that receiver meets; open load without constant name fails every field of those structs. Struct whose package <code>getproperty</code> method open load can run fails every field.</li>
 <li>Extent of loaded array is unknown: write that needs size proof (<code>copyto!</code> from other array, prefix write) covers <code>unknown</code>.</li>
 <li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
 <li>Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code> or <code>isassigned</code> (slot state persists), and that write acts on array itself, not through view.</li>

@@ -88,28 +88,49 @@ function package_struct(walk::Walk, @nospecialize(type::Any))::Union{Nothing, Da
     return body.name.module in walk.modules ? body : nothing
 end
 
+"""Whether field load from `type` can read struct that no single key names: `Union`, abstract type or `Any`."""
+function open_receiver(@nospecialize(type::Any))::Bool
+    body = Base.unwrap_unionall(type)
+    return (body isa Union || body isa DataType && isabstracttype(body)) && !(type <: Union{Type, Module})
+end
+
+"""
+Receiver types of package `getproperty` methods that call on `object` can run (`Any` when match fails): name there can
+mean any field. Methods of other modules read no package field: proof treats fields as package internals.
+"""
+function package_getproperty(walk::Walk, @nospecialize(object::Type))::Type
+    matches = Base._methods_by_ftype(Tuple{typeof(getproperty), object, Symbol}, -1, walk.world)
+    matches isa Vector || return Any
+    return Union{(something(argument_type(match.method, 1)) for match in matches if match.method.module in walk.modules)...}
+end
+
 """
 Field that statement `index` of `walk` loads from package struct (`lifecycle.md`, Field arrays): `getfield`, or
 `getproperty` that only Base default method serves, with constant name and result that can be array (`Any` too). Name
-that is no constant, or package `getproperty` method, gives key without name. `nothing` for other statement.
+that is no constant, or package `getproperty` method, gives key without name. Receiver of several structs
+(`open_receiver`) gives `OpenLoad` when result can be array; position name gives `nothing` name there, and package
+`getproperty` receivers go in its `custom` type. `nothing` for other statement.
 """
-function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey}
+function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLoad}
     statement = walk.ir.stmts[index][:stmt]
     (statement isa Expr && statement.head === :call) || return nothing
     callee, operands = call_parts(walk, statement)
     (callee in (getfield, getproperty) && !isnothing(operands) && length(something(operands)) >= 2) || return nothing
     object = operand_type(walk, something(operands)[1])
     body = package_struct(walk, object)
-    isnothing(body) && return nothing
-    key = type_key(something(body))
+    array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
+    if isnothing(body)
+        (array && open_receiver(object)) || return nothing
+        constant = constant_value(walk, something(operands)[2])
+        return OpenLoad(object, constant isa Symbol ? constant : nothing, callee === getproperty ? package_getproperty(walk, object) : Union{})
+    end
     default = callee === getfield || generic_match(walk, Tuple{typeof(getproperty), object, Symbol}, Tuple{typeof(getproperty), Any, Symbol}) == Confidence.definite
-    default || return FieldKey(key, nothing)
-    name = constant_value(walk, something(operands)[2])
+    name = default ? constant_value(walk, something(operands)[2]) : nothing
+    key = type_key(something(body))
     generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
     name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
     name isa Symbol || return FieldKey(key, nothing)
-    result = CC.widenconst(walk.ir.stmts[index][:type])
-    return typeintersect(result, AbstractArray) === Union{} ? nothing : FieldKey(key, name)
+    return array ? FieldKey(key, name) : nothing
 end
 
 """
@@ -618,7 +639,7 @@ value, of `π` nodes, `identity` and `typeassert` of it, and of views and wrappe
 its `setindex!` event with whole write. `lines` and `spans` give source statement and span of each IR statement;
 `written` holds roots that `!` calls write (`written_roots`). Field load (`field`) has unknown extent.
 """
-function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, field::Union{Nothing, FieldKey}, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
+function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, field::Union{Nothing, FieldKey, OpenLoad}, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
     ir, value = walk.ir, Core.SSAValue(index)
     block = CC.block_for_inst(ir.cfg, index)
     path_of(statement::Integer)::ArrayPath.T = event_path(flow, block, CC.block_for_inst(ir.cfg, statement))
@@ -657,7 +678,7 @@ end
 struct ArraySource
     statement::Int
     kind::AllocationKind.T
-    field::Union{Nothing, FieldKey}
+    field::Union{Nothing, FieldKey, OpenLoad}
     callee::Any
     operands::Vector{Any}
 end

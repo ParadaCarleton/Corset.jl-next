@@ -210,7 +210,7 @@ end
     @test only(arrays(:dynamic_load)).field == key("Dynamic", nothing)
     @test only(arrays(:leaked)).field == key("Leaky", :leak)
     # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
-    @test FACTS.scratch == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Work", :buffer)]
+    @test FACTS.scratch == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Work", :buffer)]
     # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
     @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
     # Load of `Any` field can be array: its read fails field that other method fills.
@@ -219,6 +219,14 @@ end
     @test key("Bounded", :bounded) in FACTS.scratch
     # Field not declared `Array`: write can change length of other array type, so refilled load still fails field.
     @test only(arrays(:tape_sum)).field == key("Tape", :strip) && Corset.Lifecycle.refilled(only(arrays(:tape_sum)))
+    # Receiver of several structs (union, abstract field, `Any`): open load fails field of its name in each struct it
+    # meets, unless refilled. Package `getproperty` that receiver can run makes name unknown: it fails every field.
+    open_field(name::Symbol)::Facts.OpenLoad = only(arrays(name)).field
+    @test open_field(:union_read) == Facts.OpenLoad(Union{CASES.Plate, CASES.Dish}, :plate, Union{}) && open_field(:rack_read) == Facts.OpenLoad(CASES.Tray, :rim, Union{})
+    @test open_field(:union_read).custom == Union{} && open_field(:any_read) == Facts.OpenLoad(Any, :lid, CASES.Knob)
+    @test open_field(:panel_fill) == Facts.OpenLoad(CASES.Dial, :knob, CASES.Knob) && Corset.Lifecycle.refilled(only(arrays(:knob_fill)))
+    @test !any(in(FACTS.scratch), [key("Plate", :plate), key("Cup", :rim), key("Pot", :lid), key("Knob", :knob)])
+    @test Corset.Lifecycle.refilled(only(arrays(:union_fill))) && Corset.Lifecycle.refilled(only(arrays(:panel_fill)))
     # Length persists between calls: resize fails field.
     @test first(events(only(arrays(:resized_fill))))[1] == RESIZE && !Corset.Lifecycle.refilled(only(arrays(:resized_fill)))
     # `isassigned` reads slot state that earlier fill leaves: it fails field before refill.
@@ -227,13 +235,13 @@ end
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
     scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
-    @test scratch(Facts.MethodSite[]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
-    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners)]
+    @test scratch(Facts.MethodSite[]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
+    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners)]
     # Unproven method that can reach struct through argument fails its fields, named or not.
-    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
+    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged)]
     # Callable object reaches own struct.
     callable = only(site for site in PACKAGE.methods if site.method.sig <: Tuple{CASES.Work})
-    @test scratch([callable]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
+    @test scratch([callable]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged)]
     # Abstract argument can hold any struct; concrete struct without such field holds none.
     @test isempty(scratch([site(:corner_total)])) && scratch([site(:memo_first)]) == scratch(Facts.MethodSite[])
     # Struct missing from package structs: proof fails.
@@ -243,6 +251,9 @@ end
     @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
     @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
     @test !CASES.slots_seen(CASES.Slots(Vector{String}(undef, 1)))
+    @test CASES.union_read(CASES.Plate([1.0]), CASES.Dish([2.0]), false) == 2.0 == CASES.rack_read(CASES.Rack(CASES.Cup([2.0]))) == CASES.any_read(CASES.Pot([2.0]))
+    @test CASES.union_fill(CASES.Pan(zeros(2)), CASES.Cup(zeros(2)), true) == 2.0 == CASES.panel_fill(CASES.Panel(CASES.Knob(ones(2)))) + 2.0
+    @test CASES.plate_fill(CASES.Plate(ones(2))) == CASES.cup_fill(CASES.Cup(ones(2))) == CASES.pot_fill(CASES.Pot(ones(2))) == CASES.pan_fill(CASES.Pan(ones(2))) == CASES.gauge_fill(CASES.Gauge(ones(2))) == CASES.knob_fill(CASES.Knob(ones(2))) == 0.0
     @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.tape_sum(CASES.Tape(CASES.Strip(ones(3), 2))) == 0.0 == CASES.bounded_sum(CASES.Bounded{Vector{Float64}, Vector{Float64}}(ones(2))) && CASES.work_size(CASES.Work(zeros(2), 2)) == 2 == CASES.Work(zeros(2), 2)()
     @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
     @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)
