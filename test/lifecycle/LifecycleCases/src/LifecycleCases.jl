@@ -125,6 +125,8 @@ Base.getindex(s::Strip, i::Int) = s.data[i]
 Base.setindex!(s::Strip, x::Float64, i::Int) = (s.data[i] = x; s)
 struct Tape; strip::Strip; end
 tape_sum(t::Tape) = (s = t.strip; fill!(s, 0.0); sum(s))
+struct Bounded{S <: Vector{Float64}, T <: S}; bounded::T; end
+bounded_sum(b::Bounded{Vector{Float64}, Vector{Float64}}) = (v = b.bounded; fill!(v, 0.0); sum(v))
 abstract type Shape end
 struct Square <: Shape; corners::Vector{Float64}; end
 struct Circle <: Shape; corners::Vector{Float64}; end

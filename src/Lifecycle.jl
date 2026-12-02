@@ -124,7 +124,12 @@ function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::Abstrac
     function kept(key::FieldKey)::Bool
         (key in failed || key.type in dynamic || !haskey(types, key.type)) && return false
         declared = fieldtype(Base.unwrap_unionall(types[key.type])::DataType, something(key.name))
-        (declared isa Type && declared <: Array) || return false
+        # Parameter field (`buffer::T` with `T <: Vector`, or `T <: S <: Vector`) holds subtype of its bound.
+        bound = declared
+        while bound isa TypeVar
+            bound = bound.ub
+        end
+        (bound isa Type && bound <: Array) || return false
         return !any(site -> names_field(site, something(key.name)) || reaches_struct(site, types[key.type]), unproven)
     end
     return sort!(unique!(filter!(kept, filter(key -> !isnothing(key.name), loads))); by = key -> (key.type, something(key.name)))

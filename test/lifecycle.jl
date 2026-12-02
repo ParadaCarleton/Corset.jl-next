@@ -210,11 +210,13 @@ end
     @test only(arrays(:dynamic_load)).field == key("Dynamic", nothing)
     @test only(arrays(:leaked)).field == key("Leaky", :leak)
     # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
-    @test FACTS.scratch == [key("Circle", :corners), key("Square", :corners), key("Work", :buffer)]
+    @test FACTS.scratch == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Work", :buffer)]
     # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
     @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
     # Load of `Any` field can be array: its read fails field that other method fills.
     @test only(arrays(:held_read)).field == key("Holder", :held) && Corset.Lifecycle.refilled(only(arrays(:held_filled)))
+    # Parameter field bounded by `Vector` through other parameter counts as `Array`.
+    @test key("Bounded", :bounded) in FACTS.scratch
     # Field not declared `Array`: write can change length of other array type, so refilled load still fails field.
     @test only(arrays(:tape_sum)).field == key("Tape", :strip) && Corset.Lifecycle.refilled(only(arrays(:tape_sum)))
     # Length persists between calls: resize fails field.
@@ -223,13 +225,13 @@ end
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
     scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
-    @test scratch(Facts.MethodSite[]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
-    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Circle", :corners), key("Square", :corners)]
+    @test scratch(Facts.MethodSite[]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
+    @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners)]
     # Unproven method that can reach struct through argument fails its fields, named or not.
-    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
+    @test !Corset.Lifecycle.names_field(site(:work_size), :buffer) && scratch([site(:work_size)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
     # Callable object reaches own struct.
     callable = only(site for site in PACKAGE.methods if site.method.sig <: Tuple{CASES.Work})
-    @test scratch([callable]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
+    @test scratch([callable]) == [key("Bounded", :bounded), key("Circle", :corners), key("Square", :corners), key("Staged", :staged)]
     # Abstract argument can hold any struct; concrete struct without such field holds none.
     @test isempty(scratch([site(:corner_total)])) && scratch([site(:memo_first)]) == scratch(Facts.MethodSite[])
     # Struct missing from package structs: proof fails.
@@ -238,7 +240,7 @@ end
     @test Corset.Lifecycle.refilled(again)
     @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
     @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
-    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.tape_sum(CASES.Tape(CASES.Strip(ones(3), 2))) == 0.0 && CASES.work_size(CASES.Work(zeros(2), 2)) == 2 == CASES.Work(zeros(2), 2)()
+    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.tape_sum(CASES.Tape(CASES.Strip(ones(3), 2))) == 0.0 == CASES.bounded_sum(CASES.Bounded{Vector{Float64}, Vector{Float64}}(ones(2))) && CASES.work_size(CASES.Work(zeros(2), 2)) == 2 == CASES.Work(zeros(2), 2)()
     @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
     @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)
     @test Corset.Lifecycle.names_field(site(:dynamic_load), :size) && !Corset.Lifecycle.names_field(site(:memo_first), :buffer)
