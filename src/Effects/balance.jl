@@ -460,9 +460,11 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                             end
                         else
                             # Release that throws leaves its resource free: catch block sees it released.
-                            released = !isnothing(change) && something(change.step, 0) < 0
-                            thrown = released ? copy_path(path) : path
-                            released && apply_change!(thrown.counts, something(change), index)
+                            thrown = path
+                            if change isa HoldChange && something(change.step, 0) < 0
+                                thrown = copy_path(path)
+                                apply_change!(thrown.counts, change, index)
+                            end
                             add_path!(entries[destination], thrown) && push!(pending, destination)
                         end
                     end
