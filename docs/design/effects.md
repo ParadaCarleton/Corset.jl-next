@@ -203,6 +203,8 @@ Facts keep hold count per resource at normal exit and at each statement that may
 
 Argument and global writes. IO, RNG and private state exempt: private global is not public, no package method returns it, and its own package writes it.
 
+Scratch writes exempt too: write into array of scratch field (`lifecycle.md`, Field arrays). Each package reader refills it before it reads, so caller sees no change. Memo writes stay: reader that skips refill on cache hit reads old contents.
+
 ### Borrow checking
 
 Defer. Revisit for concurrency rules.

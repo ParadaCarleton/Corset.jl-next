@@ -1058,6 +1058,7 @@ Code lives in <code>src/Effects/</code>.</p>
 </ul>
 </div><div class="decision"><h3><code>!</code> scope</h3>
 <p>Argument and global writes. IO, RNG and private state exempt: private global is not public, no package method returns it, and its own package writes it.</p>
+<p>Scratch writes exempt too: write into array of scratch field (<code>lifecycle.md</code>, Field arrays). Each package reader refills it before it reads, so caller sees no change. Memo writes stay: reader that skips refill on cache hit reads old contents.</p>
 </div><div class="decision"><h3>Borrow checking</h3>
 <p>Defer. Revisit for concurrency rules.</p>
 </div>
@@ -1546,6 +1547,16 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <li>Constant dimension operands give length. Else length is unknown.</li>
 <li>Allocation in loop is new array each iteration. Its events count per iteration.</li>
 </ul>
+</div><div class="decision"><h3>Field arrays</h3>
+<p>Field array: array that unit loads from field of package struct (<code>x.f</code>, <code>getfield(x, :f)</code>). Key: struct type name and field name. <code>bang-convention</code> reads scratch fields (<code>effects.md</code>, <code>!</code> scope).</p>
+<ul>
+<li>Load: <code>getfield</code> with constant field name on value of package struct type, with <code>AbstractArray</code> result type. Load gets events and paths as allocation does.</li>
+<li>Extent of loaded array is unknown: write that needs size proof (<code>copyto!</code> from other array, prefix write) covers <code>unknown</code>.</li>
+<li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
+<li>Scratch field: no package method lets its array escape (return, store, call that can hold it). Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code>, and that write acts on array itself, not through view.</li>
+<li>Package method without lifecycle facts (blind spot, generated method) whose body names field (<code>.f</code>, <code>:f</code>) fails proof of that field.</li>
+<li>Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as <code>internal-access</code> treats names.</li>
+</ul>
 </div><div class="decision"><h3>Identity</h3>
 <ul>
 <li>Allocation value: SSA value of allocation, and <code>π</code> node or <code>typeassert</code> of it.</li>
@@ -1616,6 +1627,7 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 </div><div class="decision"><h3>Facts</h3>
 <ul>
 <li>Per package method: <code>ArrayLife</code> per allocation: site span, source statement, kind, constant dimensions, events in order, rebind pair.</li>
+<li>Per package: scratch fields, by struct type name and field name (Field arrays).</li>
 <li>Units of method merge by allocation span and source statement: mapping can give two allocations one span. Array of generated method is <code>lifecycle</code> blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.</li>
 <li>Event that one unit lacks is <code>branch</code> at best: that unit skips it.</li>
 <li>Dimensions and rebind pair stay only when all units agree. Each rebind condition holds only when it holds in each unit.</li>

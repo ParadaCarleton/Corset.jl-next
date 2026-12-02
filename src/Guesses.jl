@@ -147,7 +147,7 @@ const EVIDENCE_WIDTH = 40
 
 """Evidence text of `model` as `scope` prints it; wider parametric type prints name only (`EVIDENCE_WIDTH`)."""
 function evidence_text(model::Any, scope::Module)::String
-    text = sprint(show, model; context = :module => scope)
+    text = sprint(show, Facts.canonical_type(model); context = :module => scope)
     return length(text) > EVIDENCE_WIDTH && model isa DataType ? "$(nameof(model)){…}" : text
 end
 
