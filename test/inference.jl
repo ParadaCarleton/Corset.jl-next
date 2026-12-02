@@ -798,6 +798,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             kw(x::Int; by::Int = 1) = x + by
             mapped(xs::Vector{Int}) = map(x -> x + 1, xs)
             locked(guard::ReentrantLock, xs::Vector{Int}) = @lock guard copy(xs)
+            bounded(xs::Vector{<:Real}) = sum(xs)
         end
         loaded(added::Expr)::Module = redirect_stderr(() -> Core.eval(Relowered, Expr(:module, true, :Twice, Expr(:block, added, methods_below.args...))), devnull)
         functions(mod::Module)::Vector{Symbol} = [name for name in names(mod; all = true) if isdefined(mod, name) && getglobal(mod, name) isa Function && !(name in (:eval, :include, :added))]
@@ -811,11 +812,22 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         callees(mod::Module)::Vector{Union{Nothing, String}} = sort!([package_callee(:call => typeof(getglobal(mod, name)).name, Set([mod])) for name in functions(mod)]; by = string)
         texts(mod::Module)::Vector{String} = sort!([binding_text(mod, name) for name in functions(mod)])
         before = loaded(:(added(xs::Vector{Int}) = sum(xs)))
-        after = loaded(:(added(xs::Vector{Int}) = sum(x -> 2x, xs)))
+        # Anonymous type variable of edit (`#s1`) renumbers one of `bounded`.
+        after = loaded(:(added(xs::Vector{<:Integer}) = sum(x -> 2x, xs)))
         @test invokelatest(functions, before) != invokelatest(functions, after)
         @test invokelatest(store_keys, before) == invokelatest(store_keys, after)
         @test invokelatest(callees, before) == invokelatest(callees, after)
         @test invokelatest(texts, before) == invokelatest(texts, after)
+        # Type variable keeps user name; anonymous one loses counter, and shared stable name keeps structure.
+        anonymous(name::String)::UnionAll = (variable = TypeVar(Symbol(name), Real); UnionAll(variable, Vector{variable}))
+        @test digest(anonymous("#s1")) == digest(anonymous("#s875")) != digest(anonymous("T"))
+        @test digest(anonymous("#s1")) != digest(anonymous("#s1x")) && Corset.Cache.serialized(anonymous("#s1")) != Corset.Cache.serialized(anonymous("#s2"))
+        @test digest(anonymous("T#1")) != digest(anonymous("T#2")) && digest(anonymous("#s1")) != digest(anonymous("#s"))
+        function paired(same::Bool)::UnionAll
+            first_variable, second_variable = TypeVar(Symbol("#s1")), TypeVar(Symbol("#s2"))
+            return UnionAll(first_variable, UnionAll(second_variable, same ? Pair{first_variable, first_variable} : Pair{first_variable, second_variable}))
+        end
+        @test digest(paired(true)) != digest(paired(false))
         # Closure names count per function, so two closures of one function keep two names.
         @test stable_name(Relowered, Symbol("#f##0#f##1")) !== stable_name(Relowered, Symbol("#f##2#f##3"))
         # Distinct names stay distinct: counter becomes rank among names of same shape.

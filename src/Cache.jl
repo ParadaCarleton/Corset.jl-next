@@ -510,7 +510,8 @@ matches of `from` with `to` in each string it writes or reads (`Relocating`): en
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
 `OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). `stable` makes it write
-global and type names with ranks for lowering counters (`stable_name`): digest bytes only, since read would give other names.
+global and type names with ranks for lowering counters (`stable_name`), and anonymous type variable names without counter:
+digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -635,6 +636,33 @@ function Serialization.serialize_type_data(serializer::CacheSerializer, @nospeci
     for parameter in parameters
         serialize(serializer, parameter)
     end
+    return nothing
+end
+
+"""
+Name that lowering gives anonymous type variable (`Vector{<:Real}`): `#s` and counter, which code lowered earlier in
+same file or module moves.
+"""
+const TYPEVAR_COUNTER = r"^#s[0-9]+$"
+
+"""
+Stable name of type variable `name`: anonymous name (`TYPEVAR_COUNTER`) is `#s`; other name with `#` takes `#S` prefix;
+name without `#` stays. Prefix code: distinct names other than anonymous ones stay distinct. Code that reads anonymous
+name (`C.var.name`) can see counter change that digest skips: printing hides it, and keeping it misses store on edit.
+"""
+typevar_name(name::Symbol)::Symbol = occursin(TYPEVAR_COUNTER, String(name)) ? Symbol("#s") : contains(String(name), '#') ? Symbol("#S$name") : name
+
+"""
+Write `typevar` as Serialization does, with stable name (`typevar_name`) when `serializer` is stable. `TypeVar` is
+mutable, so second use writes back reference: two anonymous variables stay distinct.
+"""
+function Serialization.serialize(serializer::CacheSerializer, typevar::TypeVar)::Nothing
+    serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, typevar)
+    Serialization.serialize_cycle(serializer, typevar) && return nothing
+    Serialization.serialize_type(serializer, TypeVar, true)
+    serialize(serializer, typevar_name(typevar.name))
+    serialize(serializer, typevar.lb)
+    serialize(serializer, typevar.ub)
     return nothing
 end
 
