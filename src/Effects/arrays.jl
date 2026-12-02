@@ -84,14 +84,15 @@ end
 """Struct family of `type` when package struct defines it (`lifecycle.md`, Field arrays); `nothing` else."""
 function package_struct(walk::Walk, @nospecialize(type::Any))::Union{Nothing, DataType}
     body = Base.unwrap_unionall(type)
-    (body isa DataType && !isabstracttype(body) && !(body <: Union{Tuple, NamedTuple})) || return nothing
+    body isa DataType || return nothing
+    (isabstracttype(body) || body <: Union{Tuple, NamedTuple}) && return nothing
     return body.name.module in walk.modules ? body : nothing
 end
 
 """Whether field load from `type` can read struct that no single key names: `Union`, abstract type or `Any`."""
 function open_receiver(@nospecialize(type::Any))::Bool
     body = Base.unwrap_unionall(type)
-    return (body isa Union || body isa DataType && isabstracttype(body)) && !(type <: Union{Type, Module})
+    return (body isa Union || (body isa DataType && isabstracttype(body))) && !(type <: Union{Type, Module})
 end
 
 """

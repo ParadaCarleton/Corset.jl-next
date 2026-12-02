@@ -1,3 +1,5 @@
+using AutoHashEquals: @auto_hash_equals
+
 # Facts of `lifecycle` stage (`lifecycle.md`): arrays that package methods allocate, and events on each.
 
 """Kind of array allocation (`lifecycle.md`, Allocations); `field` is load of field array (`lifecycle.md`, Field arrays)."""

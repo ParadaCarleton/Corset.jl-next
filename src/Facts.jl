@@ -7,7 +7,6 @@ Analyses build facts once per run; rules read them through this module and retur
 module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
-using AutoHashEquals: @auto_hash_equals
 using EnumX: @enumx
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector

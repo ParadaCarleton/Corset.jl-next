@@ -89,7 +89,7 @@ or resize (length persists), and `sure` `whole` write on array itself before fir
 function refilled(array::ArrayLife)::Bool
     any(event -> event.kind in (ArrayEventKind.escape, ArrayEventKind.joined, ArrayEventKind.resize), array.events) && return false
     filled(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.write && event.coverage == Coverage.whole && event.path == ArrayPath.sure && !event.view
-    reads(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.read || event.kind == ArrayEventKind.shape && event.callee === :isassigned
+    reads(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.read || (event.kind == ArrayEventKind.shape && event.callee === :isassigned)
     first_fill = findfirst(filled, array.events)
     unread = isnothing(first_fill) ? array.events : @view(array.events[1:(something(first_fill) - 1)])
     return !any(reads, unread)
@@ -132,7 +132,7 @@ function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::Abstrac
     types = Dict{String, Type}(type_key(Base.unwrap_unionall(site.type)::DataType) => site.type for site in structs)
     function opened(key::FieldKey)::Bool
         meets(type::Type)::Bool = typeintersect(type, types[key.type]) !== Union{}
-        return any(((; load, full),) -> meets(load.receiver) && (isnothing(load.name) || meets(load.custom) || load.name === key.name && !full), open)
+        return any(((; load, full),) -> meets(load.receiver) && (isnothing(load.name) || meets(load.custom) || (load.name === key.name && !full)), open)
     end
     function kept(key::FieldKey)::Bool
         (key in failed || key.type in dynamic || !haskey(types, key.type) || opened(key)) && return false
