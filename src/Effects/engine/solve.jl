@@ -382,6 +382,45 @@ function draw_site!(flow::Flow, callees::Callees, code::Code, instance::Core.Met
 end
 
 """
+Whether `method` belongs to closure or anonymous function: function type of `#` name that no global of its module binds.
+Keyword body (`#f#1`) has binding, so it is named method.
+"""
+function closure_method(method::Method)::Bool
+    # Closure over typed capture has type parameter: method signature names its `UnionAll`.
+    type = Base.unwrap_unionall(Base.unwrap_unionall(method.sig).parameters[1])
+    type isa DataType || return false
+    (type <: Function && startswith(String(nameof(type)), '#')) || return false
+    isdefined(type, :instance) || return true
+    name = nameof(type.instance)
+    return !(isdefined(method.module, name) && getglobal(method.module, name) === type.instance)
+end
+
+"""
+Nearest package methods outside closures (`closure_method`) that draws of `flow` at fixpoint go through, from callee
+summaries of `callees` (`engine.md`, Effect kinds), and statement of first draw that goes through none (own draw,
+library draw), 0 when none. Closure and library callee pass on methods of their own summary.
+"""
+function draw_paths!(run::Run, flow::Flow, callees::Callees)::DrawPaths
+    through, direct = Method[], 0
+    for index in flow.draws
+        # Callback that callee calls (comprehension closure in `collect`) resolves here; its draw is draw of call.
+        drawing = [variant for variant in [callees.variants[index]; get(flow.resolved, index, Variant[])] if summary!(callees, variant).rng.draws]
+        isempty(drawing) && (direct = first_statement(direct, index))
+        for variant in drawing
+            method = first(variant).def
+            if method isa Method && method.module in run.modules && !closure_method(method)
+                push!(through, method)
+            else
+                rng = summary!(callees, variant).rng
+                append!(through, rng.through)
+                iszero(rng.direct) || (direct = first_statement(direct, index))
+            end
+        end
+    end
+    return DrawPaths((source_methods(through), direct))
+end
+
+"""
 Crash journal key of native inference of `instance`; prefix keeps it apart from method store keys. Canonical type text
 (`type_text!`) agrees across processes and caches each type part per run, as library keys do; `show` of deep types is slow.
 """
@@ -640,7 +679,7 @@ function variant_summary!(run::Run, variant::Variant, flush::Bool)::Tuple{Summar
     method, slot = first(variant).def::Method, run.slots[variant]
     slot.over_budget && return named_summary(run, variant), Set{Variant}()
     flow, callees = variant_flow(run, variant, flush, false)
-    over_budget(flow) || return summarize!(flow, method, callees, draw_site!(flow, callees, run.codes[variant], first(variant))), callees.read
+    over_budget(flow) || return summarize!(flow, method, callees, draw_site!(flow, callees, run.codes[variant], first(variant)), draw_paths!(run, flow, callees)), callees.read
     slot.over_budget = true
     return named_summary(run, variant), callees.read
 end

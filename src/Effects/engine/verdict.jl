@@ -26,34 +26,46 @@ function source_provenance(sources::Sources, provenance::AbstractVector{Provenan
     return found
 end
 
+"""Signatures of package methods every draw of `rng` goes through; none when some draw goes through none."""
+drawn_through(rng::DefaultRng)::Vector{Type} = iszero(rng.direct) ? Type[method.sig for method in rng.through] : Type[]
+
+"""
+Cause statement of default RNG read with first statement `cause`: draw that goes through no package method when other
+draws go through one, so label names draw that callee does not report.
+"""
+drawn_cause(rng::DefaultRng, cause::Integer)::Int = iszero(rng.direct) || isempty(rng.through) ? cause : rng.direct
+
 """
 Accesses of root unit as `unit_accesses`: `own` accesses of its code, then each other access of `resolved` summary.
 Callable arguments make those when unit runs them: root resolves their callback records.
 """
-function verdict_accesses(resolved::Accesses, own::Accesses, span_of::Function, site_of::Function, provenance::AbstractVector{Provenance.T})::Tuple{Vector{Access}, Vector{BlindAccess}}
-    accesses, blind = unit_accesses(own, span_of, site_of, provenance, false)
+function verdict_accesses(resolved::Accesses, own::Accesses, span_of::Function, site_of::Function, rng::DefaultRng, provenance::AbstractVector{Provenance.T})::Tuple{Vector{Access}, Vector{BlindAccess}}
+    accesses, blind = unit_accesses(own, span_of, site_of, rng, provenance, false)
     resolved === own && return accesses, blind
     called = Accesses(key => effect for (key, effect) in resolved if get(own, key, nothing) != effect)
-    callback, callback_blind = unit_accesses(called, span_of, site_of, provenance, true)
+    callback, callback_blind = unit_accesses(called, span_of, site_of, rng, provenance, true)
     return [accesses; callback], unique!([blind; callback_blind])
 end
 
 """
 Accesses of unit `effects` with doubt below blind, each marked `callback`, and blind accesses, with cause spans from
-`span_of` and dependency draw sites of default RNG accesses from `site_of`. Argument `provenance` judges `code` doubt:
-opaque gives blind access (`OPAQUE_DATA`); opt-out gives none.
+`span_of` and dependency draw sites of default RNG accesses from `site_of`. Default RNG facts `rng` of unit give package
+methods draws go through (`drawn_through`) and cause (`drawn_cause`). Argument `provenance` judges `code` doubt: opaque
+gives blind access (`OPAQUE_DATA`); opt-out gives none.
 """
-function unit_accesses(effects::Accesses, span_of::Function, site_of::Function, provenance::AbstractVector{Provenance.T}, callback::Bool)::Tuple{Vector{Access}, Vector{BlindAccess}}
+function unit_accesses(effects::Accesses, span_of::Function, site_of::Function, rng::DefaultRng, provenance::AbstractVector{Provenance.T}, callback::Bool)::Tuple{Vector{Access}, Vector{BlindAccess}}
     accesses, blind = Access[], BlindAccess[]
     for ((place, below, effect_kind), effect) in effects
-        span, level = span_of(effect.cause), level_of(effect.doubt)
+        drawn = effect_kind == EffectKind.default_rng
+        cause = drawn ? drawn_cause(rng, effect.cause) : effect.cause
+        span, level = span_of(cause), level_of(effect.doubt)
         judged = level == Level.code ? source_provenance(sources_of(effect.doubt), provenance) : Provenance.code
         if level == Level.blind
             push!(blind, BlindAccess(place, below, effect_kind, BlindSpot(effect.reason, span)))
         elseif judged == Provenance.opaque
             push!(blind, BlindAccess(place, below, effect_kind, BlindSpot(OPAQUE_DATA, span)))
         elseif judged == Provenance.code
-            push!(accesses, Access(place, below, effect_kind, level == Level.none ? Confidence.definite : Confidence.possible, callback, span, effect_kind == EffectKind.default_rng ? site_of(effect.cause) : nothing))
+            push!(accesses, Access(place, below, effect_kind, level == Level.none ? Confidence.definite : Confidence.possible, callback, span, drawn ? site_of(cause) : nothing, drawn ? drawn_through(rng) : Type[]))
         end
     end
     return accesses, blind
@@ -126,7 +138,7 @@ function lock_writes(summary::Summary, span_of::Function, kind_of::Function)::Tu
         if hold.level == Level.blind
             push!(blind, BlindAccess(place, false, kind, BlindSpot(hold.reason, span)))
         else
-            push!(writes, Access(place, false, kind, hold.level == Level.none ? Confidence.definite : Confidence.possible, false, span, nothing))
+            push!(writes, Access(place, false, kind, hold.level == Level.none ? Confidence.definite : Confidence.possible, false, span, nothing, Type[]))
         end
     end
     return writes, blind
@@ -154,16 +166,37 @@ place_key(place::Place.Type, below::Bool, kind::EffectKind.T)::Tuple{String, Boo
 
 """
 Worst access per place, coverage, kind and callback mark over `accesses` of all units: definite beats possible; first
-cause stays.
+cause stays. Package methods of draws merge (`Access.through`): unit that draws through none empties them and gives
+cause, site and confidence, since its draw is the one callers cannot trust.
 """
 function worst(accesses::AbstractVector{Access})::Vector{Access}
     found = Dict{Tuple{Place.Type, Bool, EffectKind.T, Bool}, Access}()
     for access in accesses
         key = (access.place, access.below, access.kind, access.callback)
         old = get(found, key, nothing)
-        (isnothing(old) || access.confidence < old.confidence) && (found[key] = access)
+        if isnothing(old)
+            found[key] = access
+            continue
+        end
+        mixed = isempty(access.through) != isempty(old.through)
+        source = mixed ? (isempty(access.through) ? access : old) : access.confidence < old.confidence ? access : old
+        through = isempty(old.through) || isempty(access.through) ? Type[] : joined_through(old.through, access.through)
+        confidence = mixed ? source.confidence : min(old.confidence, access.confidence)
+        found[key] = Access(source.place, source.below, source.kind, confidence, source.callback, source.cause, source.site, through)
     end
     return text_order(collect(values(found)), access -> place_key(access.place, access.below, access.kind))
+end
+
+"""
+Signatures of `first` and `second`, each once, in text order. Loop: package methods invalidate `unique!` on
+`Vector{Type}` (`test/invalidation.jl`).
+"""
+function joined_through(first::AbstractVector{<:Type}, second::AbstractVector{<:Type})::Vector{Type}
+    joined = Type[signature for signature in first]
+    for signature in second
+        any(known -> known == signature, joined) || push!(joined, signature)
+    end
+    return text_order(joined, repr)
 end
 
 """Blind accesses of all units, each once, by place."""

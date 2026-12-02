@@ -12,7 +12,9 @@ Method that only returns call of own function passes too, when each method that 
 body computes: `f(x) = f(default_rng(), x)`, or `f(x)` that `f(x, n = 10, rng = nothing)` defines. Caller makes same
 call with own values there, though each RNG method covers part of calls.
 Draw inside dependency code labels dependency line. Fix reports it upstream, or passes RNG where dependency offers RNG method.
-Read through call to package method that reads same input passes: callee gets finding.
+Default RNG read passes when each draw goes through package methods that draw too, in closures and comprehensions as
+well: callee gets finding. Draw in dependency code passes on to package method that calls it.
+Global read through call to package method that reads same global passes.
 Method with keywords passes when package callee of its keyword body (`#f#1`) gets finding.
 Method that writes global it reads passes: `bang-convention` covers it.
 
@@ -64,7 +66,7 @@ end
 const Match = Union{Nothing, Tuple{MethodEffects, Access, Confidence.T}}
 
 """Hidden input of read, read access, and write that changes it."""
-const Hidden = Tuple{Union{Symbol, GlobalRef}, Access, Match}
+const Hidden = @NamedTuple{input::Union{Symbol, GlobalRef}, access::Access, match::Match}
 
 """
 Input `access` reads: `:default_rng`, package global (`GlobalRef`) in `modules`, or `nothing` for other read. Default
@@ -413,18 +415,25 @@ function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFa
         read = input(access, modules)
         if read isa Symbol
             isnothing(chooses) && (chooses = chooses_rng(method.site.method, effects.methods, world))
-            chooses || push!(found, (read, access, nothing))
+            chooses || push!(found, Hidden((read, access, nothing)))
         elseif read isa GlobalRef && all(write -> isnothing(overlap(access, write)), method.writes)
             match = writer(written, access)
-            isnothing(match) || push!(found, (read, access, match))
+            isnothing(match) || push!(found, Hidden((read, access, match)))
         end
     end
     return found
 end
 
-"""Whether package callee at cause of hidden read `entry` of `method` takes same input (`hides`), so it reports read."""
-function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, modules::AbstractVector{Module})::Bool
-    return any(callee -> haskey(hides, callee) && first(entry) in hides[callee], package_callees(method, entry[2].cause, modules))
+"""
+Whether package callees of hidden read `entry` of `method` take same input (`hides`), so they report read. Default RNG:
+every package method its draws go through (`Access.through`), closures and library calls between included. Global:
+callee at cause of read. Draw in other package goes through no package method: its caller cannot know that code.
+"""
+function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, signatures::AbstractDict{String, Method}, modules::AbstractVector{Module})::Bool
+    read, access = entry.input, entry.access
+    reports(callee::Method)::Bool = haskey(hides, callee) && read in hides[callee]
+    read isa Symbol || return any(reports, package_callees(method, access.cause, modules))
+    return !isempty(access.through) && all(signature -> haskey(signatures, string(signature)) && reports(signatures[string(signature)]), access.through)
 end
 
 """Findings for each package method that reads default RNG or package state, one per input; certain read first."""
@@ -434,22 +443,23 @@ function findings(facts::FactSet)::Vector{Finding}
     modules, found = package.modules, Finding[]
     written = writers(effects, modules)
     reads = [hidden_reads(method, written, effects, modules, package.world) for method in effects.methods]
-    # Callee that reads same hidden input reports it.
+    # Callee that reads same hidden input reports it. Stored records rebuild signatures, so text finds their method.
     hides = IdDict{Method, Set{Union{Symbol, GlobalRef}}}()
+    signatures = Dict(string(known.site.method.sig) => known.site.method for known in [effects.methods; effects.keyword_bodies])
     for (method, entries) in zip(effects.methods, reads), entry in entries
-        push!(get!(Set{Union{Symbol, GlobalRef}}, hides, method.site.method), first(entry))
+        push!(get!(Set{Union{Symbol, GlobalRef}}, hides, method.site.method), entry.input)
     end
     # Keyword body reports nothing itself: it takes input on behalf of its method only when its callee reports read.
     for body in effects.keyword_bodies
         entries = hidden_reads(body, written, effects, modules, package.world)
-        hides[body.site.method] = Set{Union{Symbol, GlobalRef}}(first(entry) for entry in entries if reported_below(body, entry, hides, modules))
+        hides[body.site.method] = Set{Union{Symbol, GlobalRef}}(entry.input for entry in entries if reported_below(body, entry, hides, signatures, modules))
     end
     for (method, entries) in zip(effects.methods, reads)
         kept = Dict{Union{Symbol, GlobalRef}, Hidden}()
         for entry in entries
-            haskey(kept, first(entry)) || reported_below(method, entry, hides, modules) || (kept[first(entry)] = entry)
+            haskey(kept, entry.input) || reported_below(method, entry, hides, signatures, modules) || (kept[entry.input] = entry)
         end
-        for entry in sort!(collect(values(kept)); by = entry -> (entry[2].cause.first_byte, string(entry[1])))
+        for entry in sort!(collect(values(kept)); by = entry -> (entry.access.cause.first_byte, string(entry.input)))
             push!(found, input_finding(method, entry))
         end
     end
@@ -458,7 +468,7 @@ end
 
 """Finding for hidden read `entry` of `method`; global read names method that writes it and takes weaker certainty."""
 function input_finding(method::MethodEffects, entry::Hidden)::Finding
-    read, access, match = entry
+    read, access, match = entry.input, entry.access, entry.match
     if read === :default_rng
         takes = !isempty(rng_positions(method.site.method))
         own = Label(method.site.span, takes ? "takes RNG argument but draws without it" : "takes no RNG argument")

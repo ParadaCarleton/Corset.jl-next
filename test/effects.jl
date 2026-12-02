@@ -89,6 +89,11 @@ draw_after_rand(values::Vector{Float64})::Vector{Float64} = (rand(); CASES.draw_
 draw_offered_root(values::Vector{Float64})::Float64 = CASES.draw_offered(values)
 draw_keyword_root(values::Vector{Float64})::Float64 = CASES.draw_keyword(values; scale = 2.0)
 draw_chosen_root(values::Vector{Float64})::Vector{Float64} = CASES.draw_each(Random.default_rng(), values)
+"""Package methods of draw path test: comprehension, closure and keyword body over package drawer, own draw beside it."""
+draw_in_comprehension(values::Vector{Float64})::Vector{Vector{Float64}} = [draw_after_rand(values) for _ in 1:2]
+draw_in_closure(values::Vector{Float64})::Vector{Float64} = map(value -> first(draw_after_rand([value])), values)
+draw_in_keyword(values::Vector{Float64}; copies::Int = 2)::Vector{Vector{Float64}} = [draw_after_rand(values) for _ in 1:copies]
+draw_beside_rand(values::Vector{Float64})::Float64 = first(draw_after_rand(values)) + rand()
 
 @testset "fixture verdicts" begin
     definite, possible = Confidence.definite, Confidence.possible
@@ -241,6 +246,22 @@ end
     @test all(root -> only(filter(!isnothing, root_sites(root))).offered, (draw_keyword_root, draw_chosen_root))
     # Package draw names no dependency line.
     @test all(access -> isnothing(access.site), [access for found in FACTS for access in [found.reads; found.writes]])
+end
+
+@testset "package draw paths" begin
+    paths(root::Function)::Summaries.DefaultRng = root_summary!(solved_root(Module[@__MODULE__], root, Vector{Float64})...).rng
+    drawer = which(draw_after_rand, (Vector{Float64},))
+    # Own and dependency draws go through no package method.
+    @test isempty(paths(draw_after_rand).through) && !iszero(paths(draw_after_rand).direct)
+    # Comprehension and closure pass on nearest package method; keyword body counts as method.
+    @test all(root -> paths(root).through == [drawer] && iszero(paths(root).direct), (draw_in_comprehension, draw_in_closure))
+    @test startswith(String(only(paths(draw_in_keyword).through).name), '#')
+    @test Summaries.closure_method(only(methods(value -> value))) && !Summaries.closure_method(drawer)
+    # Own draw beside package drawer keeps its statement.
+    beside = paths(draw_beside_rand)
+    @test beside.through == [drawer] && !iszero(beside.direct)
+    @test Summaries.drawn_through(beside) == Type[] && Summaries.drawn_through(paths(draw_in_closure)) == Type[drawer.sig]
+    @test Summaries.drawn_cause(beside, 1) == beside.direct && Summaries.drawn_cause(paths(draw_after_rand), 1) == 1
 end
 
 """Effects of only fixture method `name`."""
@@ -1184,7 +1205,7 @@ end
 
 """Summary with `fresh` fresh nodes and stores `edges`, memory `backing` and unknown-slot `spread`; it accesses nothing."""
 function fresh_summary(fresh::Integer, edges::Edges, backing::Holds, spread::Holds)::Summary
-    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
 end
 
 """Summary with `fresh` fresh nodes and no stores."""
@@ -1499,12 +1520,21 @@ four_way(x::Symbol) = x
     package_run = start_run(nothing, [@__MODULE__])
     @test join_limit(package_run, only(something(dispatch(Any[typeof(three_way), Int], world, 1)))) == JOIN_LIMIT
     @test join_limit(package_run, only(something(dispatch(Any[typeof(push!), Vector{Int}, Int], world, 1)))) == 1
-    possible_first = Access(parameter(2), false, EffectKind.memory, Confidence.possible, false, typed.site.span, nothing)
-    @test worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, false, typed.site.span, nothing)])[1].confidence == Confidence.definite
+    possible_first = Access(parameter(2), false, EffectKind.memory, Confidence.possible, false, typed.site.span, nothing, Type[])
+    @test worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, false, typed.site.span, nothing, Type[])])[1].confidence == Confidence.definite
     # Kinds stay apart: definite IO write never hides `possible` memory write.
-    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing)])) == 2
+    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing, Type[])])) == 2
     # Callback mark stays apart too: definite write of callable argument never hides `possible` own write.
-    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing)])) == 2
+    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing, Type[])])) == 2
+    # Unit that draws through no package method empties merged methods and gives cause; units through methods join.
+    drawn(through::Vector{Type}, cause::Span, confidence::Confidence.T)::Access = Access(Place.At(Root.Elsewhere(), Step.Type[]), false, EffectKind.default_rng, confidence, false, cause, nothing, through)
+    direct_span = Span(typed.site.span.file, typed.site.span.first_byte + 1, typed.site.span.last_byte, typed.site.span.precision)
+    helper = drawn(Type[Tuple{typeof(sum), Int}], typed.site.span, Confidence.definite)
+    for direct in (drawn(Type[], direct_span, Confidence.definite), drawn(Type[], direct_span, Confidence.possible))
+        merged = only(worst([helper, direct]))
+        @test isempty(merged.through) && merged.cause == direct_span && merged.confidence == direct.confidence
+    end
+    @test only(worst([helper, drawn(Type[Tuple{typeof(max), Int}], direct_span, Confidence.definite)])).through == Type[Tuple{typeof(max), Int}, Tuple{typeof(sum), Int}]
     # Sort key runs once per item: `repr` key at every comparison cost seconds on large packages.
     keyed = Ref(0)
     @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
@@ -1780,15 +1810,15 @@ const SITES = Data.SampledFrom(Union{Nothing, LineNumberNode}[nothing, LineNumbe
 const SUMMARIES = @composed function summaries(writes = ACCESSES, reads = ACCESSES, held = NODES, result = NODES, fresh = Data.Integers(0, 2), closed = Data.Booleans(), cut = Data.Booleans(), seeds = Data.Booleans(), draws = Data.Booleans(), site = SITES)
     edges = isempty(held) ? Edges() : Edges((Node.Placed(parameter(2)), Step.Element()) => held)
     bound = isempty(held) ? Dict{GlobalRef, Nodes}() : Dict(GlobalRef(Main, :slot) => held)
-    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, draws, site))
+    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, draws, site, Method[], 0))
 end
 
 @testset "call cycle widening" begin
     key, single = (Node.Placed(parameter(2)), Resource.lock), HoldCount(1, Level.none, 3, "")
     old_holds, old_unguarded = HoldCounts(key => single), Dict(key => (hold = single, throws = 4))
-    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, old_holds, old_holds, old_unguarded, DefaultRng(true, false, LineNumberNode(1, :old)))
+    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, old_holds, old_holds, old_unguarded, DefaultRng(true, false, LineNumberNode(1, :old), Method[], 0))
     new_unguarded = Dict(key => (hold = single, throws = 5))
-    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded, DefaultRng(false, true, LineNumberNode(2, :new)))
+    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded, DefaultRng(false, true, LineNumberNode(2, :new), Method[], 1))
     widened = widen(old, new)
     @test widened.writes == Accesses((parameter(2), false, EffectKind.memory) => Effect(BLIND_DOUBT, 3, UNSETTLED))
     # Hold count and unguarded hold that change become blind; equal ones stay.
@@ -1796,11 +1826,11 @@ end
     @test widened.unguarded == Dict(key => (hold = unsettled(single), throws = 4))
     @test widened.fresh == 1 && widened.closed_world && widened.cut
     # Reseed must hold in both; draw before reseed in either; old draw site stays.
-    @test widened.rng == DefaultRng(false, true, LineNumberNode(1, :old))
+    @test widened.rng == DefaultRng(false, true, LineNumberNode(1, :old), Method[], 1)
     # Callback records of both summaries stay.
     instance = only(something(dispatch(Any[typeof(CASES.set_value!), CASES.Box, Int], Base.get_world_counter(), 1)))
     record = Callback((variant = (instance, Pair{Int, Any}[]), parameters = [Nodes(Node.Placed(parameter(2)) => NO_DOUBT)]))
-    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
     @test widen(recorded, new).callbacks == Set([record]) && widen(new, recorded).callbacks == Set([record])
     @check max_examples = 300 db = false function widen_grows(old = SUMMARIES, new = SUMMARIES)
         widened = widen(old, new)
@@ -2720,7 +2750,7 @@ placed(position::Int, steps::Step.Type...)::Node.Type = Node.Placed(parameter(po
     # Lock write counts lock resource only; file hold on caller place writes nothing.
     span = Span("fixture.jl", 1, 1, Precision.line)
     file_held = HoldCounts((placed(2), lock_) => HoldCount(1, none, 1, ""), (placed(3), file) => HoldCount(1, none, 1, ""))
-    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
     writes, blind_writes = Summaries.lock_writes(found, _ -> span, _ -> EffectKind.memory)
     @test shape(writes) == [(parameter(2), false, Confidence.definite)] && only(writes).kind == EffectKind.synchronization && isempty(blind_writes)
     # Semaphore slot counts like lock; `trylock` gives blind spot.

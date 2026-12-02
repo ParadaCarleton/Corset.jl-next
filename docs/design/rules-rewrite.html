@@ -1342,6 +1342,15 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Verdict marks site offered when that callee takes RNG keyword, added RNG argument, or RNG in place of <code>TaskLocalRNG</code>.</li>
 <li>Offered method must read RNG and take every RNG. Offer stays unproven: engine does not summarize offered method.</li>
 <li><code>hidden-input</code> labels that line: dependency draws without RNG. Fix reports it upstream, or passes RNG when site is offered.</li>
+</ul>
+</li>
+<li>Summary keeps package methods that draws go through: nearest drawing callee in package, closures excluded.
+<ul>
+<li>Closure and library callee pass on methods of own summary. Keyword body (<code>#f#1</code>) counts as method.</li>
+<li>Summary marks draw that goes through no such method: own draw, or draw in library code.</li>
+<li>Unit verdict gives default RNG access those signatures, or none when some draw goes through none.</li>
+<li>Library cache keeps no summary with package methods: method of one run means nothing to other run.</li>
+<li><code>hidden-input</code> passes caller when each such method gets finding: <code>[f(x) for x in xs]</code> beside reported <code>f</code>.</li>
 <li>Widening keeps old site; summary without draw has none.</li>
 </ul>
 </li>

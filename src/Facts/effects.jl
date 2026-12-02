@@ -259,8 +259,9 @@ end
 """
 Access to caller-visible object (`effects` stage fact): place, whether it covers every place below it too, kind,
 confidence, whether callable argument makes it, cause span in package code, and line in dependency that draws default
-RNG (`site`, `nothing` otherwise). `possible` access: value can hold more than one object, or foreign call. Callable
-argument access: unit runs callable that caller passes (`map(f, xs)`).
+RNG (`site`, `nothing` otherwise). Default RNG access names signatures of package methods every draw of unit goes
+through (`through`, `engine.md`, Effect kinds); empty when some draw goes through none. `possible` access: value can hold
+more than one object, or foreign call. Callable argument access: unit runs callable that caller passes (`map(f, xs)`).
 """
 struct Access
     place::Place.Type
@@ -270,6 +271,7 @@ struct Access
     callback::Bool
     cause::Span
     site::Union{Nothing, DrawSite}
+    through::Vector{Type}
 end
 
 """

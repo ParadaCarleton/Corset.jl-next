@@ -273,6 +273,12 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Verdict marks site offered when that callee takes RNG keyword, added RNG argument, or RNG in place of `TaskLocalRNG`.
   - Offered method must read RNG and take every RNG. Offer stays unproven: engine does not summarize offered method.
   - `hidden-input` labels that line: dependency draws without RNG. Fix reports it upstream, or passes RNG when site is offered.
+- Summary keeps package methods that draws go through: nearest drawing callee in package, closures excluded.
+  - Closure and library callee pass on methods of own summary. Keyword body (`#f#1`) counts as method.
+  - Summary marks draw that goes through no such method: own draw, or draw in library code.
+  - Unit verdict gives default RNG access those signatures, or none when some draw goes through none.
+  - Library cache keeps no summary with package methods: method of one run means nothing to other run.
+  - `hidden-input` passes caller when each such method gets finding: `[f(x) for x in xs]` beside reported `f`.
   - Widening keeps old site; summary without draw has none.
 - `ScopedValue` read: read of `ScopedValue` object or of current task scope, its dictionary included (`ScopedValues.get` of `ScopedValue`; package subtype runs own default).
 - Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.

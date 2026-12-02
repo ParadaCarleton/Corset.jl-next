@@ -146,7 +146,7 @@ default RNG, since draw still touches `Task` state; `possible` when several argu
 function chosen_rng(accesses::AbstractVector{Access}, positions::AbstractVector{<:Integer})::Vector{Access}
     isempty(positions) && return accesses
     moved(access::Access, position::Integer)::Access =
-        Access(Place.At(Root.Parameter(position), NO_STEPS), false, EffectKind.default_rng, length(positions) == 1 ? access.confidence : Confidence.possible, access.callback, access.cause, access.site)
+        Access(Place.At(Root.Parameter(position), NO_STEPS), false, EffectKind.default_rng, length(positions) == 1 ? access.confidence : Confidence.possible, access.callback, access.cause, access.site, access.through)
     return [found for access in accesses for found in (access.kind == EffectKind.default_rng ? [moved(access, position) for position in positions] : [access])]
 end
 
@@ -203,11 +203,11 @@ function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
     span_of(cause::Integer)::Span = cause_span(typed, run.codes[root], cause)
     site_of(cause::Integer)::Union{Nothing, DrawSite} = draw_span(run, root, cause)
     kind_of(place::Place.Type)::EffectKind.T = path_kind(run.codes[root].ir, first(root).def::Method, place)
-    writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, typed.provenance)
+    writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, summary.rng, typed.provenance)
     held_writes, held_blind = lock_writes(summary, span_of, kind_of)
     unguarded, spots = unguarded_holds(summary, span_of)
     append!(spots, blind_alias_spots(summary, first(root).def::Method, typed.site.span))
-    reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, typed.provenance)
+    reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, summary.rng, typed.provenance)
     chosen = chosen_rng_arguments(run, root)
     cut = summary.cut ? cut_span(run, typed, root) : nothing
     return UnitVerdict(
