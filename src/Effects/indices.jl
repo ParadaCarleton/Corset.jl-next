@@ -670,7 +670,7 @@ share type variable of method (`x::T, y::T`) change only together: each group of
 function offset_signature(method::Method, signature::Type)::Union{Nothing, String, Type}
     parameters, rejected = Any[Base.unwrap_unionall(signature).parameters...], Int[]
     offsets = Any[offset_type(parameter) for parameter in parameters]
-    all(map(===, offsets, parameters)) && return nothing
+    all(position -> offsets[position] === parameters[position], eachindex(parameters)) && return nothing
     lower_bounded(method.sig) && return OFFSET_LOWER_BOUND
     changed = false
     for position in eachindex(parameters)
