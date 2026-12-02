@@ -198,10 +198,21 @@ error[bang-convention]: method of `empty!` writes nothing, but name ends in `!`
    = fix: write argument that `empty!` promises to change   [manual]
    = docs: corset explain bang-convention
 
-error[bang-convention]: method of `counted` writes `tally`, but name has no `!`
-  --> src/BangConventionPositive.jl:88:1
+error[bang-convention]: method of `remembered` writes `memo.seen`, but name has no `!`
+  --> src/BangConventionPositive.jl:87:1
    |
-88 | counted(tally::Tally) = tally!!(tally, 1)
+87 | remembered(memo::Memo, x::Float64) = (seen = memo.seen; previous = seen[1]; seen[1] = x; previous)
+   | ^^^^^^^^^^ name has no `!`
+   | -------------------------------------------------------------------------------------------------- writes `memo.seen`
+   |
+   = why: caller reads name without `!` as promise that call changes nothing it can see
+   = fix: rename `remembered` to `remembered!`, with call sites   [manual]
+   = docs: corset explain bang-convention
+
+error[bang-convention]: method of `counted` writes `tally`, but name has no `!`
+  --> src/BangConventionPositive.jl:94:1
+   |
+94 | counted(tally::Tally) = tally!!(tally, 1)
    | ^^^^^^^ name has no `!`
    |                         ----------------- writes `tally`
    |
