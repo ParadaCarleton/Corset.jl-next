@@ -25,7 +25,7 @@ const LOAD_PATH = "@:@stdlib"
 
 """
 Code relaunched process runs: same command line, without relaunch, with cache directory `cache` of relaunching process
-and crash `journal` directory. Process times own load of Corset, which slow cold start can hide in; its processor
+and crash `journal` directory. Process times own load of Corset, which slow cold start can hide in; its task
 seconds (running time of root task) count Julia start too.
 """
 child(cache::Union{Nothing, String}, journal::String)::String =

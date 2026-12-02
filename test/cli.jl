@@ -3,6 +3,7 @@
 using Corset: Corset
 using JSON: JSON
 using JSONSchema: JSONSchema
+using Random: Random
 using Scratch: Scratch
 using TOML: TOML
 using Test: @test, @test_logs, @testset, @test_throws
@@ -312,8 +313,8 @@ end
     timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0456, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 1200.5, 6.8, 21.84, 5 * 2^30)]
     printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing), timings))
     lines = [
-        "corset: stage cache lookup             0.012 s wall     0.046 s cpu     0.000 s compile     0.000 s gc       0.1 MiB alloc",
-        "corset: stage method store update    275.810 s wall  1200.500 s cpu     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
+        "corset: stage cache lookup             0.012 s wall     0.046 s tasks     0.000 s compile     0.000 s gc       0.1 MiB alloc",
+        "corset: stage method store update    275.810 s wall  1200.500 s tasks     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
@@ -332,10 +333,16 @@ end
     spin() = (start = time(); while time() - start < 0.2 end)
     sink = Corset.Timings.Sink(io, true)
     Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
-    rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s cpu", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
-    processor = Dict(row[1] => parse(Float64, row[2]) for row in rows)
-    @test processor["inner"] >= 0.35
-    @test processor["outer"] >= processor["inner"]
+    rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s tasks", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
+    held = Dict(row[1] => parse(Float64, row[2]) for row in rows)
+    @test held["inner"] >= 0.35
+    @test held["outer"] >= held["inner"]
+    # Stage on own task reads caller's task-local storage and continues caller's random sequence.
+    @test task_local_storage(() -> Corset.Timings.timed(() -> task_local_storage(:corset_timed), sink, "storage"), :corset_timed, 5) == 5
+    Random.seed!(7)
+    expected = (rand(), rand())
+    Random.seed!(7)
+    @test (Corset.Timings.timed(rand, sink, "random"), rand()) == expected
     # Stage exception reaches caller as is, also from own task.
     @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
 end
