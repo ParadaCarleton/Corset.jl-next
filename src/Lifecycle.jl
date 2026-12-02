@@ -100,13 +100,14 @@ function names_field(site::MethodSite, name::Symbol)::Bool
 end
 
 """
-Whether package method `site` can reach value of struct `type` through argument: argument type meets struct, or can
-hold it (`Any` does both).
+Whether package method `site` can reach value of struct `type` through callable or argument: its type meets struct, or
+can hold it (`Any` does both). Callable object `(w::W)()` reaches `W`.
 """
 function reaches_struct(site::MethodSite, @nospecialize(type::Type))::Bool
     arguments = length(tuple_parameters(site.method.sig)) - 1
     reaches(argument::Type)::Bool = typeintersect(argument, type) !== Union{} || can_hold(argument, type, HOLD_DEPTH)
-    return any(position -> reaches(something(argument_type(site.method, position))), 1:arguments)
+    callable = Base.rewrap_unionall(Base.unwrapva(tuple_parameters(site.method.sig)[1]), site.method.sig)
+    return reaches(callable) || any(position -> reaches(something(argument_type(site.method, position))), 1:arguments)
 end
 
 """

@@ -100,6 +100,7 @@ shared(n::Int) = (y = ones(2); kept = Vector{Float64}[]; for _ in 1:n; y = 2 .* 
 struct Work; buffer::Vector{Float64}; size::Int; end
 scratch_sum(w::Work, x::Vector{Float64}) = (b = w.buffer; length(b); fill!(b, 0.0); b[1] = 1.0; b .= x; sum(b))
 work_size(w::Work) = w.size
+(w::Work)() = w.size
 scratch_again(w::Work) = (b = getfield(w, 1); copyto!(b, 1:length(b)); b[1] = 2.0; fill!(b, 1.0); sum(b))
 struct Memo; cache::Vector{Float64}; end
 memo_first(m::Memo) = (c = m.cache; isempty(c) ? 0.0 : c[1])
