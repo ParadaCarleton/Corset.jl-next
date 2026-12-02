@@ -456,7 +456,11 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                                 (isnothing(old) || fact[1:2] < old[1:2]) && (found[resource] = fact)
                             end
                         else
-                            add_path!(entries[destination], path) && push!(pending, destination)
+                            # Release that throws leaves its resource free: catch block sees it released.
+                            released = !isnothing(change) && something(last(change), 0) < 0
+                            thrown = released ? copy_path(path) : path
+                            released && apply_change!(thrown.counts, something(change), index)
+                            add_path!(entries[destination], thrown) && push!(pending, destination)
                         end
                     end
                     isnothing(change) || apply_change!(state, something(change), index)
