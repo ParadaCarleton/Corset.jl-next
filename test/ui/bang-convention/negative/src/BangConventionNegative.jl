@@ -127,6 +127,17 @@ end
 Log(line::String, lines::Vector{String}) = (push!(lines, line); Log(lines))
 (log::Log)(line::String) = (push!(log.lines, line); nothing)
 
+# Scratch field: each method that reads buffer refills it first, and none lets it escape.
+struct Smoother
+    buffer::Vector{Float64}
+end
+smoothed(smoother::Smoother, x::Vector{Float64}) = (buffer = smoother.buffer; buffer .= x; sum(buffer) / length(buffer))
+# Scratch field behind bounded parameter: bound gives struct of field.
+struct Wrapped{T <: Smoother}
+    inner::T
+end
+wrapped_smoothed(wrapped::Wrapped, x::Vector{Float64}) = (buffer = wrapped.inner.buffer; buffer .= x; sum(buffer) / length(buffer))
+
 # `@timed` turns lock profiling on, then off: Base bookkeeping, no state caller sees.
 seconds_to_sum(values::Vector{Int}) = (@timed sum(values)).time
 

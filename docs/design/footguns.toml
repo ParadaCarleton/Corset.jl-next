@@ -547,7 +547,7 @@ area = "effects"
 text = "Function writes argument or global without `!`"
 example = "`normalize(v)` changes `v`"
 group = "correctness"
-stage = "effects"
+stage = "lifecycle"
 
 [[footgun]]
 id = 54

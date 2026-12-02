@@ -12,6 +12,8 @@ global's state when it holds global or binding of same object. Result that holds
 may hold any global's state: package code can rebind it. Write into object of non-const global may reach any held
 state: code can rebind global to it.
 Write to non-const global of bits type (`global calls::Int += 1`) assigns binding and stays private.
+Write into array of scratch field (`w.buffer .= x`) needs no `!`: each package method that reads field array refills
+it first, and no method lets array escape, so caller sees no change.
 Method added to Base function may write its subject (first argument not declared callable) when callers trust name
 for it: IO function on `IO`, RNG function on `AbstractRNG`, `iterate` on stateful iterator, synchronization function.
 Other writes there need `!` as above: `close` on type that is not `IO` writes what callers cannot see.
@@ -41,6 +43,7 @@ Write that only may happen (`possible`) gives no finding.
 Global whose object sits inside container that package result holds (`const C = (A,)`) counts as private.
 Global whose object package code hands to other module counts as private: rule does not follow object there.
 `spurious` needs compiler proof of no write for every unit. Method that always throws on stand-ins passes.
+Scratch proof treats array that caller hands to constructor as struct contents. Code outside package can read field.
 """
 module BangConvention
 
@@ -122,11 +125,43 @@ function private_write(method::MethodEffects, access::Access, returned::Abstract
     return !Base.ispublic(ref.mod, ref.name) && !exposed(ref, access.place, returned) && own_write(method, access, ref)
 end
 
-"""Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private state."""
-function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
+"""
+Whether `access` of `method` writes array of scratch field (`lifecycle.md`, Field arrays): place is argument, then
+field steps through declared concrete field types. Write to array object writes its elements. Each package reader
+refills that array first.
+"""
+function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey})::Bool
+    steps = place_steps(access.place)
+    (isnothing(steps) || isempty(steps)) && return false
+    # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
+    arguments = length(tuple_parameters(method.site.method.sig)) - 1
+    position = findfirst(position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments)
+    isnothing(position) && return false
+    type = argument_type(method.site.method, something(position))
+    key = nothing
+    for step in steps
+        # Parameter field (`inner::T` with `T <: Inner`) holds subtype of its bound.
+        while type isa TypeVar
+            type = type.ub
+        end
+        body = Base.unwrap_unionall(type)
+        (body isa DataType && !isabstracttype(body)) || return false
+        name = findfirst(field -> step == Step.Field(field), fieldnames(body))
+        isnothing(name) && return false
+        field = fieldname(body, something(name))
+        key, type = FieldKey(type_key(body), field), fieldtype(body, field)
+    end
+    return something(key) in scratch
+end
+
+"""
+Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private
+state, not scratch field write.
+"""
+function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}, scratch::AbstractSet{FieldKey})::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
-    return !private_write(method, access, returned)
+    return !private_write(method, access, returned) && !scratch_write(method, access, scratch)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""
@@ -166,9 +201,9 @@ end
 
 """Findings of package methods that break `!` convention, in method order."""
 function findings(facts::FactSet)::Vector{Finding}
-    effects, package = facts.effects, facts.package
-    (isnothing(effects) || isnothing(package)) && return Finding[]
-    modules, found = package.modules, Finding[]
+    effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
+    (isnothing(effects) || isnothing(package) || isnothing(lifecycle)) && return Finding[]
+    modules, found, scratch = package.modules, Finding[], Set{FieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)
@@ -182,7 +217,7 @@ function findings(facts::FactSet)::Vector{Finding}
             # Flag, not `callee`: closure over function value compiles once per function.
             iterating = callee === iterate
             # Base names higher-order functions without `!` (`map`, `foreach`): callable argument owns its writes.
-            kept = [access for access in method.writes if !access.callback && state_write(method, access, returned) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
+            kept = [access for access in method.writes if !access.callback && state_write(method, access, returned, scratch) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
             writes = sort(kept; by = access -> access.cause.first_byte)
             isempty(writes) || push!(found, missing_finding(method, callee, first(writes), modules))
         end
@@ -190,6 +225,6 @@ function findings(facts::FactSet)::Vector{Finding}
     return found
 end
 
-const ENTRY = RuleEntry(NAME, Group.correctness, [53, 86], Stage.effects, findings)
+const ENTRY = RuleEntry(NAME, Group.correctness, [53, 86], Stage.lifecycle, findings)
 
 end

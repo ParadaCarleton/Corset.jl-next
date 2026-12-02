@@ -241,7 +241,7 @@ Engine follows task body as call of body. Else `@spawn`, `@async` and `@threads`
 Summary keeps every effect with its kind. Rules apply exemptions; engine filters nothing.
 
 - Kinds: memory write, IO, default RNG, RNG argument, task-local state, `ScopedValue` read, lock and other synchronization, lazy init, audited internal state, iteration start.
-- `bang-convention` exempts IO, RNG, lazy init, audited internal state and callback writes. `unused-call` counts every kind. `hidden-input` reads default RNG, task-local state, `ScopedValue` and mutable globals.
+- `bang-convention` exempts IO, RNG, lazy init, audited internal state, scratch field and callback writes. `unused-call` counts every kind. `hidden-input` reads default RNG, task-local state, `ScopedValue` and mutable globals.
 - Access key holds place, below flag and kind. Memory write and IO write on one place keep own doubt each.
 - Kind comes from types along place path, root first: first `IO` gives IO, `AbstractRNG` gives RNG argument.
 - Cache global of GPUToolbox `@memoize` gives lazy init in every method: gensym name (`CUDACore.##global_cache#166`) that only expansion names, holding `LazyInitialized`, `FixedMemo` or `DictMemo`.
