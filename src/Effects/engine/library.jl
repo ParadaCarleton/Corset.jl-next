@@ -360,7 +360,7 @@ function with_site_file(value::Union{Summary, Set{Int}, Bool}, relocate::Functio
     value isa Summary || return value
     site = value.rng.site
     isnothing(site) && return value
-    rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))))
+    rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))), value.rng.through, value.rng.direct)
     return Summary((name === :rng ? rng : getfield(value, name) for name in fieldnames(Summary))...)
 end
 
@@ -482,7 +482,8 @@ end
 New library cache entries of solved `run` (`engine.md`, Solve and cache): summaries, variant parameters and cuts of
 library instances, under keys of store phase. Store phase `Closure` rejects instances whose cut check inferred model
 types (`stand_in_cut!`): that inference reads methods outside native edges. Summary of variant that cache cannot share
-(`unshared!`), or with callback record, stays out: caller of hit would need summaries of record variants too. Library
+(`unshared!`), or with callback record, stays out: caller of hit would need summaries of record variants too. Summary
+whose draws go through package method stays out: method of one run means nothing to other run. Library
 variant with code proves variant parameters of its instance with body, since its callees are callees of that body.
 """
 function library_entries!(run::Run)::Library
@@ -490,7 +491,7 @@ function library_entries!(run::Run)::Library
     inside, entries = unshared!(run, state), Library()
     for variant in keys(run.slots)
         summary = held_summary(run.slots, variant)
-        (variant in inside || !isempty(summary.callbacks)) && continue
+        (variant in inside || !isempty(summary.callbacks) || !isempty(summary.rng.through)) && continue
         add_entry!(entries, run, state, variant_key!(run, state, variant), first(variant), summary)
     end
     proven = Base.IdSet{Core.MethodInstance}(first(variant) for variant in keys(run.codes) if !(variant in inside))

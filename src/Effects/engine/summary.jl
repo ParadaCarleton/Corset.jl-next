@@ -107,12 +107,13 @@ end
 """
 Summary of instance of `method` from `flow` at fixpoint, with callee summaries from `callees`: caller-visible accesses,
 stores of exported objects, result, release balance (`balance!`) and default RNG facts (`seed_facts!`, library draw
-`site` from `draw_site!`). `seed!` with seed it takes (`reseeds`) reseeds, and draws nothing first.
+`site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
+reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, site::Union{Nothing, LineNumberNode})::Summary
+function summarize!(flow::Flow, method::Method, callees::Callees, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
-    rng = DefaultRng(seeds, draws, site)
+    rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)
     exported = escaping(flow)
     shown(origin::Origin.Type)::Bool = !fresh_origin(origin) || origin in exported
     edges = Dict((node_of(holder), step) => nodes_of(targets) for (holder, slots) in flow.heap if shown(holder) for (step, targets) in slots if !isempty(targets))

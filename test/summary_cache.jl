@@ -304,7 +304,7 @@ end
             mkpath(dirname(file))
             write(file, "draw() = rand()\n")
             empty = Summaries.empty_summary(false)
-            drawing = Summary((name === :rng ? Summaries.DefaultRng(false, true, LineNumberNode(1, Symbol(file))) : getfield(empty, name) for name in fieldnames(Summary))...)
+            drawing = Summary((name === :rng ? Summaries.DefaultRng(false, true, LineNumberNode(1, Symbol(file)), Method[], 1) : getfield(empty, name) for name in fieldnames(Summary))...)
             pushfirst!(DEPOT_PATH, depot)
             try
                 portable = Summaries.with_site_file(drawing, Cache.portable_file)
@@ -411,7 +411,7 @@ end
         position = findfirst(record -> !isnothing(record) && !isempty(record.writes), RECORDS)
         verdict, frame = something(RECORDS[position]), frames[position]
         access, site = first(verdict.writes), Facts.DrawSite(Facts.Span("/dependency/Draws.jl", 40, 40, Facts.Precision.line), false)
-        drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site); verdict.writes[2:end]]
+        drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site, access.through); verdict.writes[2:end]]
         drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
         loaded = unit_record!(something(record_bytes(drawn, frame, analyzed)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
         @test first(something(loaded).writes).site == site
