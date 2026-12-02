@@ -24,6 +24,17 @@ Allocation: statement whose result is new array that unit code alone holds. Base
 - Constant dimension operands give length. Else length is unknown.
 - Allocation in loop is new array each iteration. Its events count per iteration.
 
+### Field arrays
+
+Field array: array that unit loads from field of package struct (`x.f`, `getfield(x, :f)`). Key: struct type name and field name. `bang-convention` reads scratch fields (`effects.md`, `!` scope).
+
+- Load: `getfield` with constant field name on value of package struct type, with `AbstractArray` result type. Load gets events and paths as allocation does.
+- Extent of loaded array is unknown: write that needs size proof (`copyto!` from other array, prefix write) covers `unknown`.
+- Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.
+- Scratch field: no package method lets its array escape (return, store, call that can hold it). Each load in each package method has `sure` `whole` write before its first `read`, and that write acts on array itself, not through view.
+- Package method without lifecycle facts (blind spot, generated method) whose body names field (`.f`, `:f`) fails proof of that field.
+- Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as `internal-access` treats names.
+
 ### Identity
 
 - Allocation value: SSA value of allocation, and `π` node or `typeassert` of it.
@@ -87,6 +98,7 @@ Rebind pair: loop header `φ` joins allocation before loop with broadcast in loo
 ### Facts
 
 - Per package method: `ArrayLife` per allocation: site span, source statement, kind, constant dimensions, events in order, rebind pair.
+- Per package: scratch fields, by struct type name and field name (Field arrays).
 - Units of method merge by allocation span and source statement: mapping can give two allocations one span. Array of generated method is `lifecycle` blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.
 - Event that one unit lacks is `branch` at best: that unit skips it.
 - Dimensions and rebind pair stay only when all units agree. Each rebind condition holds only when it holds in each unit.
