@@ -341,12 +341,12 @@ end
     # Task spawned while metrics are off has no running time, also in Julia started with `--task-metrics=yes`: metrics
     # switch counts calls, so one `false` turns them off.
     Base.Experimental.task_metrics(false)
-    unmeasured = Threads.@spawn (Corset.Timings.timed(() -> 7, sink, "unmeasured"), Corset.Timings.metrics_note(current_task()))
+    unmeasured = Threads.@spawn (value = Corset.Timings.timed(() -> 7, sink, "unmeasured"), note = Corset.Timings.metrics_note(current_task()))
     Base.Experimental.task_metrics(true)
-    value, note = fetch(unmeasured)
-    @test value == 7
+    spawned = fetch(unmeasured)
+    @test spawned.value == 7
     @test occursin(r"stage unmeasured +[\d.]+ s wall +- s tasks", String(take!(io)))
-    @test occursin("--task-metrics=yes", something(note))
+    @test occursin("--task-metrics=yes", something(spawned.note))
     @test isnothing(Corset.Timings.metrics_note(measured))
     # Stage exception reaches caller as is.
     @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
