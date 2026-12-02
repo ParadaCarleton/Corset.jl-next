@@ -119,6 +119,12 @@ resized_fill(r::Resized, n::Int) = (b = r.resized; resize!(b, n); fill!(b, 0.0);
 struct Holder{T}; held::T; end
 held_filled(h::Holder{Vector{Float64}}) = (b = h.held; fill!(b, 0.0); sum(b))
 held_read(h::Holder) = h.held[1]
+mutable struct Strip <: AbstractVector{Float64}; data::Vector{Float64}; len::Int; end
+Base.size(s::Strip) = (s.len,)
+Base.getindex(s::Strip, i::Int) = s.data[i]
+Base.setindex!(s::Strip, x::Float64, i::Int) = (s.data[i] = x; s)
+struct Tape; strip::Strip; end
+tape_sum(t::Tape) = (s = t.strip; fill!(s, 0.0); sum(s))
 abstract type Shape end
 struct Square <: Shape; corners::Vector{Float64}; end
 struct Circle <: Shape; corners::Vector{Float64}; end

@@ -36,6 +36,7 @@ Field array: array that unit loads from field of package struct (`x.f`, `getfiel
 - Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (`.f`, `:f`, `getfield`) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.
 - Such method fails every field of struct that its argument type meets or can hold (`Any` too): generated code can load field by computed name.
 - Field of struct that package struct sites lack fails proof.
+- Field not declared `Array` fails proof: unseen write can change length of other array type (`len` field), and shape read before refill sees it. `Array` changes length only by resize.
 - Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as `internal-access` treats names.
 - Constructor or `setfield!` call can put caller array in field. Proof treats that array as struct contents: caller handed it over.
 

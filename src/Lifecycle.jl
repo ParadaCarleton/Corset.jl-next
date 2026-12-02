@@ -113,7 +113,8 @@ end
 """
 Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
 `refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field or reach
-struct (`reaches_struct`). Field of struct missing from `structs` fails.
+struct (`reaches_struct`). Field of struct missing from `structs` fails, as does field not declared `Array`: write
+that proof cannot see can change length of other array type, and shape read before refill sees it.
 """
 function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::AbstractVector{MethodSite}, structs::AbstractVector{StructSite})::Vector{FieldKey}
     loads = [something(array.field) for method in methods for array in method.arrays if array.kind == AllocationKind.field]
@@ -122,6 +123,8 @@ function scratch_fields(methods::AbstractVector{MethodArrays}, unproven::Abstrac
     types = Dict{String, Type}(type_key(Base.unwrap_unionall(site.type)::DataType) => site.type for site in structs)
     function kept(key::FieldKey)::Bool
         (key in failed || key.type in dynamic || !haskey(types, key.type)) && return false
+        declared = fieldtype(Base.unwrap_unionall(types[key.type])::DataType, something(key.name))
+        (declared isa Type && declared <: Array) || return false
         return !any(site -> names_field(site, something(key.name)) || reaches_struct(site, types[key.type]), unproven)
     end
     return sort!(unique!(filter!(kept, filter(key -> !isnothing(key.name), loads))); by = key -> (key.type, something(key.name)))
