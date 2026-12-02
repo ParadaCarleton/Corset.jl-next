@@ -327,8 +327,7 @@ end
     started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
     @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
     @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
-    # Stage counts running time of its task and of tasks it starts. Test task started with metrics off: stages run on
-    # task spawned with metrics on, and stage on test task prints no task seconds.
+    # Stage counts running time of its task and of tasks it starts: stages run on task spawned with metrics on.
     spin() = (start = time(); while time() - start < 0.2 end)
     sink = Corset.Timings.Sink(io, true)
     Base.Experimental.task_metrics(true)
@@ -339,9 +338,15 @@ end
     held = Dict(row[1] => parse(Float64, row[2]) for row in rows)
     @test held["inner"] >= 0.35
     @test held["outer"] >= held["inner"]
-    @test Corset.Timings.timed(() -> 7, sink, "unmeasured") == 7
+    # Task spawned while metrics are off has no running time, also in Julia started with `--task-metrics=yes`: metrics
+    # switch counts calls, so one `false` turns them off.
+    Base.Experimental.task_metrics(false)
+    unmeasured = Threads.@spawn (Corset.Timings.timed(() -> 7, sink, "unmeasured"), Corset.Timings.metrics_note(current_task()))
+    Base.Experimental.task_metrics(true)
+    value, note = fetch(unmeasured)
+    @test value == 7
     @test occursin(r"stage unmeasured +[\d.]+ s wall +- s tasks", String(take!(io)))
-    @test occursin("--task-metrics=yes", something(Corset.Timings.metrics_note(current_task())))
+    @test occursin("--task-metrics=yes", something(note))
     @test isnothing(Corset.Timings.metrics_note(measured))
     # Stage exception reaches caller as is.
     @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
