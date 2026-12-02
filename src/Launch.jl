@@ -237,24 +237,77 @@ function locked(body::Function, path::String)::Nothing
     return nothing
 end
 
-"""Cached temporary environment for package of `project`; build it first when missing, with note to `err`."""
-function environment(project::ProjectFacts, err::IO)::String
+"""Name of first Manifest entry of environment `env` whose source no depot holds, or `nothing`."""
+function missing_package(env::String)::Union{Nothing, String}
+    for (name, entries) in manifest_deps(joinpath(env, "Project.toml")), entry in entries
+        haskey(entry, "git-tree-sha1") || continue
+        ispath(Pkg.Operations.find_installed(name, Base.UUID(entry["uuid"]), Base.SHA1(entry["git-tree-sha1"]))) || return name
+    end
+    return nothing
+end
+
+"""Days without use after which cached environment goes. Its logged Manifest keeps its packages from `Pkg.gc` until then."""
+const ENVIRONMENT_DAYS = 30
+
+"""Stamp file in cached environment; each use touches it."""
+const USED = "used"
+
+"""Remove each entry of environment cache `cache` unused for `ENVIRONMENT_DAYS`, except environment other run holds."""
+function evict_environments!(cache::String)::Nothing
+    cutoff = time() - ENVIRONMENT_DAYS * 24 * 60 * 60
+    # Environment without stamp counts from build, when directory got its files.
+    unused(env::String)::Bool = isdir(env) && max(mtime(env), mtime(joinpath(env, USED))) < cutoff
+    for env in filter(unused, readdir(cache; join = true))
+        pidlock = try
+            mkpidlock("$env.pid"; stale_age = LOCK_STALE_SECONDS, wait = false)
+        catch error
+            error isa PidlockedError || rethrow()
+            continue
+        end
+        # Other run may have used `env` before lock.
+        try
+            unused(env) && rm(env; recursive = true)
+        finally
+            close(pidlock)
+        end
+    end
+    return nothing
+end
+
+"""Build environment for package of `project` in staging directory, then move it to `env`, with notes to `err`."""
+function build_cached!(env::String, project::ProjectFacts, err::IO)::Nothing
+    println(err, "corset: building environment for $(project.name); later runs reuse it")
+    # Relaunched process writes to same stream; note must come first.
+    flush(err)
+    mktempdir(dirname(env)) do staging
+        for (name, from, to) in build!(staging, project, unpin_tiers())
+            println(err, "corset: Manifest pins $name $from; environment uses $to, which Corset needs")
+        end
+        flush(err)
+        mv(staging, env)
+    end
+    return nothing
+end
+
+"""
+Cached temporary environment for package of `project`; build it first when missing, with note to `err`. `use` reads it
+under lock: rebuild of other run cannot remove it meanwhile. `Pkg.gc` deletes each package that no logged Manifest
+names, so each use logs Manifest of `env`, and lost package rebuilds `env`. Each use marks `env` used; each build
+evicts unused environments (`evict_environments!`).
+"""
+function environment(use::Function, project::ProjectFacts, err::IO)::String
     # Pkg cannot develop package without uuid: fail before build with clear error.
     id = package_id(project)
     cache = get_scratch!(Base.moduleroot(@__MODULE__), "environments")
     env = joinpath(cache, cache_key(project))
     locked("$env.pid") do
-        isdir(env) && return
-        println(err, "corset: building environment for $(id.name); later runs reuse it")
-        # Relaunched process writes to same stream; note must come first.
-        flush(err)
-        mktempdir(cache) do staging
-            for (name, from, to) in build!(staging, project, unpin_tiers())
-                println(err, "corset: Manifest pins $name $from; environment uses $to, which Corset needs")
-            end
-            flush(err)
-            mv(staging, env)
-        end
+        lost = isdir(env) ? missing_package(env) : nothing
+        isnothing(lost) || (println(err, "corset: environment for $(id.name) lost package $lost to `Pkg.gc`"); rm(env; recursive = true))
+        isdir(env) || (build_cached!(env, project, err); evict_environments!(cache))
+        # Build logged Manifest under staging path only.
+        Pkg.Types.write_env_usage(joinpath(env, "Manifest.toml"), "manifest_usage.toml")
+        touch(joinpath(env, USED))
+        use(env)
     end
     return env
 end
@@ -265,7 +318,7 @@ pointing at directories of this run (`relocate!`). Copy goes when process exits.
 """
 function relocated(project::ProjectFacts, err::IO)::String
     env = mktempdir()
-    relocate!(env, environment(project, err), developed(project))
+    environment(cached -> relocate!(env, cached, developed(project)), project, err)
     return env
 end
 

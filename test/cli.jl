@@ -672,6 +672,47 @@ end
                 @test !built("Relaunched")
                 Corset.Launch.build_images(env, target, IOBuffer())
                 @test built("Relaunched")
+                # `Pkg.gc` keeps packages of logged Manifest only: build logs final path, and lost package rebuilds environment.
+                cached = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
+                manifest = joinpath(cached, "Manifest.toml")
+                @test occursin("\"$manifest\"", read(joinpath(first(DEPOT_PATH), "logs", "manifest_usage.toml"), String))
+                @test isnothing(Corset.Launch.missing_package(cached))
+                gone = "\n[[deps.Gone]]\ngit-tree-sha1 = \"$("0"^40)\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\nversion = \"1.0.0\"\n"
+                open(io -> write(io, gone), manifest, "a")
+                @test Corset.Launch.missing_package(cached) == "Gone"
+                # Older Pkg installed under four-character slug; Pkg still loads from there.
+                mktempdir() do depot
+                    entry = only(Corset.Launch.manifest_deps(joinpath(cached, "Project.toml"))["Gone"])
+                    mkpath(joinpath(depot, "packages", "Gone", Base.version_slug(Base.UUID(entry["uuid"]), Base.SHA1("0"^40), 4)))
+                    pushfirst!(DEPOT_PATH, depot)
+                    try
+                        @test isnothing(Corset.Launch.missing_package(cached))
+                    finally
+                        popfirst!(DEPOT_PATH)
+                    end
+                end
+                # Reader holds lock: rebuild in other run cannot remove files mid-copy.
+                held = Ref(false)
+                rebuilt = IOBuffer()
+                # Build evicts environment unused for `ENVIRONMENT_DAYS`, except one other run holds.
+                old, busy = (mkpath(joinpath(dirname(cached), name)) for name in ("0"^16, "1"^16))
+                aged = round(Int, time()) - (Corset.Launch.ENVIRONMENT_DAYS + 1) * 24 * 60 * 60
+                # `recent` has old directory but new stamp: recent use keeps it.
+                recent = mkpath(joinpath(dirname(cached), "2"^16))
+                touch(joinpath(recent, Corset.Launch.USED))
+                foreach(dir -> run(`touch -d @$aged $dir`), (old, busy, recent))
+                Corset.Launch.locked("$busy.pid") do
+                    @test Corset.Launch.environment(env -> (held[] = isfile("$env.pid")), target, rebuilt) == cached
+                end
+                @test held[]
+                @test !isdir(old)
+                @test isdir(busy)
+                @test isdir(recent)
+                @test isfile(joinpath(cached, Corset.Launch.USED))
+                rm(busy)
+                rm(recent; recursive = true)
+                @test isnothing(Corset.Launch.missing_package(cached))
+                @test occursin("corset: environment for Relaunched lost package Gone to `Pkg.gc`", String(take!(rebuilt)))
             end
             # Report file holds report alone: text that package prints as it loads goes to standard output.
             mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -719,18 +760,18 @@ end
                 # Stale lock of dead run clears at once, well before waiting attempt checks staleness.
                 # Age between stale age and 5 times it: dead pid alone makes lock stale.
                 target = something(Corset.Engine.load_target(root, Corset.Config.Flags()))
-                env = Corset.Launch.environment(target, IOBuffer())
+                env = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 write("$env.pid", "$(typemax(Int32)) $(gethostname())")
                 run(`touch -d @$(round(Int, time()) - 2 * Corset.Launch.LOCK_STALE_SECONDS) $env.pid`)
                 @test_logs (:warn, r"stale pidfile") begin
-                    waiting = @async Corset.Launch.environment(target, IOBuffer())
+                    waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                     @test timedwait(() -> istaskdone(waiting), Corset.Launch.LOCK_STALE_SECONDS / 3) === :ok && fetch(waiting) == env && !isfile("$env.pid")
                 end
                 # Lock of live run holds until its holder releases it.
                 release = Channel{Nothing}(1)
                 holder = @async Corset.Launch.locked(() -> take!(release), "$env.pid")
                 @test timedwait(() -> isfile("$env.pid"), 10) === :ok
-                waiting = @async Corset.Launch.environment(target, IOBuffer())
+                waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 sleep(1)
                 @test !istaskdone(waiting)
                 put!(release, nothing)
