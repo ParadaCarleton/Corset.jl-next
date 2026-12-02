@@ -80,14 +80,15 @@ end
 
 """
 Whether field array of each load `array` holds no state between calls (`lifecycle.md`, Field arrays): no escape, join
-or resize (length persists), and `sure` `whole` write on array itself before first `read`.
+or resize (length persists), and `sure` `whole` write on array itself before first `read` or `isassigned` (slot state).
 """
 function refilled(array::ArrayLife)::Bool
     any(event -> event.kind in (ArrayEventKind.escape, ArrayEventKind.joined, ArrayEventKind.resize), array.events) && return false
     filled(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.write && event.coverage == Coverage.whole && event.path == ArrayPath.sure && !event.view
+    reads(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.read || event.kind == ArrayEventKind.shape && event.callee === :isassigned
     first_fill = findfirst(filled, array.events)
     unread = isnothing(first_fill) ? array.events : @view(array.events[1:(something(first_fill) - 1)])
-    return !any(event -> event.kind == ArrayEventKind.read, unread)
+    return !any(reads, unread)
 end
 
 """

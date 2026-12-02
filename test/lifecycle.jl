@@ -221,6 +221,8 @@ end
     @test only(arrays(:tape_sum)).field == key("Tape", :strip) && Corset.Lifecycle.refilled(only(arrays(:tape_sum)))
     # Length persists between calls: resize fails field.
     @test first(events(only(arrays(:resized_fill))))[1] == RESIZE && !Corset.Lifecycle.refilled(only(arrays(:resized_fill)))
+    # `isassigned` reads slot state that earlier fill leaves: it fails field before refill.
+    @test first(events(only(arrays(:slots_seen))))[1] == SHAPE && !Corset.Lifecycle.refilled(only(arrays(:slots_seen)))
     site(name::Symbol)::Facts.MethodSite = only(site for site in PACKAGE.methods if site.method.name == name)
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
@@ -240,6 +242,7 @@ end
     @test Corset.Lifecycle.refilled(again)
     @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
     @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
+    @test !CASES.slots_seen(CASES.Slots(Vector{String}(undef, 1)))
     @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0 && CASES.tape_sum(CASES.Tape(CASES.Strip(ones(3), 2))) == 0.0 == CASES.bounded_sum(CASES.Bounded{Vector{Float64}, Vector{Float64}}(ones(2))) && CASES.work_size(CASES.Work(zeros(2), 2)) == 2 == CASES.Work(zeros(2), 2)()
     @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
     @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)

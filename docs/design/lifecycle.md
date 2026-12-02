@@ -32,7 +32,7 @@ Field array: array that unit loads from field of package struct (`x.f`, `getfiel
 - Load with field name that is no constant, or package `getproperty` method, can load any field: it fails proof of every field of its struct.
 - Extent of loaded array is unknown: write that needs size proof (`copyto!` from other array, prefix write) covers `unknown`.
 - Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.
-- Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has `sure` `whole` write before its first `read`, and that write acts on array itself, not through view.
+- Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has `sure` `whole` write before its first `read` or `isassigned` (slot state persists), and that write acts on array itself, not through view.
 - Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (`.f`, `:f`, `getfield`) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.
 - Such method fails every field of struct that its argument type meets or can hold (`Any` too): generated code can load field by computed name.
 - Field of struct that package struct sites lack fails proof.

@@ -1563,7 +1563,7 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <li>Load with field name that is no constant, or package <code>getproperty</code> method, can load any field: it fails proof of every field of its struct.</li>
 <li>Extent of loaded array is unknown: write that needs size proof (<code>copyto!</code> from other array, prefix write) covers <code>unknown</code>.</li>
 <li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
-<li>Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code>, and that write acts on array itself, not through view.</li>
+<li>Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code> or <code>isassigned</code> (slot state persists), and that write acts on array itself, not through view.</li>
 <li>Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (<code>.f</code>, <code>:f</code>, <code>getfield</code>) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.</li>
 <li>Such method fails every field of struct that its argument type meets or can hold (<code>Any</code> too): generated code can load field by computed name.</li>
 <li>Field of struct that package struct sites lack fails proof.</li>

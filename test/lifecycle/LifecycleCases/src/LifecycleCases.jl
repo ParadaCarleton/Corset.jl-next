@@ -131,5 +131,7 @@ abstract type Shape end
 struct Square <: Shape; corners::Vector{Float64}; end
 struct Circle <: Shape; corners::Vector{Float64}; end
 corner_total(s::Shape) = (b = s.corners; fill!(b, 1.0); sum(b))
+struct Slots; slots::Vector{String}; end
+slots_seen(s::Slots) = (b = s.slots; seen = isassigned(b, 1); fill!(b, ""); seen)
 
 end
