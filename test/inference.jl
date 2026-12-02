@@ -817,16 +817,20 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Closure names count per function, so two closures of one function keep two names.
         @test stable_name(Relowered, Symbol("#f##0#f##1")) !== stable_name(Relowered, Symbol("#f##2#f##3"))
         # Distinct names stay distinct: counter becomes rank among names of same shape.
-        distinct = Core.eval(Relowered, :(module Distinct
-            struct $(Symbol("#1")) end
-            struct $(Symbol("#2")) end
-            struct $(Symbol("#999999999999999999999999")) end
-            struct $(Symbol("#١")) end
-            global $(Symbol("#1#x"))::Int = 1
-            global $(Symbol("#2#x"))::Int = 2
-            first_read() = $(Symbol("#1#x"))
-            second_read() = $(Symbol("#2#x"))
-        end))
+        distinct = Core.eval(
+            Relowered, :(
+                module Distinct
+                struct $(Symbol("#1")) end
+                struct $(Symbol("#2")) end
+                struct $(Symbol("#999999999999999999999999")) end
+                struct $(Symbol("#١")) end
+                global $(Symbol("#1#x"))::Int = 1
+                global $(Symbol("#2#x"))::Int = 2
+                first_read() = $(Symbol("#1#x"))
+                second_read() = $(Symbol("#2#x"))
+                end
+            )
+        )
         function distinct_keys(mod::Module)::Vector{String}
             reads = [code_digest(only(methods(getglobal(mod, name))), Set([mod])) for name in (:first_read, :second_read)]
             types = [digest(getglobal(mod, Symbol(name))) for name in ("#1", "#2", "#999999999999999999999999", "#١")]
@@ -839,13 +843,25 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test invokelatest(() -> digest(GlobalRef(distinct, Symbol("#1"))) != digest(GlobalRef(distinct, Symbol("#_#1"))))
         @test invokelatest(() -> stable_name(distinct, Symbol("#1")) !== stable_name(distinct, Symbol("#R1##")))
         # Rank stays once given: lower counter defined later in session takes next rank.
-        grown = Core.eval(Relowered, :(module Grown; struct $(Symbol("#2")) end; end))
+        grown = Core.eval(
+            Relowered, :(
+                module Grown;
+                struct $(Symbol("#2")) end;
+                end
+            )
+        )
         given = stable_name(grown, Symbol("#2"))
         Core.eval(grown, :(struct $(Symbol("#1")) end))
         @test invokelatest(stable_name, grown, Symbol("#2")) === given && invokelatest(stable_name, grown, Symbol("#1")) !== given
         # Symbol literals and type parameters are values: their counter stays.
         @test digest(Symbol("#1")) != digest(Symbol("#2")) && digest(Val{Symbol("#1")}) != digest(Val{Symbol("#2")})
-        literals = Core.eval(Relowered, :(module Literals; first_literal() = $(QuoteNode(Symbol("#1"))); second_literal() = $(QuoteNode(Symbol("#2"))); end))
+        literals = Core.eval(
+            Relowered, :(
+                module Literals;
+                first_literal() = $(QuoteNode(Symbol("#1"))); second_literal() = $(QuoteNode(Symbol("#2")));
+                end
+            )
+        )
         @test code_digest(only(methods(literals.first_literal)), Set([literals])) != code_digest(only(methods(literals.second_literal)), Set([literals]))
     end
     @testset "failing call helpers" begin
