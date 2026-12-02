@@ -112,5 +112,14 @@ dynamic_load(d::Dynamic, name::Symbol) = getfield(d, name)
 struct Staged; staged::Vector{Float64}; end
 staged_filled(s::Staged) = (b = s.staged; fill!(b, 0.0); sum(b))
 @generated staged_read(s::Staged) = :(sum(s.staged))
+struct Resized; resized::Vector{Float64}; end
+resized_fill(r::Resized, n::Int) = (b = r.resized; resize!(b, n); fill!(b, 0.0); sum(b))
+struct Holder{T}; held::T; end
+held_filled(h::Holder{Vector{Float64}}) = (b = h.held; fill!(b, 0.0); sum(b))
+held_read(h::Holder) = h.held[1]
+abstract type Shape end
+struct Square <: Shape; corners::Vector{Float64}; end
+struct Circle <: Shape; corners::Vector{Float64}; end
+corner_total(s::Shape) = (b = s.corners; fill!(b, 1.0); sum(b))
 
 end

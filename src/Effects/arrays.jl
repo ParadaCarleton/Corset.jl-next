@@ -90,8 +90,8 @@ end
 
 """
 Field that statement `index` of `walk` loads from package struct (`lifecycle.md`, Field arrays): `getfield`, or
-`getproperty` that only Base default method serves, with constant name and array result. Name that is no constant, or
-package `getproperty` method, gives key without name. `nothing` for other statement.
+`getproperty` that only Base default method serves, with constant name and result that can be array (`Any` too). Name
+that is no constant, or package `getproperty` method, gives key without name. `nothing` for other statement.
 """
 function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey}
     statement = walk.ir.stmts[index][:stmt]
@@ -109,7 +109,7 @@ function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey}
     name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
     name isa Symbol || return FieldKey(key, nothing)
     result = CC.widenconst(walk.ir.stmts[index][:type])
-    return result !== Union{} && result <: AbstractArray ? FieldKey(key, name) : nothing
+    return typeintersect(result, AbstractArray) === Union{} ? nothing : FieldKey(key, name)
 end
 
 """
@@ -653,26 +653,35 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
     return ArrayLife(spans[index], lines[index], kind, field, dimensions, ArrayEvent[event for (_, event) in events], pair)
 end
 
+"""Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
+struct ArraySource
+    statement::Int
+    kind::AllocationKind.T
+    field::Union{Nothing, FieldKey}
+    callee::Any
+    operands::Vector{Any}
+end
+
 """
 Arrays that unit `walk` allocates or loads from package struct field (`lifecycle.md`), with source statement (`lines`)
 and span (`spans`) of each IR statement.
 """
 function unit_arrays(walk::Walk, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Vector{ArrayLife}
     Base.require_one_based_indexing(lines, spans)
-    found = Tuple{Int, AllocationKind.T, Union{Nothing, FieldKey}, Any, Vector{Any}}[]
+    found = ArraySource[]
     for index in 1:length(walk.ir.stmts)
         allocated = allocation(walk, index)
         if !isnothing(allocated)
             kind, callee, operands = something(allocated)
-            push!(found, (index, kind, nothing, callee, operands))
+            push!(found, ArraySource(index, kind, nothing, callee, operands))
             continue
         end
         field = field_load(walk, index)
         isnothing(field) && continue
         callee, operands = call_parts(walk, walk.ir.stmts[index][:stmt])
-        push!(found, (index, AllocationKind.field, field, callee, something(operands)))
+        push!(found, ArraySource(index, AllocationKind.field, field, callee, something(operands)))
     end
     isempty(found) && return ArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)
-    return ArrayLife[array_life(walk, flow, users, lines, spans, written, found...) for found in found]
+    return ArrayLife[array_life(walk, flow, users, lines, spans, written, source.statement, source.kind, source.field, source.callee, source.operands) for source in found]
 end

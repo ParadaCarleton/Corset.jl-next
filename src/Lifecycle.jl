@@ -12,10 +12,22 @@ const GENERATED_ARRAY = "generated method allocates or loads array"
 Merge key of array over units: allocation span bytes, source statement, and loaded field. Mapping can give two
 allocations one span; units of abstract argument can load field of other struct at one statement.
 """
-array_key(array::ArrayLife)::ArrayKey = (array.site.file, array.site.first_byte, array.site.last_byte, array.statement, array.field)
+@auto_hash_equals struct ArrayKey
+    file::String
+    first_byte::Int
+    last_byte::Int
+    statement::Int
+    field::Union{Nothing, FieldKey}
+end
 
-"""Type of `array_key`."""
-const ArrayKey = Tuple{String, Int, Int, Int, Union{Nothing, FieldKey}}
+"""Merge key of `array` (`ArrayKey`)."""
+array_key(array::ArrayLife)::ArrayKey = ArrayKey(array.site.file, array.site.first_byte, array.site.last_byte, array.statement, array.field)
+
+"""Order of `key`: `FieldKey` has no `isless`, so loads from two structs at one statement compare by type and name."""
+function sort_key(key::ArrayKey)::Tuple{String, Int, Int, Int, String, String}
+    field = isnothing(key.field) ? ("", "") : (something(key.field).type, string(something(key.field).name))
+    return (key.file, key.first_byte, key.last_byte, key.statement, field...)
+end
 
 """
 Merge key of event over units: every field but path. Concrete struct, so hash table code compiles once for any mix of
@@ -67,11 +79,11 @@ function merged_array(units::AbstractVector{ArrayLife})::ArrayLife
 end
 
 """
-Whether field array of each load `array` holds no state between calls (`lifecycle.md`, Field arrays): no escape or
-join, and `sure` `whole` write on array itself before first `read`.
+Whether field array of each load `array` holds no state between calls (`lifecycle.md`, Field arrays): no escape, join
+or resize (length persists), and `sure` `whole` write on array itself before first `read`.
 """
 function refilled(array::ArrayLife)::Bool
-    any(event -> event.kind in (ArrayEventKind.escape, ArrayEventKind.joined), array.events) && return false
+    any(event -> event.kind in (ArrayEventKind.escape, ArrayEventKind.joined, ArrayEventKind.resize), array.events) && return false
     filled(event::ArrayEvent)::Bool = event.kind == ArrayEventKind.write && event.coverage == Coverage.whole && event.path == ArrayPath.sure && !event.view
     first_fill = findfirst(filled, array.events)
     unread = isnothing(first_fill) ? array.events : @view(array.events[1:(something(first_fill) - 1)])
@@ -120,7 +132,7 @@ function lifecycle_facts(package::PackageFacts, records::AbstractVector{Pair{Met
     for site in package.methods
         arrays = get(found, site.method, nothing)
         (isnothing(arrays) || isempty(arrays)) && continue
-        push!(methods, MethodArrays(site, ArrayLife[merged_array(arrays[key]) for key in sort!(collect(keys(arrays)))]))
+        push!(methods, MethodArrays(site, ArrayLife[merged_array(arrays[key]) for key in sort!(collect(keys(arrays)); by = sort_key)]))
     end
     analyzed = Base.IdSet{Method}(first(record) for record in records)
     unproven = MethodSite[site for site in package.methods if site.method in unverified || Base.hasgenerator(site.method) || !(site.method in analyzed)]

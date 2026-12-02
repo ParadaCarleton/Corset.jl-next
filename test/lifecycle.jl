@@ -209,15 +209,23 @@ end
     @test only(arrays(:dynamic_load)).field == key("Dynamic", nothing)
     @test only(arrays(:leaked)).field == key("Leaky", :leak)
     # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
-    @test FACTS.scratch == [key("Work", :buffer)]
+    @test FACTS.scratch == [key("Circle", :corners), key("Square", :corners), key("Work", :buffer)]
+    # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
+    @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
+    # Load of `Any` field can be array: its read fails field that other method fills.
+    @test only(arrays(:held_read)).field == key("Holder", :held) && Corset.Lifecycle.refilled(only(arrays(:held_filled)))
+    # Length persists between calls: resize fails field.
+    @test first(events(only(arrays(:resized_fill))))[1] == RESIZE && !Corset.Lifecycle.refilled(only(arrays(:resized_fill)))
     site(name::Symbol)::Facts.MethodSite = only(site for site in PACKAGE.methods if site.method.name == name)
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
-    @test Corset.Lifecycle.scratch_fields(FACTS.methods, Facts.MethodSite[]) == [key("Staged", :staged), key("Work", :buffer)]
-    @test isempty(Corset.Lifecycle.scratch_fields(FACTS.methods, [site(:staged_read), site(:scratch_sum)]))
+    @test Corset.Lifecycle.scratch_fields(FACTS.methods, Facts.MethodSite[]) == [key("Circle", :corners), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
+    @test Corset.Lifecycle.scratch_fields(FACTS.methods, [site(:staged_read), site(:scratch_sum)]) == [key("Circle", :corners), key("Square", :corners)]
     @test Corset.Lifecycle.refilled(loaded)
     @test Corset.Lifecycle.refilled(again)
     @test !any(Corset.Lifecycle.refilled, [only(arrays(name)) for name in (:memo_first, :leaked, :view_filled)])
+    @test CASES.held_read(CASES.Holder{Any}([2.0])) == 2.0 && CASES.resized_fill(CASES.Resized(Float64[]), 2) == 0.0
+    @test CASES.corner_total(CASES.Square(zeros(2))) == 2.0
     @test CASES.memo_first(CASES.Memo([3.0])) == 3.0 && CASES.scratch_sum(CASES.Work(zeros(2), 2), [1.0, 2.0]) == 3.0
     @test Corset.Lifecycle.names_field(site(:staged_read), :staged) && !Corset.Lifecycle.names_field(site(:staged_read), :stage)
     @test Corset.Lifecycle.names_field(site(:dynamic_load), :size) && !Corset.Lifecycle.names_field(site(:memo_first), :buffer)
