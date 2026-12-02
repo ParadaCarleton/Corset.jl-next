@@ -1,7 +1,7 @@
 """
 REPL entry (`architecture.md`, Process model): `check` analyzes in calling Julia process, as `corset check` does in
 relaunched one. Session keeps Corset code compiled; check after edit loads copy of current package text
-(`Package.copy_load`) and keeps loaded package as it is.
+(`Package.copy_load!`) and keeps loaded package as it is.
 """
 module Session
 

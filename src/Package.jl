@@ -310,10 +310,10 @@ end
 """Whether `error` is interrupt: `include` wraps it in `LoadError` once per file level."""
 interrupt(error::Any)::Bool = error isa InterruptException || (error isa LoadError && interrupt(error.error))
 
-"""Exception and backtrace that `f()` throws; `nothing` when it returns. Interrupt passes through."""
-function failure(f::Function)::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
+"""Exception and backtrace that `work()` throws; `nothing` when it returns. Interrupt passes through."""
+function failure(work::Function)::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
     try
-        f()
+        work()
         return nothing
     catch error
         interrupt(error) && rethrow()
@@ -338,12 +338,12 @@ function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFra
     )
 end
 
-# Copies of edited package: `Copy`, `copy_load`, `retire!`.
+# Copies of edited package: `Copy`, `copy_load!`, `retire!`.
 include("Package/copies.jl")
 
 """
 Outcome of package load: sources with files load included (`Discovery.resolve`), facts when root module loads,
-`load-error` findings, parts rules could not see, and package copies (`copy_load`) that `retire!` takes after run.
+`load-error` findings, parts rules could not see, and package copies (`copy_load!`) that `retire!` takes after run.
 """
 struct Loaded
     sources::Sources
@@ -388,7 +388,7 @@ end
 Findings and blind spots of extensions of `mod` in `project`, whose triggers loaded where `spots` holds `nothing`
 (`trigger_spot`). Extension whose triggers did not load gives its spot; extension that throws, `load-error` finding.
 """
-function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::Vector{Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
+function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::AbstractVector{Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
     for (extension, spot) in zip(project.extensions, spots)
         (; name, file) = extension
@@ -429,7 +429,7 @@ end
 Facts of package of `sources`, loaded in this process with extension triggers, with method sites in files of `sources`
 and files load included. Precompile failure carries no frame inside package, so error comes from second load in
 anonymous module (`reproduce`). Package that session loaded before this call and that can differ from its files
-(`stale`) gives facts of copy of its current text (`copy_load`); caller passes copies to `retire!` after run.
+(`stale`) gives facts of copy of its current text (`copy_load!`); caller passes copies to `retire!` after run.
 """
 function load(sources::Sources)::Loaded
     project, files = sources.project::ProjectFacts, sources.files
@@ -451,7 +451,7 @@ function load(sources::Sources)::Loaded
         return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)], Copy[])
     end
     spots = Union{Nothing, BlindSpot}[trigger_spot(extension) for extension in project.extensions]
-    before && Base.invokelatest(stale, project, mod, spots) && return copy_load(sources, spots)
+    before && Base.invokelatest(stale, project, mod, spots) && return copy_load!(sources, spots)
     errors, blind_spots = load_extensions(mod, project, files, spots)
     # Load binds package names after this call began: `names` lists them in latest world only.
     return Base.invokelatest(module_loaded, mod, sources, errors, [blind_spots; moved_versions(project)])::Loaded
@@ -464,7 +464,7 @@ function module_loaded(mod::Module, sources::Sources, errors::Vector{Finding}, b
 end
 
 """`Loaded` of package `modules` of `sources`: their facts, with method sites in files of `sources` and `included` files."""
-function loaded(sources::Sources, modules::Vector{Module}, included::Vector{String}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+function loaded(sources::Sources, modules::Vector{Module}, included::AbstractVector{String}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
     resolved = Discovery.resolve(sources, included)
     return Loaded(resolved, package_facts(modules, resolved.files), errors, blind_spots, copies)
 end

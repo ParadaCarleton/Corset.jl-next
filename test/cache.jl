@@ -26,7 +26,7 @@ function cached_corset(cache::String, args::String...)::Tuple{Int, String, Strin
     return code, String(take!(out)), String(take!(err))
 end
 
-"""Stand-in for copy of `Pkg` (`Package.copy_load`): own module, own `Types.PackageSpec`."""
+"""Stand-in for copy of `Pkg` (`Package.copy_load!`): own module, own `Types.PackageSpec`."""
 const PKG_COPY = Module(:Pkg)
 Core.eval(
     PKG_COPY, :(

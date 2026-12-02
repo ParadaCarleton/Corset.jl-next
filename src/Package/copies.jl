@@ -1,6 +1,8 @@
 # Package copies: current text of package that session loaded earlier, evaluated into fresh stand-in root modules, as
 # Pluto evaluates notebook into fresh workspace module. Loaded package keeps running; copy methods go after check.
 
+using ..Timings: Timings
+
 """
 Copy of package root or extension: stand-in root module `root`, files its load included (entry first), world before
 its load began, and world after it `ended` (`typemax` while it runs).
@@ -66,7 +68,7 @@ Whether package `root` of `project`, loaded before this run, can differ from its
 since load, load without image (edits cannot show), method defined at REPL, or extension whose triggers loaded
 (`spots` holds `nothing`) that Julia did not activate: it threw, or it is new since load.
 """
-function stale(project::ProjectFacts, root::Module, spots::Vector{Union{Nothing, BlindSpot}})::Bool
+function stale(project::ProjectFacts, root::Module, spots::AbstractVector{Union{Nothing, BlindSpot}})::Bool
     extensions = [Base.get_extension(root, Symbol(extension.name)) for (extension, spot) in zip(project.extensions, spots) if isnothing(spot)]
     any(isnothing, extensions) && return true
     modules = Module[root; extensions]
@@ -119,7 +121,7 @@ Form that copy load evaluates for top-level `form` of package entry, in `topleve
 `__toplevel__`: `module`, documented or not, goes into `root` once (`defined`), and its name binds `root` there, as Julia
 binds it. Other forms (`__precompile__()`) run as Julia runs them.
 """
-function entry_form(form::Any, root::Module, defined::Base.RefValue{Bool}, toplevel::Module)::Any
+function entry_form!(form::Any, root::Module, defined::Base.RefValue{Bool}, toplevel::Module)::Any
     documented = Meta.isexpr(form, :macrocall) && length(form.args) == 4 && form.args[1] in DOC_MACROS && Meta.isexpr(form.args[4], :module)
     inner = documented ? documented_module(form, toplevel) : form
     Meta.isexpr(inner, :module) || return form
@@ -136,7 +138,11 @@ Revise would track them as package files. Load end world goes to `copied.ended`,
 function evaluate!(copied::Copy, entry::String)::Nothing
     root, defined, saved = copied.root, Ref(false), copy(Base.include_callbacks)
     function dispatch(mod::Module, path::AbstractString)::Nothing
-        Base.moduleroot(mod) === root ? push!(copied.files, path) : foreach(callback -> Base.invokelatest(callback, mod, path), saved)
+        if Base.moduleroot(mod) === root
+            push!(copied.files, path)
+        else
+            foreach(callback -> Base.invokelatest(callback, mod, path), saved)
+        end
         return nothing
     end
     empty!(Base.include_callbacks)
@@ -145,7 +151,7 @@ function evaluate!(copied::Copy, entry::String)::Nothing
     try
         task_local_storage(:SOURCE_PATH, entry) do
             toplevel = Module()
-            Base.include_string(form -> entry_form(form, root, defined, toplevel), toplevel, read(entry, String), entry)
+            Base.include_string(form -> entry_form!(form, root, defined, toplevel), toplevel, read(entry, String), entry)
         end
         defined[] || throw(missing_module(nameof(root)))
         # `__init__` that includes file adds copy file too.
@@ -170,19 +176,19 @@ end
 fresh_copy(id::Base.PkgId)::Copy = Copy(stand_in(id), String[], Base.get_world_counter(), Ref(typemax(UInt)))
 
 """
-Value of `f()` while table of loaded packages maps id of each copy in `copies` to that copy, as fresh process maps
+Value of `work()` while table of loaded packages maps id of each copy in `copies` to that copy, as fresh process maps
 package: `using` of parent binds copy, and `Base.get_extension` of copy root finds extension copy. `hold` keeps
-`Base.require_lock` during `f`, so load in other task waits and never binds copy: only for `f` that runs no package
+`Base.require_lock` during `work`, so load in other task waits and never binds copy: only for `work` that runs no package
 code, since Julia runs package code without that lock and package code may wait on load in other task.
 """
-function with_copies(f::Function, copies::AbstractVector{Copy}; hold::Bool)::Any
-    isempty(copies) && return f()
+function with_copies(work::Function, copies::AbstractVector{Copy}; hold::Bool)::Any
+    isempty(copies) && return work()
     # Lock is reentrant: swap and restore take it again inside.
-    hold && return @lock Base.require_lock with_copies(f, copies; hold = false)
+    hold && return @lock Base.require_lock with_copies(work, copies; hold = false)
     ids = [Base.PkgId(copied.root) for copied in copies]
     replaced = @lock Base.require_lock [(previous = get(Base.loaded_modules, id, nothing); Base.loaded_modules[id] = copied.root; previous) for (id, copied) in zip(ids, copies)]
     try
-        return f()
+        return work()
     finally
         @lock Base.require_lock for (id, previous) in zip(ids, replaced)
             if isnothing(previous)
@@ -217,7 +223,7 @@ end
 (`spots` holds `nothing`). Copy that throws becomes `load-error` finding, as load of package does. Copies stay in result
 for `retire!`; abort meanwhile retires them before it unwinds.
 """
-function copy_load(sources::Sources, spots::Vector{Union{Nothing, BlindSpot}})::Loaded
+function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, BlindSpot}})::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
     root = fresh_copy(id)
@@ -249,7 +255,7 @@ function copy_load(sources::Sources, spots::Vector{Union{Nothing, BlindSpot}})::
 end
 
 """`Loaded` of copies `loads` of package of `sources`, in world that sees their bindings; `copies` go to `retire!`."""
-function copies_loaded(sources::Sources, loads::Vector{Copy}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+function copies_loaded(sources::Sources, loads::AbstractVector{Copy}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
     modules = reduce(vcat, [module_tree(copied.root) for copied in loads])
     included = reduce(vcat, [copied.files for copied in loads if first(copied.files) in sources.entries]; init = String[])
     return loaded(sources, modules, included, errors, blind_spots, copies)
@@ -316,10 +322,12 @@ function retire!(copies::AbstractVector{Copy})::Nothing
             rest = filter(method -> requires(method.sig, roots), found)
             # Task clears `LIVE` under lock, so `RETIRING` holds it before it can end.
             @lock COPYING begin
-                RETIRING[] = Threads.@spawn try
-                    foreach(Base.delete_method, rest)
-                finally
-                    @lock COPYING LIVE[] = false
+                RETIRING[] = Timings.spawn() do
+                    try
+                        foreach(Base.delete_method, rest)
+                    finally
+                        @lock COPYING LIVE[] = false
+                    end
                 end
                 started = true
             end

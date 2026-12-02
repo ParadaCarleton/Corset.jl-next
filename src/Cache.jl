@@ -529,13 +529,13 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
 end
 
 """
-Root module per package id that cache read takes in place of loaded one: copy of edited package (`Package.copy_load`)
+Root module per package id that cache read takes in place of loaded one: copy of edited package (`Package.copy_load!`)
 shares its id, and `Base.root_module` gives original.
 """
 const Roots = Dict{Base.PkgId, Module}
 
 """Roots of package `modules` (`Roots`): each top module by its package id."""
-package_roots(modules)::Roots = Roots(Base.PkgId(mod) => mod for mod in modules if Base.moduleroot(mod) === mod)
+package_roots(modules::AbstractVector{Module})::Roots = Roots(Base.PkgId(mod) => mod for mod in modules if Base.moduleroot(mod) === mod)
 
 """Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
 struct OutsideFrame <: Exception end
