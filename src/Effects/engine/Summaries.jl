@@ -6,7 +6,6 @@ Summary holds writes, reads and result aliases by caller place, with doubt: defi
 """
 module Summaries
 
-using AutoHashEquals: @auto_hash_equals
 using EnumX: @enumx
 using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match

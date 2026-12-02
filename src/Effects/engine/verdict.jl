@@ -191,8 +191,8 @@ end
 Signatures of `first` and `second`, each once, in text order. Loop: package methods invalidate `unique!` on
 `Vector{Type}` (`test/invalidation.jl`).
 """
-function joined_through(first::Vector{Type}, second::Vector{Type})::Vector{Type}
-    joined = copy(first)
+function joined_through(first::AbstractVector{<:Type}, second::AbstractVector{<:Type})::Vector{Type}
+    joined = Type[signature for signature in first]
     for signature in second
         any(known -> known == signature, joined) || push!(joined, signature)
     end
