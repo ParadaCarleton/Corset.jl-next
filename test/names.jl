@@ -18,7 +18,7 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units,
     finally
         pop!(LOAD_PATH)
     end
-    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(nothing, true), nothing)
+    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(nothing, true, realpath(CASE)), nothing)
     return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()), something(runtime)
 end
 
@@ -256,7 +256,7 @@ end
         # Generator that aborted earlier run gives no digest, so entry that needs it drops.
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set(["staged " * staged_key]), Set{String}())
         files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
-        memo = Corset.Inference.StoreMemo(PACKAGE, Corset.Inference.method_index(files, Set(PACKAGE.modules)))
+        memo = Corset.Inference.StoreMemo(PACKAGE, Corset.Inference.method_index(files, Set(PACKAGE.modules)), realpath(CASE))
         @test haskey(memo.ids, specialized.def) && isnothing(Corset.Inference.staged_record(memo, specialized, crashed))
         close(crashed.io)
     end

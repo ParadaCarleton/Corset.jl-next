@@ -458,7 +458,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
     end
     @testset "method store" begin
-        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), nothing)
+        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), nothing)
         fresh, saved = units.typed, saved_store!(something(runtime))
         kept = stored_keys(saved, unit_summary!)
         stored(code::TypedCode)::Bool = entry_key(code.site.method, code.signature) in kept
@@ -466,10 +466,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
-        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false), nothing)
+        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), nothing)
         @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false), nothing)
+        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE)), nothing)
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         edited(change::Function) = [basename(file.path) == "callees.jl" ? Corset.Syntax.parse_file(file.path, change(file.text), file.role) : file for file in FILES]
@@ -499,7 +499,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Generator that crashed earlier run gives no digest: its readers infer again, and store keeps none of them.
         mktempdir() do directory
             journal = Corset.Inference.Journal(open(journal_file(directory), "a"), Set("staged " * first(args) for args in input_args(generated_code)), Set{String}())
-            _, _, rerun, kept_runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, false), journal)
+            _, _, rerun, kept_runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), journal)
             close(journal.io)
             readers = [code for code in rerun.typed if stored(code)]
             @test named(readers) == ["doubled", "redoubled"]
@@ -543,7 +543,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Index holds methods of analyzed files only, keyword bodies and closures included.
         index = method_index(Dict(file.path => file for file in FILES), Set(PACKAGE.modules))
         @test all(method -> any(file -> file.path == string(method.file), FILES), values(index)) && length(index) > length(PACKAGE.methods)
-        @test all(site -> haskey(Corset.Inference.StoreMemo(PACKAGE, index).ids, site.method), PACKAGE.methods)
+        @test all(site -> haskey(Corset.Inference.StoreMemo(PACKAGE, index, realpath(CASE)).ids, site.method), PACKAGE.methods)
         # Revise edits leave replaced methods of same id in table, and deleted ones; index names live method only.
         path = first(FILES).path
         replaced = Module()
@@ -556,23 +556,23 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         Base.visit(method -> method.module === replaced && method.dispatch_status == 0 && push!(dead, method), Core.methodtable)
         @test length(dead) == length(definitions) && only(values(index)) === live
         # Memo guard matches index, which store inputs read: digest of replaced or deleted method drops entry.
-        memo = Corset.Inference.StoreMemo(PACKAGE, index)
+        memo = Corset.Inference.StoreMemo(PACKAGE, index, realpath(CASE))
         @test all(method -> isnothing(method_digests!(memo, [method])), dead) && !isnothing(method_digests!(memo, [live]))
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
         hashes, analyzed = Dict(site.file.path => "digest"), Set([site.file.path, "/elsewhere.jl"])
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, analyzed))) == Source(site.file.path, Scope.file, "digest")
-        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, analyzed))
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))) == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
+        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))
         # Span in file outside run keeps region scope.
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, analyzed))).scope == Scope.region
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))).scope == Scope.region
     end
     @testset "crash journal" begin
         mktempdir() do directory
             @test isempty(records(directory)) && isempty(unfinished(records(directory)))
             @test_throws ArgumentError infer_package(PACKAGE, FILES, nothing, open_journal(directory))
             journal = open_journal(directory)
-            facts, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
+            facts, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), journal)
             # Each inference records start, then end.
             written = records(directory)
             @test isempty(crashed(written)) && isempty(suspects(written)) && isempty(unfinished(written)) && stored_keys(saved_store!(something(runtime)), unit_summary!) ⊆ Set(record.key for record in written if record.finished)
@@ -592,7 +592,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test length(records(directory)) == whole
             again = open_journal(directory)
             @test again.crashed == Set([key]) && isempty(again.suspects)
-            facts, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
+            facts, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again)
             close(again.io)
             @test only(spot.span for spot in spots if spot.cause == "inference crashed process") == site.span
             @test !any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
@@ -602,12 +602,12 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Crash in store entry costs entry only: next run keeps unit and its findings, and stores no summary of it.
         mktempdir() do directory
             journal = open_journal(directory)
-            _, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), journal)
+            _, spots, _, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), journal)
             close(journal.io)
             key = first(sort!(collect(stored_keys(saved_store!(something(runtime)), unit_summary!))))
             @test any(record -> record.key == "entry " * key && record.finished, records(directory))
             again = Corset.Inference.Journal(open(journal_file(directory), "a"), Set(["entry " * key]), Set{String}())
-            _, again_spots, units, again_runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
+            _, again_spots, units, again_runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again)
             close(again.io)
             @test again_spots == spots && any(code -> entry_key(code.site.method, code.signature) == key, units.typed)
             @test key ∉ stored_keys(saved_store!(something(again_runtime)), unit_summary!)
@@ -622,7 +622,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             @test [record.key for record in crash] == keys_in_flight && !any(record -> record.alone, crash)
             again = open_journal(directory)
             @test isempty(again.crashed) && again.suspects == Set(keys_in_flight)
-            _, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false), again)
+            _, spots, units, _ = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again)
             close(again.io)
             written = records(directory)
             @test !any(spot -> spot.cause == "inference crashed process", spots) && isempty(crashed(written)) && isempty(suspects(written))

@@ -9,7 +9,7 @@ and code it read stay same.
 """
 module Inference
 
-using ..Cache: Frame, serialized, deserialized, framed, write_serialized
+using ..Cache: Cache, Frame, serialized, deserialized, framed, write_serialized
 using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
@@ -107,7 +107,7 @@ end
 @enumx Scope region file
 
 """
-Source of method store entry: file of method, `Scope` of entry spans, and digest of text in scope. Entry holds while
+Source of method store entry: file of method by store path (`stored_path`), `Scope` of entry spans, and digest of text in scope. Entry holds while
 that text stays same: edit outside scope moves spans with scope start (`Cache.Frame`).
 """
 struct Source
@@ -877,7 +877,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
-    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal), something(store).saved)
+    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root), something(store).saved)
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
     hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()

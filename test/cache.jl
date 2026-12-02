@@ -134,6 +134,22 @@ end
             key(shape::Vector{String}, files::Vector{String}, project::String = joinpath(environment, "Project.toml"))::String =
                 Cache.method_key(root, root, files, shape, [project], joinpath(root, "cache"))
             original = key(["shape"], analyzed)
+            # Copy of project, with environment that develops copy, keys alike: paths below root count from it.
+            moved, moved_environment = joinpath.(scratch, ["moved", "moved environment"])
+            cp(root, moved)
+            write_files(moved_environment, "Project.toml" => "", "Manifest.toml" => replace(manifest, "../root" => "../moved"))
+            moved_key = Cache.method_key(moved, moved, [joinpath(moved, "src", "A.jl")], ["shape"], [joinpath(moved_environment, "Project.toml")], joinpath(moved, "cache"))
+            @test moved_key == original
+            # Store entry name holds package identity and path below root, so copy shares it.
+            named = joinpath(scratch, "named")
+            write_files(named, "Project.toml" => "name = \"N\"\nuuid = \"$(Base.UUID(1))\"\n", "src/N.jl" => "")
+            twin = cp(named, joinpath(scratch, "twin"))
+            store_entry(path::String)::String = Corset.Engine.method_entry(realpath(path))
+            @test store_entry(named) == store_entry(twin) == "N $(Base.UUID(1))\n@root\nmethod store"
+            @test store_entry(joinpath(twin, "src", "N.jl")) == "N $(Base.UUID(1))\n@root/src/N.jl\nmethod store" != store_entry(root)
+            mktempdir() do outside
+                @test store_entry(outside) == "$(realpath(outside))\nmethod store"
+            end
             # Relaunch runs in new temporary copy of environment each time: copy keys alike.
             copied = cp(environment, joinpath(scratch, "copied"))
             @test key(["shape"], analyzed, joinpath(copied, "Project.toml")) == original
@@ -550,7 +566,7 @@ end
                 reads_first = salsa.InputKey{typeof(inference.name_meaning)}(("call Stored.first_part",))
                 for held in values(salsa.storage(store).derived_function_maps[salsa.DerivedKey{typeof(inference.unit_summary!), Tuple{String}}])
                     source = first(held.value)
-                    source.path == b || continue
+                    source.path == "@root/src/b.jl" || continue
                     fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)
                     bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
                     held.value = (inference.Source(source.path, inference.Scope.file, source.digest), bytes)

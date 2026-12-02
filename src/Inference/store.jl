@@ -1,20 +1,22 @@
 # Method store: compiler edges, package methods and names they reach, method and generator digests, store entries.
 
 """
-Package `modules`, meaning of each package name (`meanings`), and memos of method store work in one run: answers of
-`names_package!`, `method_id` of each method of `method_index`, and digests by method id or staged key.
+Package `modules`, real project `root` that store paths count from (`stored_path`), meaning of each package name
+(`meanings`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
+`method_index`, and digests by method id or staged key.
 """
 struct StoreMemo
     modules::Set{Module}
+    root::String
     meanings::Dict{String, String}
     named::IdDict{Any, Bool}
     ids::IdDict{Method, String}
     codes::Dict{String, String}
 end
 
-"""Store memo of `package` that starts with id of each method of `index` (`method_index`)."""
-StoreMemo(package::PackageFacts, index::AbstractDict{String, Method})::StoreMemo =
-    StoreMemo(Set(package.modules), meanings(package), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
+"""Store memo of `package` at project `root` that starts with id of each method of `index` (`method_index`)."""
+StoreMemo(package::PackageFacts, index::AbstractDict{String, Method}, root::String)::StoreMemo =
+    StoreMemo(Set(package.modules), root, meanings(package), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
 
 """Method instance compiler edge `edge` stands for; `nothing` for other edge (binding, method-table lookup)."""
 function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInstance}
@@ -437,7 +439,7 @@ generator crashed earlier run (crash `journal`), or it reads method outside `met
 `hashes` give file digests by path.
 """
 function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
-    result = framed_result(site, inferred, hashes, keys(files))
+    result = framed_result(site, inferred, hashes, keys(files), memo.root)
     isnothing(result) && return nothing
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
@@ -480,25 +482,35 @@ function statement_at(file::SyntaxFile, start::Integer)::Union{Nothing, SyntaxNo
     return isnothing(position) ? nothing : children_of(body)[position]
 end
 
+"""
+Name of analyzed file `path` in method store: relative to project `root` (`Cache.ROOT_LABEL`), so copy of project
+reads entries of original. `run_path` inverts.
+"""
+stored_path(path::String, root::String)::String = Cache.anchored(path, [root => Cache.ROOT_LABEL])
+
+"""Path in this run of store path `stored` (`stored_path`) below project `root`."""
+run_path(stored::String, root::String)::String = Cache.unanchored(stored, [root => Cache.ROOT_LABEL])
+
 """Digest of `bytes` of `text`."""
 text_digest(text::String, bytes::UnitRange{<:Integer})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
 
 """Frame that spans of entry with `source` count from in run where method has `site`; source must hold (`read_inputs!`)."""
 function entry_frame(source::Source, site::MethodSite)::Frame
-    return Frame(source.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
+    return Frame(site.file.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
 end
 
 """
 `Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
 scope when they lie in file of method, `nothing` when one lies in other file of `analyzed` files. Span in file outside
-`analyzed` keeps its bytes (`Cache.framed`). File `hashes` by path.
+`analyzed` keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below `root`.
 """
-function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, analyzed::AbstractSet{String})::Union{Nothing, Tuple{Source, Vector{UInt8}}}
+function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, analyzed::AbstractSet{String}, root::String)::Union{Nothing, Tuple{Source, Vector{UInt8}}}
     path, lines = site.file.path, region(site)
+    stored = stored_path(path, root)
     bytes = isnothing(lines) ? nothing : framed(inferred, Frame(path, lines), analyzed)
-    isnothing(bytes) || return Source(path, Scope.region, text_digest(site.file.text, something(lines))), bytes
+    isnothing(bytes) || return Source(stored, Scope.region, text_digest(site.file.text, something(lines))), bytes
     bytes = framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), analyzed)
-    return isnothing(bytes) ? nothing : (Source(path, Scope.file, hashes[path]), bytes)
+    return isnothing(bytes) ? nothing : (Source(stored, Scope.file, hashes[path]), bytes)
 end
 
 """

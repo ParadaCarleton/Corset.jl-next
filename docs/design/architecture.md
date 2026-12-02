@@ -155,6 +155,9 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Run that analyzes without method store of checked path prints one note: first analysis can be slow; later runs reuse cache.
 - Later: `syntax` stage findings per file, keyed by file content hash.
 - `inference` stage keeps method store per checked path beside analysis entry. Store holds one entry per inferred method and signature: reached signatures, stage facts and blind spots.
+- Store entry name holds package name, UUID and checked path below project root. Store key and store paths count from root too.
+- So copy of project in other directory reads store of original. Edited copy infers again only edited methods.
+- Limit: entry span in loaded file below root that run does not analyze keeps real path of original.
 - `effects` run adds effects record of unit to each entry (`effects.md`, Units and IR).
 - Entry holds plain data: spans, names, call signatures. Typed code stays inside stage, so no rule reads data that store leaves out.
 - Entry depends on text of lines of its method definition. Store writes spans as offsets from first byte of these lines.

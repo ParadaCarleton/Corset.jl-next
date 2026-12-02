@@ -17,6 +17,7 @@ using ..External: External
 using ..Cache: Cache
 using ..Timings: Sink, timed, stage
 using SHA: sha256
+using TOML: TOML
 
 """Finding with level from settings. `source` says where level was set."""
 struct Diagnostic
@@ -95,8 +96,20 @@ Nothing loads outside package project, and when no enabled rule reads package: `
 load_package(sources::Discovery.Sources, settings::Settings)::Package.Loaded =
     loads(sources.project, settings) ? Package.load(sources) : Package.Loaded(sources, nothing, Finding[], BlindSpot[])
 
-"""Name of method store entry of checked `path` in cache directory, beside analysis entry of `path`."""
-method_entry(path::String)::String = "$path\nmethod store"
+"""
+Name of method store entry of checked real `path` in cache directory: package name and UUID of its project, and `path`
+relative to project root. Copy of project shares entry, so its store key decides hit (`Cache.method_key`). Path
+outside project, which has no store, names itself.
+"""
+function method_entry(path::String)::String
+    found = project_root(path)
+    isnothing(found) && return "$path\nmethod store"
+    root = realpath(something(found))
+    project = TOML.parsefile(joinpath(root, "Project.toml"))
+    # Read of file, unlike `Base.project_file_name_uuid`: that gives project without UUID one derived from its path.
+    name::String, uuid::String = get(project, "name", ""), get(project, "uuid", "")
+    return "$name $uuid\n$(Cache.anchored(path, [root => Cache.ROOT_LABEL]))\nmethod store"
+end
 
 """Key of method store entry of checked `path` with `package` in analyzed `files` in cache directory `cache`."""
 store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::String =
@@ -124,7 +137,7 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
     key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Crash journal records store keys, so journal run keeps store without cache too.
-    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects)
+    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))))
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
     partition = isnothing(cache) ? "" : Cache.library_partition()
     cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
