@@ -246,6 +246,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Compiler reads cached code by index only when other thread cached same instance first; read here so each run does.
         @test Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run] === code
         @test chained_codes() == 0
+        # Engine keys inference reservations by thread: shard lock that yields lets task move thread, and two waves deadlocked.
+        @test all(shard -> shard.lock isa Base.Threads.AbstractSpinLock, Corset.Interpreters.CACHE().shards)
+        # First `CACHE()` call takes lock that yields: interpreter holds cache, so callbacks never make that call.
+        @test Corset.Interpreters.Interpreter(Base.get_world_counter()).cache === Corset.Interpreters.CACHE()
     end
     @testset "stand-in signatures infer" begin
         @test typed("scale", FloatStandIn, IntStandIn).result == FloatStandIn

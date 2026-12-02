@@ -6,8 +6,11 @@ module Interpreters
 
 const CC = Core.Compiler
 
-"""Code instances of one method instance, newest first, by method instance; lock guards table (`Base.Lockable`)."""
-const Shard = Base.Lockable{IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}, ReentrantLock}
+"""
+Code instances of one method instance, newest first, by method instance; spin lock guards table (`Base.Lockable`).
+Lock never yields: Julia inference engine keys reservations by thread, so task that moves thread mid-inference deadlocks.
+"""
+const Shard = Base.Lockable{IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}, Threads.PaddedSpinLock}
 
 """
 Corset code cache, split in shards by method instance. Cache also owns its entries (`CC.cache_owner`), so native
@@ -24,7 +27,7 @@ const SHARDS = 64
 Code cache of this process. Each process starts empty one, so package image holds no entry of precompile workload, and
 no run reads entry that other load inferred.
 """
-const CACHE = Base.OncePerProcess{CodeCache}(() -> CodeCache([Shard(IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}(), ReentrantLock()) for _ in 1:SHARDS]))
+const CACHE = Base.OncePerProcess{CodeCache}(() -> CodeCache([Shard(IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}(), Threads.PaddedSpinLock()) for _ in 1:SHARDS]))
 
 """Shard of `cache` that holds code instances of `instance`."""
 shard(cache::CodeCache, instance::Core.MethodInstance)::Shard = cache.shards[(objectid(instance) & (SHARDS - 1)) + 1]
@@ -56,9 +59,13 @@ function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, 
     return view
 end
 
-"""Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`)."""
+"""
+Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`).
+Holds code `cache` from construction: first `CACHE()` call takes lock that yields, so inference callbacks never call it.
+"""
 struct Interpreter <: CC.AbstractInterpreter
     world::UInt
+    cache::CodeCache
     methods::CC.CachedMethodTable{CC.InternalMethodTable}
     results::Vector{CC.InferenceResult}
     inference::CC.InferenceParams
@@ -66,15 +73,15 @@ struct Interpreter <: CC.AbstractInterpreter
 end
 
 """Corset inference at `world` with native parameters."""
-Interpreter(world::UInt)::Interpreter = Interpreter(world, CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+Interpreter(world::UInt)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
 
 CC.InferenceParams(interpreter::Interpreter)::CC.InferenceParams = interpreter.inference
 CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpreter.optimization
 CC.get_inference_world(interpreter::Interpreter)::UInt = interpreter.world
 CC.get_inference_cache(interpreter::Interpreter)::Vector{CC.InferenceResult} = interpreter.results
 CC.method_table(interpreter::Interpreter)::CC.CachedMethodTable{CC.InternalMethodTable} = interpreter.methods
-CC.cache_owner(::Interpreter)::CodeCache = CACHE()
-CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(CACHE(), CC.WorldRange(interpreter.world))
+CC.cache_owner(interpreter::Interpreter)::CodeCache = interpreter.cache
+CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(interpreter.cache, CC.WorldRange(interpreter.world))
 
 """Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
 cached_code(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
