@@ -713,6 +713,15 @@ end
                 rm(recent; recursive = true)
                 @test isnothing(Corset.Launch.missing_package(cached))
                 @test occursin("corset: environment for Relaunched lost package Gone to `Pkg.gc`", String(take!(rebuilt)))
+                # Failed build process throws with exit code; error text holds no child environment.
+                mktempdir(@__DIR__; prefix = ".jl_") do broken
+                    write(joinpath(broken, "Project.toml"), "name = = broken\n")
+                    output = IOBuffer()
+                    failure = @test_throws ErrorException Corset.Launch.build_images(broken, target, output)
+                    @test occursin("exit code 1", sprint(showerror, failure.value))
+                    @test !occursin("JULIA_LOAD_PATH", sprint(showerror, failure.value))
+                    @test occursin("ERROR", String(take!(output)))
+                end
             end
             # Report file holds report alone: text that package prints as it loads goes to standard output.
             mktempdir(@__DIR__; prefix = ".jl_") do root

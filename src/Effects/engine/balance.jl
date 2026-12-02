@@ -107,8 +107,8 @@ record waits again when `defers` and callable still holds caller object (`apply_
 callee throw-exit count joined with throw of each record.
 """
 function summary_changes!(flow::Flow, normal::Counts, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Counts
-    apply_changes!(normal, site_changes!(flow, site, summary.held))
-    thrown = site_changes!(flow, site, summary.thrown)
+    apply_changes!(normal, site_changes!(flow, site, summary.balance.held))
+    thrown = site_changes!(flow, site, summary.balance.thrown)
     for callback in summary.callbacks
         record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
         defers && deferred(last(record)) || record in seen || begin

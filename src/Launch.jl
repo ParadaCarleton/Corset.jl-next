@@ -379,14 +379,16 @@ end
 """
 Build stale package images of what relaunched process in `env` loads for `project`: package, Corset and extension
 triggers. Relaunched process would build them itself, but there Corset dependencies invalidate Julia's precompile
-driver, which compiles again for seconds. Failed build stays for relaunched process to report. Build process and its
-precompile workers keep heap size hint of running process.
+driver, which compiles again for seconds. Package precompile error stays for relaunched process to report; other
+failure throws with exit code and signal. Build process and its precompile workers keep heap size hint of running process.
 """
 function build_images(env::String, project::ProjectFacts, err::IO)::Nothing
     ids = unique!([package_id(project); Base.PkgId(Base.moduleroot(@__MODULE__)); [trigger for extension in project.extensions for trigger in extension.triggers]])
     hint = Base.JLOptions().heap_size_hint
     command = `$(hinted(untracked(Base.julia_cmd()), hint)) --startup-file=no --project=$env -e $(precompile_script(ids, hint))`
-    run(pipeline(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH); stdout = err, stderr = err))
+    # `ProcessFailedException` text holds whole child environment, secrets too: check status here.
+    process = run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = err, stderr = err))
+    success(process) || error("package image build failed: exit code $(process.exitcode), signal $(process.termsignal)")
     return nothing
 end
 
