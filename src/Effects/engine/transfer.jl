@@ -245,7 +245,7 @@ end
 Transfer call at `index` that reaches variants of `callees` (`engine.md`, Calls, steps 3 to 5): one applies its
 summary, or leaves callback record for caller when `defers`; more join their summaries and resolve their records here.
 Access every member makes keeps most doubt among them; access only some make takes doubt of dispatch between them
-(`open_doubt`). Split instance of method cannot access argument whose type holds no object (`vacant_origins`).
+(`open_doubt`). Split instance of method cannot access argument whose type holds no object (`vacant_origins!`).
 Member that never returns ends caller outside catching `try` and task body: access it lacks still takes place
 whenever call returns.
 Accesses go into `writes` and `reads`. `task`: call runs body of new task (`apply!`).
@@ -266,7 +266,7 @@ function dispatch!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, in
     ends = !task && !(index in flow.caught)
     returns = [!ends || summary!(callees, variant).returns for variant in variants]
     methods = Method[first(variant).def::Method for variant in variants]
-    vacant = [vacant_origins(flow, operands, first(variant)) for variant in variants]
+    vacant = [vacant_origins!(flow, operands, first(variant)) for variant in variants]
     join_accesses!(writes, member_writes, methods, vacant, returns, partial)
     join_accesses!(reads, member_reads, methods, vacant, returns, partial)
     return nothing
@@ -276,11 +276,19 @@ end
 Origins `instance` cannot access when it runs call with `operands`: exact target of operand whose argument type holds
 no object (`isbitstype`). Union split gives such instance: `Nothing` member of `Union{Nothing, T}`.
 """
-function vacant_origins(flow::Flow, operands::AbstractVector{Operand.Type}, instance::Core.MethodInstance)::Set{Origin.Type}
+function vacant_origins!(flow::Flow, operands::AbstractVector{Operand.Type}, instance::Core.MethodInstance)::Set{Origin.Type}
     types = (Base.unwrap_unionall(instance.specTypes)::DataType).parameters
     aligned = !(instance.def::Method).isva && !any(is_rest, operands) && length(types) == length(operands)
-    aligned || return Set{Origin.Type}()
-    return Set{Origin.Type}(origin for (operand, type) in zip(operands, types) if isbitstype(type) for (origin, doubt) in operand_targets!(flow, operand) if doubt == NO_DOUBT)
+    vacant = Set{Origin.Type}()
+    aligned || return vacant
+    # Loop: generator would capture `type` value and compile once per argument type.
+    for (operand, type) in zip(operands, types)
+        isbitstype(type) || continue
+        for (origin, doubt) in operand_targets!(flow, operand)
+            doubt == NO_DOUBT && push!(vacant, origin)
+        end
+    end
+    return vacant
 end
 
 """
@@ -320,7 +328,7 @@ member runs. Members that never return count when none returns. Member whose `va
 by type: other instance of its method that makes access covers it.
 Blind access counts as absent beside exact one: blind spot of one member leaves write of other `possible`.
 """
-function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, methods::AbstractVector{Method}, vacant::AbstractVector{Set{Origin.Type}}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
+function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, methods::AbstractVector{Method}, vacant::AbstractVector{<:AbstractSet{Origin.Type}}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
     counted = any(returns) ? returns : fill(true, length(members))
     for key in union(keys.(members)...)
         present = [member[key] for member in members if haskey(member, key)]
@@ -330,7 +338,7 @@ function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAcc
         doubt = reduce(most, (effect.doubt for effect in found))
         makes(member::OriginAccesses)::Bool = haskey(member, key) && (isempty(exact) || level_of(member[key].doubt) != Level.blind)
         made = Base.IdSet{Method}(method for (member, method) in zip(members, methods) if makes(member))
-        covered(member::OriginAccesses, method::Method, lacks::Set{Origin.Type})::Bool = makes(member) || (first(key) in lacks && method in made)
+        covered(member::OriginAccesses, method::Method, lacks::AbstractSet{Origin.Type})::Bool = makes(member) || (first(key) in lacks && method in made)
         all(covered(member, method, lacks) for (member, method, lacks, count) in zip(members, methods, vacant, counted) if count) || (doubt = most(doubt, partial))
         effect = Effect(doubt, first_worst.cause, first_worst.reason)
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
