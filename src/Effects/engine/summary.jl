@@ -110,7 +110,7 @@ stores of exported objects, result, release balance (`balance!`) and default RNG
 `site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
 reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
+function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
     rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)
@@ -125,6 +125,7 @@ function summarize!(flow::Flow, method::Method, callees::Callees, site::Union{No
     unguarded_nodes = Dict{Tuple{Node.Type, Resource.T}, Unguarded}((node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded)
     return Summary(
         exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.closed_world, flow.cut,
-        exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes, rng,
+        returns,
+        Balance(exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes), rng,
     )
 end

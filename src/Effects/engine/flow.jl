@@ -65,6 +65,7 @@ mutable struct Flow
     const follows::Dict{Tuple{Origin.Type, Step.Type}, Follow}
     const dependents::Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}
     const coarse::Set{Tuple{Origin.Type, Step.Type}}
+    const caught::BitSet
     memberships::Int
     generation::Int
     changed::Bool
@@ -82,6 +83,7 @@ Flow of `ir` with call `outcomes` and `message` statements before first round: e
 parameter. Flow keeps own `referent!` answers. `flush` resolves callback records in this instance; `cut` marks instance
 whose own code stand-ins cut; `statics` holds sources of each static parameter (`static_sources`); `record` keeps write
 kinds of each call; `scheduler` marks scheduler instance (`Flow`). Rounds stop once `work` passes `limit` (`over_budget`).
+`caught`: statements inside `try` that catches, so callee throw there need not end instance.
 """
 function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outcome.Type}}, message::AbstractVector{Bool}, flush::Bool, cut::Bool, statics::AbstractVector{Sources}, record::Bool, scheduler::Bool, limit::Integer)::Flow
     Base.require_one_based_indexing(outcomes)
@@ -93,7 +95,9 @@ function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outco
     heap = Dict{Origin.Type, Dict{Step.Type, Targets}}()
     callbacks = Dict{Int, Vector{Deferred}}()
     primitives = Union{Nothing, Primitive}[statement_primitive(ir, index, outcomes[index]) for index in 1:length(ir.stmts)]
-    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), 0, 0, false, false, false, false, cut, limit, 0, 0)
+    handlers = CC.compute_trycatch(ir)
+    caught = BitSet(index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0)
+    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), caught, 0, 0, false, false, false, false, cut, limit, 0, 0)
 end
 
 """Release balance primitive of statement `index` of `ir` with call `outcome`: dispatched call only (`primitive`)."""
