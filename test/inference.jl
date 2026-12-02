@@ -14,7 +14,7 @@ using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
     set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
     Inferred, Source, Scope, framed_result, region
-using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, module_text, held_modules, plain_digest, type_layout, short
+using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
@@ -191,6 +191,9 @@ module Redefined
         Partial() = new()
     end
 end
+
+"""Holder of module `Twice` that test loads twice from one text: second lowering numbers gensyms on."""
+module Relowered end
 
 """Method whose signature holds intrinsic function as type parameter, as Mooncake rules do."""
 module IntrinsicSignature
@@ -682,8 +685,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test isnothing(dispatch_name(Tuple{Type{T}, Int} where {T})) && isnothing(dispatch_name(Tuple{Function, Int})) && isnothing(dispatch_name(Tuple{}))
         # Name with `#` counts: user writes `var"#hash"`; lowering names closure.
         closure = x -> x
-        @test isnothing(package_callee(dispatch_name(Tuple{typeof(sin)}), Set([MODULE]))) && package_callee(dispatch_name(Tuple{typeof(closure)}), Set([parentmodule(typeof(closure))])) == "call $(parentmodule(typeof(closure))).$(typeof(closure).name.singletonname)"
-        @test package_callee(dispatch_name(Tuple{typeof(Layered.var"#hash"), Int}), Set([Layered])) == "call $Layered.#hash"
+        closure_module = parentmodule(typeof(closure))
+        @test isnothing(package_callee(dispatch_name(Tuple{typeof(sin)}), Set([MODULE])))
+        @test package_callee(dispatch_name(Tuple{typeof(closure)}), Set([closure_module])) == "call $closure_module.$(stable_name(closure_module, typeof(closure).name.singletonname))"
+        # Name with `#` and no lowering counter takes `#S` prefix (`stable_name`).
+        @test package_callee(dispatch_name(Tuple{typeof(Layered.var"#hash"), Int}), Set([Layered])) == "call $Layered.#S#hash"
         # Types: field types of package structs count; self-reference stops.
         types(type::Type)::Set{Core.TypeName} = (found = Set{Core.TypeName}(); package_types!(found, IdDict{Any, Bool}(), type, Set([Layered])); found)
         @test types(Tuple{typeof(sin), Vector{Layered.Outer}}) == Set([Layered.Outer.name, Layered.Inner.name]) && types(Tuple{typeof(sin), Layered.Node}) == Set([Layered.Node.name])
@@ -784,6 +790,81 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # `names_package!` walks parameters without cycle guard: bound that names own variable must stay invalid.
         @test_throws UndefVarError Core.eval(Module(), :(struct Holder{T <: AbstractVector{T}} end))
         @test_throws UndefVarError Core.eval(Module(), :(held(x::T) where {T <: AbstractVector{T}} = x))
+    end
+    @testset "lowering counter" begin
+        # Lowering numbers gensyms per module (keyword body, temporary slot, macro hygiene): edit that adds one renumbers
+        # later ones. Store keys of unedited methods skip the number.
+        methods_below = quote
+            kw(x::Int; by::Int = 1) = x + by
+            mapped(xs::Vector{Int}) = map(x -> x + 1, xs)
+            locked(guard::ReentrantLock, xs::Vector{Int}) = @lock guard copy(xs)
+        end
+        loaded(added::Expr)::Module = redirect_stderr(() -> Core.eval(Relowered, Expr(:module, true, :Twice, Expr(:block, added, methods_below.args...))), devnull)
+        functions(mod::Module)::Vector{Symbol} = [name for name in names(mod; all = true) if isdefined(mod, name) && getglobal(mod, name) isa Function && !(name in (:eval, :include, :added))]
+        function store_keys(mod::Module)::Vector{Tuple{Int, String, String}}
+            found = Tuple{Int, String, String}[]
+            for name in functions(mod), method in methods(getglobal(mod, name))
+                method.module === mod && push!(found, (Int(method.line), method_id(method), code_digest(method, Set([mod]))))
+            end
+            return sort!(found)
+        end
+        callees(mod::Module)::Vector{Union{Nothing, String}} = sort!([package_callee(:call => typeof(getglobal(mod, name)).name, Set([mod])) for name in functions(mod)]; by = string)
+        texts(mod::Module)::Vector{String} = sort!([binding_text(mod, name) for name in functions(mod)])
+        before = loaded(:(added(xs::Vector{Int}) = sum(xs)))
+        after = loaded(:(added(xs::Vector{Int}) = sum(x -> 2x, xs)))
+        @test invokelatest(functions, before) != invokelatest(functions, after)
+        @test invokelatest(store_keys, before) == invokelatest(store_keys, after)
+        @test invokelatest(callees, before) == invokelatest(callees, after)
+        @test invokelatest(texts, before) == invokelatest(texts, after)
+        # Closure names count per function, so two closures of one function keep two names.
+        @test stable_name(Relowered, Symbol("#f##0#f##1")) !== stable_name(Relowered, Symbol("#f##2#f##3"))
+        # Distinct names stay distinct: counter becomes rank among names of same shape.
+        distinct = Core.eval(
+            Relowered, :(
+                module Distinct
+                struct $(Symbol("#1")) end
+                struct $(Symbol("#2")) end
+                struct $(Symbol("#999999999999999999999999")) end
+                struct $(Symbol("#١")) end
+                global $(Symbol("#1#x"))::Int = 1
+                global $(Symbol("#2#x"))::Int = 2
+                first_read() = $(Symbol("#1#x"))
+                second_read() = $(Symbol("#2#x"))
+                end
+            )
+        )
+        function distinct_keys(mod::Module)::Vector{String}
+            reads = [code_digest(only(methods(getglobal(mod, name))), Set([mod])) for name in (:first_read, :second_read)]
+            types = [digest(getglobal(mod, Symbol(name))) for name in ("#1", "#2", "#999999999999999999999999", "#١")]
+            return [types..., binding_text(mod, Symbol("#1#x")), binding_text(mod, Symbol("#2#x")), reads...]
+        end
+        distinct_found = invokelatest(distinct_keys, distinct)
+        types, globals, reads = distinct_found[1:4], distinct_found[5:6], distinct_found[7:8]
+        @test allunique(types) && allunique(globals) && allunique(reads)
+        # Name that module lacks never meets ranked name: `var"#_#1"` once fell back to text that `var"#1"` ranks to.
+        @test invokelatest(() -> digest(GlobalRef(distinct, Symbol("#1"))) != digest(GlobalRef(distinct, Symbol("#_#1"))))
+        @test invokelatest(() -> stable_name(distinct, Symbol("#1")) !== stable_name(distinct, Symbol("#R1##")))
+        # Rank stays once given: lower counter defined later in session takes next rank.
+        grown = Core.eval(
+            Relowered, :(
+                module Grown;
+                struct $(Symbol("#2")) end;
+                end
+            )
+        )
+        given = stable_name(grown, Symbol("#2"))
+        Core.eval(grown, :(struct $(Symbol("#1")) end))
+        @test invokelatest(stable_name, grown, Symbol("#2")) === given && invokelatest(stable_name, grown, Symbol("#1")) !== given
+        # Symbol literals and type parameters are values: their counter stays.
+        @test digest(Symbol("#1")) != digest(Symbol("#2")) && digest(Val{Symbol("#1")}) != digest(Val{Symbol("#2")})
+        literals = Core.eval(
+            Relowered, :(
+                module Literals;
+                first_literal() = $(QuoteNode(Symbol("#1"))); second_literal() = $(QuoteNode(Symbol("#2")));
+                end
+            )
+        )
+        @test code_digest(only(methods(literals.first_literal)), Set([literals])) != code_digest(only(methods(literals.second_literal)), Set([literals]))
     end
     @testset "failing call helpers" begin
         helper(callee::Any)::Bool = first(throw_helper(callee))

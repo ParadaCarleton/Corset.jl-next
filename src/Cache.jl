@@ -509,7 +509,8 @@ Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicNam
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`).
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). `stable` makes it write
+global and type names with ranks for lowering counters (`stable_name`): digest bytes only, since read would give other names.
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -522,6 +523,7 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     to::String
     frame::Union{Nothing, Frame}
     owned::Union{Nothing, Owned}
+    stable::Bool
 end
 
 """Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
@@ -532,14 +534,108 @@ const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false)
 
 """
 `CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `owned`
 files; read and write without frame take `nothing`.
 """
 function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned)
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned, false)
+end
+
+"""
+Counter that lowering puts in names: gensym `#12`, macro hygiene `#12#x`, keyword body `#f#12`. Lowering counts per
+module, so edit that adds one renumbers later ones. Closure name `#f##0#f##1` counts per function: `##` keeps it.
+ASCII digits only: `\\d` matches Unicode digits too (`var"#١"`), which no counter holds.
+"""
+const LOWERING_COUNTER = r"(?<!#)#[0-9]+(?=#|$)"
+
+"""Text of `name` without lowering counter (`LOWERING_COUNTER`)."""
+stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#")
+
+"""
+Slot `name` without lowering counter (`LOWERING_COUNTER`). Code reads slots by number, so two slots that this maps to
+one name stay distinct.
+"""
+slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
+
+"""Lowering counters in `name` (`LOWERING_COUNTER`), in order; `BigInt`, since `var"#99…9"` can pass `Int`."""
+counters(name::Symbol)::Vector{BigInt} = [parse(BigInt, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
+
+"""Ranks that `stable_name` gave in one module: stable name of each name, count of ranks per `stable_text`, and `world`."""
+struct NameRanks
+    world::UInt
+    names::Dict{Symbol, Symbol}
+    counts::Dict{String, Int}
+end
+
+"""
+`ranks` with each name of `mod` at `world` that has lowering counter and no rank yet: `#R`, next rank among names of
+its `stable_text`, `#`, and that text; new names take ranks in counter order. Given rank never changes, so memoized keys
+stay valid.
+"""
+function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
+    found, counts = copy(ranks.names), copy(ranks.counts)
+    fresh = [name for name in names(mod; all = true, imported = true) if !haskey(found, name) && stable_text(name) != String(name)]
+    for name in sort!(fresh; by = counters)
+        text = stable_text(name)
+        rank = counts[text] = get(counts, text, 0) + 1
+        found[name] = Symbol("#R$rank#$text")
+    end
+    return NameRanks(world, found, counts)
+end
+
+"""`NameRanks` of each module that `stable_name` met; threads digest at once."""
+const NAME_RANKS = Base.Lockable(IdDict{Module, NameRanks}())
+
+"""
+Stable name of global `name` of `mod`: edit that renumbers lowering names keeps it, and distinct names stay distinct.
+Prefix code: name without `#` stays; ranked name (`ranked_names`) starts `#R`; other name with `#`, such as one that `mod`
+lacks, is `#S` and name. New binding moves world, so miss at old world ranks new names.
+"""
+function stable_name(mod::Module, name::Symbol)::Symbol
+    contains(String(name), '#') || return name
+    stable_text(name) == String(name) && return Symbol("#S$name")
+    return lock(NAME_RANKS) do table
+        ranks = get(() -> NameRanks(0, Dict{Symbol, Symbol}(), Dict{String, Int}()), table, mod)
+        world = Base.get_world_counter()
+        if !haskey(ranks.names, name) && ranks.world < world
+            ranks = table[mod] = ranked_names(mod, ranks, world)
+        end
+        get(() -> Symbol("#S$name"), ranks.names, name)
+    end
+end
+
+"""
+Write `global_ref` with stable name (`stable_name`) when `serializer` is stable. Symbol literals and type parameters keep
+their counter: `:var"#1"` and `:var"#2"` are other values.
+"""
+function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
+    serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, GlobalRef}, serializer, global_ref)
+    Serialization.writetag(serializer.io, Serialization.GLOBALREF_TAG)
+    serialize(serializer, global_ref.mod)
+    serialize(serializer, stable_name(global_ref.mod, global_ref.name))
+    return nothing
+end
+
+function Serialization.serialize_type_data(serializer::CacheSerializer, @nospecialize(type::DataType))::Nothing
+    whole = Serialization.should_send_whole_type(serializer, type)
+    (serializer.stable && !whole) || return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
+    Serialization.serialize_cycle(serializer, type) && return nothing
+    Serialization.writetag(serializer.io, Serialization.DATATYPE_TAG)
+    serialize(serializer, stable_name(parentmodule(type), nameof(type)))
+    serialize(serializer, parentmodule(type))
+    wrapper = type === Base.unwrap_unionall(type.name.wrapper)
+    # Typed field and loop: call that inference cannot see dispatches at run time, and package `iterate` invalidates it.
+    parameters::Core.SimpleVector = type.parameters
+    isempty(parameters) && return nothing
+    write(serializer.io, Int32(wrapper ? 0 : length(parameters)))
+    wrapper && return nothing
+    for parameter in parameters
+        serialize(serializer, parameter)
+    end
+    return nothing
 end
 
 """
@@ -566,8 +662,18 @@ function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
     return nothing
 end
 
-"""Bytes that `write_serialized` writes for `data`: store entries, library entries and digests."""
+"""Bytes that `write_serialized` writes for `data`: store entries and library entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
+
+"""Bytes of `data` that digests hash: `serialized` with global and type names ranked (`stable_name`)."""
+function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
+    buffer = IOBuffer()
+    serializer = CacheSerializer(buffer, nothing, nothing)
+    serializer.stable = true
+    Serialization.writeheader(serializer)
+    serialize(serializer, data)
+    return take!(buffer)
+end
 
 """
 Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of
