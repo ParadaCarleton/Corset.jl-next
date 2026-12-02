@@ -145,7 +145,8 @@ function scratch_write(method::MethodEffects, access::Access, scratch::AbstractS
             type = type.ub
         end
         body = Base.unwrap_unionall(type)
-        (body isa DataType && !isabstracttype(body)) || return false
+        body isa DataType || return false
+        isabstracttype(body) && return false
         name = findfirst(field -> step == Step.Field(field), fieldnames(body))
         isnothing(name) && return false
         field = fieldname(body, something(name))
