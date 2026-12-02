@@ -88,11 +88,24 @@ error[unguarded-release]: lock stays held when this statement throws
 error[unguarded-release]: lock stays held when this statement throws
   --> src/UnguardedReleasePositive.jl:65:5
    |
-65 |     tried = trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock)
+65 |     tried = trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(spare_lock)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ may throw while lock is held
    |     ------------------------------------------------------------------------------------------------------------------- acquired here
    |
    = why: throw skips release; lock or semaphore slot stays held, so next caller waits forever
+   = fix: hold with `lock(l) do … end` or `@lock l expr`, or release in `finally`   [manual]
+   = docs: corset explain unguarded-release
+
+error[unguarded-release]: lock stays held when this statement throws
+  --> src/UnguardedReleasePositive.jl:66:20
+   |
+65 |     tried = trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(spare_lock)
+   |                                                                                                     ------------------- acquired here
+66 |     return tried + parse(Int, key)
+   |                    ^^^^^^^^^^^^^^^ may throw while lock is held
+   |
+   = why: throw skips release; lock or semaphore slot stays held, so next caller waits forever
+   = confidence: possible
    = fix: hold with `lock(l) do … end` or `@lock l expr`, or release in `finally`   [manual]
    = docs: corset explain unguarded-release
 
