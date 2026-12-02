@@ -561,11 +561,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
-        hashes, analyzed = Dict(site.file.path => "digest"), Set([site.file.path, "/elsewhere.jl"])
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))) == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
-        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))
+        hashes, owned = Dict(site.file.path => "digest"), Corset.Cache.Owned(Set([site.file.path, "/elsewhere.jl"]), dirname(dirname(site.file.path)))
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, owned))) == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
+        @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, owned))
         # Span in file outside run keeps region scope.
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, analyzed, dirname(dirname(site.file.path))))).scope == Scope.region
+        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, owned))).scope == Scope.region
     end
     @testset "crash journal" begin
         mktempdir() do directory
@@ -664,12 +664,14 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
     end
     @testset "package shape" begin
-        parts = shape(PACKAGE)
-        whole(name::String)::Bool = any(startswith("piracy $(only(file.path for file in FILES if basename(file.path) == name)) "), parts)
+        parts = shape(PACKAGE, realpath(CASE))
+        # Files count below root: copy of project keeps shape.
+        whole(name::String)::Bool = any(startswith("piracy @root/src/$name "), parts)
+        @test !any(contains(realpath(CASE)), parts)
         # Pirate method makes its file count whole; macro output counts through code of methods that hold it.
         @test whole("callees.jl") && !whole("macros.jl") && !whole("callers.jl")
         # Method on callee of other module counts by id (`@enum` defines `typemax`); package constructor and callable do not.
-        foreign(signature::Type)::Bool = any(site -> site.method.sig == signature && "foreign $(site.file.path) $(method_id(site.method))" in parts, PACKAGE.methods)
+        foreign(signature::Type)::Bool = any(site -> site.method.sig == signature && "foreign @root/src/$(basename(site.file.path)) $(method_id(site.method))" in parts, PACKAGE.methods)
         @test foreign(Tuple{typeof(typemax), Type{MODULE.Mode}}) && !foreign(Tuple{MODULE.Circle, Real}) && allunique(parts)
         @test !any(startswith("foreign "), (part for part in parts if contains(part, "callers.jl")))
         # Meanings: ids of package methods per callee, layout per type.

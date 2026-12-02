@@ -493,11 +493,23 @@ struct Frame
 end
 
 """
+Files whose spans store entry keeps only inside its frame: analyzed `files` and every file below project `root`. Store
+names them relative to root, so span outside frame there would name file of original in copy of project (`owns`).
+"""
+struct Owned{S <: AbstractSet{String}}
+    files::S
+    root::String
+end
+
+"""Whether `owned` holds `file`: analyzed file, or file below project root."""
+owns(owned::Owned, file::String)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
+
+"""
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
-it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`).
+it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`).
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -509,10 +521,10 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     from::P
     to::String
     frame::Union{Nothing, Frame}
-    analyzed::Union{Nothing, AbstractSet{String}}
+    owned::Union{Nothing, Owned}
 end
 
-"""Span that framed write meets outside its frame in analyzed file: bytes would not survive edit there."""
+"""Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
 struct OutsideFrame <: Exception end
 
 """`CacheSerializer` that replaces project root in strings."""
@@ -523,11 +535,11 @@ CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
     CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing)
 
 """
-`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `analyzed`
+`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `owned`
 files; read and write without frame take `nothing`.
 """
-function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, analyzed::Union{Nothing, AbstractSet{String}})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, analyzed)
+function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned})::CacheSerializer{<:IO, Nothing}
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned)
 end
 
 """
@@ -559,11 +571,11 @@ serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); writ
 
 """
 Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of
-`analyzed` files: such bytes would not survive edit there. Span in other file keeps its bytes.
+`owned` files (`Owned`): such bytes would not survive edit or copy. Span in other file keeps its bytes.
 """
-function framed(@nospecialize(data::Any), frame::Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
+function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Nothing, Vector{UInt8}}
     buffer = IOBuffer()
-    serializer = CacheSerializer(buffer, frame, analyzed)
+    serializer = CacheSerializer(buffer, frame, owned)
     Serialization.writeheader(serializer)
     try
         serialize(serializer, data)
@@ -584,7 +596,7 @@ function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothi
     isnothing(frame) && return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, span)
     inside = span.file == frame.path && first(frame.bytes) <= span.first_byte && span.last_byte <= last(frame.bytes)
     if !inside
-        (span.file == frame.path || span.file in something(serializer.analyzed)) && throw(OutsideFrame())
+        (span.file == frame.path || owns(something(serializer.owned), span.file)) && throw(OutsideFrame())
         kept = Span(portable_file(span.file, DEPOT_PATH), span.first_byte, span.last_byte, span.precision)
         return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, kept)
     end

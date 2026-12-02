@@ -339,8 +339,8 @@ function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units,
         isnothing(record) && haskey(bytes, key) && continue
         made = get(context.fresh, key, nothing)
         isnothing(made) && continue
-        # Record with span in analyzed file outside entry scope stays out: next `effects` run infers its unit again.
-        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), keys(context.files)), UInt8[]), unit_edges
+        # Record with span in owned file outside entry scope stays out: next `effects` run infers its unit again.
+        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root)), UInt8[]), unit_edges
     end
     none = Summaries.codeless_record()
     for (key, (id, entry)) in context.fresh

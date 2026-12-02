@@ -439,7 +439,7 @@ generator crashed earlier run (crash `journal`), or it reads method outside `met
 `hashes` give file digests by path.
 """
 function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
-    result = framed_result(site, inferred, hashes, keys(files), memo.root)
+    result = framed_result(site, inferred, hashes, Cache.Owned(keys(files), memo.root))
     isnothing(result) && return nothing
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
@@ -501,15 +501,15 @@ end
 
 """
 `Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
-scope when they lie in file of method, `nothing` when one lies in other file of `analyzed` files. Span in file outside
-`analyzed` keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below `root`.
+scope when they lie in file of method, `nothing` when one lies in other of `owned` files (`Cache.Owned`). Span in other
+file keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below owned root.
 """
-function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, analyzed::AbstractSet{String}, root::String)::Union{Nothing, Tuple{Source, Vector{UInt8}}}
+function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, Tuple{Source, Vector{UInt8}}}
     path, lines = site.file.path, region(site)
-    stored = stored_path(path, root)
-    bytes = isnothing(lines) ? nothing : framed(inferred, Frame(path, lines), analyzed)
+    stored = stored_path(path, owned.root)
+    bytes = isnothing(lines) ? nothing : framed(inferred, Frame(path, lines), owned)
     isnothing(bytes) || return Source(stored, Scope.region, text_digest(site.file.text, something(lines))), bytes
-    bytes = framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), analyzed)
+    bytes = framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), owned)
     return isnothing(bytes) ? nothing : (Source(stored, Scope.file, hashes[path]), bytes)
 end
 

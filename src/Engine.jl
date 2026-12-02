@@ -112,8 +112,10 @@ function method_entry(path::String)::String
 end
 
 """Key of method store entry of checked `path` with `package` in analyzed `files` in cache directory `cache`."""
-store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::String =
-    Cache.method_key(path, something(project_root(path)), [file.path for file in files], Inference.shape(package), Base.load_path(), cache)
+function store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::String
+    root = realpath(something(project_root(path)))
+    return Cache.method_key(path, root, [file.path for file in files], Inference.shape(package, root), Base.load_path(), cache)
+end
 
 """
 Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds

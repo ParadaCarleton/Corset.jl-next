@@ -751,15 +751,15 @@ end
 """
 Package shape that method store key hashes (`architecture.md`, Method store): text of each file that holds method whose
 signature names no package type (piracy), and id of each method on callee of other module or on any callee (`foreign_callee`).
-Walk sees no edge to them: call in Base code can reach them.
+Walk sees no edge to them: call in Base code can reach them. Files count by store path below project `root` (`stored_path`).
 """
-function shape(package::PackageFacts)::Vector{String}
+function shape(package::PackageFacts, root::String)::Vector{String}
     modules, named, parts = Set(package.modules), IdDict{Any, Bool}(), String[]
     for site in Iterators.flatten((package.methods, package.keyword_bodies))
         if !names_package!(named, site.method.sig, modules)
-            push!(parts, "piracy $(site.file.path) $(bytes2hex(sha256(site.file.text)))")
+            push!(parts, "piracy $(stored_path(site.file.path, root)) $(bytes2hex(sha256(site.file.text)))")
         elseif foreign_callee(site.method.sig, modules)
-            push!(parts, "foreign $(site.file.path) $(method_id(site.method))")
+            push!(parts, "foreign $(stored_path(site.file.path, root)) $(method_id(site.method))")
         end
     end
     return unique!(parts)
