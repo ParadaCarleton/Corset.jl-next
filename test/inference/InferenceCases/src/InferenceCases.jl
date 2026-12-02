@@ -130,10 +130,10 @@ function dropped_qualified(x::Real)
     return x
 end
 # Inner constructor with keywords: Julia names its keyword body `_`.
-struct Bounded
-    low::Float64
-    function Bounded(low::Float64; check::Bool = true)
-        return new(low)
+struct Bounded{T <: Real}
+    low::T
+    function Bounded(low::T; check::Bool = true) where {T <: Real}
+        return new{T}(low)
     end
 end
 
