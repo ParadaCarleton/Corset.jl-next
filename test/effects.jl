@@ -10,7 +10,7 @@ using Corset.Effects.Summaries:
     element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
-    special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
+    special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Balance, empty_balance, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
     beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
     after_successors, component_graph
@@ -1255,7 +1255,7 @@ end
 
 """Summary with `fresh` fresh nodes and stores `edges`, memory `backing` and unknown-slot `spread`; it accesses nothing."""
 function fresh_summary(fresh::Integer, edges::Edges, backing::Holds, spread::Holds)::Summary
-    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, true, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
+    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, true, empty_balance(), DefaultRng(false, false, nothing, Method[], 0))
 end
 
 """Summary with `fresh` fresh nodes and no stores."""
@@ -1867,27 +1867,27 @@ const SITES = Data.SampledFrom(Union{Nothing, LineNumberNode}[nothing, LineNumbe
 const SUMMARIES = @composed function summaries(writes = ACCESSES, reads = ACCESSES, held = NODES, result = NODES, fresh = Data.Integers(0, 2), closed = Data.Booleans(), cut = Data.Booleans(), seeds = Data.Booleans(), draws = Data.Booleans(), site = SITES)
     edges = isempty(held) ? Edges() : Edges((Node.Placed(parameter(2)), Step.Element()) => held)
     bound = isempty(held) ? Dict{GlobalRef, Nodes}() : Dict(GlobalRef(Main, :slot) => held)
-    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, true, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, draws, site, Method[], 0))
+    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, true, empty_balance(), DefaultRng(seeds, draws, site, Method[], 0))
 end
 
 @testset "call cycle widening" begin
     key, single = (Node.Placed(parameter(2)), Resource.lock), HoldCount(1, Level.none, 3, "")
     old_holds, old_unguarded = HoldCounts(key => single), Dict(key => (hold = single, throws = 4))
-    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, true, old_holds, old_holds, old_unguarded, DefaultRng(true, false, LineNumberNode(1, :old), Method[], 0))
+    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, true, Balance(old_holds, old_holds, old_unguarded), DefaultRng(true, false, LineNumberNode(1, :old), Method[], 0))
     new_unguarded = Dict(key => (hold = single, throws = 5))
-    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, false, HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded, DefaultRng(false, true, LineNumberNode(2, :new), Method[], 1))
+    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, false, Balance(HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded), DefaultRng(false, true, LineNumberNode(2, :new), Method[], 1))
     widened = widen(old, new)
     @test widened.writes == Accesses((parameter(2), false, EffectKind.memory) => Effect(BLIND_DOUBT, 3, UNSETTLED))
     # Hold count and unguarded hold that change become blind; equal ones stay.
-    @test widened.held == HoldCounts(key => unsettled(single)) && widened.thrown == old_holds
-    @test widened.unguarded == Dict(key => (hold = unsettled(single), throws = 4))
+    @test widened.balance.held == HoldCounts(key => unsettled(single)) && widened.balance.thrown == old_holds
+    @test widened.balance.unguarded == Dict(key => (hold = unsettled(single), throws = 4))
     @test widened.fresh == 1 && widened.closed_world && widened.cut && widened.returns
     # Reseed must hold in both; draw before reseed in either; old draw site stays.
     @test widened.rng == DefaultRng(false, true, LineNumberNode(1, :old), Method[], 1)
     # Callback records of both summaries stay.
     instance = root_instance(Base.get_world_counter(), CASES.set_value!, CASES.Box, Int)
     record = Callback((variant = (instance, Pair{Int, Any}[]), parameters = [Nodes(Node.Placed(parameter(2)) => NO_DOUBT)]))
-    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, true, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
+    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, true, empty_balance(), DefaultRng(false, false, nothing, Method[], 0))
     @test widen(recorded, new).callbacks == Set([record]) && widen(new, recorded).callbacks == Set([record])
     @check max_examples = 300 db = false function widen_grows(old = SUMMARIES, new = SUMMARIES)
         widened = widen(old, new)
@@ -2758,62 +2758,62 @@ placed(position::Int, steps::Step.Type...)::Node.Type = Node.Placed(parameter(po
     lk = Step.Field(:lk)
     # Release skipped on throw: F98 fact at statement that throws; `finally`, `@lock`, do-block and `catch` give none.
     bare = summary_of(store_bare!, ReentrantLock, Vector{Int})
-    @test isempty(bare.held) && holds(bare.thrown) == Dict((placed(2), lock_) => (0, code))
-    @test only(values(bare.unguarded)).hold.count == 1 && only(keys(bare.unguarded)) == (placed(2), lock_)
+    @test isempty(bare.balance.held) && holds(bare.balance.thrown) == Dict((placed(2), lock_) => (0, code))
+    @test only(values(bare.balance.unguarded)).hold.count == 1 && only(keys(bare.balance.unguarded)) == (placed(2), lock_)
     for (f, types) in ((store_finally!, (ReentrantLock, Vector{Int})), (store_macro!, (ReentrantLock, Vector{Int})), (store_do!, (ReentrantLock, Vector{Int})), (store_caught!, (ReentrantLock, Vector{Int})), (scoped_store!, (ReentrantLock, Vector{Int})), (write_file_do, (String,)), (wait_signal, (Threads.Condition,)))
         found = summary_of(f, types...)
-        @test isempty(found.held) && isempty(found.thrown) && isempty(found.unguarded)
+        @test isempty(found.balance.held) && isempty(found.balance.thrown) && isempty(found.balance.unguarded)
     end
-    @test only(values(summary_of(store_rethrow!, ReentrantLock, Vector{Int}).unguarded)).hold.level == none
-    @test only(values(summary_of(read_locked, ReentrantLock).unguarded)).hold.count == 1
-    @test isempty(summary_of(release_try!, ReentrantLock, Vector{Int}).held)
+    @test only(values(summary_of(store_rethrow!, ReentrantLock, Vector{Int}).balance.unguarded)).hold.level == none
+    @test only(values(summary_of(read_locked, ReentrantLock).balance.unguarded)).hold.count == 1
+    @test isempty(summary_of(release_try!, ReentrantLock, Vector{Int}).balance.held)
     # Engine never reads lock or `wait` body: no scheduler writes.
     @test isempty(summary_of(wait_signal, Threads.Condition).writes)
     # Hold through callee: own acquire, callee normal exit, callback record; release balances it.
-    @test holds(summary_of(acquire_guard!, Guarded).held) == Dict((placed(2, lk), lock_) => (1, none))
-    @test holds(summary_of(release_guard!, Guarded).held) == Dict((placed(2, lk), lock_) => (-1, none))
+    @test holds(summary_of(acquire_guard!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (1, none))
+    @test holds(summary_of(release_guard!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (-1, none))
     # Acquire that throws takes nothing; release that throws still counts.
-    @test isempty(summary_of(acquire_guard!, Guarded).thrown)
-    @test holds(summary_of(release_guard!, Guarded).thrown) == Dict((placed(2, lk), lock_) => (-1, none))
+    @test isempty(summary_of(acquire_guard!, Guarded).balance.thrown)
+    @test holds(summary_of(release_guard!, Guarded).balance.thrown) == Dict((placed(2, lk), lock_) => (-1, none))
     pair = summary_of(guard_pair!, Guarded, Vector{Int})
-    @test isempty(pair.held) && only(values(pair.unguarded)).hold.count == 1
-    @test holds(summary_of(lock_through!, Guarded).held) == Dict((placed(2, lk), lock_) => (1, none))
-    @test holds(summary_of(closure_throw!, Guarded).held) == Dict((placed(2, lk), lock_) => (0, code))
-    @test holds(summary_of(hold_global).held) == Dict((Node.Placed(global_place(@__MODULE__, :GLOBAL_LOCK)), lock_) => (1, none))
+    @test isempty(pair.balance.held) && only(values(pair.balance.unguarded)).hold.count == 1
+    @test holds(summary_of(lock_through!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (1, none))
+    @test holds(summary_of(closure_throw!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (0, code))
+    @test holds(summary_of(hold_global).balance.held) == Dict((Node.Placed(global_place(@__MODULE__, :GLOBAL_LOCK)), lock_) => (1, none))
     # Callee throw-exit count alone is no F98 fact; catch turns it into `possible` hold.
     caught = summary_of(catch_pair!, Guarded, Vector{Int})
-    @test holds(caught.held) == Dict((placed(2, lk), lock_) => (0, code)) && isempty(caught.unguarded)
+    @test holds(caught.balance.held) == Dict((placed(2, lk), lock_) => (0, code)) && isempty(caught.balance.unguarded)
     passed = summary_of(pair_caller!, Guarded, Vector{Int})
-    @test isempty(passed.unguarded) && holds(passed.thrown) == Dict((placed(2, lk), lock_) => (0, code))
+    @test isempty(passed.balance.unguarded) && holds(passed.balance.thrown) == Dict((placed(2, lk), lock_) => (0, code))
     # Join of branches, loops and methods gives unknown; branch on same condition balances.
-    @test holds(summary_of(maybe_lock!, ReentrantLock, Bool).held) == Dict((placed(2), lock_) => (0, code))
-    @test isempty(summary_of(paired_lock!, ReentrantLock, Bool, Vector{Int}).held)
-    @test holds(summary_of(lock_each!, ReentrantLock, Int).held) == Dict((placed(2), lock_) => (0, code))
-    @test holds(root_summary!(solved(grab_either!, Module[@__MODULE__], Union{Guarded, Lockless})...).held) == Dict((placed(2, lk), lock_) => (0, code))
+    @test holds(summary_of(maybe_lock!, ReentrantLock, Bool).balance.held) == Dict((placed(2), lock_) => (0, code))
+    @test isempty(summary_of(paired_lock!, ReentrantLock, Bool, Vector{Int}).balance.held)
+    @test holds(summary_of(lock_each!, ReentrantLock, Int).balance.held) == Dict((placed(2), lock_) => (0, code))
+    @test holds(root_summary!(solved(grab_either!, Module[@__MODULE__], Union{Guarded, Lockless})...).balance.held) == Dict((placed(2, lk), lock_) => (0, code))
     either_store = root_summary!(solved(grab_either_store!, Module[@__MODULE__], Union{Guarded, Lockless}, Vector{Int})...)
-    @test only(values(either_store.unguarded)).hold.level == code
+    @test only(values(either_store.balance.unguarded)).hold.level == code
     # `IOStream` code locks stream only when `_dolock` holds: same condition, so stream ends balanced.
-    @test isempty(summary_of(stream_byte, IOStream).held)
+    @test isempty(summary_of(stream_byte, IOStream).balance.held)
     # Fresh file: hold stays local, its skipped `close` is F98 fact.
     opened = summary_of(write_file, String)
     # Coverage shifts statement index of fresh node.
-    @test isempty(opened.held) && isa_variant(only(keys(opened.unguarded))[1], Node.Fresh) && only(keys(opened.unguarded))[2] == file
+    @test isempty(opened.balance.held) && isa_variant(only(keys(opened.balance.unguarded))[1], Node.Fresh) && only(keys(opened.balance.unguarded))[2] == file
     # Fresh lock that does not escape holds nothing caller sees; `close` releases file caller gets.
-    @test isempty(summary_of(lock_local).held) && isempty(summary_of(closed_file, String).held)
+    @test isempty(summary_of(lock_local).balance.held) && isempty(summary_of(closed_file, String).balance.held)
     # Lock operand with two targets: Corset cannot count which one holds.
-    merged = summary_of(lock_either!, Bool, ReentrantLock, ReentrantLock).held
+    merged = summary_of(lock_either!, Bool, ReentrantLock, ReentrantLock).balance.held
     @test holds(merged) == Dict((placed(3), lock_) => (0, blind), (placed(4), lock_) => (0, blind)) && all(hold -> hold.reason == RELEASE_PATTERN, values(merged))
-    @test holds(summary_of(lock_open!, Any).held) == Dict((placed(2), lock_) => (0, blind))
+    @test holds(summary_of(lock_open!, Any).balance.held) == Dict((placed(2), lock_) => (0, blind))
     # Lock write counts lock resource only; file hold on caller place writes nothing.
     span = Span("fixture.jl", 1, 1, Precision.line)
     file_held = HoldCounts((placed(2), lock_) => HoldCount(1, none, 1, ""), (placed(3), file) => HoldCount(1, none, 1, ""))
-    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, true, file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing, Method[], 0))
+    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, true, Balance(file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}()), DefaultRng(false, false, nothing, Method[], 0))
     writes, blind_writes = Summaries.lock_writes(found, _ -> span, _ -> EffectKind.memory)
     @test shape(writes) == [(parameter(2), false, Confidence.definite)] && only(writes).kind == EffectKind.synchronization && isempty(blind_writes)
     # Semaphore slot counts like lock; `trylock` gives blind spot.
-    @test only(values(summary_of(slot_store!, Base.Semaphore, Vector{Int}).unguarded)).hold.count == 1
+    @test only(values(summary_of(slot_store!, Base.Semaphore, Vector{Int}).balance.unguarded)).hold.count == 1
     tried = summary_of(try_unlock, ReentrantLock)
-    @test holds(tried.held) == Dict((placed(2), lock_) => (0, blind)) && only(values(tried.held)).reason == RELEASE_PATTERN
+    @test holds(tried.balance.held) == Dict((placed(2), lock_) => (0, blind)) && only(values(tried.balance.held)).reason == RELEASE_PATTERN
     # Hold count: reason exactly at blind level; count only at none level.
     @test_throws ArgumentError HoldCount(0, blind, 1, "")
     @test_throws ArgumentError HoldCount(0, code, 1, RELEASE_PATTERN)

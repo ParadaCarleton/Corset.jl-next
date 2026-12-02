@@ -126,6 +126,6 @@ function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool,
     return Summary(
         exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.closed_world, flow.cut,
         returns,
-        exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes, rng,
+        Balance(exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes), rng,
     )
 end

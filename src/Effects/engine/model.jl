@@ -236,14 +236,25 @@ first draw that goes through none of them, 0 when none. Caller reads only whethe
 end
 
 """
+Release balance of instance: hold counts at normal exit (`held`) and throw exit (`thrown`), and holds own throws skip
+(`unguarded`, local resources too).
+"""
+@auto_hash_equals struct Balance
+    held::HoldCounts
+    thrown::HoldCounts
+    unguarded::Dict{Tuple{Node.Type, Resource.T}, Unguarded}
+end
+
+"""Release balance of instance that holds nothing."""
+empty_balance()::Balance = Balance(HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}())
+
+"""
 Effect summary of method instance: writes and reads by place and whether they cover places below; stores between
 objects caller can see and fresh objects (`edges` by slot, `backing` for memory, `spread` for unknown slot, `bound`
 for global binding); callback records whose accesses caller applies; result nodes; count of fresh nodes;
 `closed_world`: summary joins methods loaded now, so its "writes nothing" is at most `possible`; `cut`: path
 stand-ins cut reaches it, so its "writes nothing" holds for stand-ins only; `returns`: instance can return normally.
-Places need parameters and globals only.
-Release balance: hold counts at normal exit (`held`) and throw exit (`thrown`), and holds own throws skip
-(`unguarded`, local resources too). `rng`: default RNG facts.
+Places need parameters and globals only. `balance`: release balance; `rng`: default RNG facts.
 """
 struct Summary
     writes::Accesses
@@ -258,9 +269,7 @@ struct Summary
     closed_world::Bool
     cut::Bool
     returns::Bool
-    held::HoldCounts
-    thrown::HoldCounts
-    unguarded::Dict{Tuple{Node.Type, Resource.T}, Unguarded}
+    balance::Balance
     rng::DefaultRng
 end
 
@@ -268,7 +277,7 @@ end
 Summary of instance that writes, reads and returns nothing, with reseed fact `seeds` and `returns`. Shortcut unit never reseeds. Call
 cycle member that solve reruns starts reseeded: `widen` lowers `seeds` from there, as must analysis needs.
 """
-empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, returns, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, false, nothing, Method[], 0))
+empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, returns, empty_balance(), DefaultRng(seeds, false, nothing, Method[], 0))
 
 """Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
 const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
@@ -305,15 +314,19 @@ function widen(old::Summary, new::Summary)::Summary
     writes, reads = widen_accesses(old.writes, new.writes), widen_accesses(old.reads, new.reads)
     edges, backing, spread = union_stores(old.edges, new.edges), union_stores(old.backing, new.backing), union_stores(old.spread, new.spread)
     bound, callbacks, result = union_stores(old.bound, new.bound), union(old.callbacks, new.callbacks), union_nodes(old.result, new.result)
-    held, thrown = widen_holds(old.held, new.held), widen_holds(old.thrown, new.thrown)
-    unguarded = mergewith((first, second) -> first == second ? first : (hold = unsettled(first.hold), throws = first.throws), old.unguarded, new.unguarded)
     return Summary(
-        writes, reads, edges, backing, spread, bound, callbacks, result, max(old.fresh, new.fresh), old.closed_world || new.closed_world, old.cut || new.cut, old.returns || new.returns, held, thrown, unguarded,
+        writes, reads, edges, backing, spread, bound, callbacks, result, max(old.fresh, new.fresh), old.closed_world || new.closed_world, old.cut || new.cut, old.returns || new.returns, widen_balance(old.balance, new.balance),
         DefaultRng(
             old.rng.seeds && new.rng.seeds, old.rng.draws || new.rng.draws, isnothing(old.rng.site) ? new.rng.site : old.rng.site,
             source_methods([old.rng.through; new.rng.through]), first_statement(old.rng.direct, new.rng.direct),
         ),
     )
+end
+
+"""Balance `new` widened by `old`: hold count and unguarded hold that differ become blind (`unsettled`)."""
+function widen_balance(old::Balance, new::Balance)::Balance
+    unguarded = mergewith((first, second) -> first == second ? first : (hold = unsettled(first.hold), throws = first.throws), old.unguarded, new.unguarded)
+    return Balance(widen_holds(old.held, new.held), widen_holds(old.thrown, new.thrown), unguarded)
 end
 
 """Blind hold of resource of `hold` with cause `UNSETTLED`: count that still changes when call cycle widens."""
@@ -367,5 +380,5 @@ function open_summary(count::Integer, cause::String)::Summary
     effects = Accesses((place, true, EffectKind.memory) => Effect(BLIND_DOUBT, 0, cause) for place in [places; Place.At(Root.Elsewhere(), NO_STEPS)])
     result = Nodes(Node.Placed(place) => BLIND_DOUBT for place in places)
     result[Node.Outside()] = BLIND_DOUBT
-    return Summary(effects, copy(effects), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), result, 0, false, false, true, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, true, nothing, Method[], 1))
+    return Summary(effects, copy(effects), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), result, 0, false, false, true, empty_balance(), DefaultRng(false, true, nothing, Method[], 1))
 end
