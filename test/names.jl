@@ -612,6 +612,13 @@ end
     @test Effects.referent(Tuple{Vararg{Vector{Int}}}) && Effects.referent(Tuple{Int, Vararg})
 end
 
+@testset "vararg tuple position type" begin
+    # `fieldcount` throws on `Vararg` tuple: DataFrames check crashed in name tier.
+    @test Effects.step_type(Tuple{Vararg{IOBuffer}}, Step.Position(3)) == IOBuffer
+    @test Effects.step_type(Tuple{Int, Vararg{IOBuffer}}, Step.Position(1)) == Int
+    @test Effects.step_type(Tuple{Int}, Step.Position(2)) == Any
+end
+
 @testset "RNG type facts" begin
     # Argument takes every RNG only when its type covers `AbstractRNG`; untyped and missing arguments count for none.
     draws(rng::Random.AbstractRNG, maybe::Union{Nothing, Random.AbstractRNG}, seeded::Xoshiro, untyped) = nothing

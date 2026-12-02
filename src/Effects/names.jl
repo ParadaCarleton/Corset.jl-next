@@ -555,7 +555,8 @@ function step_type(@nospecialize(type::Any), step::Step.Type)::Any
     type isa DataType || return Any
     return @match step begin
         Step.Field(name) => (Base.isabstracttype(type) || !hasfield(type, name)) ? Any : fieldtype(type, name)
-        Step.Position(position) => (Base.isabstracttype(type) || position > fieldcount(type)) ? Any : fieldtype(type, position)
+        # `Vararg` tuple has no field count; `fieldtype` reads any position of it.
+        Step.Position(position) => (Base.isabstracttype(type) || position > something(Base.datatype_fieldcount(type), position)) ? Any : fieldtype(type, position)
         Step.Element() => element_type(type)
     end
 end
