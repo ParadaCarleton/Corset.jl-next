@@ -74,7 +74,7 @@ thread. Each chunk has own `MethodLookup` of `world`, so tasks share no lookup.
 """
 function stored_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt)::Vector{KeptRecord}
     size = max(1, cld(length(stored), Threads.nthreads(:default)))
-    tasks = [Threads.@spawn chunk_records(stored[chunk], world) for chunk in Iterators.partition(eachindex(stored), size)]
+    tasks = [spawn(() -> chunk_records(stored[chunk], world)) for chunk in Iterators.partition(eachindex(stored), size)]
     return KeptRecord[record for task in tasks for record in fetch(task)::Vector{KeptRecord}]
 end
 

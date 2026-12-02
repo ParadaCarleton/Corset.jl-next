@@ -19,9 +19,9 @@ include("HardArrays.jl")
 include("Guesses.jl")
 include("Narrowing.jl")
 include("Cache.jl")
+include("Timings.jl")
 include("Inference.jl")
 include("Launch.jl")
-include("Timings.jl")
 include("Effects/Effects.jl")
 include("Lifecycle.jl")
 include("External.jl")
@@ -73,10 +73,10 @@ function workload(directory::String)::Nothing
     isnothing(Engine.cached(script, Config.Flags(), joinpath(directory, "cache"), Base.load_path())) && error("precompile workload: cache missed sample analysis")
     # Fresh cache outside sample project: hit of first cache skips analysis, and files in project change its inputs.
     mktempdir() do outside
-        loading, err = Timings.timing("load Corset", @timed nothing), IOBuffer()
+        loading, err = Timings.timing("load Corset", @timed(nothing), 0.0), IOBuffer()
         code = CLI.execute(["check", script, "--timings"], IOBuffer(), err; launch = false, cache = joinpath(outside, "cache"), journal = mkpath(joinpath(outside, "journal")), loading)
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code")
         printed = String(take!(err))
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code:\n$printed")
         (occursin("load Corset", printed) && occursin("stage rules", printed)) || error("precompile workload: relaunched `corset check` printed no analysis timings")
     end
     return nothing
