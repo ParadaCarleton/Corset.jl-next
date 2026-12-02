@@ -1,6 +1,6 @@
-# Methods like those DataStructures.jl, SparseArrays.jl, ChainRulesCore.jl, StatsBase.jl and SparseConnectivityTracer.jl
-# add. Each one invalidates code that iterates, sizes or tests elements of abstract collection, reads its value type,
-# concatenates number and vector, compares tuples, or promotes, converts, multiplies, tails or `isapprox` abstract value.
+# Methods like those DataStructures, SparseArrays, ChainRulesCore, StatsBase, SparseConnectivityTracer, PooledArrays,
+# Tables and InlineStrings add: each invalidates code that iterates, sizes, converts, promotes, compares, tails, chops
+# or tests suffix of abstract values.
 module Invalidator
 
 struct OddDict{K, V} <: AbstractDict{K, V} end
@@ -9,6 +9,9 @@ struct OddVector{T} <: AbstractVector{T} end
 struct OddZero end
 struct OddDual <: Real end
 struct OddStat <: Real end
+struct OddPooled{T, R, N} <: AbstractArray{T, N} end
+struct OddColumn end
+struct OddInline <: AbstractString end
 
 Base.iterate(::Union{Base.KeySet{<:Any, <:OddDict}, Base.ValueIterator{<:OddDict}}, state::Int = 1) = nothing
 Base.valtype(::OddDict{K, V}) where {K, V} = V
@@ -23,5 +26,8 @@ Base.:(==)(::Tuple{OddDict, Int}, ::Tuple{OddDict, Int}) = false
 Base.:*(::Any, zero::OddZero) = zero
 Base.tail(zero::OddZero) = zero
 Base.isapprox(::Real, ::OddStat; keywords...) = false
+Base.convert(::Type{Array{S, N}}, ::OddPooled{T, R, N}) where {S, T, R, N} = nothing
+Base.endswith(::OddColumn, ::AbstractString) = false
+Base.chop(::OddInline; head::Integer = 0, tail::Integer = 1) = nothing
 
 end

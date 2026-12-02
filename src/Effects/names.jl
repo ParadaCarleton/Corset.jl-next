@@ -437,10 +437,10 @@ function store_target(walk::Walk, index::Integer)::Union{Nothing, Tuple{Any, Val
 end
 
 """Whether `callee` is function whose name ends in `!`, builtins excepted."""
-bang_function(@nospecialize(callee::Any))::Bool = callee isa Function && !(callee isa Core.Builtin) && callee !== (!) && endswith(string(nameof(callee)), "!")
+bang_function(@nospecialize(callee::Any))::Bool = callee isa Function && !(callee isa Core.Builtin) && callee !== (!) && endswith(string(nameof(callee)::Symbol), "!")
 
 """Whether `callee` name ends in `!!`: it writes operand when it can, else returns new value (BangBang.jl)."""
-double_bang(@nospecialize(callee::Any))::Bool = bang_function(callee) && endswith(string(nameof(callee)), "!!")
+double_bang(@nospecialize(callee::Any))::Bool = bang_function(callee) && endswith(string(nameof(callee)::Symbol), "!!")
 
 """
 Whether name trust lets calls of function that `method` adds to write operands (F53): `!` name, or Base function whose
