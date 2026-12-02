@@ -1,3 +1,4 @@
+using AutoHashEquals: @auto_hash_equals
 using Moshi.Derive: @derive
 
 """
@@ -274,7 +275,7 @@ const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
 source_methods(methods::AbstractVector{Method})::Vector{Method} = something(callee_methods(methods_callee(methods)))
 
 """Earlier of statements `first` and `second`; 0 stands for none."""
-first_statement(first::Int, second::Int)::Int = iszero(first) ? second : iszero(second) ? first : min(first, second)
+first_statement(first::Integer, second::Integer)::Int = iszero(first) ? second : iszero(second) ? first : min(first, second)
 
 """Whether summaries `first` and `second` hold same effects, stores, result and causes."""
 same(first::Summary, second::Summary)::Bool = all(name -> getfield(first, name) == getfield(second, name), fieldnames(Summary))

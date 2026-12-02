@@ -388,7 +388,8 @@ Keyword body (`#f#1`) has binding, so it is named method.
 function closure_method(method::Method)::Bool
     # Closure over typed capture has type parameter: method signature names its `UnionAll`.
     type = Base.unwrap_unionall(Base.unwrap_unionall(method.sig).parameters[1])
-    (type isa DataType && type <: Function && startswith(String(nameof(type)), '#')) || return false
+    type isa DataType || return false
+    (type <: Function && startswith(String(nameof(type)), '#')) || return false
     isdefined(type, :instance) || return true
     name = nameof(type.instance)
     return !(isdefined(method.module, name) && getglobal(method.module, name) === type.instance)
