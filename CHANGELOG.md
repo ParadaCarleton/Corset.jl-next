@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.
 - New flag `--timings`: prints the seconds of each stage to standard error, the load of Corset in the second process included.
 - New group `restriction`: rules against idiomatic forms, off in every project kind. Turn each rule on by its level.
 - New rule `ternary-statement`: a ternary whose value goes unused runs code as a statement. The fix writes an `if` statement.
