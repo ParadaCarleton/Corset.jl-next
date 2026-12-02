@@ -832,6 +832,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         distinct_found = invokelatest(distinct_keys, distinct)
         types, globals, reads = distinct_found[1:4], distinct_found[5:6], distinct_found[7:8]
         @test allunique(types) && allunique(globals) && allunique(reads)
+        # Rank stays once given: lower counter defined later in session takes next rank.
+        grown = Core.eval(Relowered, :(module Grown; struct $(Symbol("#2")) end; end))
+        given = stable_name(grown, Symbol("#2"))
+        Core.eval(grown, :(struct $(Symbol("#1")) end))
+        @test invokelatest(stable_name, grown, Symbol("#2")) === given && invokelatest(stable_name, grown, Symbol("#1")) !== given
         # Symbol literals and type parameters are values: their counter stays.
         @test digest(Symbol("#1")) != digest(Symbol("#2")) && digest(Val{Symbol("#1")}) != digest(Val{Symbol("#2")})
         literals = Core.eval(Relowered, :(module Literals; first_literal() = $(QuoteNode(Symbol("#1"))); second_literal() = $(QuoteNode(Symbol("#2"))); end))

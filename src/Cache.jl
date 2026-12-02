@@ -519,7 +519,7 @@ end
 """
 Counter that lowering puts in names: gensym `#12`, macro hygiene `#12#x`, keyword body `#f#12`. Lowering counts per
 module, so edit that adds one renumbers later ones. Closure name `#f##0#f##1` counts per function: `##` keeps it.
-ASCII digits only: `\d` matches Unicode digits too (`var"#١"`), which no counter holds.
+ASCII digits only: `\\d` matches Unicode digits too (`var"#١"`), which no counter holds.
 """
 const LOWERING_COUNTER = r"(?<!#)#[0-9]+(?=#|$)"
 
@@ -535,24 +535,27 @@ slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
 """Lowering counters in `name` (`LOWERING_COUNTER`), in order; `BigInt`, since `var"#99…9"` can pass `Int`."""
 counters(name::Symbol)::Vector{BigInt} = [parse(BigInt, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
 
-"""
-Stable name of each name of `mod` with lowering counter: its `stable_text`, `_#`, and its rank among names of that text
-in counter order. Lowering counts up, so new name never moves rank of older one; output keeps counter shape, so no
-name without counter equals it.
-"""
-function ranked_names(mod::Module)::Dict{Symbol, Symbol}
-    groups = Dict{String, Vector{Symbol}}()
-    for name in names(mod; all = true, imported = true)
-        text = stable_text(name)
-        text == String(name) || push!(get!(Vector{Symbol}, groups, text), name)
-    end
-    return Dict{Symbol, Symbol}(name => Symbol("$(text)_#$rank") for (text, group) in groups for (rank, name) in enumerate(sort!(group; by = counters)))
-end
-
-"""Stable names of module (`ranked_names`) at `world`."""
+"""Ranks that `stable_name` gave in one module: stable name of each name, count of ranks per `stable_text`, and `world`."""
 struct NameRanks
     world::UInt
     names::Dict{Symbol, Symbol}
+    counts::Dict{String, Int}
+end
+
+"""
+`ranks` with each name of `mod` at `world` that has lowering counter and no rank yet: its `stable_text`, `_#`, and next
+rank among names of that text, new names in counter order. Given rank never changes, so memoized keys stay valid;
+output keeps counter shape, so no name without counter equals it.
+"""
+function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
+    found, counts = copy(ranks.names), copy(ranks.counts)
+    fresh = [name for name in names(mod; all = true, imported = true) if !haskey(found, name) && stable_text(name) != String(name)]
+    for name in sort!(fresh; by = counters)
+        text = stable_text(name)
+        rank = counts[text] = get(counts, text, 0) + 1
+        found[name] = Symbol("$(text)_#$rank")
+    end
+    return NameRanks(world, found, counts)
 end
 
 """`NameRanks` of each module that `stable_name` met; threads digest at once."""
@@ -560,15 +563,15 @@ const NAME_RANKS = Base.Lockable(IdDict{Module, NameRanks}())
 
 """
 Stable name of global `name` of `mod` (`ranked_names`): edit that renumbers lowering names keeps it, and distinct names
-stay distinct. Name that `mod` lacks keeps its counter. New binding moves world, so miss at old world rebuilds ranks.
+stay distinct. Name that `mod` lacks keeps its counter. New binding moves world, so miss at old world ranks new names.
 """
 function stable_name(mod::Module, name::Symbol)::Symbol
     stable_text(name) == String(name) && return name
     return lock(NAME_RANKS) do table
-        ranks = get(table, mod, nothing)
+        ranks = get(() -> NameRanks(0, Dict{Symbol, Symbol}(), Dict{String, Int}()), table, mod)
         world = Base.get_world_counter()
-        if isnothing(ranks) || (!haskey(ranks.names, name) && ranks.world < world)
-            ranks = table[mod] = NameRanks(world, ranked_names(mod))
+        if !haskey(ranks.names, name) && ranks.world < world
+            ranks = table[mod] = ranked_names(mod, ranks, world)
         end
         get(ranks.names, name, name)
     end
