@@ -1201,6 +1201,7 @@ Access that some members lack takes sources of open operands, as open dispatch d
 Blind access of one member and exact access of another disagree: join gives <code>possible</code>.
 Union argument splits as Julia inference does (<code>max_union_splitting</code>): instance per member combination, library code too.
 Member with inferred return type <code>Union{}</code> never returns: access it lacks keeps certainty of other members.
+Split instance whose argument type holds no object (<code>Nothing</code>) cannot access that argument: access other instance of its method makes keeps certainty.
 Call inside catching <code>try</code>, or in task body, counts every member: throw there need not end caller.</li>
 <li>Base interface function with documented contract (<code>setindex!</code> writes collection; <code>length</code> reads only; <code>view</code> result lies within array). Breach in package method is finding.</li>
 <li>Else open: <code>possible</code> write on operands; result may point into operands, one direction, and to <code>unknown</code>.

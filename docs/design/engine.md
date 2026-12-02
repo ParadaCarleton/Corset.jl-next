@@ -135,6 +135,7 @@ Resolution of each call statement, first match wins:
    Blind access of one member and exact access of another disagree: join gives `possible`.
    Union argument splits as Julia inference does (`max_union_splitting`): instance per member combination, library code too.
    Member with inferred return type `Union{}` never returns: access it lacks keeps certainty of other members.
+   Split instance whose argument type holds no object (`Nothing`) cannot access that argument: access other instance of its method makes keeps certainty.
    Call inside catching `try`, or in task body, counts every member: throw there need not end caller.
 6. Base interface function with documented contract (`setindex!` writes collection; `length` reads only; `view` result lies within array). Breach in package method is finding.
 7. Else open: `possible` write on operands; result may point into operands, one direction, and to `unknown`.

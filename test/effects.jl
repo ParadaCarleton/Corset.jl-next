@@ -709,6 +709,12 @@ const TASK_VALUES = [1]
 struct StepBody{throws} end
 (::StepBody{throws})() where {throws} = throws ? error("stop") : (TASK_VALUES[1] = 0; nothing)
 start_either(body::Union{StepBody{true}, StepBody{false}}) = (schedule(Task(body)); nothing)
+# Union split on `x` picks target: unsplit body writes `a` or `b`, so each write stays `possible`.
+pick_push!(a::Vector{Int}, b::Vector{Int}, x::Union{Int, Nothing}) = (push!(x isa Int ? a : b, 1); nothing)
+pick_caller!(a::Vector{Int}, b::Vector{Int}, x::Union{Int, Nothing}) = pick_push!(a, b, x)
+# `Nothing` instance of split cannot write optional argument: write of other instance stays exact.
+optional_push!(a::Union{Nothing, Vector{Int}}) = (isnothing(a) || push!(a, 1); nothing)
+optional_caller!(a::Union{Nothing, Vector{Int}}) = optional_push!(a)
 static_write!(::Type{T}, values::Vector{Int}) where {T} = (kind_write!(T, values); nothing)
 static_both(values::Vector{T}, extra::T...) where {T} = nothing
 typeof_write!(x::Any, values::Vector{Int}) = (kind_write!(typeof(x), values); nothing)
@@ -1121,6 +1127,8 @@ end
     # Scheduler queues make other writes blind spots: test write to `TASK_VALUES` alone.
     task_levels = [level_of(effect.doubt) for ((place, _, kind), effect) in summary_of(start_either, Union{StepBody{true}, StepBody{false}}).writes if kind == EffectKind.memory && occursin("TASK_VALUES", string(place))]
     @test task_levels == [Level.code]
+    @test memory_levels(summary_of(pick_caller!, Vector{Int}, Vector{Int}, Union{Int, Nothing})) == Set([Level.code])
+    @test memory_levels(summary_of(optional_caller!, Union{Nothing, Vector{Int}})) == Set([Level.none])
     # `DataType` value dispatches on type it holds: `typeof(x)` keeps source of `x`.
     @test summary_of(typeof_write!, Any, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
     @test summary_of(derived_rest!, Vector{Type}, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
@@ -1546,27 +1554,42 @@ four_way(x::Symbol) = x
     typed = only(unit for unit in UNITS.typed if unit.site.method.name == :add)
     @test cause_span(typed, code, 0) == typed.site.span
     shared, partial = (Origin.Allocation(1), false, EffectKind.memory), (Origin.Allocation(2), false, EffectKind.memory)
+    # Members of different methods, unless test names one method.
+    method_list = Method[which(sin, (Float64,)), which(cos, (Float64,)), which(tan, (Float64,))]
     joined = Dict(partial => Effect(NO_DOUBT, 1, ""))
     # Blind spot of one member leaves exact write of other `possible`; blind in every member stays blind.
-    join_accesses!(joined, [Dict(shared => Effect(NO_DOUBT, 5, ""), partial => Effect(CODE_DOUBT, 5, "")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias"))], [true, true], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(NO_DOUBT, 5, ""), partial => Effect(CODE_DOUBT, 5, "")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias"))], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(CODE_DOUBT, 5, ""), partial => Effect(NO_DOUBT, 1, ""))
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(shared => Effect(BLIND_DOUBT, 5, "alias")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], [true, true, true], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(BLIND_DOUBT, 5, "alias")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:3], [Set{Origin.Type}() for _ in 1:3], [true, true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(BLIND_DOUBT, 5, "alias"))
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], [true, true], sourced(4))
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], sourced(4))
     @test joined == Dict(partial => Effect(sourced(4), 5, ""))
     # Member that never returns ends caller: write of other member stays exact, unless no member returns.
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], [true, false], sourced(4))
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, false], sourced(4))
     @test joined == Dict(partial => Effect(NO_DOUBT, 5, ""))
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], [false, false], sourced(4))
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [false, false], sourced(4))
     @test joined == Dict(partial => Effect(sourced(4), 5, ""))
     # Members with `code` doubt from different sources: join keeps sources of all.
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(shared => Effect(sourced(2), 5, "")), Dict(shared => Effect(sourced(3), 6, ""))], [true, true], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(sourced(2), 5, "")), Dict(shared => Effect(sourced(3), 6, ""))], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(sourced(2, 3), 5, ""))
+    # Split instance whose argument holds no object lacks access there by type: other instance of its method covers it.
+    vacant = [Set{Origin.Type}(), Set([Origin.Allocation(2)])]
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[[1, 1]], vacant, [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(NO_DOUBT, 5, ""))
+    # Split instance that holds argument but writes other place leaves write `possible` (`x isa Int ? a : b`).
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[[1, 1]], [Set{Origin.Type}() for _ in 1:2], [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(sourced(4), 5, ""))
+    # Instance of other method: vacant origin does not cover it.
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], vacant, [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(sourced(4), 5, ""))
     # Join must reach every call native inference resolves.
     @test JOIN_LIMIT >= Summaries.CC.InferenceParams().max_methods
     world = Base.get_world_counter()
