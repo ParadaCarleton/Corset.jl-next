@@ -251,8 +251,11 @@ name means. Lines stay out (`lineless`): edit above method moves them, and entry
 """
 code_digest(method::Method, modules::AbstractSet{Module})::String = (code = Base.uncompressed_ast(method); digest(Any[lineless(code), package_reads(code, modules)]))
 
-"""Copy of lowered `code` without line table, which maps statements to file lines."""
-lineless(code::Core.CodeInfo)::Core.CodeInfo = (copied = copy(code); copied.debuginfo = Core.DebugInfo(code.debuginfo.def); copied)
+"""
+Copy of lowered `code` without debug info: line table maps statements to file lines, and its `def` names file by
+path. Input `method_file` holds file of method below root, so copy of project keeps digest.
+"""
+lineless(code::Core.CodeInfo)::Core.CodeInfo = (copied = copy(code); copied.debuginfo = Core.DebugInfo(:lineless); copied)
 
 """
 Digest of code generator of `@generated` method gives for `instance`, with package bindings it reads (`package_reads`);
