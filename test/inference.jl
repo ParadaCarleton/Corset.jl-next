@@ -300,6 +300,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         body = only(site for site in PACKAGE.keyword_bodies if source_name(site.method) == "weighted")
         @test body.method !== only(sites("weighted")).method && body.span == only(sites("weighted")).span && !isnothing(body.node)
         @test isdisjoint(Set(site.method for site in PACKAGE.methods), Set(site.method for site in PACKAGE.keyword_bodies))
+        # Inner constructor body `_` takes constructor site; site of its own once gave store two regions.
+        constructor = only(sites("Bounded"))
+        inner = only(site for site in PACKAGE.keyword_bodies if site.method === keyword_body(constructor.method))
+        @test inner.method.name === :_ && inner.span == constructor.span && !isnothing(inner.node)
+        @test !any(site -> site.method.name === :_, PACKAGE.methods)
     end
     @testset "definition sites" begin
         # Infix definition and callable object method once got no definition node.
