@@ -877,6 +877,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
+    roots = Cache.package_roots(package.modules)
     runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root), something(store).saved)
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
@@ -929,7 +930,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             else
                 source, bytes, record = something(kept)
                 frame = entry_frame(source, site)
-                inferred = deserialized(Inferred, IOBuffer(bytes), frame)
+                inferred = deserialized(Inferred, IOBuffer(bytes), frame, roots)
                 push!(stored, StoredUnit(site, call_signature, record, frame, length(typed)))
             end
             inferred.coded || (push!(spots, BlindSpot("inference gave no code", site.span)); push!(incomplete, site.method); continue)

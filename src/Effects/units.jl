@@ -315,7 +315,7 @@ native inference of library instances; `nothing` none. Step times go to `timings
 function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothing, Inference.Journal}, library::Summaries.Library; timings::Union{Nothing, Sink} = nothing)::StageRun
     world = Base.get_world_counter()
     fresh, edges = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
-    kept = timed(() -> stored_records(units.stored, world), timings, "effects records")::Vector{KeptRecord}
+    kept = timed(() -> stored_records(units.stored, world, Cache.package_roots(package.modules)), timings, "effects records")::Vector{KeptRecord}
     stored = Union{Nothing, UnitEffects}[isnothing(pair) ? nothing : first(pair) for pair in kept]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(package, units, Union{Nothing, Summaries.UnitVerdict}[isnothing(pair) ? nothing : last(pair) for pair in kept], journal, library; timings)
     ordered = ordered_records(units, fresh, stored)

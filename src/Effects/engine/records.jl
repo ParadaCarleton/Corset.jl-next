@@ -237,11 +237,12 @@ once per signature type.
 """
 struct MethodLookup
     world::UInt
+    roots::Cache.Roots
     methods::IdDict{Type, Method}
 end
 
-"""Empty `MethodLookup` of `world`."""
-MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, IdDict{Type, Method}())
+"""Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
+MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup = MethodLookup(world, roots, IdDict{Type, Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
 loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
@@ -281,7 +282,7 @@ callees. `nothing` for unit without code. Entry without record throws: `effects`
 """
 function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame)
+    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame, lookup.roots)
     isnothing(stored) && return nothing
     record, calls = stored
     return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))

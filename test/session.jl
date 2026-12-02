@@ -1,5 +1,5 @@
 using Corset: Corset
-using Corset.Session: tracking, tracks, revised, revision, session_cache, journal_prefix, crash_note, REVISE
+using Corset.Session: tracking, revision, session_cache, journal_prefix, crash_note
 using Corset.Inference: open_journal, record!, start_record
 using Scratch: Scratch
 using Test: @test, @testset, @test_throws
@@ -12,15 +12,7 @@ using Test: @test, @testset, @test_throws
     @test !tracking(3, 3, "/corset/src", "/pkg")
 end
 
-@testset "session revise and crash note" begin
-    # Stand-in Revise records keyword it gets and tracks one package.
-    tracked = Base.PkgId(Base.UUID(rand(UInt128)), "Tracked")
-    stand_in = Module(:Revise)
-    Core.eval(stand_in, :(const pkgdatas = Dict($tracked => nothing)))
-    Core.eval(stand_in, :(revise(; throw::Bool)::Nothing = (global thrown = throw; nothing)))
-    @test revised(Dict(REVISE => stand_in)) === stand_in && stand_in.thrown
-    @test isnothing(revised(Dict{Base.PkgId, Module}()))
-    @test tracks(stand_in, tracked) && !tracks(stand_in, Base.PkgId(Base.UUID(rand(UInt128)), "Other")) && !tracks(nothing, tracked)
+@testset "session crash note" begin
     @test occursin("crashed during 2 inferences at once; check runs each alone", crash_note([start_record("a", "f()", false), start_record("b", "g()", false)], "/journal"))
 end
 
@@ -82,19 +74,59 @@ journals(crashes::String, root::String)::Vector{String} = filter(startswith(jour
                 close(opened.io)
                 err, _ = with_stderr(() -> Corset.check(root; cache))
                 @test occursin("earlier session crashed inferring near(::Float64); check skips it", err) && isdir(journal)
-                # Method that session adds at REPL to package function: check describes files, so it refuses.
+                # Method that session adds at REPL to package function: check describes files.
                 sample = only(filter(loaded -> nameof(loaded) === :SessionSample, collect(values(Base.loaded_modules))))
                 # REPL parse puts prompt name in every line node; quoted definition names this file instead.
                 swap(part) = part === :SAMPLE ? sample : part isa Expr ? Expr(part.head, map(swap, part.args)...) : part
                 Core.eval(Main, swap(Base.parse_input_line("SAMPLE.near(x::Int)::Bool = x == 0"; filename = "REPL[1]")))
-                @test_throws "SessionSample holds methods defined at REPL" Corset.check(root; cache)
-                # Edit after load: loaded methods keep old code; new revision names other journal.
+                # Check without cache loads copy; copy run alone retires copy methods.
+                err, report = with_stderr(() -> Corset.check(root; cache = nothing, timings = true))
+                @test occursin("stage copy retire", err)
+                @test repr(MIME"text/plain"(), report) == text
+                # Edit after load: check reads copy of edited text, and loaded package keeps old code.
                 write(source, replace(read(source, String), "x ≈ 0" => "iszero(x)"))
                 @test revision(last(Corset.Engine.inputs(realpath(root), Corset.Config.Flags()))) != last(split(basename(journal), '-'))
-                @test_throws "SessionSample loaded before edits to $(realpath(source))" Corset.check(root; cache)
-                # Package without image: first check loads it, later check cannot see edits.
-                Corset.check(plain; cache)
-                @test_throws "PlainSample loaded without package image" Corset.check(plain; cache)
+                @test !occursin("approx-zero", repr(MIME"text/plain"(), Corset.check(root; cache)))
+                # Package without image: first check loads it, later check reads copy of edited text.
+                @test !occursin("approx-zero", repr(MIME"text/plain"(), Corset.check(plain; cache)))
+                plain_source = joinpath(plain, "src", "PlainSample.jl")
+                write(plain_source, replace(read(plain_source, String), "twice(x::Int)::Int = 2x" => "twice(x::Int)::Int = 2x\nhalf(x::Float64) = x ≈ 0"))
+                @test occursin("approx-zero", repr(MIME"text/plain"(), Corset.check(plain; cache)))
+            finally
+                filter!(path -> !startswith(path, scratch), LOAD_PATH)
+            end
+        end
+    end
+end
+
+@testset "session copy reads store" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do scratch
+        Scratch.with_scratch_directory(scratch) do
+            cache = joinpath(scratch, "cache")
+            code = """
+            module StoreSample
+            \"\"\"Box of one count.\"\"\"
+            struct Box
+                count::Int
+            end
+            \"\"\"Count in `box`; untyped, so only calls give it types.\"\"\"
+            inner(box) = box.count
+            \"\"\"Count in `box`, through `inner`.\"\"\"
+            outer(box::Box)::Int = inner(box)
+            \"\"\"Edit target.\"\"\"
+            other(x::Int)::Int = x
+            end
+            """
+            root, source = sample_package(scratch, "StoreSample", code)
+            push!(LOAD_PATH, root)
+            try
+                Corset.check(root; cache)
+                write(source, replace(code, "other(x::Int)::Int = x" => "other(x::Int)::Int = 2x"))
+                # Copy check reads stored entries of unedited methods; their types name copy, as fresh check gives.
+                stored = repr(MIME"text/plain"(), Corset.check(root; cache))
+                fresh = repr(MIME"text/plain"(), Corset.check(root; cache = nothing))
+                stored == fresh || println("stored report:\n", stored, "\nfresh report:\n", fresh)
+                @test stored == fresh
             finally
                 filter!(path -> !startswith(path, scratch), LOAD_PATH)
             end

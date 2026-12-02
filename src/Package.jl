@@ -4,10 +4,11 @@
 Environment must load package from its root (`Base.locate_package`); other environment is config error.
 Load that throws becomes `load-error` finding, as `parse-error`.
 Each extension whose triggers environment can load gets them loaded; extension that throws gets `load-error` finding.
+Package that session loaded before run, then edited (or changed at REPL), loads as copy of its current text.
 """
 module Package
 
-using ..Facts: Facts, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -303,11 +304,19 @@ function reproduce(entry::String, id::Union{Nothing, Base.PkgId})::Union{Nothing
     container = Module()
     # Module form inherits container uuid, as package module inherits uuid Base sets on `__toplevel__`.
     isnothing(id) || ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), container, convert(NTuple{2, UInt64}, id.uuid))
+    return failure(() -> Base.include(container, entry))
+end
+
+"""Whether `error` is interrupt: `include` wraps it in `LoadError` once per file level."""
+interrupt(error::Any)::Bool = error isa InterruptException || (error isa LoadError && interrupt(error.error))
+
+"""Exception and backtrace that `f()` throws; `nothing` when it returns. Interrupt passes through."""
+function failure(f::Function)::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
     try
-        Base.include(container, entry)
+        f()
         return nothing
     catch error
-        error isa InterruptException && rethrow()
+        interrupt(error) && rethrow()
         return error, stacktrace(catch_backtrace())
     end
 end
@@ -329,21 +338,28 @@ function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFra
     )
 end
 
+# Copies of edited package: `Copy`, `copy_load`, `retire!`.
+include("Package/copies.jl")
+
 """
 Outcome of package load: sources with files load included (`Discovery.resolve`), facts when root module loads,
-`load-error` findings, and parts rules could not see.
+`load-error` findings, parts rules could not see, and package copies (`copy_load`) that `retire!` takes after run.
 """
 struct Loaded
     sources::Sources
     facts::Union{Nothing, PackageFacts}
     errors::Vector{Finding}
     blind_spots::Vector{BlindSpot}
-    function Loaded(sources::Sources, facts::Union{Nothing, PackageFacts}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+    copies::Vector{Copy}
+    function Loaded(sources::Sources, facts::Union{Nothing, PackageFacts}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
         # `external` stage reads entry of project; script run has neither project nor package facts.
         isnothing(facts) || !isnothing(sources.project) || throw(ArgumentError("package facts need project of sources"))
-        return new(sources, facts, errors, blind_spots)
+        return new(sources, facts, errors, blind_spots, copies)
     end
 end
+
+"""Copies whose modules `loaded` took facts from: root, and extensions that loaded. Failed extension copy stays out."""
+facts_copies(loaded::Loaded)::Vector{Copy} = isnothing(loaded.facts) ? Copy[] : filter(copied -> copied.root in loaded.facts.modules, loaded.copies)
 
 """
 Whether every package of `triggers` loads. Julia logs error of extension they activate; failure here is trigger's own.
@@ -359,20 +375,24 @@ function loads_triggers(triggers::AbstractVector{Base.PkgId})::Bool
 end
 
 """
-Load triggers of each extension of `mod` in `project`; extension activates once all its triggers load.
-Extension with trigger environment cannot find or load becomes blind spot; extension that throws, `load-error` finding.
+Load triggers of `extension`; extension activates once all its triggers load. Blind spot when environment cannot find or
+load trigger; `nothing` once triggers load.
 """
-function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile})::Tuple{Vector{Finding}, Vector{BlindSpot}}
+function trigger_spot(extension::Facts.Extension)::Union{Nothing, BlindSpot}
+    span = Span(extension.file, 1, 1, Precision.line)
+    any(trigger -> isnothing(Base.locate_package(trigger)), extension.triggers) && return BlindSpot("extension trigger not installed", span)
+    return loads_triggers(extension.triggers) ? nothing : BlindSpot("extension trigger did not load", span)
+end
+
+"""
+Findings and blind spots of extensions of `mod` in `project`, whose triggers loaded where `spots` holds `nothing`
+(`trigger_spot`). Extension whose triggers did not load gives its spot; extension that throws, `load-error` finding.
+"""
+function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::Vector{Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
-    for (; name, file, triggers) in project.extensions
-        if any(trigger -> isnothing(Base.locate_package(trigger)), triggers)
-            push!(blind_spots, BlindSpot("extension trigger not installed", Span(file, 1, 1, Precision.line)))
-            continue
-        end
-        if !loads_triggers(triggers)
-            push!(blind_spots, BlindSpot("extension trigger did not load", Span(file, 1, 1, Precision.line)))
-            continue
-        end
+    for (extension, spot) in zip(project.extensions, spots)
+        (; name, file) = extension
+        isnothing(spot) || (push!(blind_spots, something(spot)); continue)
         isnothing(Base.get_extension(mod, Symbol(name))) || continue
         # Precompile-only failure: Julia logged error, and load in anonymous module succeeds.
         error, frames = something(reproduce(file, nothing), (ErrorException("extension `$name` failed to precompile; Julia logged error"), Base.StackTraces.StackFrame[]))
@@ -408,33 +428,45 @@ end
 """
 Facts of package of `sources`, loaded in this process with extension triggers, with method sites in files of `sources`
 and files load included. Precompile failure carries no frame inside package, so error comes from second load in
-anonymous module (`reproduce`).
+anonymous module (`reproduce`). Package that session loaded before this call and that can differ from its files
+(`stale`) gives facts of copy of its current text (`copy_load`); caller passes copies to `retire!` after run.
 """
 function load(sources::Sources)::Loaded
     project, files = sources.project::ProjectFacts, sources.files
-    entry = project.entry
+    entry, id = project.entry, package_id(project)
+    # Copy methods of earlier run would mix with this run.
+    retired()
+    require_no_copy()
+    before = haskey(Base.loaded_modules, id)
     mod = try
-        load_module(package_id(project), entry)
+        load_module(id, entry)
     catch error
         error isa ConfigError && rethrow()
         frames = stacktrace(catch_backtrace())
         if error isa Base.Precompilation.PkgPrecompileError
-            again = reproduce(entry, package_id(project))
+            again = reproduce(entry, id)
             isnothing(again) || ((error, frames) = again)
         end
         finding = load_error(error, frames, entry, files, "package", "rules after `syntax` stage did not run")
-        return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)])
+        return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)], Copy[])
     end
-    errors, blind_spots = load_extensions(mod, project, files)
+    spots = Union{Nothing, BlindSpot}[trigger_spot(extension) for extension in project.extensions]
+    before && Base.invokelatest(stale, project, mod, spots) && return copy_load(sources, spots)
+    errors, blind_spots = load_extensions(mod, project, files, spots)
     # Load binds package names after this call began: `names` lists them in latest world only.
-    return Base.invokelatest(loaded, mod, sources, errors, [blind_spots; moved_versions(project)])::Loaded
+    return Base.invokelatest(module_loaded, mod, sources, errors, [blind_spots; moved_versions(project)])::Loaded
 end
 
 """`Loaded` of package module `mod` of `sources`: facts of its modules, with method sites in files load included."""
-function loaded(mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+function module_loaded(mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
     project = sources.project::ProjectFacts
-    resolved = Discovery.resolve(sources, included_files(entry_modules(mod, project, sources.entries)))
-    return Loaded(resolved, package_facts(package_modules(mod, project), resolved.files), errors, blind_spots)
+    return loaded(sources, package_modules(mod, project), included_files(entry_modules(mod, project, sources.entries)), errors, blind_spots, Copy[])
+end
+
+"""`Loaded` of package `modules` of `sources`: their facts, with method sites in files of `sources` and `included` files."""
+function loaded(sources::Sources, modules::Vector{Module}, included::Vector{String}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+    resolved = Discovery.resolve(sources, included)
+    return Loaded(resolved, package_facts(modules, resolved.files), errors, blind_spots, copies)
 end
 
 """Functions that answer whether function takes arguments."""

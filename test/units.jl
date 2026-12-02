@@ -449,7 +449,7 @@ end
             @test isempty(loaded.errors)
             # Package facts without project would throw in `external` stage; constructor rejects them first.
             projectless = Corset.Discovery.Sources(loaded.sources.files, loaded.sources.blind_spots, loaded.sources.entries, nothing)
-            @test_throws ArgumentError Corset.Package.Loaded(projectless, loaded.facts, loaded.errors, loaded.blind_spots)
+            @test_throws ArgumentError Corset.Package.Loaded(projectless, loaded.facts, loaded.errors, loaded.blind_spots, loaded.copies)
             @test sort!([relpath(file.path, package) for file in loaded.sources.files]) == ["ext/LoopsExt.jl", "ext/x.jl", "src/Loops.jl", "src/a.jl", "src/b.jl", "src/c.jl", "src/e.jl"]
             line(span::Span)::Int = count(==(UInt8('\n')), codeunits(read(span.file, String))[1:(span.first_byte - 1)]) + 1
             spots = [(relpath(spot.span.file, package), line(spot.span), spot.cause) for spot in loaded.sources.blind_spots]
@@ -478,6 +478,193 @@ end
             loaded = Corset.Package.load(Corset.Discovery.discover(package; environment = nothing))
             @test [nameof(mod) for mod in loaded.facts.modules] == [:Nested, :Inner]
             @test sort!([site.method.name for site in loaded.facts.methods]) == [:f, :g]
+        end
+    end
+end
+
+"""Package copy of package `name` with fresh UUID, empty file list and current world."""
+fresh_copy(name::String)::Corset.Package.Copy = Corset.Package.Copy(Corset.Package.stand_in(Base.PkgId(Base.UUID(rand(UInt128)), name)), String[], Base.get_world_counter(), Ref(typemax(UInt)))
+
+@testset "copy load evaluates package entry as Julia loads it" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do directory
+        entry(name::String, text::String)::String = (path = joinpath(directory, "$name.jl"); write(path, text); path)
+        # `__precompile__()` runs outside module; docstring documents module; `baremodule` imports no Base.
+        copied = fresh_copy("Bare")
+        # Docstring expression runs inside module after its code, as `@doc` expands it.
+        Corset.Package.evaluate!(copied, entry("Bare", "__precompile__()\n\"\"\"Bare docs \$(X).\"\"\"\nbaremodule Bare\nconst X = 1\nend\n"))
+        root = copied.root
+        @test Base.invokelatest(() -> root.X == 1 && !isdefined(root, :include))
+        @test Base.invokelatest(() -> haskey(Base.Docs.meta(root), Base.Docs.Binding(root, :Bare)))
+        # `module` binds `eval` and `include` objects, as Julia binds them.
+        copied = fresh_copy("Plain")
+        path = entry("Plain", "Base.@doc \"Plain docs \$(Y).\"\nmodule Plain\nconst Y = eval(:(1 + 1))\nend\n")
+        Corset.Package.evaluate!(copied, path)
+        @test Base.invokelatest(() -> copied.root.Y == 2 && haskey(Base.Docs.meta(copied.root), Base.Docs.Binding(copied.root, :Plain)))
+        @test Base.invokelatest(() -> copied.root.eval === Core.EvalInto(copied.root) && copied.root.include === Base.IncludeInto(copied.root))
+        # Callback that entry code registers stays after load; copy files reach none.
+        paths = String[]
+        added = (_, file) -> push!(paths, file)
+        Core.eval(Main, :(corset_added_callback = $added))
+        Corset.Package.evaluate!(fresh_copy("Hooked"), entry("Hooked", "module Hooked\ninclude(\"Bare.jl\")\npush!(Base.include_callbacks, Main.corset_added_callback)\nend\n"))
+        @test last(Base.include_callbacks) === added && isempty(paths)
+        pop!(Base.include_callbacks)
+        # Method that copy file defines in other module (`@eval Base`) during copy load goes with copy.
+        Core.eval(Main, :(Base.repr(::Val{:corset_eval}) = "loaded"))
+        pirate = fresh_copy("Pirate")
+        Corset.Package.evaluate!(pirate, entry("Pirate", "module Pirate\n@eval Base repr(::Val{:corset_eval}) = \"copied\"\nend\n"))
+        @test Base.invokelatest(repr, Val(:corset_eval)) == "copied"
+        Corset.Package.retire!([pirate])
+        @test Base.invokelatest(repr, Val(:corset_eval)) == "loaded"
+        Corset.Package.retired()
+        # Entry without module of package name, with two modules, or with parse error fails as Julia load fails.
+        @test_throws "did not define the expected module `Right`" Corset.Package.evaluate!(fresh_copy("Right"), entry("Wrong", "module Wrong\nend\n"))
+        @test_throws "did not define the expected module `Right`" Corset.Package.evaluate!(fresh_copy("Right"), entry("Empty", "x = 1\n"))
+        @test_throws "more than one module" Corset.Package.evaluate!(fresh_copy("Right"), entry("Twice", "module Right\nend\nmodule Right\nend\n"))
+        # Parse error comes wrapped, as `include` of package entry wraps it.
+        @test_throws LoadError Corset.Package.evaluate!(fresh_copy("Right"), entry("Broken", "module Right\nf( = 1\nend\n"))
+    end
+end
+
+@testset "copy load names package values and REPL methods" begin
+    # Copy root is its own root module, as package module is.
+    holder = Corset.Package.stand_in(Base.PkgId(Base.UUID(rand(UInt128)), "Holder"))
+    Core.eval(
+        holder, :(
+            struct Thing
+                value::Int
+            end
+        )
+    )
+    roots = Base.IdSet{Module}([holder])
+    @test Corset.Package.mentions(Tuple{Type{holder.Thing}, String}, roots) && Corset.Package.mentions(Tuple{typeof(repr), Vector{<:holder.Thing}}, roots)
+    @test !Corset.Package.mentions(Tuple{typeof(repr), Val{:x}}, roots)
+    # `Vararg` element and value parameter name package type too.
+    @test Corset.Package.mentions(Tuple{typeof(repr), Vararg{holder.Thing}}, roots) && Corset.Package.mentions(Tuple{typeof(repr), Val{holder.Thing(1)}}, roots)
+    @test Corset.Package.mentions(Tuple{typeof(repr), Val{holder}}, roots)
+    # Call without package value can match union, type variable and `Vararg`; Julia expands fixed `Vararg` into parameters.
+    @test !Corset.Package.requires(Tuple{typeof(repr), Union{Int, holder.Thing}}, roots) && !Corset.Package.requires(Tuple{typeof(repr), T} where {T >: holder.Thing}, roots)
+    @test !Corset.Package.requires(Tuple{typeof(repr), Vararg{holder.Thing}}, roots) && Corset.Package.requires(Tuple{typeof(repr), Vararg{holder.Thing, 1}}, roots)
+    @test Corset.Package.requires(Tuple{typeof(repr), Vector{holder.Thing}}, roots) && Corset.Package.requires(Tuple{typeof(repr), Val{holder.Thing(1)}}, roots)
+    # REPL constructor names package type in `Type{T}`, not in function type.
+    swap(part) = part === :HOLDER ? holder : part isa Expr ? Expr(part.head, map(swap, part.args)...) : part
+    Core.eval(Main, swap(Base.parse_input_line("HOLDER.Thing(x::String) = HOLDER.Thing(length(x))"; filename = "REPL[1]")))
+    @test only(Corset.Package.repl_methods(roots)).sig == Tuple{Type{holder.Thing}, String}
+end
+
+@testset "load copies package edited after load" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do parent
+        entry = """
+        module Edited
+        const STARTED = Ref(false)
+        __init__() = (STARTED[] = true)
+        include("part.jl")
+        module Inner
+        include("inner.jl")
+        end
+        struct Thing
+            value::Int
+        end
+        Thing(x::Float64) = Thing(round(Int, x))
+        Base.Int(thing::Thing) = thing.value
+        Base.repr(::Val{:corset_copy}) = "loaded"
+        end
+        """
+        extension = "ext/EditedExt.jl" => "module EditedExt\nusing Edited: Edited\nusing Random: AbstractRNG\nEdited.extended(::AbstractRNG) = Edited.part()\n_rand!(values) = values\nend\n"
+        files = ("src/Edited.jl" => entry, "src/part.jl" => "function extended end\npart() = 1\n", "src/inner.jl" => "using Edited: part\ninner() = part()\n", extension)
+        with_package(parent, "Edited", files...) do package
+            triggers = "\n[weakdeps]\nRandom = \"9a3f8284-a2c9-5f02-9a11-845980a1fd5c\"\n\n[extensions]\nEditedExt = \"Random\"\n"
+            write(joinpath(package, "Project.toml"), read(joinpath(package, "Project.toml"), String) * triggers)
+            sources() = Corset.Discovery.discover(package; environment = nothing)
+            first_load = Corset.Package.load(sources())
+            original = first(first_load.facts.modules)
+            @test isempty(first_load.copies) && nameof(original) === :Edited
+            @test isempty(first_load.blind_spots) && !isnothing(Base.get_extension(original, :EditedExt))
+            original_extension, id = Base.get_extension(original, :EditedExt), Base.PkgId(original)
+            # Unchanged package that session loaded before: facts of loaded module.
+            @test first(Corset.Package.load(sources()).facts.modules) === original
+            # Edit to extension alone: package image of root still matches, extension image does not.
+            ext_file = joinpath(package, "ext", "EditedExt.jl")
+            write(ext_file, replace(read(ext_file, String), "end\n" => "Edited.extended(::Int) = 0\nend\n"))
+            ext_edit = Corset.Package.load(sources())
+            @test length(ext_edit.copies) == 2 && count(site -> site.method.name === :extended, ext_edit.facts.methods) == 2
+            Corset.Package.retire!(ext_edit.copies)
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nadded() = 3\n")
+            write(joinpath(package, "src", "Edited.jl"), replace(entry, "\"loaded\"" => "\"copied\""))
+            # Revise would track files that copy includes as package files.
+            seen = String[]
+            push!(Base.include_callbacks, (_, path) -> push!(seen, path))
+            copied = try
+                Corset.Package.load(sources())
+            finally
+                pop!(Base.include_callbacks)
+            end
+            @test isempty(seen) && isempty(copied.errors) && isempty(copied.blind_spots)
+            root = first(copied.facts.modules)
+            @test root !== original && nameof(root) === :Edited && Base.PkgId(root) == Base.PkgId(original) && root.STARTED[]
+            @test [nameof(mod) for mod in copied.facts.modules] == [:Edited, :Inner, :EditedExt] && length(copied.copies) == 2
+            names = Set(site.method.name for site in copied.facts.methods)
+            @test issubset([:added, :inner, :extended], names)
+            # Extension copy extends copy of its parent.
+            @test all(method -> method.module === last(copied.facts.modules), methods(root.extended))
+            # Table of loaded packages holds copies only inside `with_copies`, as fresh process holds package and extension.
+            standing = Corset.Package.facts_copies(copied)
+            @test Corset.Package.with_copies(() -> Base.get_extension(root, :EditedExt), standing; hold = true) === last(copied.facts.modules)
+            # Copy of package session never loaded leaves table without it afterward.
+            unloaded = Corset.Package.fresh_copy(Base.PkgId(Base.UUID(0xc0de), "NeverLoaded"))
+            @test Corset.Package.with_copies(() -> haskey(Base.loaded_modules, Base.PkgId(unloaded.root)), [unloaded]; hold = false)
+            @test !haskey(Base.loaded_modules, Base.PkgId(unloaded.root))
+            # Submodule import of own package binds copy: Julia resolves own name by module root, as in fresh process.
+            @test Base.invokelatest(() -> root.Inner.part === root.part !== original.part)
+            @test Base.loaded_modules[id] === original && Base.get_extension(original, :EditedExt) === original_extension
+            # Extension reaching internal names of its parent copy is access to own package.
+            external = Corset.Package.with_copies(() -> Corset.External.external_facts(copied.facts, copied.sources.project.entry, copied.sources.files), standing; hold = true)
+            @test isempty(external.internal_accesses)
+            # Fill helper of extension copy belongs to package, as helper of loaded extension does.
+            @test Base.invokelatest(() -> Corset.Effects.fill_call(last(copied.facts.modules)._rand!, Set([id])))
+            # Method Revise defines in loaded package from copied file meanwhile stays after retire.
+            part_file = only(filter(file -> endswith(file, "part.jl"), first(copied.copies).files))
+            Core.eval(original, Expr(:toplevel, LineNumberNode(1, Symbol(part_file)), :(revised() = 4)))
+            # Revise `@eval Base` from copied file after copy load ended stays too.
+            Core.eval(Base, Expr(:toplevel, LineNumberNode(1, Symbol(part_file)), :(Base.repr(::Val{:corset_revised}) = "revised")))
+            @test Set(relpath(file.path, package) for file in copied.sources.files) ⊇ Set(["src/Edited.jl", "src/part.jl", "src/inner.jl", "ext/EditedExt.jl"])
+            # Copy methods replace methods of loaded package until retired; loaded package keeps old code.
+            @test Base.invokelatest(repr, Val(:corset_copy)) == "copied" && Base.invokelatest(original.part) == 1
+            # Method that can replace loaded one goes before `retire!` returns; other outside methods go in background.
+            Corset.Package.retire!(copied.copies)
+            @test Base.invokelatest(repr, Val(:corset_copy)) == "loaded" && Base.invokelatest(() -> original.revised()) == 4
+            @test Base.invokelatest(repr, Val(:corset_revised)) == "revised"
+            Corset.Package.retired()
+            @test !any(method -> method.module === root, methods(Int)) && any(method -> method.module === root, methods(root.Thing))
+            # Other check while copy is live fails loud.
+            live = Corset.Package.load(sources())
+            @test_throws "package copy of other check is live" Corset.Package.load(sources())
+            Corset.Package.retire!(live.copies)
+            # Extension edit that throws: `load-error` finding; facts leave extension out, and its copy still goes.
+            write(ext_file, replace(read(ext_file, String), "end\n" => "error(\"broken extension\")\nend\n"))
+            partial = Corset.Package.load(sources())
+            @test [nameof(mod) for mod in partial.facts.modules] == [:Edited, :Inner] && length(partial.copies) == 2
+            @test only(partial.errors).message == "extension `EditedExt` does not load" && "extension did not load" in [spot.cause for spot in partial.blind_spots]
+            # Julia skips extension that throws: its copy stays out of table for facts.
+            @test Corset.Package.facts_copies(partial) == [first(partial.copies)]
+            Corset.Package.retire!(partial.copies)
+            # Edit that throws during load: `load-error` finding at line in included file.
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nerror(\"broken edit\")\n")
+            broken = Corset.Package.load(sources())
+            @test isnothing(broken.facts) && length(broken.copies) == 1
+            failed = only(broken.errors)
+            @test failed.message == "package does not load" && endswith(failed.primary.span.file, "part.jl") && occursin("broken edit", failed.primary.text)
+            Corset.Package.retire!(broken.copies)
+            # Interrupt in included file passes through `LoadError`; copy load retires copies before it unwinds.
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nthrow(InterruptException())\n")
+            stopped = try
+                Corset.Package.load(sources())
+            catch error
+                error
+            end
+            # Entry and `part.jl` each wrap it in `LoadError`.
+            @test stopped isa LoadError && stopped.error isa LoadError && Corset.Package.interrupt(stopped)
+            Corset.Package.retired()
+            @test !Corset.Package.LIVE[] && Base.loaded_modules[id] === original
         end
     end
 end

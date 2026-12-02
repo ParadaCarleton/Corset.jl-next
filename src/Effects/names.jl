@@ -480,7 +480,9 @@ function fill_call(@nospecialize(callee::Any), owners::AbstractSet{Base.PkgId}):
     callee in ARRAY_FILLS && return true
     nameof(callee) in FILL_HELPER_NAMES || return false
     root = Base.moduleroot(parentmodule(callee))
-    return Base.PkgId(root) in owners || any(owner -> Base.get_extension(owner, nameof(root)) === root, owners)
+    # Extension id derives from owner id, as Julia derives it: copy of extension matches too.
+    id, name = Base.PkgId(root), String(nameof(root))
+    return id in owners || any(owner -> !isnothing(owner.uuid) && id == Base.PkgId(Base.uuid5(something(owner.uuid), name), name), owners)
 end
 
 """

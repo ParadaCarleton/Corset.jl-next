@@ -35,7 +35,7 @@ function whole_records(path::String)::Tuple{Vector{Record}, Int}
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
-            push!(found, deserialized(Record, IOBuffer(read(io, width))))
+            push!(found, deserialized(Record, IOBuffer(read(io, width)), nothing, Cache.Roots()))
             ending = position(io)
         end
         found, ending

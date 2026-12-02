@@ -26,6 +26,16 @@ function cached_corset(cache::String, args::String...)::Tuple{Int, String, Strin
     return code, String(take!(out)), String(take!(err))
 end
 
+"""Stand-in for copy of `Pkg` (`Package.copy_load`): own module, own `Types.PackageSpec`."""
+const PKG_COPY = Module(:Pkg)
+Core.eval(
+    PKG_COPY, :(
+        module Types
+        struct PackageSpec end
+        end
+    )
+)
+
 @testset "cache" begin
     @testset "tree files" begin
         mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -430,8 +440,8 @@ end
         frame, inside, owned = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15), Cache.Owned(Set(["/x/a.jl", "/elsewhere/b.jl"]), "/x")
         bytes = something(Cache.framed(Any[inside, inside => 1], frame, owned))
         # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
-        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40)) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
-        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame) == Any[inside, inside => 1]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame, Cache.Roots()) == Any[inside, inside => 1]
         # Span before frame, past frame end, in other analyzed file or in other file below root cannot move with frame.
         outside = [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/elsewhere/b.jl", 12, 15), Span("/x/test/c.jl", 12, 15)]
         @test all(span -> isnothing(Cache.framed([inside, span], frame, owned)), outside)
@@ -439,7 +449,7 @@ end
         # Span in file outside run (dependency line) keeps its bytes at any frame: store key counts that file by content.
         dependency = Span("/dependency/c.jl", 5, 8)
         kept = something(Cache.framed(Any[inside, dependency], frame, owned))
-        @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40)) == Any[Span("/y/a.jl", 22, 25), dependency]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), dependency]
         # Dependency file in depot names depot of read: same Manifest can load package from other depot.
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             written, other = joinpath(scratch, "written"), joinpath(scratch, "other")
@@ -451,25 +461,33 @@ end
                 portable = something(Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned))
                 @test !occursin(written, String(copy(portable)))
                 DEPOT_PATH[1] = other
-                @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame) == Any[Span(joinpath(other, relative), 1, 1)]
+                @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame, Cache.Roots()) == Any[Span(joinpath(other, relative), 1, 1)]
             finally
                 copy!(DEPOT_PATH, saved)
             end
         end
         # Bytes without frame keep absolute spans.
-        @test Cache.deserialized(Vector{Any}, IOBuffer(Cache.serialized(Any[Span("/x/a.jl", 5, 8)]))) == Any[Span("/x/a.jl", 5, 8)]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(Cache.serialized(Any[Span("/x/a.jl", 5, 8)])), nothing, Cache.Roots()) == Any[Span("/x/a.jl", 5, 8)]
+    end
+
+    @testset "package roots" begin
+        # Copy shares package id with loaded package: read takes it from roots, other packages from loaded modules.
+        bytes = Cache.serialized(Any[Pkg.PackageSpec, Cache.Frame])
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), nothing, Cache.Roots(Base.PkgId(Pkg) => PKG_COPY)) == Any[PKG_COPY.Types.PackageSpec, Cache.Frame]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), nothing, Cache.Roots()) == Any[Pkg.PackageSpec, Cache.Frame]
+        @test Cache.package_roots([Pkg, Pkg.Types, Cache]) == Cache.Roots(Base.PkgId(Pkg) => Pkg)
     end
 
     @testset "intrinsic functions" begin
         # Stock serializer writes no intrinsic function; Julia that learns to fails this test, and `IntrinsicName` can go.
         @test_throws MethodError serialize(IOBuffer(), Core.Intrinsics.add_int)
         intrinsics = Any[getglobal(Core.Intrinsics, name) for name in names(Core.Intrinsics; all = true) if isdefined(Core.Intrinsics, name) && getglobal(Core.Intrinsics, name) isa Core.IntrinsicFunction]
-        reread(data::Any)::Any = Cache.deserialized(Any, IOBuffer(Cache.serialized(data)))
+        reread(data::Any)::Any = Cache.deserialized(Any, IOBuffer(Cache.serialized(data)), nothing, Cache.Roots())
         @test length(intrinsics) > 80 && all(intrinsic -> reread(intrinsic) === intrinsic, intrinsics)
         # Mooncake signature holds intrinsic as type parameter; relocating entry keeps it too.
         signature = Tuple{typeof(identity), Val{Core.Intrinsics.add_int}}
         @test reread(signature) === signature && reread(Any[signature, Core.Intrinsics.mul_int]) == Any[signature, Core.Intrinsics.mul_int]
-        @test_throws TypeError Cache.deserialized(Int, IOBuffer(Cache.serialized("text")))
+        @test_throws TypeError Cache.deserialized(Int, IOBuffer(Cache.serialized("text")), nothing, Cache.Roots())
         mktempdir() do directory
             Cache.store!(directory, "intrinsic", "key", Any["/a/b/c.jl", signature]; root = "/a/b")
             @test Cache.lookup(Vector{Any}, directory, "intrinsic", "key"; root = "/q") == Any["/q/c.jl", signature]
