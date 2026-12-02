@@ -812,7 +812,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test invokelatest(callees, before) == invokelatest(callees, after)
         @test invokelatest(texts, before) == invokelatest(texts, after)
         # Closure names count per function, so two closures of one function keep two names.
-        @test stable_name(Relowered, Symbol("#f##0#f##1")) === Symbol("#f##0#f##1")
+        @test stable_name(Relowered, Symbol("#f##0#f##1")) !== stable_name(Relowered, Symbol("#f##2#f##3"))
         # Distinct names stay distinct: counter becomes rank among names of same shape.
         distinct = Core.eval(Relowered, :(module Distinct
             struct $(Symbol("#1")) end
@@ -832,6 +832,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         distinct_found = invokelatest(distinct_keys, distinct)
         types, globals, reads = distinct_found[1:4], distinct_found[5:6], distinct_found[7:8]
         @test allunique(types) && allunique(globals) && allunique(reads)
+        # Name that module lacks never meets ranked name: `var"#_#1"` once fell back to text that `var"#1"` ranks to.
+        @test invokelatest(() -> digest(GlobalRef(distinct, Symbol("#1"))) != digest(GlobalRef(distinct, Symbol("#_#1"))))
+        @test invokelatest(() -> stable_name(distinct, Symbol("#1")) !== stable_name(distinct, Symbol("#R1##")))
         # Rank stays once given: lower counter defined later in session takes next rank.
         grown = Core.eval(Relowered, :(module Grown; struct $(Symbol("#2")) end; end))
         given = stable_name(grown, Symbol("#2"))
