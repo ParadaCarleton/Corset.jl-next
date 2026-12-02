@@ -508,6 +508,15 @@ fresh_copy(name::String)::Corset.Package.Copy = Corset.Package.Copy(Corset.Packa
         Corset.Package.evaluate!(fresh_copy("Hooked"), entry("Hooked", "module Hooked\ninclude(\"Bare.jl\")\npush!(Base.include_callbacks, Main.corset_added_callback)\nend\n"))
         @test last(Base.include_callbacks) === added && isempty(paths)
         pop!(Base.include_callbacks)
+        # Callback from before load sees file that copy includes into other module.
+        other = entry("Other", "corset_other_included = true\n")
+        push!(Base.include_callbacks, added)
+        try
+            Corset.Package.evaluate!(fresh_copy("Includer"), entry("Includer", "module Includer\nBase.include(Main, $(repr(other)))\nend\n"))
+        finally
+            pop!(Base.include_callbacks)
+        end
+        @test paths == [other]
         # Method that copy file defines in other module (`@eval Base`) during copy load goes with copy.
         Core.eval(Main, :(Base.repr(::Val{:corset_eval}) = "loaded"))
         pirate = fresh_copy("Pirate")
