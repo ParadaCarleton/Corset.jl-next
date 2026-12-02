@@ -531,8 +531,8 @@ one name stay distinct.
 """
 slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
 
-"""Lowering counters in `name` (`LOWERING_COUNTER`), in order."""
-counters(name::Symbol)::Vector{Int} = [parse(Int, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
+"""Lowering counters in `name` (`LOWERING_COUNTER`), in order; `BigInt`, since `var"#99…9"` can pass `Int`."""
+counters(name::Symbol)::Vector{BigInt} = [parse(BigInt, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
 
 """
 Stable name of each name of `mod` with lowering counter: its `stable_text`, `_#`, and its rank among names of that text

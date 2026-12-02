@@ -817,6 +817,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         distinct = Core.eval(Relowered, :(module Distinct
             struct $(Symbol("#1")) end
             struct $(Symbol("#2")) end
+            struct $(Symbol("#999999999999999999999999")) end
             global $(Symbol("#1#x"))::Int = 1
             global $(Symbol("#2#x"))::Int = 2
             first_read() = $(Symbol("#1#x"))
@@ -824,9 +825,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end))
         function distinct_keys(mod::Module)::Vector{String}
             reads = [code_digest(only(methods(getglobal(mod, name))), Set([mod])) for name in (:first_read, :second_read)]
-            return [digest(getglobal(mod, Symbol("#1"))), digest(getglobal(mod, Symbol("#2"))), binding_text(mod, Symbol("#1#x")), binding_text(mod, Symbol("#2#x")), reads...]
+            types = [digest(getglobal(mod, Symbol(name))) for name in ("#1", "#2", "#999999999999999999999999")]
+            return [types..., binding_text(mod, Symbol("#1#x")), binding_text(mod, Symbol("#2#x")), reads...]
         end
-        types, globals, reads = Iterators.partition(invokelatest(distinct_keys, distinct), 2)
+        distinct_found = invokelatest(distinct_keys, distinct)
+        types, globals, reads = distinct_found[1:3], distinct_found[4:5], distinct_found[6:7]
         @test allunique(types) && allunique(globals) && allunique(reads)
         # Symbol literals and type parameters are values: their counter stays.
         @test digest(Symbol("#1")) != digest(Symbol("#2")) && digest(Val{Symbol("#1")}) != digest(Val{Symbol("#2")})
