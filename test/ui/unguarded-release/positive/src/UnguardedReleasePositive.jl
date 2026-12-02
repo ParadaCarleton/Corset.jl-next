@@ -60,4 +60,10 @@ function recorded!(cache::Dict{String, Int}, cache_lock::ReentrantLock, key::Str
 end
 record(cache_lock::ReentrantLock, key::String) = println(islocked(cache_lock), key)
 
+# Fifth `trylock` in one block passes fork limit, so its count is unknown; paths below limit still hold.
+function polled(cache_lock::ReentrantLock, key::String)
+    tried = trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock) + trylock(cache_lock)
+    return tried + parse(Int, key)
+end
+
 end
