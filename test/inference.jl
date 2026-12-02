@@ -683,8 +683,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test isnothing(dispatch_name(Tuple{Type{T}, Int} where {T})) && isnothing(dispatch_name(Tuple{Function, Int})) && isnothing(dispatch_name(Tuple{}))
         # Name with `#` counts: user writes `var"#hash"`; lowering names closure.
         closure = x -> x
-        @test isnothing(package_callee(dispatch_name(Tuple{typeof(sin)}), Set([MODULE]))) && package_callee(dispatch_name(Tuple{typeof(closure)}), Set([parentmodule(typeof(closure))])) == "call $(parentmodule(typeof(closure))).$(typeof(closure).name.singletonname)"
-        @test package_callee(dispatch_name(Tuple{typeof(Layered.var"#hash"), Int}), Set([Layered])) == "call $Layered.#hash"
+        closure_module = parentmodule(typeof(closure))
+        @test isnothing(package_callee(dispatch_name(Tuple{typeof(sin)}), Set([MODULE])))
+        @test package_callee(dispatch_name(Tuple{typeof(closure)}), Set([closure_module])) == "call $closure_module.$(stable_name(closure_module, typeof(closure).name.singletonname))"
+        # Name with `#` and no lowering counter takes `#S` prefix (`stable_name`).
+        @test package_callee(dispatch_name(Tuple{typeof(Layered.var"#hash"), Int}), Set([Layered])) == "call $Layered.#S#hash"
         # Types: field types of package structs count; self-reference stops.
         types(type::Type)::Set{Core.TypeName} = (found = Set{Core.TypeName}(); package_types!(found, IdDict{Any, Bool}(), type, Set([Layered])); found)
         @test types(Tuple{typeof(sin), Vector{Layered.Outer}}) == Set([Layered.Outer.name, Layered.Inner.name]) && types(Tuple{typeof(sin), Layered.Node}) == Set([Layered.Node.name])

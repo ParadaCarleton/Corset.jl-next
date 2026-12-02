@@ -596,9 +596,14 @@ function Serialization.serialize_type_data(serializer::CacheSerializer, @nospeci
     serialize(serializer, stable_name(parentmodule(type), nameof(type)))
     serialize(serializer, parentmodule(type))
     wrapper = type === Base.unwrap_unionall(type.name.wrapper)
-    isempty(type.parameters) && return nothing
-    write(serializer.io, Int32(wrapper ? 0 : length(type.parameters)))
-    wrapper || foreach(parameter -> serialize(serializer, parameter), type.parameters)
+    # Typed field and loop: call that inference cannot see dispatches at run time, and package `iterate` invalidates it.
+    parameters::Core.SimpleVector = type.parameters
+    isempty(parameters) && return nothing
+    write(serializer.io, Int32(wrapper ? 0 : length(parameters)))
+    wrapper && return nothing
+    for parameter in parameters
+        serialize(serializer, parameter)
+    end
     return nothing
 end
 
