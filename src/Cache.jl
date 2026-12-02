@@ -579,7 +579,10 @@ function stable_name(mod::Module, name::Symbol)::Symbol
     end
 end
 
-# Symbol literals and type parameters keep their counter: `:var"#1"` and `:var"#2"` are other values.
+"""
+Write `global_ref` with stable name (`stable_name`) when `serializer` is stable. Symbol literals and type parameters keep
+their counter: `:var"#1"` and `:var"#2"` are other values.
+"""
 function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
     serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, GlobalRef}, serializer, global_ref)
     Serialization.writetag(serializer.io, Serialization.GLOBALREF_TAG)
