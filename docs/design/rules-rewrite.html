@@ -1788,6 +1788,7 @@ Build holds file lock. Next run removes lock of dead process at once when lock i
 <li>Relaunch Julia with <code>JULIA_LOAD_PATH</code> set to that environment and <code>@stdlib</code> only, so default environment (<code>@v#.#</code>) adds no package, trigger or method.</li>
 <li>Relaunched process runs with coverage and allocation tracking off, whatever flags relaunching process has.</li>
 <li>Relaunched process keeps heap size hint of relaunching process (<code>--heap-size-hint</code>): <code>Base.julia_cmd()</code> drops it.</li>
+<li>Relaunched process caps glibc malloc arenas at 2 (<code>MALLOC_ARENA_MAX</code>) unless user sets cap. Arena per thread keeps freed memory.</li>
 <li>Target loads after Corset, so its methods must invalidate no Corset code. Keep inferred types concrete; put inference barrier on dependency callee that infers abstract types. <code>test/invalidation.jl</code> checks.</li>
 <li>Package stage loads in place only there and in Corset tests: <code>Base.locate_package</code> must give target entry file by real path. Other path is internal error: findings would describe other code.</li>
 <li>Load each extension's trigger packages: extension activates only when all triggers are loaded.</li>

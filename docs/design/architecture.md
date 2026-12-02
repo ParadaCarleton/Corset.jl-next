@@ -64,6 +64,7 @@ end
 - Relaunch Julia with `JULIA_LOAD_PATH` set to that environment and `@stdlib` only, so default environment (`@v#.#`) adds no package, trigger or method.
 - Relaunched process runs with coverage and allocation tracking off, whatever flags relaunching process has.
 - Relaunched process keeps heap size hint of relaunching process (`--heap-size-hint`): `Base.julia_cmd()` drops it.
+- Relaunched process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`) unless user sets cap. Arena per thread keeps freed memory.
 - Target loads after Corset, so its methods must invalidate no Corset code. Keep inferred types concrete; put inference barrier on dependency callee that infers abstract types. `test/invalidation.jl` checks.
 - Package stage loads in place only there and in Corset tests: `Base.locate_package` must give target entry file by real path. Other path is internal error: findings would describe other code.
 - Load each extension's trigger packages: extension activates only when all triggers are loaded.

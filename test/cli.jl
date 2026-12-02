@@ -532,6 +532,10 @@ end
     hint = "print(Base.JLOptions().heap_size_hint)"
     @test read(`$(Corset.Launch.hinted(Base.julia_cmd(), UInt64(6) << 30)) --startup-file=no -e $hint`, String) == string(UInt64(6) << 30)
     @test Corset.Launch.hinted(Base.julia_cmd(), UInt64(0)) == Base.julia_cmd()
+    # Relaunched process caps malloc arenas, unless user set cap.
+    arenas = `$(Base.julia_cmd()) --startup-file=no -e 'print(ENV["MALLOC_ARENA_MAX"])'`
+    @test read(Corset.Launch.capped(arenas, Dict{String, String}()), String) == "2"
+    @test Corset.Launch.capped(arenas, Dict("MALLOC_ARENA_MAX" => "8")) == arenas
     # Precompile workers get hint as worker flags; no hint gives default config.
     ids = [Base.PkgId(Corset)]
     @test occursin("configs = `--heap-size-hint=$(UInt64(6) << 30)` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(6) << 30))

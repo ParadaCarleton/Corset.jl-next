@@ -281,6 +281,13 @@ process, so relaunched process would grow heap past size its user asked for.
 """
 hinted(julia::Cmd, hint::UInt64)::Cmd = iszero(hint) ? julia : `$julia --heap-size-hint=$hint`
 
+"""Most glibc malloc arenas of relaunched process: default gives each thread own arena, which keeps memory it frees."""
+const ARENAS = 2
+
+"""Command with glibc malloc arenas capped at `ARENAS`, unless `environment` sets cap (`MALLOC_ARENA_MAX`)."""
+capped(command::Cmd, environment::AbstractDict{String, String})::Cmd =
+    haskey(environment, "MALLOC_ARENA_MAX") ? command : addenv(command, "MALLOC_ARENA_MAX" => string(ARENAS))
+
 """
 Thread counts (default, interactive) of running process when its user set them with `-t` or `JULIA_NUM_THREADS`;
 `nothing` when process took Julia's default of one thread.
@@ -296,12 +303,13 @@ threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isn
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
-loading only from `env` and `@stdlib`, under heap size hint of running process. Task metrics are on from start, so root task has running time (`Timings.timed`).
+loading only from `env` and `@stdlib`, under heap size hint of running process, with malloc arenas `capped`. Task metrics are on
+from start, so root task has running time (`Timings.timed`).
 """
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
     julia = hinted(untracked(Base.julia_cmd()), Base.JLOptions().heap_size_hint)
     command = `$(threaded(julia, requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
-    return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
+    return run(pipeline(ignorestatus(addenv(capped(command, ENV), "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
 end
 
 """
