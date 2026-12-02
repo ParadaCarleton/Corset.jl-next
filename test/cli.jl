@@ -3,7 +3,6 @@
 using Corset: Corset
 using JSON: JSON
 using JSONSchema: JSONSchema
-using Random: Random
 using Scratch: Scratch
 using TOML: TOML
 using Test: @test, @test_logs, @testset, @test_throws
@@ -328,22 +327,23 @@ end
     started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
     @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
     @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
-    # Stage counts running time of tasks it starts. Test task started with metrics off, so outer stage runs in own
-    # task; inner stage runs on that task, which has running time.
+    # Stage counts running time of its task and of tasks it starts. Test task started with metrics off: stages run on
+    # task spawned with metrics on, and stage on test task prints no task seconds.
     spin() = (start = time(); while time() - start < 0.2 end)
     sink = Corset.Timings.Sink(io, true)
-    Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
+    Base.Experimental.task_metrics(true)
+    measured = Threads.@spawn Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
+    Base.Experimental.task_metrics(false)
+    wait(measured)
     rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s tasks", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
     held = Dict(row[1] => parse(Float64, row[2]) for row in rows)
     @test held["inner"] >= 0.35
     @test held["outer"] >= held["inner"]
-    # Stage on own task reads caller's task-local storage and continues caller's random sequence.
-    @test task_local_storage(() -> Corset.Timings.timed(() -> task_local_storage(:corset_timed), sink, "storage"), :corset_timed, 5) == 5
-    Random.seed!(7)
-    expected = (rand(), rand())
-    Random.seed!(7)
-    @test (Corset.Timings.timed(rand, sink, "random"), rand()) == expected
-    # Stage exception reaches caller as is, also from own task.
+    @test Corset.Timings.timed(() -> 7, sink, "unmeasured") == 7
+    @test occursin(r"stage unmeasured +[\d.]+ s wall +- s tasks", String(take!(io)))
+    @test occursin("--task-metrics=yes", something(Corset.Timings.metrics_note(current_task())))
+    @test isnothing(Corset.Timings.metrics_note(measured))
+    # Stage exception reaches caller as is.
     @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
 end
 

@@ -7,23 +7,22 @@ module Timings
 
 using Base.ScopedValues: ScopedValue, with
 using Printf: @sprintf
-using Random: Random
 
 """
-Wall, task (running time of stage tasks, `timed`), compile and garbage collection seconds of `stage`, and bytes it
-allocates on all threads.
+Wall, task (running time of stage tasks, `timed`; `nothing` when caller task has no running time), compile and garbage
+collection seconds of `stage`, and bytes it allocates on all threads.
 """
 struct Timing
     stage::String
     seconds::Float64
-    tasks::Float64
+    tasks::Union{Nothing, Float64}
     compile::Float64
     gc::Float64
     bytes::Int64
 end
 
 """Timing of `stage` from `@timed` result `result` and `tasks` seconds."""
-timing(stage::String, result::NamedTuple, tasks::Real)::Timing = Timing(stage, result.time, tasks, result.compile_time, result.gctime, result.bytes)
+timing(stage::String, result::NamedTuple, tasks::Union{Nothing, Real})::Timing = Timing(stage, result.time, tasks, result.compile_time, result.gctime, result.bytes)
 
 """Tasks that one timed stage starts; spin lock, so `spawn` never yields (task inside inference must not)."""
 const Started = Base.Lockable{Vector{Task}, Threads.SpinLock}
@@ -47,37 +46,9 @@ function running_seconds(task::Task)::Union{Nothing, Float64}
     return isnothing(nanoseconds) ? nothing : nanoseconds / 1.0e9
 end
 
-"""Value of finished `task`; its exception rethrown as is, with task failure as cause, so callers catch same type."""
-function waited(task::Task)::Any
-    try
-        return fetch(task)
-    catch failure
-        failure isa TaskFailedException || rethrow()
-        throw(failure.task.exception)
-    end
-end
-
-"""
-Value of `work()` on new task that shares caller's task-local storage and continues its random state, so work runs
-as on caller; caller's random state then continues from where task left it.
-"""
-function on_new_task(work::Function)::Any
-    storage, random = task_local_storage(), copy(Random.default_rng())
-    task = spawn() do
-        current_task().storage = storage
-        copy!(Random.default_rng(), random)
-        try
-            return work()
-        finally
-            copy!(random, Random.default_rng())
-        end
-    end
-    try
-        return waited(task)
-    finally
-        copy!(Random.default_rng(), random)
-    end
-end
+"""Note for `--timings` on `task` without running time: its stages print no task seconds; `nothing` otherwise."""
+metrics_note(task::Task)::Union{Nothing, String} =
+    isnothing(running_seconds(task)) ? "corset: task seconds need Julia started with `--task-metrics=yes`" : nothing
 
 """
 Stream that stage lines go to; `times` adds `--timings` line as each stage ends. One concrete type for every stream,
@@ -93,11 +64,12 @@ const STAGE_WIDTH = 20
 
 """
 Print `timing` to `sink` as one line: stage, then wall, task, compile and garbage collection seconds to the
-millisecond, then allocated mebibytes to one tenth.
+millisecond (`-` for unknown task seconds), then allocated mebibytes to one tenth.
 """
 function print_timing(sink::Sink, timing::Timing)::Nothing
+    tasks = isnothing(timing.tasks) ? lpad("-", 10) : @sprintf("%10.3f", timing.tasks)
     seconds = @sprintf(
-        "%10.3f s wall%10.3f s tasks%10.3f s compile%10.3f s gc%10.1f MiB alloc", timing.seconds, timing.tasks, timing.compile, timing.gc, timing.bytes / 2^20
+        "%10.3f s wall%s s tasks%10.3f s compile%10.3f s gc%10.1f MiB alloc", timing.seconds, tasks, timing.compile, timing.gc, timing.bytes / 2^20
     )
     println(sink.io, "corset: stage ", rpad(timing.stage, STAGE_WIDTH), seconds)
     flush(sink.io)
@@ -106,28 +78,29 @@ end
 
 """
 Value of `work()`; prints its timing under `stage` to `sink` when sink takes times (`print_timing`). Task seconds sum
-running time of current task and of tasks that `work` starts (`spawn`). Task that started while task metrics were off
-has no running time, such as REPL task: `work` then runs on new task (`on_new_task`).
+running time of current task and of tasks that `work` starts (`spawn`). Work stays on current task, which locks it
+holds name. Task that started while task metrics were off has no running time, such as REPL task of Julia started
+without `--task-metrics=yes`: its stages print no task seconds.
 """
 function timed(work::Function, sink::Union{Nothing, Sink}, stage::String)::Any
     (isnothing(sink) || !sink.times) && return work()
+    start = running_seconds(current_task())
+    if isnothing(start)
+        result = @timed work()
+        print_timing(sink, timing(stage, result, nothing))
+        return result.value
+    end
     Base.Experimental.task_metrics(true)
     try
-        isnothing(running_seconds(current_task())) || return measured(work, sink, stage)
-        return on_new_task(() -> measured(work, sink, stage))
+        started = Started(Task[], Threads.SpinLock())
+        result = with(() -> @timed(work()), STARTED => [STARTED[]; started])
+        tasks = @lock started copy(started[])
+        own = something(running_seconds(current_task())) - something(start)
+        print_timing(sink, timing(stage, result, own + sum(task -> something(running_seconds(task)), tasks; init = 0.0)))
+        return result.value
     finally
         Base.Experimental.task_metrics(false)
     end
-end
-
-"""Value of `work()` on task that has running time; prints its timing under `stage` to `sink` (`timed`)."""
-function measured(work::Function, sink::Sink, stage::String)::Any
-    started, start = Started(Task[], Threads.SpinLock()), something(running_seconds(current_task()))
-    result = with(() -> @timed(work()), STARTED => [STARTED[]; started])
-    tasks = @lock started copy(started[])
-    own = something(running_seconds(current_task())) - start
-    print_timing(sink, timing(stage, result, own + sum(task -> something(running_seconds(task)), tasks; init = 0.0)))
-    return result.value
 end
 
 """

@@ -12,7 +12,7 @@ using ..Facts: tuple_parameters
 using ..Package: package_id
 using ..Inference: Record, records, unfinished, log_file
 using ..Engine: Engine, Report
-using ..Timings: Sink
+using ..Timings: Sink, metrics_note
 using ..CLI: CLI
 
 """Package of Revise: `revised` finds it among loaded modules, so Corset does not depend on it."""
@@ -137,6 +137,8 @@ function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothin
     journal = mkpath(joinpath(crashes, name))
     crash = unfinished(records(journal))
     isempty(crash) || println(stderr, crash_note(crash, journal))
+    note = timings ? metrics_note(current_task()) : nothing
+    isnothing(note) || println(stderr, note)
     report = Engine.report(Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...)
     # Journal that holds no crash serves no later run.
     isempty(unfinished(records(journal))) && rm(journal; recursive = true)
