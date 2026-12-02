@@ -91,6 +91,7 @@ any_sum(xs::AbstractVector{Float64}, ys::DenseVector{Float64})::Float64 = sum(xs
 same_sum(xs::T, ys::T) where {T <: AbstractVector{Float64}} = sum(xs) + sum(ys)
 mixed_sum(xs::T, ys::T, zs::U) where {T <: AbstractVector{Float64}, U <: DenseVector{Float64}} = sum(xs) + sum(ys) + sum(zs)
 chained_sum(xs::T, ys::T, zs::S) where {T <: AbstractVector{Float64}, S <: T} = sum(xs) + sum(ys) + sum(zs)
+bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T} = sum(xs)
 
 @testset "offset stand-in replaces array stand-in where bounds allow" begin
     vector = ArrayStandIn{Float64, 1}
@@ -123,6 +124,11 @@ chained_sum(xs::T, ys::T, zs::S) where {T <: AbstractVector{Float64}, S <: T} = 
     @test offset_signature(only(methods(mixed_sum)), Tuple{typeof(mixed_sum), plain, plain, dense}) == Tuple{typeof(mixed_sum), offset, offset, dense}
     # Variable bounded by shared variable joins its group.
     @test offset_signature(only(methods(chained_sum)), Tuple{typeof(chained_sum), plain, plain, plain}) == Tuple{typeof(chained_sum), offset, offset, offset}
+    # Lower-bounded variable: no intersection, blind spot cause.
+    @test offset_signature(only(methods(bounded_sum)), Tuple{typeof(bounded_sum), Ref{Dict{plain, Int}}, plain}) == Effects.OFFSET_LOWER_BOUND
+    @test !Effects.lower_bounded(only(methods(chained_sum)).sig)
+    # No array stand-in to replace: no blind spot.
+    @test isnothing(offset_signature(only(methods(bounded_sum)), Tuple{typeof(bounded_sum), Ref{Dict{Vector{Float64}, Int}}, Vector{Float64}}))
 end
 
 @testset "dimension count has no upper limit" begin

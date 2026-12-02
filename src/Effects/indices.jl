@@ -664,12 +664,14 @@ end
 
 """
 Unit `signature` with offset stand-in in place of each array stand-in that `method` accepts there; `nothing` when no
-argument changes. Arguments that share type variable of method (`x::T, y::T`) change only together: each group of
-rejected ones tries at once.
+argument changes; `OFFSET_LOWER_BOUND` for array stand-in of method with lower-bounded type variable. Arguments that
+share type variable of method (`x::T, y::T`) change only together: each group of rejected ones tries at once.
 """
-function offset_signature(method::Method, signature::Type)::Union{Nothing, Type}
+function offset_signature(method::Method, signature::Type)::Union{Nothing, String, Type}
     parameters, rejected = Any[Base.unwrap_unionall(signature).parameters...], Int[]
     offsets = Any[offset_type(parameter) for parameter in parameters]
+    all(map(===, offsets, parameters)) && return nothing
+    lower_bounded(method.sig) && return OFFSET_LOWER_BOUND
     changed = false
     for position in eachindex(parameters)
         offsets[position] === parameters[position] && continue
@@ -693,6 +695,15 @@ Whether `method` accepts unit `signature` with parameters `candidate`. Closure o
 signature; function compiles once.
 """
 accepts(method::Method, @nospecialize(signature::Type), candidate::AbstractVector)::Bool = typeintersect(Base.rewrap_unionall(Tuple{candidate...}, signature), method.sig) !== Union{}
+
+"""Whether UnionAll `type` has variable with lower bound (`K >: T`)."""
+lower_bounded(@nospecialize(type::Type))::Bool = type isa UnionAll && (type.var.lb !== Union{} || lower_bounded(type.body))
+
+"""
+Blind spot cause of unit whose method has lower-bounded type variable: `typeintersect` with offset stand-in overflows
+stack in Julia 1.13 (`K >: T` with `T <: AbstractVector`); Julia 1.14 intersects it.
+"""
+const OFFSET_LOWER_BOUND = "method has lower-bounded type variable"
 
 """Blind spot cause of unit that indexes but gives no code with offset stand-in."""
 const OFFSET_UNINFERRED = "offset stand-in gave no code"
@@ -880,7 +891,7 @@ offset_key(method::Method, signature::Type)::String = "offset " * Inference.entr
 function offset_suspect(typed::TypedCode, journal::Union{Nothing, Inference.Journal})::Bool
     (isnothing(journal) || isempty(journal.suspects)) && return false
     signature = offset_signature(typed.site.method, typed.signature)
-    return !isnothing(signature) && offset_key(typed.site.method, signature) in journal.suspects
+    return signature isa Type && offset_key(typed.site.method, signature) in journal.suspects
 end
 
 """
@@ -920,6 +931,7 @@ function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, jo
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
     signature = offset_signature(method, typed.signature)
     isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]
+    signature isa String && return IndexFacts(), [BlindSpot(signature, typed.site.span)], Any[]
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
     # Failed offset inference leaves its callees unknown, so store cannot check record: no edges.
     inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
