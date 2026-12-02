@@ -223,11 +223,15 @@ const Callback = @NamedTuple{variant::Variant, parameters::Vector{Nodes}}
 """
 Default RNG facts of instance: `seeds` when every normal exit follows reseed (`engine.md`, Task bodies); `draws` when
 read can come before reseed; `site`: library line that draws (`engine.md`, Effect kinds), `nothing` when none.
+`through`: nearest package methods outside closures that draws go through (`draw_paths!`); `direct`: statement of
+first draw that goes through none of them, 0 when none. Caller reads only whether it is 0.
 """
-struct DefaultRng
+@auto_hash_equals struct DefaultRng
     seeds::Bool
     draws::Bool
     site::Union{Nothing, LineNumberNode}
+    through::Vector{Method}
+    direct::Int
 end
 
 """
@@ -261,7 +265,16 @@ end
 Summary of instance that writes, reads and returns nothing, with reseed fact `seeds`. Shortcut unit never reseeds. Call
 cycle member that solve reruns starts reseeded: `widen` lowers `seeds` from there, as must analysis needs.
 """
-empty_summary(seeds::Bool)::Summary = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, false, nothing))
+empty_summary(seeds::Bool)::Summary = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, false, nothing, Method[], 0))
+
+"""Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
+const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
+
+"""`methods` each once, in source order (`methods_callee`): summaries agree whatever order draws reach them."""
+source_methods(methods::AbstractVector{Method})::Vector{Method} = something(callee_methods(methods_callee(methods)))
+
+"""Earlier of statements `first` and `second`; 0 stands for none."""
+first_statement(first::Int, second::Int)::Int = iszero(first) ? second : iszero(second) ? first : min(first, second)
 
 """Whether summaries `first` and `second` hold same effects, stores, result and causes."""
 same(first::Summary, second::Summary)::Bool = all(name -> getfield(first, name) == getfield(second, name), fieldnames(Summary))
@@ -293,7 +306,10 @@ function widen(old::Summary, new::Summary)::Summary
     unguarded = mergewith((first, second) -> first == second ? first : (hold = unsettled(first.hold), throws = first.throws), old.unguarded, new.unguarded)
     return Summary(
         writes, reads, edges, backing, spread, bound, callbacks, result, max(old.fresh, new.fresh), old.closed_world || new.closed_world, old.cut || new.cut, held, thrown, unguarded,
-        DefaultRng(old.rng.seeds && new.rng.seeds, old.rng.draws || new.rng.draws, isnothing(old.rng.site) ? new.rng.site : old.rng.site),
+        DefaultRng(
+            old.rng.seeds && new.rng.seeds, old.rng.draws || new.rng.draws, isnothing(old.rng.site) ? new.rng.site : old.rng.site,
+            source_methods([old.rng.through; new.rng.through]), first_statement(old.rng.direct, new.rng.direct),
+        ),
     )
 end
 
@@ -348,5 +364,5 @@ function open_summary(count::Integer, cause::String)::Summary
     effects = Accesses((place, true, EffectKind.memory) => Effect(BLIND_DOUBT, 0, cause) for place in [places; Place.At(Root.Elsewhere(), NO_STEPS)])
     result = Nodes(Node.Placed(place) => BLIND_DOUBT for place in places)
     result[Node.Outside()] = BLIND_DOUBT
-    return Summary(effects, copy(effects), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), result, 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, true, nothing))
+    return Summary(effects, copy(effects), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), result, 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, true, nothing, Method[], 1))
 end

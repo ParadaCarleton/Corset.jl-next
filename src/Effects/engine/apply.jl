@@ -247,6 +247,11 @@ function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, ind
     push!(seen, record)
     variant, arguments = record
     summary = summary!(callees, variant)
+    # Draw paths read drawing callbacks of settled round only (`draw_paths!`).
+    if flow.settled && summary.rng.draws
+        resolved = get!(Vector{Variant}, flow.resolved, index)
+        variant in resolved || push!(resolved, variant)
+    end
     site = CallSite(arguments, zeros(Sources, length(arguments)), index, summary)
     apply_accesses!(flow, writes, reads, site, summary, defers, callees, seen, false)
     return nothing
