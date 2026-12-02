@@ -276,6 +276,12 @@ later flag wins, so relaunched process writes no `.cov` or `.mem` files into tre
 untracked(julia::Cmd)::Cmd = `$julia --code-coverage=none --track-allocation=none`
 
 """
+Command `julia` with heap size hint `hint` in bytes; zero adds none. `Base.julia_cmd()` copies no hint from running
+process, so relaunched process would grow heap past size its user asked for.
+"""
+hinted(julia::Cmd, hint::UInt64)::Cmd = iszero(hint) ? julia : `$julia --heap-size-hint=$hint`
+
+"""
 Thread counts (default, interactive) of running process when its user set them with `-t` or `JULIA_NUM_THREADS`;
 `nothing` when process took Julia's default of one thread.
 """
@@ -290,24 +296,35 @@ threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isn
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
-loading only from `env` and `@stdlib`. Task metrics are on from start, so root task has running time (`Timings.timed`).
+loading only from `env` and `@stdlib`, under heap size hint of running process. Task metrics are on from start, so root task has running time (`Timings.timed`).
 """
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
-    command = `$(threaded(untracked(Base.julia_cmd()), requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
+    julia = hinted(untracked(Base.julia_cmd()), Base.JLOptions().heap_size_hint)
+    command = `$(threaded(julia, requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
     return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
+end
+
+"""
+Julia code that precompiles packages `ids`, workers under heap size hint `hint` in bytes (zero: none); precompile
+error stays for later load to report.
+"""
+function precompile_script(ids::AbstractVector{Base.PkgId}, hint::UInt64)::String
+    # `show` of `PkgId` does not parse, so spell constructor.
+    requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
+    flags = iszero(hint) ? "``" : "`--heap-size-hint=$hint`"
+    return "try Base.Precompilation.precompilepkgs(Base.PkgId[$requested]; configs = $flags => Base.CacheFlags()) catch error; error isa Base.Precompilation.PkgPrecompileError || rethrow() end"
 end
 
 """
 Build stale package images of what relaunched process in `env` loads for `project`: package, Corset and extension
 triggers. Relaunched process would build them itself, but there Corset dependencies invalidate Julia's precompile
-driver, which compiles again for seconds. Failed build stays for relaunched process to report.
+driver, which compiles again for seconds. Failed build stays for relaunched process to report. Build process and its
+precompile workers keep heap size hint of running process.
 """
 function build_images(env::String, project::ProjectFacts, err::IO)::Nothing
     ids = unique!([package_id(project); Base.PkgId(Base.moduleroot(@__MODULE__)); [trigger for extension in project.extensions for trigger in extension.triggers]])
-    # `show` of `PkgId` does not parse, so spell constructor.
-    requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
-    script = "try Base.Precompilation.precompilepkgs(Base.PkgId[$requested]) catch error; error isa Base.Precompilation.PkgPrecompileError || rethrow() end"
-    command = `$(untracked(Base.julia_cmd())) --startup-file=no --project=$env -e $script`
+    hint = Base.JLOptions().heap_size_hint
+    command = `$(hinted(untracked(Base.julia_cmd()), hint)) --startup-file=no --project=$env -e $(precompile_script(ids, hint))`
     run(pipeline(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH); stdout = err, stderr = err))
     return nothing
 end

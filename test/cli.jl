@@ -528,6 +528,15 @@ end
     options = "print(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log)"
     @test read(`$tracked --startup-file=no -e $options`, String) == "11"
     @test read(`$(Corset.Launch.untracked(tracked)) --startup-file=no -e $options`, String) == "00"
+    # Relaunched process keeps heap size hint of running process; zero hint adds no flag.
+    hint = "print(Base.JLOptions().heap_size_hint)"
+    @test read(`$(Corset.Launch.hinted(Base.julia_cmd(), UInt64(6) << 30)) --startup-file=no -e $hint`, String) == string(UInt64(6) << 30)
+    @test Corset.Launch.hinted(Base.julia_cmd(), UInt64(0)) == Base.julia_cmd()
+    # Precompile workers get hint as worker flags; no hint gives default config.
+    ids = [Base.PkgId(Corset)]
+    @test occursin("configs = `--heap-size-hint=$(UInt64(6) << 30)` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(6) << 30))
+    @test occursin("configs = `` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(0)))
+    @test Meta.parse(Corset.Launch.precompile_script(ids, UInt64(6) << 30)) isa Expr
     # Relaunched process runs on thread counts user set, else on all cores.
     counts = "print(Threads.nthreads(:default), ',', Threads.nthreads(:interactive))"
     @test read(`$(Corset.Launch.threaded(Base.julia_cmd(), (3, 1))) --startup-file=no -e $counts`, String) == "3,1"
