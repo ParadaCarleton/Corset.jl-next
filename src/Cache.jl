@@ -509,9 +509,10 @@ Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicNam
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
 it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). `stable` makes it write
-global and type names with ranks for lowering counters (`stable_name`), and anonymous type variable names without counter:
-digest bytes only, since read would give other names. Read resolves module of package id in `roots` first (`Roots`).
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). Write gives global and type
+names ranks for lowering counters (`stable_name`); read maps rank to name of this load (`loaded_name`), as digests that
+keep entries assume. `stable` also drops counter of anonymous type variable names: digest bytes only. Read resolves
+module of package id in `roots` first (`Roots`).
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -589,12 +590,19 @@ slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
 """Lowering counters in `name` (`LOWERING_COUNTER`), in order; `BigInt`, since `var"#99…9"` can pass `Int`."""
 counters(name::Symbol)::Vector{BigInt} = [parse(BigInt, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
 
-"""Ranks that `stable_name` gave in one module: stable name of each name, count of ranks per `stable_text`, and `world`."""
+"""
+Ranks that `stable_name` gave in one module: stable name of each name, name of each stable name (`loaded`), count of
+ranks per `stable_text`, and `world`.
+"""
 struct NameRanks
     world::UInt
     names::Dict{Symbol, Symbol}
+    loaded::Dict{Symbol, Symbol}
     counts::Dict{String, Int}
 end
+
+"""`NameRanks` with no names."""
+NameRanks()::NameRanks = NameRanks(0, Dict{Symbol, Symbol}(), Dict{Symbol, Symbol}(), Dict{String, Int}())
 
 """
 `ranks` with each name of `mod` at `world` that has lowering counter and no rank yet: `#R`, next rank among names of
@@ -602,14 +610,21 @@ its `stable_text`, `#`, and that text; new names take ranks in counter order. Gi
 stay valid.
 """
 function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
-    found, counts = copy(ranks.names), copy(ranks.counts)
+    found, loaded, counts = copy(ranks.names), copy(ranks.loaded), copy(ranks.counts)
     fresh = [name for name in names(mod; all = true, imported = true) if !haskey(found, name) && stable_text(name) != String(name)]
     for name in sort!(fresh; by = counters)
         text = stable_text(name)
         rank = counts[text] = get(counts, text, 0) + 1
-        found[name] = Symbol("#R$rank#$text")
+        ranked = found[name] = Symbol("#R$rank#$text")
+        loaded[ranked] = name
     end
-    return NameRanks(world, found, counts)
+    return NameRanks(world, found, loaded, counts)
+end
+
+"""Ranks of `mod` in `table`, ranked again (`ranked_names`) when world moved since: new binding moves it."""
+function reranked!(table::IdDict{Module, NameRanks}, mod::Module)::NameRanks
+    ranks, world = get(NameRanks, table, mod), Base.get_world_counter()
+    return ranks.world < world ? (table[mod] = ranked_names(mod, ranks, world)) : ranks
 end
 
 """`NameRanks` of each module that `stable_name` met; threads digest at once."""
@@ -624,30 +639,67 @@ function stable_name(mod::Module, name::Symbol)::Symbol
     contains(String(name), '#') || return name
     stable_text(name) == String(name) && return Symbol("#S$name")
     return lock(NAME_RANKS) do table
-        ranks = get(() -> NameRanks(0, Dict{Symbol, Symbol}(), Dict{String, Int}()), table, mod)
-        world = Base.get_world_counter()
-        if !haskey(ranks.names, name) && ranks.world < world
-            ranks = table[mod] = ranked_names(mod, ranks, world)
-        end
+        ranks = get(NameRanks, table, mod)
+        haskey(ranks.names, name) || (ranks = reranked!(table, mod))
         get(() -> Symbol("#S$name"), ranks.names, name)
     end
 end
 
+"""Name of `mod` in this load that stable `name` (`stable_name`) stands for; ranked name `mod` lacks throws."""
+function loaded_name(mod::Module, name::Symbol)::Symbol
+    text = String(name)
+    startswith(text, "#S") && return Symbol(chopprefix(text, "#S"))
+    startswith(text, "#R") || return name
+    return lock(NAME_RANKS) do table
+        ranks = get(NameRanks, table, mod)
+        haskey(ranks.loaded, name) || (ranks = reranked!(table, mod))
+        # Kept entry names only bindings that digests of its key read, so missing rank is digest bug.
+        get(() -> error("cache entry names `$text` in `$mod`, which this load lacks"), ranks.loaded, name)
+    end
+end
+
+"""Global reference in cache bytes: module and stable name (`stable_name`)."""
+struct RankedRef
+    mod::Module
+    name::Symbol
+end
+
 """
-Write `global_ref` with stable name (`stable_name`) when `serializer` is stable. Symbol literals and type parameters keep
-their counter: `:var"#1"` and `:var"#2"` are other values.
+Write `global_ref` with stable name (`stable_name`); read gives name of this load (`loaded_name`). Symbol literals and
+type parameters keep their counter: `:var"#1"` and `:var"#2"` are other values.
 """
 function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
-    serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, GlobalRef}, serializer, global_ref)
-    Serialization.writetag(serializer.io, Serialization.GLOBALREF_TAG)
-    serialize(serializer, global_ref.mod)
-    serialize(serializer, stable_name(global_ref.mod, global_ref.name))
+    serialize(serializer, RankedRef(global_ref.mod, stable_name(global_ref.mod, global_ref.name)))
     return nothing
+end
+
+function Serialization.deserialize(serializer::CacheSerializer, ::Type{RankedRef})::GlobalRef
+    mod = deserialize(serializer)::Module
+    return GlobalRef(mod, loaded_name(mod, deserialize(serializer)::Symbol))
+end
+
+"""
+Read type as `Serialization` does, but with name of this load (`loaded_name`): type that `serialize_type_data` wrote
+with stable name. Whole type (`should_send_whole_type`) carries its `TypeName`.
+"""
+function Serialization.deserialize_datatype(serializer::CacheSerializer, full::Bool)::Type
+    full && return invoke(Serialization.deserialize_datatype, Tuple{AbstractSerializer, Bool}, serializer, full)
+    slot = serializer.counter
+    serializer.counter += 1
+    name = deserialize(serializer)::Symbol
+    mod = deserialize(serializer)::Module
+    type = getglobal(mod, loaded_name(mod, name))
+    if !(type isa DataType && isempty(type.parameters))
+        count = Int(read(serializer.io, Int32))
+        parameters = Any[deserialize(serializer) for _ in 1:count]
+        type = count == 0 ? Base.unwrap_unionall(type) : type === Tuple ? Tuple{parameters...} : type{parameters...}
+    end
+    return serializer.table[slot] = type
 end
 
 function Serialization.serialize_type_data(serializer::CacheSerializer, @nospecialize(type::DataType))::Nothing
     whole = Serialization.should_send_whole_type(serializer, type)
-    (serializer.stable && !whole) || return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
+    whole && return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
     Serialization.serialize_cycle(serializer, type) && return nothing
     Serialization.writetag(serializer.io, Serialization.DATATYPE_TAG)
     serialize(serializer, stable_name(parentmodule(type), nameof(type)))
