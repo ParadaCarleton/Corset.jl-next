@@ -2,13 +2,20 @@
 `one-based-range` (F36): index into array whose axes can start anywhere has no proof that it comes from those axes.
 
 ## Description
-Reports index into array argument with no proof that it lies in axes of that array. Proof: index comes from
-`eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`,
-`CartesianIndices(x)` or search result (`findfirst`, `argmax`, `sortperm`, …) on `x`, or is `i ± k`, `prevind`,
-`nextind`, `min`, `max`, `clamp` or midpoint of such indices. `similar(x)`, `copy(x)` and broadcast of `x` with scalars
-share axes of `x`. Guard `Base.require_one_based_indexing(x)`, or `axes(x) == axes(y)` that throws otherwise, proves
-indices after it. Literal, `length`, `size` or `enumerate` counter, or index of other array, gives `definite`; index of
-unknown source gives `possible`. Update `x[i] += 1` reads and writes one element: one finding.
+Reports index into array argument with no proof that it lies in axes of that array. Proof sources:
+
+- `eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`
+  or `CartesianIndices(x)`.
+- Search result (`findfirst`, `argmax`, `sortperm`, …) on `x`.
+- Search result on `eachindex(x)` or `axes(x, d)` whose keys equal their elements (`OneTo`, `IdOffsetRange`). Keys of
+  `UnitRange` start at 1.
+- Element that `argmax(f, domain)` picks from such indices.
+- `i ± k`, `prevind`, `nextind`, `min`, `max`, `clamp` or midpoint of such indices.
+
+`similar(x)`, `copy(x)` and broadcast of `x` with scalars share axes of `x`. Guard
+`Base.require_one_based_indexing(x)`, or `axes(x) == axes(y)` that throws otherwise, proves indices after it. Literal,
+`length`, `size` or `enumerate` counter, or index of other array, gives `definite`; index of unknown source gives
+`possible`. Update `x[i] += 1` reads and writes one element: one finding.
 
 Index argument passes in its method: method takes contract that callers pass index of that array. Rule checks each
 package call against contracts of methods it can run, with same proof. Method that passes its own index and array
