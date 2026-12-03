@@ -270,13 +270,14 @@ end
 
 """
 Install Claude Code skill into configuration directory of environment `env` (`Skill`), and print outcome. Pkg runs
-same install on each new version; command covers version already in depot. Kept or missing target fails.
+same install on each new version; command covers version already in depot. Kept, missing or read-only target fails.
 """
 function install_skill(out::IO, err::IO, env::AbstractDict{String, String})::Int
     config = Skill.config_directory(env)
     outcome = Skill.install_skill(Skill.SOURCE, config)
-    println(outcome == Skill.installed ? out : err, "corset: ", Skill.message(outcome, config))
-    return outcome == Skill.installed ? EXIT_PASS : EXIT_FAIL
+    done = outcome in (Skill.installed, Skill.current)
+    println(done ? out : err, "corset: ", Skill.message(outcome, config))
+    return done ? EXIT_PASS : EXIT_FAIL
 end
 
 """
