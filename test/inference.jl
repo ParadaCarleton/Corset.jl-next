@@ -740,6 +740,8 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             call = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
             all(read -> read.second != passed || (latest(call) && any(argument -> argument === read.first, call.args)), slot_reads(statement, loads))
         end
+        # Phi node keeps operands in vector: load there is read too.
+        @test slot_reads(Core.PhiNode(Int32[1, 2], Any[Core.SSAValue(4), 1]), Dict(4 => 2)) == [Core.SSAValue(4) => 2]
         # Module inside constant container counts whole: index can reach it. Bits element type holds none.
         held(value::Any)::Set{Module} = held_modules(value, layered)
         # Whole module counts modules in its constant containers.

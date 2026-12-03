@@ -345,7 +345,11 @@ function log_module_slots(code::Core.CodeInfo, modules::AbstractSet{Module})::Se
         statement isa Core.NewvarNode && continue
         if statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber
             slot = statement.args[1].id
-            fills_module(code, statement, modules) ? (filled[slot] = get(filled, slot, 0) + 1) : push!(other, slot)
+            if fills_module(code, statement, modules)
+                filled[slot] = get(filled, slot, 0) + 1
+            else
+                push!(other, slot)
+            end
         end
         arguments = log_arguments(code, statement)
         for read in slot_reads(statement, loads)
@@ -357,7 +361,7 @@ function log_module_slots(code::Core.CodeInfo, modules::AbstractSet{Module})::Se
 end
 
 """Slot reads in `value`, direct or through SSA `loads` of slot, as operand => slot; assignment target stays out."""
-function slot_reads(@nospecialize(value::Any), loads::AbstractDict{Int, Int})::Vector{Pair{Any, Int}}
+function slot_reads(@nospecialize(value::Any), loads::AbstractDict{<:Integer, <:Integer})::Vector{Pair{Any, Int}}
     value isa Core.SlotNumber && return Pair{Any, Int}[value => value.id]
     value isa Core.SSAValue && return haskey(loads, value.id) ? Pair{Any, Int}[value => loads[value.id]] : Pair{Any, Int}[]
     found = Pair{Any, Int}[]
