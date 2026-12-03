@@ -34,6 +34,8 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TypedSyntax = "d265eb64-f81a-44ad-a842-4247ee1503de"
 
 [sources]
+# Fork until iuliadmtru/Argus.jl#20 merges: type `show` methods invalidate code of packages that load after Argus (DataFrames 3937 -> 133).
+Argus = {url = "https://github.com/ParadaCarleton/Argus.jl", rev = "db7348ebed95c27722e1ada3719aa928182df9b6"}
 # Fork: save, load, sweep, `valid_value` (julia-vscode/Salsa.jl#72, #73), trace ids from own RNG and barrier-guarded derived lookups until upstream has them.
 Salsa = {url = "https://github.com/ParadaCarleton/Salsa.jl", rev = "63d0a7c56dc8818c5a7f608b7e70d4fbb4cccf85"}
 
