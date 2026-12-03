@@ -1,5 +1,7 @@
 # Inference job waves: step of each queued signature, and jobs that infer on all threads at once.
 
+using ..Timings: spawn
+
 """
 Step for queued signature: seen before, over `LIMIT`, crashed earlier run, served by store, or inferred. Store that
 holds summary without effects record that run needs infers too (`unrecorded`).

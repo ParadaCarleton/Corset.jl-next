@@ -19,7 +19,6 @@ using ..Facts: children_of, kind_name, identifier_name, source, signature, calle
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
-using ..Timings: spawn
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
