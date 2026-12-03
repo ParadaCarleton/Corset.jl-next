@@ -33,6 +33,7 @@ root unit has no caller to resolve them. `record` keeps kinds of writes each cal
 statements that read default RNG, callee reads before reseed included (`draw!`). `resolved` holds drawing callback
 variants each call statement resolves in settled round (`resolve!`).
 `follows` keeps slot targets by origin and step (`load!`); `dependents` indexes traces by origins they read.
+`below` keeps caller place one step below caller place (`caller_below!`).
 `coarse` holds traces beyond `TRACE_MEMBERSHIP_LIMIT`; any heap growth invalidates them.
 `stale` and `generation` preserve work accounting after heap growth.
 `traces` counts trace executions.
@@ -63,6 +64,7 @@ mutable struct Flow
     const draws::BitSet
     const resolved::Dict{Int, Vector{Variant}}
     const follows::Dict{Tuple{Origin.Type, Step.Type}, Follow}
+    const below::Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}
     const dependents::Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}
     const coarse::Set{Tuple{Origin.Type, Step.Type}}
     const caught::BitSet
@@ -97,7 +99,7 @@ function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outco
     primitives = Union{Nothing, Primitive}[statement_primitive(ir, index, outcomes[index]) for index in 1:length(ir.stmts)]
     handlers = CC.compute_trycatch(ir)
     caught = BitSet(index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0)
-    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), caught, 0, 0, false, false, false, false, cut, limit, 0, 0)
+    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), caught, 0, 0, false, false, false, false, cut, limit, 0, 0)
 end
 
 """Release balance primitive of statement `index` of `ir` with call `outcome`: dispatched call only (`primitive`)."""
@@ -312,6 +314,12 @@ function slot_holds_objects!(flow::Flow, place::Place.Type, step::Step.Type)::Bo
     end
 end
 
+"""
+Caller place one `step` below caller `place` (`extend`), or `nothing` when that slot holds no object
+(`slot_holds_objects!`). Both read declared types only, so flow keeps each answer.
+"""
+caller_below!(flow::Flow, place::Place.Type, step::Step.Type)::Union{Nothing, Place.Type} = get!(() -> slot_holds_objects!(flow, place, step) ? extend(flow.ir, place, step) : nothing, flow.below, (place, step))
+
 """Abstract steps in a row that path keeps: next one collapses it."""
 const ABSTRACT_STEPS = 2
 
@@ -346,7 +354,7 @@ function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
         add!(reached, current, chain) || continue
         doubt = reached[current]
         @match current begin
-            Origin.Caller(place) => slot_holds_objects!(flow, place, step) && add!(found, Origin.Caller(extend(flow.ir, place, step)), doubt)
+            Origin.Caller(place) => (below = caller_below!(flow, place, step); isnothing(below) || add!(found, Origin.Caller(below), doubt))
             Origin.Unknown() => add!(found, current, doubt)
             Origin.Allocation(_) => nothing
         end
