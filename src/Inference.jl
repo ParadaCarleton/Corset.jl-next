@@ -19,7 +19,6 @@ using ..Facts: children_of, kind_name, identifier_name, source, signature, calle
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
-using ..Timings: spawn
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
@@ -791,66 +790,7 @@ function meanings(package::PackageFacts)::Dict{String, String}
     return found
 end
 
-"""Step for queued signature: seen before, over `LIMIT`, crashed earlier run, served by store, or inferred."""
-@enumx Step seen over_limit crashed stored inferred
-
-"""Queued signatures per thread in one wave: wave keeps compiler frame of each inference until its merge."""
-const WAVE = 4
-
-"""
-Step for method of `site` on `call_signature`, with store key and unit store `runtime` keeps (`kept_unit!`; record when
-run needs `effects`); marks signature seen and counts it. Calls can reach one method with ever new types
-(`f(x) = f((x,))`), so reached signatures stop at limit.
-"""
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, StoreRuntime}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
-    method = site.method
-    (method, call_signature) in seen && return Step.seen, "", nothing
-    push!(seen, (method, call_signature))
-    counts[method] = get(counts, method, 0) + 1
-    counts[method] > LIMIT && return Step.over_limit, "", nothing
-    key = isnothing(runtime) ? "" : entry_key(method, call_signature)
-    isnothing(journal) || !(key in journal.crashed) || return Step.crashed, key, nothing
-    kept = isnothing(runtime) ? nothing : kept_unit!(something(runtime), key, effects)
-    return isnothing(kept) ? Step.inferred : Step.stored, key, kept
-end
-
-"""
-Inference `output` of wave job with verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
-(`endless_verdict`), each with compiler edges. Struct has one concrete type with or without `endless` verdict.
-"""
-struct JobOutput
-    output::Output
-    verdicts::Vector{CallVerdict}
-    verdict_edges::Vector{Any}
-    endless::Union{Nothing, Confidence.T}
-    endless_edges::Vector{Any}
-end
-
-"""
-`infer` of each `(method, signature, key)` in `jobs`, in order, with verdicts on its calls that never return
-(`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
-Others run on all threads at once; `helpers` caches throw-helper verdicts across them (`HelperVerdicts`), and package `files` decide own calls.
-"""
-function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{Union{Nothing, JobOutput}}
-    solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
-    alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
-    single = Dict{Int, Union{Nothing, JobOutput}}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
-    shared = Dict(position => spawn(() -> journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
-    return Union{Nothing, JobOutput}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
-end
-
-"""
-`infer` of `method` on `signature`, verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
-(`endless_verdict`), between start and
-finish records of store `key` in crash `journal`; `alone` when no other inference runs beside it.
-"""
-function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::Union{Nothing, JobOutput}
-    isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
-    result = infer(method, signature)
-    verdicts = isnothing(result) ? nothing : JobOutput(result, call_verdicts!(helpers, method, signature, result, files)..., endless_verdict(method, signature, result)...)
-    isnothing(journal) || record!(journal, finish_record(key))
-    return verdicts
-end
+include("Inference/waves.jl")
 
 """
 Run of inference stage: facts, blind spots, units (typed code of signatures it inferred, and units store served), and
@@ -884,7 +824,10 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
-    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root), something(store).saved)
+    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root, something(store).tally), something(store).saved)
+    # Count compares summaries run infers again with saved ones, so it reads them before run replaces them.
+    tally = isnothing(runtime) ? nothing : store_context(something(runtime)).tally
+    saved = isnothing(tally) ? Dict{String, Tuple{Source, Vector{UInt8}}}() : saved_summaries(something(runtime))
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
     hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
@@ -895,18 +838,19 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
         wave = pending[head]
         deleteat!(pending, head)
         steps = Tuple{Step.T, String, Union{Nothing, Kept}}[next_step!(seen, counts, site, call_signature, runtime, effects, journal) for (site, call_signature, _) in wave]
-        inferring = [position for (position, (step, _, _)) in enumerate(steps) if step == Step.inferred]
+        inferring = [position for (position, (step, _, _)) in enumerate(steps) if step in (Step.inferred, Step.unrecorded)]
         outputs = Dict(zip(inferring, infer_wave!(journal, Tuple{Method, Type, String}[(wave[position][1].method, wave[position][2], steps[position][2]) for position in inferring], helpers, by_path)))
         for (position, (site, call_signature, stand_in)) in enumerate(wave)
             step, key, kept = steps[position]
             step == Step.seen && continue
             step == Step.over_limit && (push!(spots, BlindSpot("signatures over limit", site.span)); push!(incomplete, site.method); continue)
             step == Step.crashed && (push!(spots, BlindSpot("inference crashed process", site.span)); push!(incomplete, site.method); continue)
-            if step == Step.inferred
+            if step in (Step.inferred, Step.unrecorded)
+                merging = time_ns()
                 # Merge reads more code: generator can still abort, so merge has its own journal records.
                 isnothing(journal) || record!(journal, start_record(key, method_label(site.method), true))
                 edges = Any[]
-                result = outputs[position]
+                result = outputs[position].output
                 inferred = if isnothing(result)
                     Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
                 else
@@ -936,11 +880,13 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 isnothing(journal) || record!(journal, finish_record(key))
                 entry = isnothing(runtime) ? nothing : journaled_entry!(journal, key, store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(entry) || keep_summary!(something(runtime), key, method_id(site.method), something(entry))
+                isnothing(tally) || tally!(tally, inferred_outcome(saved, key, entry, step == Step.unrecorded), outputs[position].seconds + (time_ns() - merging) / 1.0e9)
             else
                 source, bytes, record = something(kept)
                 frame = entry_frame(source, site)
                 inferred = deserialized(Inferred, IOBuffer(bytes), frame)
                 push!(stored, StoredUnit(site, call_signature, record, frame, length(typed)))
+                isnothing(tally) || tally!(tally, Outcome.stored, 0.0)
             end
             inferred.coded || (push!(spots, BlindSpot("inference gave no code", site.span)); push!(incomplete, site.method); continue)
             # Stand-ins model no `BigFloat`, so branch on type can return what no stand-in saw.

@@ -143,7 +143,8 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
     key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Crash journal records store keys, so journal run keeps store without cache too.
-    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))))
+    counting = !isnothing(timings) && timings.times
+    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))); tally = counting)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
     partition = isnothing(cache) ? "" : Cache.library_partition()
     cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
@@ -166,11 +167,21 @@ library instances, and records run generators. Stage times go to `timings` unles
 function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
     keep && isnothing(store) && throw(ArgumentError("run that keeps store records needs store request"))
     facts, spots, units, runtime = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
+    print_tally(timings, runtime)
     effects || return facts, spots, runtime, nothing, nothing
     run = stage(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
     # Run without cache saves no store, so it keeps no records.
     keep && timed(() -> Effects.store_records!(something(runtime), units, run), timings, "method store update")
     return facts, spots, runtime, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
+end
+
+"""Print units of inference run by outcome (`Inference.tally_line`) to `timings` when store `runtime` counts them."""
+function print_tally(timings::Union{Nothing, Sink}, runtime::Union{Nothing, Inference.StoreRuntime})::Nothing
+    tally = isnothing(runtime) ? nothing : Inference.store_context(something(runtime)).tally
+    (isnothing(timings) || isnothing(tally)) && return nothing
+    println(timings.io, Inference.tally_line(tally))
+    flush(timings.io)
+    return nothing
 end
 
 """
