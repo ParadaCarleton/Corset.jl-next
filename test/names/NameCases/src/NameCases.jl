@@ -1075,6 +1075,23 @@ function hold_global_converted(boxes::Vector{HoldBox})::Float32
     unlock(HOLD_GUARD)
     return total
 end
+"""Package function that logs under caller's lock."""
+hold_note_global(key::String)::Nothing = println(key)
+"""Package call inside `@lock` of global lock: release in `finally` frees lock, even if callee released it."""
+function hold_global_scoped(key::String)::Int
+    @lock HOLD_GUARD hold_note_global(key)
+    return parse(Int, key)
+end
+"""Package function takes held lock, then `finally` releases it: count at most 1 before release, so none after."""
+function hold_handed_finally!(guard::ReentrantLock, key::String)::Int
+    lock(guard)
+    try
+        hold_note(guard)
+        return parse(Int, key)
+    finally
+        unlock(guard)
+    end
+end
 """Release in `finally`."""
 function hold_finally!(guard::ReentrantLock, key::String)::Int
     lock(guard)

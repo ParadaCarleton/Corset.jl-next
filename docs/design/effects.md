@@ -162,9 +162,13 @@ Facts keep hold count per resource at normal exit and at each statement that may
 - Exception: package adds constructor method to that type (`Base.Int(x::Box)`).
 - Release of resource that path does not hold makes holds of its kind unknown; its throw gives them `possible`.
 - Release that throws leaves its resource free: `unlock` throws only when task holds none (`ReentrantLock`). Lock that breaks this is its own bug.
+- Unknown count keeps upper bound: callee can only release, so bound stays. Release lowers bound; bound 0 frees resource.
+- Example: `@lock GLOBAL f()` with package `f` holds no lock after `finally`.
+- Join keeps larger bound. Bound that passes bound of unknown side becomes none, so loop counts stop growing.
 - Place that summarizes several objects (array element) names none: each load is its own resource.
 - F98 fact: statement may throw outside every `try` while method holds resource. Exact count gives definite; unknown gives `possible`.
 - Helper that acquires (`hold!(q) = lock(q.lk)`) stays unseen: its caller gets no fact.
+- Bound shares this limit: helper that locks held lock again leaves no fact after one release.
 - `trylock` forks path: success side holds one more. Branch on result, or on its `!`, takes known side.
 - At most 4 forks per block entry path; later `trylock` gives unknown count.
 

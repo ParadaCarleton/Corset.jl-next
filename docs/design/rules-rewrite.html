@@ -1019,9 +1019,13 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Exception: package adds constructor method to that type (<code>Base.Int(x::Box)</code>).</li>
 <li>Release of resource that path does not hold makes holds of its kind unknown; its throw gives them <code>possible</code>.</li>
 <li>Release that throws leaves its resource free: <code>unlock</code> throws only when task holds none (<code>ReentrantLock</code>). Lock that breaks this is its own bug.</li>
+<li>Unknown count keeps upper bound: callee can only release, so bound stays. Release lowers bound; bound 0 frees resource.</li>
+<li>Example: <code>@lock GLOBAL f()</code> with package <code>f</code> holds no lock after <code>finally</code>.</li>
+<li>Join keeps larger bound. Bound that passes bound of unknown side becomes none, so loop counts stop growing.</li>
 <li>Place that summarizes several objects (array element) names none: each load is its own resource.</li>
 <li>F98 fact: statement may throw outside every <code>try</code> while method holds resource. Exact count gives definite; unknown gives <code>possible</code>.</li>
 <li>Helper that acquires (<code>hold!(q) = lock(q.lk)</code>) stays unseen: its caller gets no fact.</li>
+<li>Bound shares this limit: helper that locks held lock again leaves no fact after one release.</li>
 <li><code>trylock</code> forks path: success side holds one more. Branch on result, or on its <code>!</code>, takes known side.</li>
 <li>At most 4 forks per block entry path; later <code>trylock</code> gives unknown count.</li>
 </ul>
@@ -2096,6 +2100,12 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <li>Solve iterates over recursive calls, and Salsa rejects query cycles. So one <code>component_verdicts!</code> query per strongly connected component of call graph.</li>
 <li>Edit seldom changes components. Then <code>call_components!</code> recomputes to equal value, and only components that edit reaches solve again.</li>
 </ul>
+</div><div class="decision"><h3>Early cutoff of units</h3>
+<p><code>unit_summary!</code> reads <code>method_code</code> of each package method that compiler edges reach, callees of callees included.
+So callee edit infers each caller again, also when callee gives same answer.
+Salsa backdates equal summary, but no unit query reads other unit summary, so backdate stops no work.
+With <code>--timings</code>, run prints units by outcome after inference stage (<code>Tally</code>).
+<code>same</code> units inferred again and gave equal summary: their count and seconds bound gain of cutoff.</p>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
 <li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Load bumps revision.</li>
