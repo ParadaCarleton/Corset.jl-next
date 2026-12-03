@@ -194,9 +194,11 @@ signature, or code that tests type). Else `breaking`.
 function annotation_guesses(package::PackageFacts, observed::IdDict{Method, <:AbstractVector{Tuple{Type, Type}}}, incomplete::AbstractSet{Method})::Vector{AnnotationGuess}
     definitions, order = IdDict{SyntaxNode, Vector{MethodSite}}(), SyntaxNode[]
     for site in package.methods
-        isnothing(site.node) && continue
-        haskey(definitions, site.node) || push!(order, site.node)
-        push!(get!(Vector{MethodSite}, definitions, site.node), site)
+        # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
+        node = site.node
+        isnothing(node) && continue
+        haskey(definitions, node) || push!(order, node)
+        push!(get!(Vector{MethodSite}, definitions, node), site)
     end
     found, known = AnnotationGuess[], EvidenceTexts()
     for node in order

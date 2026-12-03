@@ -182,7 +182,7 @@ end
 
 """`missing` finding for `method` of `callee` with first definite state write `access`."""
 function missing_finding(method::MethodEffects, callee::Function, access::Access, modules::AbstractVector{Module})::Finding
-    name, text = string(nameof(callee)), place_text(method.site.method, access.place)
+    name, text = string(nameof(callee)::Symbol), place_text(method.site.method, access.place)
     return Finding(
         NAME, :missing, Confidence.definite, "method of `$name` writes `$text`, but name has no `!`", Label(name_span(method.site), "name has no `!`"),
         [Label(access.cause, "writes `$text`")], "caller reads name without `!` as promise that call changes nothing it can see",
@@ -192,7 +192,7 @@ end
 
 """`spurious` finding for `method` of `!` function `callee` that writes nothing and returns new value."""
 function spurious_finding(method::MethodEffects, callee::Function, modules::AbstractVector{Module})::Finding
-    name = string(nameof(callee))
+    name = string(nameof(callee)::Symbol)
     return Finding(
         NAME, :spurious, Confidence.definite, "method of `$name` writes nothing, but name ends in `!`", Label(name_span(method.site), "`!` promises write"),
         [Label(method.site.span, "compiler proves no write; result is new value")], "caller trusts `!` and drops result, which holds new state",
@@ -209,7 +209,7 @@ function findings(facts::FactSet)::Vector{Finding}
     for method in effects.methods
         callee = method_function(method.site.method)
         isnothing(callee) && continue
-        name = string(nameof(callee))
+        name = string(nameof(callee)::Symbol)
         (startswith(name, '#') || startswith(name, '@') || name == "__init__") && continue
         if method.name_writes && endswith(name, "!")
             (endswith(name, "!!") || nameof(callee) in HINTS) && continue

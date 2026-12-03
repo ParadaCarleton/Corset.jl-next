@@ -554,6 +554,7 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         )
         @test_throws ConfigError Config.ban(Config.BanTable(; pattern, name, reason))
     end
+    @test_throws "banned name \"(\": PCRE compilation error" Config.ban(Config.BanTable(; name = "(", reason = "r"))
     project, local_bans = Config.Table(; banned = [Config.BanTable(; name = "a", reason = "r")]), Config.Table(; banned = Config.BanTable[])
     @test isempty(Config.overlay(project, local_bans).banned) && length(Config.overlay(project, Config.Table()).banned) == 1
     mktempdir(@__DIR__; prefix = ".jl_") do directory

@@ -48,7 +48,11 @@ end
 
 """Findings of `rules` on `facts`, sorted by file and position."""
 function run_rules(facts::FactSet, rules::AbstractVector{RuleEntry} = REGISTRY)::Vector{Finding}
-    findings = reduce(vcat, (entry.run(facts) for entry in rules); init = Finding[])
+    # Accumulator keeps result type `Vector{Finding}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+    findings = Finding[]
+    for entry in rules
+        append!(findings, entry.run(facts))
+    end
     return sort!(findings; by = finding -> (finding.primary.span.file, finding.primary.span.first_byte, finding.rule))
 end
 
@@ -180,8 +184,9 @@ function journaled(stages::Function, directory::String, timings::Union{Nothing, 
     journal = Inference.open_journal(directory)
     # Earlier notes sit in stderr buffer when stderr is file; they must precede stage lines and stay out of log.
     flush(stderr)
-    # Copy of descriptor 2 keeps writing where stderr wrote before redirect.
-    live = isnothing(timings) || timings.io !== stderr ? nothing : open(Libc.dup(RawFD(2)))
+    # Copy of descriptor 2 keeps writing where stderr wrote before redirect. Barrier: `open(::RawFD)` infers
+    # `Any`, so later string methods would invalidate it and this function.
+    live = isnothing(timings) || timings.io !== stderr ? nothing : Base.inferencebarrier(open)(Libc.dup(RawFD(2)))::IO
     try
         sink = isnothing(live) ? timings : Sink(live, timings.times)
         return open(stream -> redirect_stderr(() -> stages(journal, sink), stream), log, "a")

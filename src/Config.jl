@@ -29,6 +29,8 @@ Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: "
     pattern::Union{Nothing, String} = nothing
     name::Union{Nothing, String} = nothing
     reason::String
+    # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
+    BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String)::BanTable = new(pattern, name, reason)
 end
 
 """
@@ -42,6 +44,13 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
     levels::Dict{String, String} = Dict{String, String}()
     banned::Union{Nothing, Vector{BanTable}} = nothing
     precompile_workload::Union{Nothing, Bool} = nothing
+    # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
+    function Table(
+            kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
+            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool},
+        )::Table
+        return new(kind, confidence, fix_tier, levels, banned, precompile_workload)
+    end
 end
 
 """Command-line settings; each beats config file value."""
@@ -96,7 +105,8 @@ function read_table(file::String, keys::Tuple{Vararg{String}})::Table
         data isa AbstractDict || throw(ConfigError("$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))"))
     end
     try
-        return from_dict(Table, data)
+        # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
+        return Base.inferencebarrier(from_dict)(Table, data)::Table
     catch error
         throw(ConfigError("$file: $(sprint(showerror, error))"))
     end
@@ -111,6 +121,12 @@ overlay(under::Table, over::Table)::Table = Table(;
     banned = something(over.banned, under.banned, Some(nothing)),
 )
 
+"""
+Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
+string types, so package that adds one would invalidate callers.
+"""
+config_error(text::String, detail::AbstractString)::ConfigError = ConfigError(Base.inferencebarrier(string)(text, detail)::String)
+
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
 function ban(entry::BanTable)::Ban
     xor(isnothing(entry.pattern), isnothing(entry.name)) || throw(ConfigError("banned entry needs exactly one of `pattern` and `name`"))
@@ -120,7 +136,7 @@ function ban(entry::BanTable)::Ban
         return Ban(entry.pattern, Facts.parse_pattern(entry.pattern), entry.reason)
     catch error
         error isa ArgumentError || rethrow()
-        throw(ConfigError("banned pattern $(repr(entry.pattern)): $(error.msg)"))
+        throw(config_error("banned pattern $(repr(entry.pattern)): ", error.msg))
     end
 end
 
@@ -132,7 +148,7 @@ function name_regex(text::String)::Regex
         return Regex("^(?:$text)\$")
     catch error
         error isa ErrorException || rethrow()
-        throw(ConfigError("banned name $(repr(text)): $(error.msg)"))
+        throw(config_error("banned name $(repr(text)): ", error.msg))
     end
 end
 

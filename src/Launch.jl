@@ -42,7 +42,7 @@ function manifest_deps(project::String)::Dict{String, Any}
     haskey(data, "manifest_format") || throw(ConfigError("$manifest has format 1; run `Pkg.upgrade_manifest()` in its environment"))
     deps = get(data, "deps", Dict{String, Any}())
     for entries in values(deps), entry in entries
-        haskey(entry, "path") && (entry["path"] = abspath(dirname(manifest), entry["path"]))
+        haskey(entry, "path") && (entry["path"] = abspath(dirname(manifest), entry["path"]::String))
     end
     return deps
 end
@@ -51,7 +51,7 @@ end
 function source_spec(id::Base.PkgId, source::Union{Nothing, AbstractDict{String, Any}}, directory::String)::Pkg.PackageSpec
     name, uuid = id.name, id.uuid
     isnothing(source) && return Pkg.PackageSpec(; name, uuid)
-    haskey(source, "path") && return Pkg.PackageSpec(; name, uuid, path = abspath(directory, source["path"]))
+    haskey(source, "path") && return Pkg.PackageSpec(; name, uuid, path = abspath(directory, source["path"]::String))
     return Pkg.PackageSpec(; name, uuid, url = get(source, "url", nothing), rev = get(source, "rev", nothing), subdir = get(source, "subdir", nothing))
 end
 
@@ -91,7 +91,7 @@ function sources!(paths::AbstractDict{Base.UUID, String}, directory::String)::No
     for (name, source) in get(project, "sources", Dict{String, Any}())::Dict{String, Any}
         haskey(source, "path") || continue
         haskey(names, name) || throw(ConfigError("$file: `[sources]` names $name, which `[deps]`, `[weakdeps]` and `[extras]` lack"))
-        uuid, path = Base.UUID(names[name]), abspath(directory, source["path"])
+        uuid, path = Base.UUID(names[name]), abspath(directory, source["path"]::String)
         get(paths, uuid, nothing) == path && continue
         paths[uuid] = path
         sources!(paths, path)

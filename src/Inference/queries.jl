@@ -195,12 +195,14 @@ Summary and effects record (empty without one) that store `runtime` keeps of uni
 later effects run (`Salsa.sweep!`).
 """
 function kept_unit!(runtime::StoreRuntime, key::String, effects::Bool)::Union{Nothing, Kept}
-    summary = Salsa.valid_value(unit_summary!, runtime, key)
+    # Barriers: Salsa hashes abstract keys, so later `hash` methods invalidate `valid_value`, not this function.
+    summary = Base.inferencebarrier(Salsa.valid_value)(unit_summary!, runtime, key)
     isnothing(summary) && return nothing
-    record = Salsa.valid_value(effects_record!, runtime, key)
+    record = Base.inferencebarrier(Salsa.valid_value)(effects_record!, runtime, key)
     effects && isnothing(record) && return nothing
-    source, inferred = something(summary)
-    return source, inferred, isnothing(record) ? UInt8[] : something(record)
+    # `valid_value` returns untyped `Some`: asserts keep later `convert` methods from invalidating this function.
+    source, inferred = something(summary)::Tuple{Source, Vector{UInt8}}
+    return source, inferred, isnothing(record) ? UInt8[] : something(record)::Vector{UInt8}
 end
 
 """Keep inference `entry` of unit of method `id` under store `key` in `runtime` (`unit_summary!`)."""

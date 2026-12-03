@@ -1,8 +1,15 @@
 # Root names of Argus patterns and code nodes: matcher tries only nodes whose root name pattern can take.
 
 """Root nodes of pattern, with `~or` alternatives flattened."""
-root_alternatives(node::JS.TreeNode)::Vector{Any} =
-    kind_name(node) == "~or" ? reduce(vcat, map(root_alternatives, JS.children(node))) : Any[node]
+function root_alternatives(node::JS.TreeNode)::Vector{Any}
+    kind_name(node) == "~or" || return Any[node]
+    # Accumulator keeps result type `Vector{Any}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+    alternatives = Any[]
+    for child in JS.children(node)
+        append!(alternatives, root_alternatives(child))
+    end
+    return alternatives
+end
 
 """Kinds of leaves that write name: identifier and macro names."""
 const NAME_LEAVES = (JS.K"Identifier", JS.K"MacroName", JS.K"StringMacroName", JS.K"CmdMacroName")
