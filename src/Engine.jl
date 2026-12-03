@@ -98,7 +98,7 @@ Loaded package of `sources` with method sites in its files, and its load errors 
 Nothing loads outside package project, and when no enabled rule reads package: `sources` stay as discovered.
 """
 load_package(sources::Discovery.Sources, settings::Settings)::Package.Loaded =
-    loads(sources.project, settings) ? Package.load(sources) : Package.Loaded(sources, nothing, Finding[], BlindSpot[])
+    loads(sources.project, settings) ? Package.load(sources) : Package.Loaded(sources, nothing, Finding[], BlindSpot[], Package.Copy[])
 
 """
 Name of method store entry of checked real `path` in cache directory: package name and UUID of its project, and `path`
@@ -239,12 +239,16 @@ end
 """
 Facts and analysis of real `path` with discovered `sources` under `settings`. Opt-outs apply before levels. Cache
 directory `cache` keeps method store and library summaries unless `nothing`; crash `journal` directory as in `stage_facts`.
-Stage times go to `timings` unless `nothing`.
+Stage times go to `timings` unless `nothing`. Methods of package copies go after rules run (`Package.retire!`).
 """
 function analyze(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{FactSet, Analysis}
     loaded = stage(() -> load_package(sources, settings), timings, "package load")
-    # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
-    return Base.invokelatest(analyze_loaded, path, settings, cache, journal, timings, loaded)::Tuple{FactSet, Analysis}
+    try
+        # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
+        return Base.invokelatest(analyze_loaded, path, settings, cache, journal, timings, loaded)::Tuple{FactSet, Analysis}
+    finally
+        isempty(loaded.copies) || timed(() -> Package.retire!(loaded.copies), timings, "copy retire")
+    end
 end
 
 """Facts and analysis of `analyze` once package of its sources is `loaded`; runs in world that sees package methods."""
@@ -253,7 +257,8 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, shipped, journal, timings)
     inference, inference_spots, effects, effects_spots, lifecycle = stages
-    external = stage(() -> external_facts(sources.project, loaded.facts, sources.files, settings), timings, "external")
+    # ExplicitImports.jl finds extensions in table of loaded packages: copies stand there meanwhile.
+    external = stage(() -> Package.with_copies(() -> external_facts(sources.project, loaded.facts, sources.files, settings), Package.facts_copies(loaded); hold = true), timings, "external")
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
     checked = Set(rule.name for rule in REGISTRY if Facts.built(facts, rule.stage))
     kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")

@@ -669,7 +669,7 @@ end
 end
 
 @testset "unit record round trip" begin
-    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter())
+    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
     owned = Corset.Cache.Owned(Set(typed.site.file.path for typed in UNITS.typed), realpath(CASE))
     @test length(RECORDS) == length(VERDICTS) == length(UNITS.typed)
     for (typed, record, verdict) in zip(UNITS.typed, RECORDS, VERDICTS)
@@ -707,8 +707,8 @@ end
     first_typed = first(UNITS.typed)
     pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames), owned), first(frames), 0))
     again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = something(record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned))
-    @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter()), stored)] == [unit.effects for unit in stored]
-    @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter()))
+    @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter(), Corset.Cache.Roots()), stored)] == [unit.effects for unit in stored]
+    @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter(), Corset.Cache.Roots()))
 end
 
 """State of fixture argument `argument` that writes change."""

@@ -84,12 +84,12 @@ end
 name_meaning_now(context::StoreContext, name::String)::String = get(context.memo.meanings, name, "")
 
 """
-Signature type that `bytes` serialize; `nothing` when this world cannot rebuild it. Edit that deletes or rebinds name in
+Signature type that `bytes` serialize, package modules from `roots`; `nothing` when this world cannot rebuild it. Edit that deletes or rebinds name in
 signature, or changes parameters or fields of its type, makes read throw or lose its place in bytes.
 """
-function stored_signature(bytes::AbstractVector{UInt8})::Union{Nothing, Type}
+function stored_signature(bytes::AbstractVector{UInt8}, roots::Cache.Roots)::Union{Nothing, Type}
     return try
-        deserialized(Type, IOBuffer(bytes))
+        deserialized(Type, IOBuffer(bytes), nothing, roots)
     catch error
         error isa InterruptException ? rethrow() : nothing
     end
@@ -103,7 +103,7 @@ generator crashed earlier run.
 function generated_code_now!(context::StoreContext, key::String, id::String, signature::AbstractVector{UInt8})::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
-    type = stored_signature(signature)
+    type = stored_signature(signature, context.memo.roots)
     isnothing(type) && return ""
     specialized = instance(method, type)
     isnothing(specialized) && return ""

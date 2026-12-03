@@ -67,7 +67,7 @@ fact_text(facts::AbstractVector{MethodVerdict})::Vector{String} = [repr(Any[foun
 fact_text(facts::Facts.EffectsFacts)::Vector{String} = [repr(Any[found.site.method; [getfield(found, name) for name in fieldnames(MethodEffects)[2:end]]]) for found in facts.methods]
 
 """`data` after round trip through bytes, as disk cache keeps it."""
-reread(data::T) where {T} = deserialized(T, IOBuffer(serialized(data)))
+reread(data::T) where {T} = deserialized(T, IOBuffer(serialized(data)), nothing, Corset.Cache.Roots())
 
 """Whether call fact names intrinsic function as `callee`."""
 intrinsic_callee(callee::Callee.Type)::Bool = @match callee begin
@@ -320,7 +320,7 @@ end
 
     @testset "library hit" begin
         stored = reread(LIBRARY)
-        found = [deserialized(LibraryEntry, IOBuffer(stamped.bytes)).value for stamped in values(stored.entries)]
+        found = [deserialized(LibraryEntry, IOBuffer(stamped.bytes), nothing, Corset.Cache.Roots()).value for stamped in values(stored.entries)]
         @test any(entry -> entry isa Summary, found) && any(entry -> entry isa Set{Int}, found) && any(entry -> entry isa Bool, found)
         @test all(entry -> !(entry isa Summary) || isempty(entry.callbacks), found)
         # Unrelated package loaded after store keeps every hit.
@@ -370,7 +370,7 @@ end
 
     @testset "unit records" begin
         # One lookup serves every record: each callee signature costs one method table search per run.
-        lookup = MethodLookup(Base.get_world_counter())
+        lookup = MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
         frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
         owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
         round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
@@ -386,7 +386,7 @@ end
         probes = Module()
         foreach(index -> Core.eval(probes, :(probe(::Val{$index}) = $index)), 1:6)
         probe_type = Core.eval(probes, :(typeof(probe)))
-        fresh = MethodLookup(Base.get_world_counter())
+        fresh = MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
         warm, rest = (Type[Tuple{probe_type, Val{index}} for index in indices] for indices in (1:3, 4:6))
         loaded_callee!(warm, fresh)
         @test (@timed loaded_callee!(rest, fresh)).compile_time == 0 && length(fresh.methods) == 6

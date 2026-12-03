@@ -511,7 +511,7 @@ and read in copy of project gives paths below copy. `SubString` then fails: its 
 it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
 `OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). `stable` makes it write
 global and type names with ranks for lowering counters (`stable_name`), and anonymous type variable names without counter:
-digest bytes only, since read would give other names.
+digest bytes only, since read would give other names. Read resolves module of package id in `roots` first (`Roots`).
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -525,7 +525,17 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     frame::Union{Nothing, Frame}
     owned::Union{Nothing, Owned}
     stable::Bool
+    roots::Dict{Base.PkgId, Module}
 end
+
+"""
+Root module per package id that cache read takes in place of loaded one: copy of edited package (`Package.copy_load!`)
+shares its id, and `Base.root_module` gives original.
+"""
+const Roots = Dict{Base.PkgId, Module}
+
+"""Roots of package `modules` (`Roots`): each top module by its package id."""
+package_roots(modules::AbstractVector{Module})::Roots = Roots(Base.PkgId(mod) => mod for mod in modules if Base.moduleroot(mod) === mod)
 
 """Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
 struct OutsideFrame <: Exception end
@@ -535,14 +545,29 @@ const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false, Roots())
 
 """
 `CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `owned`
-files; read and write without frame take `nothing`.
+files; read and write without frame take `nothing`. Read takes package modules from `roots`; write takes none.
 """
-function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned, false)
+function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned}, roots::Roots)::CacheSerializer{<:IO, Nothing}
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned, false, roots)
+end
+
+"""
+Module that `serialize_module` wrote, its package root from `roots` of `serializer` when there (`Roots`). Stdlib read
+takes `Base.root_module`, which gives original package in place of copy.
+"""
+function Serialization.deserialize_module(serializer::CacheSerializer)::Module
+    key = deserialize(serializer)
+    name = String(deserialize(serializer)::Symbol)
+    id = isnothing(key) ? Base.PkgId(name) : Base.PkgId(Base.UUID(key), name)
+    mod = get(() -> Base.root_module(id), serializer.roots, id)
+    while (next = deserialize(serializer)) !== ()
+        mod = getglobal(mod, next::Symbol)::Module
+    end
+    return mod
 end
 
 """
@@ -684,7 +709,7 @@ Serialization.deserialize(serializer::CacheSerializer, ::Type{IntrinsicName})::C
 
 """Write `data` to `io` through `CacheSerializer`, header first."""
 function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
-    serializer = CacheSerializer(io, nothing, nothing)
+    serializer = CacheSerializer(io, nothing, nothing, Roots())
     Serialization.writeheader(serializer)
     serialize(serializer, data)
     return nothing
@@ -696,7 +721,7 @@ serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); writ
 """Bytes of `data` that digests hash: `serialized` with global and type names ranked (`stable_name`)."""
 function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
     buffer = IOBuffer()
-    serializer = CacheSerializer(buffer, nothing, nothing)
+    serializer = CacheSerializer(buffer, nothing, nothing, Roots())
     serializer.stable = true
     Serialization.writeheader(serializer)
     serialize(serializer, data)
@@ -709,7 +734,7 @@ Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when spa
 """
 function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Nothing, Vector{UInt8}}
     buffer = IOBuffer()
-    serializer = CacheSerializer(buffer, frame, owned)
+    serializer = CacheSerializer(buffer, frame, owned, Roots())
     Serialization.writeheader(serializer)
     try
         serialize(serializer, data)
@@ -720,9 +745,12 @@ function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Not
     return take!(buffer)
 end
 
-"""Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`."""
-function deserialized(::Type{T}, io::IO, frame::Union{Nothing, Frame} = nothing)::T where {T}
-    return deserialize(CacheSerializer(io, frame, nothing))::T
+"""
+Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`.
+Package modules come from `roots` (`Roots`).
+"""
+function deserialized(::Type{T}, io::IO, frame::Union{Nothing, Frame}, roots::Roots)::T where {T}
+    return deserialize(CacheSerializer(io, frame, nothing, roots))::T
 end
 
 function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothing
@@ -793,7 +821,7 @@ function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root:
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing
-    return deserialize(isnothing(root) ? CacheSerializer(io, nothing, nothing) : CacheSerializer(io, ROOT_MARK, something(root)))::T
+    return deserialize(isnothing(root) ? CacheSerializer(io, nothing, nothing, Roots()) : CacheSerializer(io, ROOT_MARK, something(root)))::T
 end
 
 """
@@ -802,7 +830,7 @@ none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entr
 """
 function store!(directory::String, name::String, key::String, value::T; root::Union{Nothing, String})::Nothing where {T}
     buffer = IOBuffer()
-    serializer = isnothing(root) ? CacheSerializer(buffer, nothing, nothing) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
+    serializer = isnothing(root) ? CacheSerializer(buffer, nothing, nothing, Roots()) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
     Serialization.writeheader(serializer)
     serialize(serializer, value)
     bytes = take!(buffer)

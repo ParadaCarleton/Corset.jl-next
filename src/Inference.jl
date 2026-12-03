@@ -824,6 +824,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
+    roots = Cache.package_roots(package.modules)
     runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root, something(store).tally), something(store).saved)
     # Count compares summaries run infers again with saved ones, so it reads them before run replaces them.
     tally = isnothing(runtime) ? nothing : store_context(something(runtime)).tally
@@ -884,7 +885,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             else
                 source, bytes, record = something(kept)
                 frame = entry_frame(source, site)
-                inferred = deserialized(Inferred, IOBuffer(bytes), frame)
+                inferred = deserialized(Inferred, IOBuffer(bytes), frame, roots)
                 push!(stored, StoredUnit(site, call_signature, record, frame, length(typed)))
                 isnothing(tally) || tally!(tally, Outcome.stored, 0.0)
             end

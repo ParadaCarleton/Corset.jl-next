@@ -2,13 +2,14 @@
 
 """
 Package `modules`, real project `root` that store paths count from (`stored_path`), meaning of each package name
-(`meanings`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
+(`meanings`), their roots for store reads (`Cache.Roots`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
 `method_index`, and digests by method id or staged key.
 """
 struct StoreMemo
     modules::Set{Module}
     root::String
     meanings::Dict{String, String}
+    roots::Cache.Roots
     named::IdDict{Any, Bool}
     ids::IdDict{Method, String}
     codes::Dict{String, String}
@@ -16,7 +17,7 @@ end
 
 """Store memo of `package` at project `root` that starts with id of each method of `index` (`method_index`)."""
 StoreMemo(package::PackageFacts, index::AbstractDict{String, Method}, root::String)::StoreMemo =
-    StoreMemo(Set(package.modules), root, meanings(package), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
+    StoreMemo(Set(package.modules), root, meanings(package), Cache.package_roots(package.modules), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
 
 """Method instance compiler edge `edge` stands for; `nothing` for other edge (binding, method-table lookup)."""
 function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInstance}

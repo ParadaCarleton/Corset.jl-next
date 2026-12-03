@@ -61,7 +61,7 @@ text and named root modules per type (`type_text!`), owner texts and their diges
 (`node_text!`), closure keys for lookup (`Closure`), answers of `names_package!`, native inference edges of each
 instance run inferred (`inferred!`), instances of units method store served (`stored`), callees whose throw helper
 verdict each instance read (`helper!`), instances whose cut read model-type inference (`stand_in_cut!`), keys of
-entries that hit, and text of alias methods outside Core (`alias_text`).
+entries that hit, text of alias methods outside Core (`alias_text`), and package roots for entry reads (`Cache.Roots`).
 """
 struct Lookup
     library::Library
@@ -78,6 +78,7 @@ struct Lookup
     modeled::Base.IdSet{Core.MethodInstance}
     hits::Set{String}
     aliases::String
+    roots::Cache.Roots
 end
 
 """
@@ -127,7 +128,7 @@ function start_run(journal::Union{Nothing, Journal}, modules::AbstractVector{Mod
         Lookup(
             library, IdDict{Core.MethodInstance, String}(), IdDict{Any, Tuple{String, Vector{Module}}}(), IdDict{Module, Union{Nothing, Vector{String}}}(),
             IdDict{Module, Union{Nothing, String}}(), IdDict{Any, Tuple{String, Vector{Any}}}(), Closure(Base.IdSet{Core.MethodInstance}()), IdDict{Any, Bool}(), IdDict{Core.MethodInstance, Vector{Any}}(),
-            Base.IdSet{Core.MethodInstance}(), IdDict{Core.MethodInstance, Vector{Any}}(), Base.IdSet{Core.MethodInstance}(), Set{String}(), alias_text(),
+            Base.IdSet{Core.MethodInstance}(), IdDict{Core.MethodInstance, Vector{Any}}(), Base.IdSet{Core.MethodInstance}(), Set{String}(), alias_text(), Cache.package_roots(modules),
         ),
         work_limit,
     )

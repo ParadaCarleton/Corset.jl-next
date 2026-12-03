@@ -51,8 +51,17 @@ end
 - One process per run. Corset loads target into its own process, as Aqua.jl and JET do, so later stages read compiler state directly.
 - Fresh process only: no `Corset.check()` inside `runtests.jl`. Test code would change method table, and `--code-coverage` changes optimized IR, so findings would depend on what ran before.
 - REPL entry `Corset.check(path)` runs in calling process: no relaunch, no package images. Session keeps Corset code compiled and target loaded.
-- REPL check takes package that session loaded. Revise that tracks package applies edits first. Otherwise edit after package load fails check: loaded methods keep old code. Package without image fails check too: edits cannot show.
-- REPL check describes package files: package that holds methods defined at REPL prompt fails check. Guard is partial: `Core.eval` and methods on Base functions pass.
+- REPL check takes package that session loaded while files of package and loaded extensions match their images. After edit, load without image, method defined at REPL, or extension Julia did not activate, check loads copy instead, as Pluto loads notebook into fresh workspace module.
+- Copy: current package text evaluated into fresh root module with package name and UUID. Table of loaded packages keeps loaded module, so session code keeps running old code.
+- Table holds copies only while extension copies load and while ExplicitImports.jl reads modules (`with_copies`). Extension copy then binds copy of its parent, and `Base.get_extension` finds extension copies. Package import of own name binds copy without table: Julia resolves it by module root.
+- ExplicitImports.jl read holds `require_lock`, so load in other task never binds copy. Extension load runs without it, as Julia runs package code: other task that loads dependent without image meanwhile can bind copy.
+- Retire deletes methods that copy files define in other modules (`@eval Base`) between start and end of copy load. Method other task defines from same file in that window goes too. Revise defines methods from REPL hook only, which waits for check.
+- Copy load hides copy files from include callbacks: Revise would track them as package files.
+- After rules run, copy methods on functions outside copy go: those that can replace loaded method before check returns, rest in background task. Deletion restores loaded method that copy method replaced. Next load waits for background task. Load of other check waits while copies of earlier check are live. Check that copy code or task it starts begins fails: it would wait for own copies. Such task keeps mark after retire.
+- Copy top-level code and `__init__` run in session: effects outside package module (`ENV`, registries) stay. `__init__` that takes process resource loaded package holds (port, lock file) fails in copy: check reports `load-error` that fresh process does not.
+- Copy limits: loaded methods outside package module stay visible to copy analysis. Error only precompilation raises (method overwrite) passes copy. Inner module `__init__` runs as module closes. `Base.get_extension` in copy code returns loaded extension. Trigger load activates loaded extension too.
+- REPL check describes package files. Method defined at REPL prompt makes package stale, so copy leaves it out.
+- Other `Core.eval` or `include_string` into unedited package changes loaded module, and check reads it.
 - REPL check keeps own cache: session definitions can shape its entries, so `corset check` never reads them. REPL sessions share it: delete `Corset.Session.session_cache()` to drop entries that `Core.eval` methods shaped.
 - REPL check fails when coverage or allocation tracking covers checked path: tracking changes optimized code.
 - REPL check keeps crash journal of checked path across sessions. After Julia abort, next check prints note and skips crashed inference. Edit to any file that discovery finds starts new journal. Computed `include` resolves at load, so its edit alone keeps journal.
@@ -117,7 +126,7 @@ Files, as Cargo picks targets:
 - File: file and every file it includes.
 - Other directory: Julia files under it, without hidden directories, symbolic links and nested projects.
 - Include path: string literal, `@__DIR__` or `joinpath` of those. Computed path or missing file goes to coverage line.
-- Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them.
+- Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them. Copy load records them as it includes them.
 - Computed include outside branch, loop, `try`, macro call and function body then leaves coverage line: it ran on load.
 - Included file outside project root goes to coverage line: cache key leaves it out.
 - Missing module or extension file is config error.
