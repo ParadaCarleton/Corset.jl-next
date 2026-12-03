@@ -494,6 +494,22 @@ Core.eval(
         end
     end
 
+    @testset "renumbered names" begin
+        # Edit above keyword function renumbers its body (`##kw#1` to `##kw#2`); digests keep entry, so read must follow.
+        renumbered(added::Expr)::Module = redirect_stderr(() -> Core.eval(Main, Expr(:module, true, :RenumberedNames, Expr(:block, added, :(kw(x::Int; by::Int = 1) = x + by)))), devnull)
+        body_name(mod::Module)::Symbol = only(name for name in names(mod; all = true) if startswith(String(name), "#kw#"))
+        entry_data(mod::Module)::Vector{Any} = Any[Tuple{Type, Type}[(Tuple{typeof(getglobal(mod, body_name(mod))), Int}, Int)], GlobalRef(mod, body_name(mod))]
+        before = renumbered(Expr(:block))
+        kept = invokelatest(Cache.serialized, invokelatest(entry_data, before))
+        after = renumbered(:(first_kw(x::Int; step::Int = 2) = x * step))
+        @test invokelatest(body_name, before) == Symbol("#kw#1")
+        @test invokelatest(body_name, after) == Symbol("#kw#2")
+        @test invokelatest(Cache.deserialized, Vector{Any}, IOBuffer(kept), nothing, Cache.Roots()) == invokelatest(entry_data, after)
+        # Rank that load lacks fails loud: digests should have dropped entry.
+        redirect_stderr(() -> Core.eval(Main, :(module RenumberedNames end)), devnull)
+        @test_throws ErrorException invokelatest(Cache.deserialized, Vector{Any}, IOBuffer(kept), nothing, Cache.Roots())
+    end
+
     @testset "prune" begin
         mktempdir() do directory
             names = [bytes2hex(rand(RandomDevice(), UInt8, 16)) for _ in 1:3]
