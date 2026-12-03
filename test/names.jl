@@ -162,6 +162,12 @@ loop_shape(name::Symbol)::Vector{Tuple{String, Confidence.T}} = [(write.callee, 
     @test count(spot -> spot.cause == Effects.OFFSET_UNMAPPED, SPOTS) == 1 && isempty(effects(:generated_shifting).indices.unproven)
 end
 
+@testset "lower-bounded type variable" begin
+    # `typeintersect` with offset stand-in overflows stack in Julia 1.13: unit skips offset inference.
+    spot = only(spot for spot in SPOTS if spot.cause == Effects.OFFSET_LOWER_BOUND)
+    @test spot.span == effects(:bounded_pick).site.span && isempty(effects(:bounded_pick).indices.unproven)
+end
+
 @testset "index contract" begin
     contract = only(effects(:picked_at).indices.contracts)
     @test (contract.index, contract.element, contract.array, contract.position, contract.count) == (2, false, 1, 1, 1)
