@@ -1,6 +1,7 @@
 # Method store on Salsa.jl: lazy inputs digest package code; unit queries keep entries that run made and read inputs they name.
 
 using Salsa: Salsa, @declare_input, @derived
+using Printf: @sprintf
 
 """
 Outcome of unit in run with method store: store served it (`stored`), or run inferred it. Store held no summary
@@ -19,10 +20,10 @@ struct Tally
 end
 
 """Tally with no units."""
-Tally() = Tally(Dict(outcome => 0 for outcome in instances(Outcome.T)), Dict(outcome => 0.0 for outcome in instances(Outcome.T)))
+Tally()::Tally = Tally(Dict(outcome => 0 for outcome in instances(Outcome.T)), Dict(outcome => 0.0 for outcome in instances(Outcome.T)))
 
 """Count unit with `outcome` whose inference took `seconds` in `tally`."""
-function tally!(tally::Tally, outcome::Outcome.T, seconds::Float64)::Nothing
+function tally!(tally::Tally, outcome::Outcome.T, seconds::Real)::Nothing
     tally.units[outcome] += 1
     tally.seconds[outcome] += seconds
     return nothing
@@ -245,7 +246,7 @@ Outcome of unit under store `key` that run inferred, from store `entry` it made 
 `saved` summaries (`saved_summaries`); `record` when store held summary and run needs record alone (`unrecorded`).
 Equal summary is `isequal`, as Salsa backdates value.
 """
-function inferred_outcome(saved::AbstractDict{String, Tuple{Source, Vector{UInt8}}}, key::String, entry::Union{Nothing, Entry}, unrecorded::Bool)::Outcome.T
+function inferred_outcome(saved::AbstractDict{String, <:Tuple{Source, AbstractVector{UInt8}}}, key::String, entry::Union{Nothing, Entry}, unrecorded::Bool)::Outcome.T
     isnothing(entry) && return Outcome.entryless
     unrecorded && return Outcome.record
     old = get(saved, key, nothing)
