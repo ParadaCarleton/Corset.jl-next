@@ -27,6 +27,10 @@ const Positive = OneBasedRangePositive
     @test all(iszero, Negative.zeroed!(EvilArray(copy(matrix))))
     @test Negative.first_positive(EvilArray(ints)) == 5
     @test Negative.largest(EvilArray(floats)) == 3.0
+    rising = EvilArray(floats)
+    @test Negative.first_rising(rising, rising .+ 0.5) == Negative.first_rising(floats, floats .+ 0.5) == 3.5
+    @test Negative.first_nonzero_column(EvilArray([0.0 2.0; 0.0 4.0])) == 2.0
+    @test Negative.best_at(EvilArray(floats)) == 3.0
     offset = EvilArray(floats)
     @test Negative.simd_total(offset, similar(offset) .= offset) == Negative.simd_total(floats, floats)
     @test Negative.column_sums(EvilArray(matrix)) == Negative.column_sums(matrix) == [4.0, 6.0]
@@ -53,6 +57,7 @@ end
     @test_throws BoundsError Positive.trace(EvilArray(matrix))
     @test_throws BoundsError Positive.picked(Positive.Picks([1, 2]), EvilArray(floats))
     @test_throws BoundsError Positive.first_at_least(EvilArray(ints), 3)
+    @test_throws BoundsError Positive.first_negative(EvilArray(floats))
     evil = EvilArray(ints)
     @test_throws BoundsError Positive.parent_of(evil, lastindex(evil))
     @test_throws BoundsError Positive.prefix(evil, 2)
@@ -158,4 +163,19 @@ end
     @test Effects.one_per_element([(store, :xs, (1, 2)), (read, :xs, (1, 3))], file) == [store, read]
     next_line = fact(12, 12, Precision.line, Confidence.definite)
     @test Effects.one_per_element([(next_line, :xs, :i), (read, :xs, :i)], file) == [next_line, read]
+end
+
+@testset "search over index range proves key only when keys equal elements" begin
+    @test Effects.self_keyed(Base.OneTo{Int})
+    @test Effects.self_keyed(typeof(axes(EvilArray([1, 2]), 1)))
+    @test Effects.self_keyed(Base.IdentityUnitRange{UnitRange{Int}})
+    # `UnitRange` axis `0:2` has keys `1:3`; offset range over it shifts both.
+    @test !Effects.self_keyed(UnitRange{Int})
+    @test !Effects.self_keyed(Effects.IdOffsetRange{Int, UnitRange{Int}})
+    @test Effects.self_keyed(CartesianIndices{2, Tuple{Base.OneTo{Int}, Base.OneTo{Int}}})
+    @test !Effects.self_keyed(CartesianIndices{1, Tuple{UnitRange{Int}}})
+    @test Effects.self_keyed(LinearIndices{1, Tuple{Base.OneTo{Int}}})
+    @test !Effects.self_keyed(AbstractUnitRange{Int})
+    @test !Effects.self_keyed(Vector{Int})
+    @test !Effects.self_keyed(Union{Base.OneTo{Int}, UnitRange{Int}})
 end

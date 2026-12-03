@@ -775,6 +775,12 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <p>Base results that index <code>x</code>: <code>findfirst</code>, <code>findnext</code>, <code>findall</code>, <code>argmin</code>, <code>argmax</code>, <code>searchsorted*</code>, <code>sortperm</code>.</p>
 </li>
 <li>
+<p>Search over index collection finds key of collection. Key equals element only for <code>OneTo</code>, <code>IdentityUnitRange</code>, <code>Slice</code>, <code>IdOffsetRange</code> over such range, and <code>CartesianIndices</code> or vector <code>LinearIndices</code> of such ranges. Then <code>findfirst(p, eachindex(x))</code> indexes <code>x</code>.</p>
+</li>
+<li>
+<p><code>UnitRange</code> index collection gives no proof: axis <code>0:2</code> has keys <code>1:3</code>. <code>argmax(f, eachindex(x))</code> gives element of domain, so it indexes <code>x</code>.</p>
+</li>
+<li>
 <p>Closure: <code>i ± k</code>, <code>prevind</code>, <code>nextind</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, midpoint <code>lo + (hi - lo) ÷ 2</code>, range between indices of <code>x</code>, loop variable over such range.</p>
 </li>
 <li>

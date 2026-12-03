@@ -81,6 +81,20 @@ function largest(xs::AbstractVector{Float64})
     return xs[i]
 end
 
+# Search over index range finds key of range, which equals its element: index of each array.
+function first_rising(xs::AbstractVector{Float64}, ys::AbstractVector{Float64})
+    free = findfirst(i -> xs[i] < ys[i], eachindex(xs, ys))
+    return isnothing(free) ? 0.0 : ys[free]
+end
+
+function first_nonzero_column(m::AbstractMatrix{Float64})
+    column = findfirst(j -> !iszero(m[begin, j]), axes(m, 2))
+    return isnothing(column) ? 0.0 : m[begin, column]
+end
+
+# `argmax(f, domain)` picks element of domain.
+best_at(xs::AbstractVector{Float64}) = xs[argmax(i -> xs[i], eachindex(xs))]
+
 function simd_total(xs::AbstractVector{Float64}, ys::AbstractVector{Float64})
     s = 0.0
     @simd for i in eachindex(xs, ys)

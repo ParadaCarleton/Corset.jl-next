@@ -159,6 +159,8 @@ Each index into array needs proof unless inferred `axes` type of array is `OneTo
 - Index of `x`: value that stays in index range of `x`. Rule follows SSA values of typed code.
 - Sources: `eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`, `CartesianIndices(x)`.
 - Base results that index `x`: `findfirst`, `findnext`, `findall`, `argmin`, `argmax`, `searchsorted*`, `sortperm`.
+- Search over index collection finds key of collection. Key equals element only for `OneTo`, `IdentityUnitRange`, `Slice`, `IdOffsetRange` over such range, and `CartesianIndices` or vector `LinearIndices` of such ranges. Then `findfirst(p, eachindex(x))` indexes `x`.
+- `UnitRange` index collection gives no proof: axis `0:2` has keys `1:3`. `argmax(f, eachindex(x))` gives element of domain, so it indexes `x`.
 - Closure: `i ± k`, `prevind`, `nextind`, `min`, `max`, `clamp`, midpoint `lo + (hi - lo) ÷ 2`, range between indices of `x`, loop variable over such range.
 - Index argument stays caller's index through `i ± k`. Choice (`min`, `clamp`, range bound) of argument and literal is absolute: `x[1:i]` needs proof.
 - In choice, index argument matches any array: `min(i, lastindex(x))` indexes `x`, `min(i, firstindex(y))` indexes `y`.

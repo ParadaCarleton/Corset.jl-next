@@ -1,7 +1,7 @@
 # Index proof of `one-based-range` (F36; `types.md`, Index proof): index into array with offset axes comes from them.
 
 using ..StandIns: StandIns
-using OffsetArrays: OffsetArray
+using OffsetArrays: OffsetArray, IdOffsetRange
 
 """Root of absolute index: literal, `length`, `size`, `enumerate` counter. It indexes no array."""
 struct Absolute end
@@ -70,6 +70,20 @@ function offset_axes!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
         axes_type = Base.infer_return_type(axes, Tuple{type}; interp = Interpreter(Base.get_world_counter()))  # corset: allow inference-dependent -- inferred axes type decides proof need by design
         !(axes_type !== Union{} && axes_type <: Tuple{Vararg{Base.OneTo}})
     end
+end
+
+"""
+Whether index collection of `type` has keys equal to its elements by construction: `OneTo`, `IdentityUnitRange`,
+`Slice`, `IdOffsetRange` over such range, or `CartesianIndices` or vector `LinearIndices` of such ranges. Other range
+type can hold other keys: `UnitRange` axis `0:2` has keys `1:3`.
+"""
+function self_keyed(@nospecialize(type::Any))::Bool
+    type isa DataType || return false
+    type <: Union{Base.OneTo, Base.IdentityUnitRange, Base.Slice} && return true
+    # `IdOffsetRange(5:7, 0)` holds 5:7 at keys 1:3.
+    type <: IdOffsetRange && return self_keyed(type.parameters[2])
+    type <: Union{CartesianIndices, LinearIndices{1}} && return all(self_keyed, fieldtypes(fieldtype(type, :indices)))
+    return false
 end
 
 """Claims with array roots, which prove index; `Absolute` and `Trusted` claims say where index came from."""
@@ -232,8 +246,8 @@ function call_claims(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
     callee in INDEX_COLLECTIONS && return union(Claims(), (index_claims(proof, array, (0,)) for array in arrays(proof, operands))...)
     callee === pairs && count == 1 && return index_claims(proof, first_operand, (0, 1))
     callee === axes && return count == 1 ? axes_claims(proof, first_operand) : dimension_claims(proof, operands, (0,))
-    # `argmax(f, domain)` gives element of domain, not index.
-    callee in (argmin, argmax) && count != 1 && return Claims()
+    # `argmax(f, domain)` gives element of domain.
+    callee in (argmin, argmax) && count != 1 && return stepped(operand_claims(proof, operands[2]), 0)
     callee in FOUND_INDEX && return found_claims(proof, operands, ())
     callee in FOUND_INDICES && return found_claims(proof, operands, (0,))
     callee in (findmax, findmin) && return found_claims(proof, operands, (2,))
@@ -277,10 +291,17 @@ function axes_claims(proof::Proof, @nospecialize(array::Any))::Claims
     return Claims(Claim(root(proof, array), dimension, (dimension, 0)) for dimension in 1:count)
 end
 
-"""Claims of search result of first array operand at `path`: `findfirst(pred, x)` indexes `x`."""
+"""
+Claims of search result of first array operand at `path`: `findfirst(pred, x)` indexes `x`. Search over index
+collection whose keys equal its elements (`self_keyed`: `eachindex(x)`, `axes(x, d)`) finds element too.
+"""
 function found_claims(proof::Proof, operands::AbstractVector{Any}, path::Tuple{Vararg{Integer}})::Claims
     found = arrays(proof, operands)
-    return isempty(found) ? Claims() : index_claims(proof, first(found), path)
+    isempty(found) && return Claims()
+    claims = index_claims(proof, first(found), path)
+    self_keyed(operand_type(proof.walk, first(found))) || return claims
+    elements = stepped(operand_claims(proof, first(found)), 0)
+    return union!(claims, foldr((step, inner) -> prefixed(inner, step), path; init = elements))
 end
 
 """`length(x)`, `size(x, d)` and `ndims(x)` are absolute; `size(x)` holds absolute count in each field."""
