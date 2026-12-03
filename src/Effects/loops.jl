@@ -111,8 +111,8 @@ function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), 
     type = operand_type(walk, written)
     callee === setindex! && type <: AbstractArray && return nothing
     callee in DELETE_FUNCTIONS && any(safe -> type <: safe, DELETION_SAFE) && return nothing
-    relation == Overlap.unknown && return (string(nameof(callee)), nothing)
-    return (string(nameof(callee)), (same && callee in RESIZE_FUNCTIONS) ? Confidence.definite : Confidence.possible)
+    relation == Overlap.unknown && return (string(nameof(callee))::String, nothing)
+    return (string(nameof(callee))::String, (same && callee in RESIZE_FUNCTIONS) ? Confidence.definite : Confidence.possible)
 end
 
 """

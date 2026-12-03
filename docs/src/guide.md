@@ -116,6 +116,7 @@ New findings fail the run as usual.
 A baseline entry has no line number. It records the rule, the file, the enclosing definition and a hash of the code.
 Edits in other parts of the file keep the entry valid.
 An entry that matches no finding is stale and fails the run. Run `corset baseline` again to remove it.
+An entry of a rule that the run leaves at `allow` is not stale: the run did not check that rule.
 
 ## Fixes
 

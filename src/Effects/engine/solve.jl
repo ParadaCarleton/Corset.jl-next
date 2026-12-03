@@ -2,8 +2,8 @@
 IR of instance before specialization, source statement index of each IR statement, frame debuginfo of library code
 (`library_line`; `nothing` outside it), call outcome of each statement, whether each statement builds thrown value only
 (`message_statements`), whether code uses value of each statement, whether stand-ins cut path of its own code
-(`engine.md`, Stand-in cuts), and `shortcut`: compiler effects prove empty summary (`proven_empty!`). Only unit keeps
-body with shortcut: its call facts need code.
+(`engine.md`, Stand-in cuts), `shortcut`: compiler effects prove empty summary (`proven_empty!`), and `returns`:
+inference gives instance return type other than `Union{}`. Only unit keeps body with shortcut: its call facts need code.
 """
 struct Body
     ir::CC.IRCode
@@ -14,11 +14,12 @@ struct Body
     used::Vector{Bool}
     cut::Bool
     shortcut::Bool
+    returns::Bool
 end
 
 """
 Code of variant for solve: specialized IR, statement lines, library debuginfo, outcomes, message statements, used
-statements, cut and shortcut of its body, and variants each call reaches.
+statements, variants each call reaches, and cut, shortcut and `returns` of its body.
 """
 struct Code
     ir::CC.IRCode
@@ -30,10 +31,16 @@ struct Code
     callees::Vector{Vector{Variant}}
     cut::Bool
     shortcut::Bool
+    returns::Bool
 end
 
-"""Instance whose compiler effects prove empty summary (`engine.md`, Compiler effects): engine skips own analysis."""
-struct Shortcut end
+"""
+Instance whose compiler effects prove empty summary (`engine.md`, Compiler effects): engine skips own analysis.
+`returns`: inference gives return type other than `Union{}`.
+"""
+struct Shortcut
+    returns::Bool
+end
 
 """
 Closure key state of one phase (`closure_key!`): component key per node of native edge graph (`nothing` when closure
@@ -304,7 +311,9 @@ function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, 
     # Statement compiler inserted has no source statement: its uses after compaction count.
     used = [iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
     debuginfo = method isa Method && library_line(run, method) ? frame.src.debuginfo : nothing
-    return Body(ir, lines, debuginfo, outcomes, message_statements(users, throw_sinks!(run, frame.linfo, ir)), used, cut, shortcut)
+    # Call that never returns leaves its block reached, so `return` after it stays in IR: inferred type tells.
+    returns = frame.bestguess !== Union{}
+    return Body(ir, lines, debuginfo, outcomes, message_statements(users, throw_sinks!(run, frame.linfo, ir)), used, cut, shortcut, returns)
 end
 
 """
@@ -345,7 +354,7 @@ function stand_in_cut!(run::Run, frame::CC.InferenceState)::Bool
     Base.hasgenerator(method) && return true
     modeled = Inference.instance(method, model_type(instance.specTypes))
     isnothing(modeled) || push!(run.cache.modeled, instance)
-    reference = isnothing(modeled) ? nothing : CC.typeinf_frame(run.interpreter, modeled, false)
+    reference = isnothing(modeled) ? nothing : Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, modeled, false)::Union{Nothing, CC.InferenceState}
     isnothing(reference) && return true
     return any(index -> reference.src.ssavaluetypes[index] !== Union{}, failing) || any(index -> !(reference.src.code[index] isa Core.Const), dead)
 end
@@ -431,7 +440,7 @@ journal_key!(run::Run, instance::Core.MethodInstance)::String = "effects\n" * fi
 Body of inference `frame` whose own code stand-ins `cut`, or shortcut when its compiler effects prove empty summary
 (`proven_empty!`). Compiler effects hold for stand-ins only, so cut instance gets no shortcut.
 """
-instance_body!(run::Run, frame::CC.InferenceState, cut::Bool)::Union{Body, Shortcut} = !cut && proven_empty!(run, frame) ? Shortcut() : frame_body!(run, frame, cut, false, false)
+instance_body!(run::Run, frame::CC.InferenceState, cut::Bool)::Union{Body, Shortcut} = !cut && proven_empty!(run, frame) ? Shortcut(frame.bestguess !== Union{}) : frame_body!(run, frame, cut, false, false)
 
 """
 Body of unit with inference `frame` whose own code stand-ins `cut`: every call stays, and shortcut (`instance_body!`)
@@ -449,7 +458,7 @@ function inferred!(run::Run, instance::Core.MethodInstance)::Union{Tuple{CC.Infe
     key = isnothing(journal) ? "" : journal_key!(run, instance)
     isnothing(journal) || !(key in journal.crashed) || return "inference crashed process"
     isnothing(journal) || record!(journal, start_record(key, method_label(instance.def::Method), true))
-    frame = CC.typeinf_frame(run.interpreter, instance, false)
+    frame = Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, instance, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) || (run.cache.edges[instance] = frame.edges)
     # Model-type inference of cut check runs inside journal record too; library cache can spare it.
     cut = !isnothing(frame) && get!(() -> stored_or_cut!(run, instance, frame), run.cuts, instance)
@@ -587,7 +596,7 @@ function variant_code(run::Run, variant::Variant, body::Body)::Code
             _ => nothing
         end
     end
-    return Code(ir, body.lines, body.debuginfo, outcomes, body.message, body.used, callees, body.cut, body.shortcut)
+    return Code(ir, body.lines, body.debuginfo, outcomes, body.message, body.used, callees, body.cut, body.shortcut, body.returns)
 end
 
 """Outcomes of `body` that specialized `ir` keeps: statement that specialization drops (`drop_unreached`) has none."""
@@ -609,7 +618,7 @@ function reach!(run::Run, roots::AbstractVector{Variant})::Vector{Variant}
         push!(order, variant)
         slot = get!(Slot, run.slots, variant)
         stored = stored_summary!(run, variant)
-        isnothing(stored) || (slot.summary = stored; continue)
+        isnothing(stored) || (slot.summary = stored; slot.solved = true; continue)
         body = body!(run, first(variant))
         body isa Body || continue
         code = run.codes[variant] = variant_code(run, variant, body)
@@ -668,7 +677,7 @@ function named_summary(run::Run, variant::Variant)::Summary
     method = first(variant).def::Method
     open, subject = open_summary(Int(method.nargs), BUDGET), named_subject(method, run.codes[variant].ir)
     writes = isnothing(subject) ? Accesses() : Accesses((Place.At(Root.Parameter(subject), NO_STEPS), true, EffectKind.memory) => Effect(CODE_DOUBT, 0, ""))
-    return Summary(writes, open.reads, open.edges, open.backing, open.spread, open.bound, open.callbacks, open.result, open.fresh, true, open.cut, open.held, open.thrown, open.unguarded, open.rng)
+    return Summary(writes, open.reads, open.edges, open.backing, open.spread, open.bound, open.callbacks, open.result, open.fresh, true, open.cut, open.returns, open.balance, open.rng)
 end
 
 """
@@ -680,7 +689,8 @@ function variant_summary!(run::Run, variant::Variant, flush::Bool)::Tuple{Summar
     method, slot = first(variant).def::Method, run.slots[variant]
     slot.over_budget && return named_summary(run, variant), Set{Variant}()
     flow, callees = variant_flow(run, variant, flush, false)
-    over_budget(flow) || return summarize!(flow, method, callees, draw_site!(flow, callees, run.codes[variant], first(variant)), draw_paths!(run, flow, callees)), callees.read
+    code = run.codes[variant]
+    over_budget(flow) || return summarize!(flow, method, callees, code.returns, draw_site!(flow, callees, code, first(variant)), draw_paths!(run, flow, callees)), callees.read
     slot.over_budget = true
     return named_summary(run, variant), callees.read
 end
@@ -724,7 +734,7 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
     queued, reruns = Set(queue), Dict{Variant, Int}()
     for member in members
         body = run.bodies[first(member)]
-        run.slots[member].summary = body isa String ? open_summary(Int((first(member).def::Method).nargs), body) : empty_summary(member in queued)
+        run.slots[member].summary = body isa String ? open_summary(Int((first(member).def::Method).nargs), body) : empty_summary(member in queued, body.returns)
     end
     readers = Dict(member => Variant[] for member in members)
     while !isempty(queue)
@@ -732,6 +742,8 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
         delete!(queued, member)
         summary, read = variant_summary!(run, member, false)
         for callee in read
+            # Call graph solves callee components first, so summary from outside cycle is final.
+            haskey(readers, callee) || run.slots[callee].solved || error("$(first(member)) read summary of $(first(callee)) before its component solved")
             haskey(readers, callee) && !(member in readers[callee]) && push!(readers[callee], member)
         end
         reruns[member] = get(reruns, member, 0) + 1
@@ -742,6 +754,7 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
             reader in queued || (push!(queue, reader); push!(queued, reader))
         end
     end
+    foreach(member -> run.slots[member].solved = true, members)
     return nothing
 end
 
@@ -881,8 +894,8 @@ function solve!(run::Run, roots::AbstractVector{Variant}; workers::Integer = Thr
         found = components(successors)
         after_successors(component_graph(successors, found); workers) do component
             members = order[found[component]]
-            # Only hit has summary before its component solves.
-            all(member -> !isnothing(run.slots[member].summary), members) || solve_cycle!(run, members)
+            # Hit, or component of earlier solve of run, is solved already.
+            all(member -> run.slots[member].solved, members) || solve_cycle!(run, members)
         end
     end
     return nothing

@@ -344,7 +344,11 @@ function findings(facts::FactSet)::Vector{Finding}
     modules = Set(package.modules)
     # Default arguments give one definition several methods; each annotation reports once, with uses of all.
     definitions = IdDict{SyntaxNode, Vector{Method}}()
-    foreach(site -> isnothing(site.node) || push!(get!(Vector{Method}, definitions, site.node), site.method), package.methods)
+    for site in package.methods
+        # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
+        node = site.node
+        isnothing(node) || push!(get!(Vector{Method}, definitions, node), site.method)
+    end
     # Fixes of every method come first: blocker of one method needs fixes of others.
     edits, reports, order = IdDict{Method, Union{Nothing, Vector{Edit}}}(), IdDict{SyntaxNode, Report}(), SyntaxNode[]
     for site in package.methods

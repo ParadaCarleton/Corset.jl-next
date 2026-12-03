@@ -251,7 +251,7 @@ function call_result!(edges::AbstractVector{Any}, types::AbstractVector{Any})::T
     for match in matches
         instance = CC.specialize_method(match::Core.MethodMatch)
         push!(edges, instance)
-        result = Union{result, something(CC.typeinf_type(interpreter, instance), Any)}
+        result = Union{result, something(Base.inferencebarrier(CC.typeinf_type)(interpreter, instance), Any)}
     end
     return result
 end
@@ -367,7 +367,7 @@ function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, s
     end
     frame = CC.InferenceState(CC.InferenceResult(instance, CC.typeinf_lattice(interpreter)), source, #=cache_mode=# :no, interpreter)
     isnothing(frame) && return nothing
-    CC.typeinf(interpreter, frame)
+    Base.inferencebarrier(CC.typeinf)(interpreter, frame)
     append!(edges, frame.edges)
     return CC.is_inferred(frame) ? frame.src : nothing
 end

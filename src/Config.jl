@@ -6,10 +6,10 @@ command-line flags. Rule level beats group level.
 """
 module Config
 
-using Configurations: @option, from_dict
+using Configurations: Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
 using TOML: TOML
-using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban
+using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, Stage
 
 """Lint level, as in Clippy: `deny` findings fail run; `allow` findings are not reported."""
 @enumx Level allow warn deny
@@ -29,6 +29,8 @@ Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: "
     pattern::Union{Nothing, String} = nothing
     name::Union{Nothing, String} = nothing
     reason::String
+    # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
+    BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String)::BanTable = new(pattern, name, reason)
 end
 
 """
@@ -42,24 +44,52 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
     levels::Dict{String, String} = Dict{String, String}()
     banned::Union{Nothing, Vector{BanTable}} = nothing
     precompile_workload::Union{Nothing, Bool} = nothing
+    # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
+    function Table(
+            kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
+            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool},
+        )::Table
+        return new(kind, confidence, fix_tier, levels, banned, precompile_workload)
+    end
 end
 
-"""Command-line settings; each beats config file value."""
+# Typed field reads: Configurations default ends in `convert(T, ::Any)`, which later packages invalidate.
+"""Text or switch field `name` of option type `O`; other TOML value is conversion error."""
+function Configurations.from_dict(::Type{O}, ::OptionField{name}, ::Type{T}, setting::Any)::T where {O <: Union{Table, BanTable}, name, T <: Union{String, Bool}}
+    return setting isa T ? setting : throw(FieldTypeConversionError(typeof(setting), name, T, O))
+end
+
+"""Table `levels` as TOML parses it: each level is text field."""
+function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String, String}}, levels::Any)::Dict{String, String}
+    levels isa Dict{String, Any} || throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String, String}, Table))
+    read = Dict{String, String}()
+    for (key, level) in levels
+        read[key] = from_dict(Table, field, String, level)
+    end
+    return read
+end
+
+"""Command-line settings; each beats config file value. `syntax_only` sets each rule whose findings read later stage to `allow`."""
 @kwdef struct Flags
     levels::Vector{Pair{String, Level.T}} = Pair{String, Level.T}[]
     kind::Union{Nothing, Kind.T} = nothing
     confidence::Union{Nothing, Confidence.T} = nothing
     tier::Union{Nothing, Tier.T} = nothing
     deny_warnings::Bool = false
+    syntax_only::Bool = false
 end
 
-"""Resolved settings for one run. `levels` maps group or rule name to level and where it was set."""
-struct Settings
+"""
+Resolved settings for one run. `levels` maps group or rule name to level and where it was set. `syntax_only` run loads
+no package: rules that read syntax report findings, and fixes of later stages stay out.
+"""
+@kwdef struct Settings
     kind::Kind.T
     confidence::Confidence.T
     tier::Tier.T
     levels::Dict{String, Tuple{Level.T, String}}
     deny_warnings::Bool
+    syntax_only::Bool
     bans::Vector{Ban}
 end
 
@@ -96,7 +126,8 @@ function read_table(file::String, keys::Tuple{Vararg{String}})::Table
         data isa AbstractDict || throw(ConfigError("$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))"))
     end
     try
-        return from_dict(Table, data)
+        # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
+        return Base.inferencebarrier(from_dict)(Table, data)::Table
     catch error
         throw(ConfigError("$file: $(sprint(showerror, error))"))
     end
@@ -111,6 +142,12 @@ overlay(under::Table, over::Table)::Table = Table(;
     banned = something(over.banned, under.banned, Some(nothing)),
 )
 
+"""
+Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
+string types, so package that adds one would invalidate callers.
+"""
+config_error(text::String, detail::AbstractString)::ConfigError = ConfigError(Base.inferencebarrier(string)(text, detail)::String)
+
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
 function ban(entry::BanTable)::Ban
     xor(isnothing(entry.pattern), isnothing(entry.name)) || throw(ConfigError("banned entry needs exactly one of `pattern` and `name`"))
@@ -120,7 +157,7 @@ function ban(entry::BanTable)::Ban
         return Ban(entry.pattern, Facts.parse_pattern(entry.pattern), entry.reason)
     catch error
         error isa ArgumentError || rethrow()
-        throw(ConfigError("banned pattern $(repr(entry.pattern)): $(error.msg)"))
+        throw(config_error("banned pattern $(repr(entry.pattern)): ", error.msg))
     end
 end
 
@@ -132,7 +169,7 @@ function name_regex(text::String)::Regex
         return Regex("^(?:$text)\$")
     catch error
         error isa ErrorException || rethrow()
-        throw(ConfigError("banned name $(repr(text)): $(error.msg)"))
+        throw(config_error("banned name $(repr(text)): ", error.msg))
     end
 end
 
@@ -183,9 +220,12 @@ function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVec
         name in names || throw(ConfigError("$source level names no rule or group: $(repr(name))"))
         levels[name] = (level, source)
     end
+    # Rule whose findings read later stage needs loaded package.
+    later = flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) : RuleEntry[]
+    foreach(entry -> levels[string(entry.name)] = (Level.allow, "--syntax-only"), later)
     confidence = something(flags.confidence, isnothing(table.confidence) ? Confidence.definite : parse_enum(Confidence.T, table.confidence, "confidence"))
     tier = something(flags.tier, isnothing(table.fix_tier) ? last(PRESETS[kind]) : parse_enum(Tier.T, table.fix_tier, "fix_tier"))
-    return Settings(kind, confidence, tier, levels, flags.deny_warnings, bans(table))
+    return Settings(; kind, confidence, tier, levels, flags.deny_warnings, flags.syntax_only, bans = bans(table))
 end
 
 """Level of `entry` under `settings`, and where it was set. Rule setting beats group setting; group setting beats preset."""

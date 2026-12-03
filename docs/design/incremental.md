@@ -63,6 +63,14 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 - Solve iterates over recursive calls, and Salsa rejects query cycles. So one `component_verdicts!` query per strongly connected component of call graph.
 - Edit seldom changes components. Then `call_components!` recomputes to equal value, and only components that edit reaches solve again.
 
+### Early cutoff of units
+
+`unit_summary!` reads `method_code` of each package method that compiler edges reach, callees of callees included.
+So callee edit infers each caller again, also when callee gives same answer.
+Salsa backdates equal summary, but no unit query reads other unit summary, so backdate stops no work.
+With `--timings`, run prints units by outcome after inference stage (`Tally`).
+`same` units inferred again and gave equal summary: their count and seconds bound gain of cutoff.
+
 ### Fork changes
 
 - Disk storage: `Salsa.save` and `Salsa.load` (julia-vscode/Salsa.jl#72, branch `storage-save-load`). Load bumps revision.

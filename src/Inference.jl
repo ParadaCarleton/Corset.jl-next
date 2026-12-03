@@ -19,7 +19,6 @@ using ..Facts: children_of, kind_name, identifier_name, source, signature, calle
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
-using ..Timings: spawn
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
@@ -68,6 +67,13 @@ struct Units
     typed::Vector{TypedCode}
     incomplete::Set{Method}
     stored::Vector{StoredUnit}
+end
+
+"""Call in typed code with concrete argument types and one method: statement index, signature, method in analyzed file."""
+struct SingleCall
+    index::Int
+    signature::DataType
+    analyzed::Bool
 end
 
 """
@@ -220,7 +226,8 @@ end
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
     specialized = instance(method, signature)
     isnothing(specialized) && return nothing
-    frame = CC.typeinf_frame(Interpreter(Base.get_world_counter()), specialized, false)
+    # Barrier: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
+    frame = Base.inferencebarrier(CC.typeinf_frame)(Interpreter(Base.get_world_counter()), specialized, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) && return nothing
     return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
 end
@@ -397,8 +404,8 @@ Text of type `type` with stand-ins as their models (`StandIns.model_type`); lazy
 materializes to.
 """
 function type_text(type::Type)::String
-    type <: Base.Broadcast.Broadcasted && (type = CC._return_type(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type}))
-    return string(Facts.canonical_type(StandIns.model_type(type)))
+    type <: Base.Broadcast.Broadcasted && (type = Base.inferencebarrier(CC._return_type)(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type})::Type)
+    return string(Facts.canonical_type(StandIns.model_type(type)))::String
 end
 
 """Line precision span of line where `span` starts in `file`."""
@@ -564,7 +571,7 @@ function disruptions(typed::TypedCode, instance::Core.MethodInstance, nodes::Abs
         origin, file = change.origin, typed.site.file
         node = weak_node(typed.code, nodes[origin.index], origin, file)
         statement = Widening.unwrapped(typed.code.code[origin.index])
-        variable = origin.kind == Weak.variable ? string(typed.code.slotnames[(statement::Expr).args[1].id]) : ""
+        variable = origin.kind == Weak.variable ? string(typed.code.slotnames[(statement::Expr).args[1].id]::Symbol) : ""
         confidence = branch || isnothing(node) ? Confidence.possible : Confidence.definite
         # Statement node that cannot narrow may be wrong one (`hvcat` maps to last row), so line stands for it.
         span = isnothing(node) ? line_span(file, typed.spans[origin.index]) : Facts.span(file, node)
@@ -574,8 +581,8 @@ function disruptions(typed::TypedCode, instance::Core.MethodInstance, nodes::Abs
         push!(
             found, Disruption(
                 span, meeting, exit,
-                origin.kind, isnothing(node) ? repr(origin.value) : source(file, node), origin.value isa AbstractFloat ? Float64(origin.value) : nothing,
-                string(origin.kind == Weak.name ? origin.value : typeof(origin.value)), variable, type_text(StandIns.model(StandIns.FloatStandIn)), type_text(change.found), type_text(change.expected), change.exit, confidence,
+                origin.kind, isnothing(node) ? repr(origin.value) : source(file, node), origin.value isa AbstractFloat ? Float64(origin.value)::Float64 : nothing,
+                string(origin.kind == Weak.name ? origin.value : typeof(origin.value))::String, variable, type_text(StandIns.model(StandIns.FloatStandIn)), type_text(change.found), type_text(change.expected), change.exit, confidence,
                 converted_text(file, node, origin, conversion),
             )
         )
@@ -625,43 +632,41 @@ function settled(@nospecialize(type::Any))::Bool
 end
 
 """
-Calls in typed `code` of `instance` to function of package `modules` with concrete argument types that dispatch to one
-method of analyzed files (`by_path`): statement index, signature, and type inference gives call there. Annotation
-guesses and endless cycles read them.
+Calls in typed `code` of `instance` with concrete argument types that dispatch to one method, which lies in analyzed
+files (`by_path`) or takes stand-in: statement index, signature, and whether method lies in analyzed files.
 """
-function package_calls(code::Core.CodeInfo, instance::Core.MethodInstance, modules::AbstractSet{Module}, by_path::AbstractDict{String, SyntaxFile})::Vector{Tuple{Int, Type, Type}}
+function single_calls(code::Core.CodeInfo, instance::Core.MethodInstance, by_path::AbstractDict{String, SyntaxFile})::Vector{SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
-    found = Tuple{Int, Type, Type}[]
+    found = SingleCall[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        callee = CC.widenconst(code_argextype(call.args[1], code, parameters))
-        (callee isa DataType && callee <: Function && parentmodule(callee) in modules) || continue
         types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
         all(settled, types) || continue
         call_signature = Tuple{types...}
         matches = Base._methods_by_ftype(call_signature, 1, Base.get_world_counter())
-        (matches isa Vector && length(matches) == 1 && haskey(by_path, string(only(matches).method.file))) || continue
-        push!(found, (index, call_signature, statement_type(code, index)))
+        matches isa Vector || continue
+        length(matches) == 1 || continue
+        analyzed = haskey(by_path, string(only(matches).method.file))
+        (analyzed || holds_stand_in(call_signature)) && push!(found, SingleCall(index, call_signature, analyzed))
     end
     return found
 end
 
-"""Signatures of calls in `code` with concrete argument types that hold stand-in and dispatch to one method."""
-function reached(code::Core.CodeInfo, instance::Core.MethodInstance)::Vector{Type}
-    parameters = CC.sptypes_from_meth_instance(instance)
-    found = Type[]
-    for statement in code.code
-        call = statement_call(statement)
-        isnothing(call) && continue
-        types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
-        call_signature = Tuple{types...}
-        all(settled, types) && any(holds_stand_in, types) || continue
-        matches = Base._methods_by_ftype(call_signature, 1, Base.get_world_counter())
-        matches isa Vector && length(matches) == 1 && push!(found, call_signature)
-    end
-    return found
+"""
+Calls of `calls` to function of package `modules` with method in analyzed files: statement index, signature, and type
+inference gives call in `code`. Annotation guesses and endless cycles read them.
+"""
+function package_calls(code::Core.CodeInfo, calls::AbstractVector{SingleCall}, modules::AbstractSet{Module})::Vector{Tuple{Int, Type, Type}}
+    owned(call::SingleCall)::Bool = (callee = call.signature.parameters[1]; callee isa DataType && callee <: Function && parentmodule(callee) in modules)
+    return Tuple{Int, Type, Type}[(call.index, call.signature, statement_type(code, call.index)) for call in calls if call.analyzed && owned(call)]
 end
+
+"""
+Signatures of `calls`. Call without stand-in reaches method of analyzed files: `iterate(lines, nothing)` reaches untyped
+`iterate(lines, state)`.
+"""
+reached(calls::AbstractVector{SingleCall})::Vector{Type} = Type[call.signature for call in calls]
 
 """Method call `signature` dispatches to; stage keeps only signatures that dispatch to one method."""
 dispatched(signature::Type)::Method = only(Base._methods_by_ftype(signature, 1, Base.get_world_counter())::Vector).method
@@ -785,66 +790,7 @@ function meanings(package::PackageFacts)::Dict{String, String}
     return found
 end
 
-"""Step for queued signature: seen before, over `LIMIT`, crashed earlier run, served by store, or inferred."""
-@enumx Step seen over_limit crashed stored inferred
-
-"""Queued signatures per thread in one wave: wave keeps compiler frame of each inference until its merge."""
-const WAVE = 4
-
-"""
-Step for method of `site` on `call_signature`, with store key and unit store `runtime` keeps (`kept_unit!`; record when
-run needs `effects`); marks signature seen and counts it. Calls can reach one method with ever new types
-(`f(x) = f((x,))`), so reached signatures stop at limit.
-"""
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, StoreRuntime}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
-    method = site.method
-    (method, call_signature) in seen && return Step.seen, "", nothing
-    push!(seen, (method, call_signature))
-    counts[method] = get(counts, method, 0) + 1
-    counts[method] > LIMIT && return Step.over_limit, "", nothing
-    key = isnothing(runtime) ? "" : entry_key(method, call_signature)
-    isnothing(journal) || !(key in journal.crashed) || return Step.crashed, key, nothing
-    kept = isnothing(runtime) ? nothing : kept_unit!(something(runtime), key, effects)
-    return isnothing(kept) ? Step.inferred : Step.stored, key, kept
-end
-
-"""
-Inference `output` of wave job with verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
-(`endless_verdict`), each with compiler edges. Struct has one concrete type with or without `endless` verdict.
-"""
-struct JobOutput
-    output::Output
-    verdicts::Vector{CallVerdict}
-    verdict_edges::Vector{Any}
-    endless::Union{Nothing, Confidence.T}
-    endless_edges::Vector{Any}
-end
-
-"""
-`infer` of each `(method, signature, key)` in `jobs`, in order, with verdicts on its calls that never return
-(`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
-Others run on all threads at once; `helpers` caches throw-helper verdicts across them (`HelperVerdicts`), and package `files` decide own calls.
-"""
-function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{Union{Nothing, JobOutput}}
-    solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
-    alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
-    single = Dict{Int, Union{Nothing, JobOutput}}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
-    shared = Dict(position => spawn(() -> journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
-    return Union{Nothing, JobOutput}[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
-end
-
-"""
-`infer` of `method` on `signature`, verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
-(`endless_verdict`), between start and
-finish records of store `key` in crash `journal`; `alone` when no other inference runs beside it.
-"""
-function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::Union{Nothing, JobOutput}
-    isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
-    result = infer(method, signature)
-    verdicts = isnothing(result) ? nothing : JobOutput(result, call_verdicts!(helpers, method, signature, result, files)..., endless_verdict(method, signature, result)...)
-    isnothing(journal) || record!(journal, finish_record(key))
-    return verdicts
-end
+include("Inference/waves.jl")
 
 """
 Run of inference stage: facts, blind spots, units (typed code of signatures it inferred, and units store served), and
@@ -873,32 +819,39 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
         append!(pending, ((site, signature, true) for signature in found.signatures))
     end
     by_path = Dict(file.path => file for file in files)
+    untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
     roots = Cache.package_roots(package.modules)
-    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root), something(store).saved)
+    runtime = isnothing(store) ? nothing : store_runtime(store_context(package, by_path, hashes, lines, sites, journal, something(store).root, something(store).tally), something(store).saved)
+    # Count compares summaries run infers again with saved ones, so it reads them before run replaces them.
+    tally = isnothing(runtime) ? nothing : store_context(something(runtime)).tally
+    saved = isnothing(tally) ? Dict{String, Tuple{Source, Vector{UInt8}}}() : saved_summaries(something(runtime))
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
     hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
     looping = EndlessUnits()
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
-        wave = splice!(pending, 1:min(length(pending), WAVE * Threads.nthreads(:default)))
+        head = 1:min(length(pending), WAVE * Threads.nthreads(:default))
+        wave = pending[head]
+        deleteat!(pending, head)
         steps = Tuple{Step.T, String, Union{Nothing, Kept}}[next_step!(seen, counts, site, call_signature, runtime, effects, journal) for (site, call_signature, _) in wave]
-        inferring = [position for (position, (step, _, _)) in enumerate(steps) if step == Step.inferred]
+        inferring = [position for (position, (step, _, _)) in enumerate(steps) if step in (Step.inferred, Step.unrecorded)]
         outputs = Dict(zip(inferring, infer_wave!(journal, Tuple{Method, Type, String}[(wave[position][1].method, wave[position][2], steps[position][2]) for position in inferring], helpers, by_path)))
         for (position, (site, call_signature, stand_in)) in enumerate(wave)
             step, key, kept = steps[position]
             step == Step.seen && continue
             step == Step.over_limit && (push!(spots, BlindSpot("signatures over limit", site.span)); push!(incomplete, site.method); continue)
             step == Step.crashed && (push!(spots, BlindSpot("inference crashed process", site.span)); push!(incomplete, site.method); continue)
-            if step == Step.inferred
+            if step in (Step.inferred, Step.unrecorded)
+                merging = time_ns()
                 # Merge reads more code: generator can still abort, so merge has its own journal records.
                 isnothing(journal) || record!(journal, start_record(key, method_label(site.method), true))
                 edges = Any[]
-                result = outputs[position]
+                result = outputs[position].output
                 inferred = if isnothing(result)
                     Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
                 else
@@ -916,10 +869,11 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     changes, branch = Widening.changes!(edges, instance, code)
                     constructions, array_branch = HardArrays.changes!(edges, instance, code)
                     lost = narrowings(last(typed), nodes, Narrowing.losses(code, flow, CC.sptypes_from_meth_instance(instance)))
-                    called = package_calls(code, instance, modules, by_path)
+                    calls = single_calls(code, instance, by_path)
+                    called = package_calls(code, calls, modules)
                     stuck = isnothing(endless) ? Pair{Span, Type}[] : Pair{Span, Type}[last(typed).spans[index] => signature for (index, signature, result) in called if result === Union{}]
                     Inferred(
-                        returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(code, instance), failures, endless, stuck, true,
+                        returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(calls), failures, endless, stuck, true,
                         Widening.type_branch(code, CC.sptypes_from_meth_instance(instance)), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
                     )
@@ -927,11 +881,13 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 isnothing(journal) || record!(journal, finish_record(key))
                 entry = isnothing(runtime) ? nothing : journaled_entry!(journal, key, store_context(something(runtime)).memo, site, call_signature, inferred, edges, by_path, hashes)
                 isnothing(entry) || keep_summary!(something(runtime), key, method_id(site.method), something(entry))
+                isnothing(tally) || tally!(tally, inferred_outcome(saved, key, entry, step == Step.unrecorded), outputs[position].seconds + (time_ns() - merging) / 1.0e9)
             else
                 source, bytes, record = something(kept)
                 frame = entry_frame(source, site)
                 inferred = deserialized(Inferred, IOBuffer(bytes), frame, roots)
                 push!(stored, StoredUnit(site, call_signature, record, frame, length(typed)))
+                isnothing(tally) || tally!(tally, Outcome.stored, 0.0)
             end
             inferred.coded || (push!(spots, BlindSpot("inference gave no code", site.span)); push!(incomplete, site.method); continue)
             # Stand-ins model no `BigFloat`, so branch on type can return what no stand-in saw.
@@ -948,7 +904,8 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             for signature in inferred.reached
                 method = dispatched(signature)
                 file = get(by_path, string(method.file), nothing)
-                isnothing(file) && continue
+                # Typed method has stand-in signatures already; call without stand-in adds unit only to untyped one.
+                (isnothing(file) || !(holds_stand_in(signature) || method in untyped_methods)) && continue
                 push!(pending, (get!(() -> Package.method_site(method, file, lines[file.path]), sites, method), signature, false))
             end
             for (index, failure) in inferred.failures

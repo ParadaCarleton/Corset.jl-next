@@ -85,7 +85,8 @@ function drop_fix(file::SyntaxFile, node::SyntaxNode)::Fix
     alone || return manual_fix("delete statement")
     if kind_name(node) == "string"
         indent = String(bytes[start:(bounds.first_byte - 1)])
-        text = join(leaf_value(piece) for piece in children_of(node))
+        # Typed pieces keep `text` a `String`: annotated string branch would compile against later string methods.
+        text = join(String[something(leaf_value(piece)) for piece in children_of(node)])
         note = join((rstrip(indent * "# " * line) for line in split(text, '\n')), "\n")
         return Fix("turn string into comment", [Edit(Span(file.path, start, bounds.last_byte, Precision.exact), note)], Tier.safe)
     end

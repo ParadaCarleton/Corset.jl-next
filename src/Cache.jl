@@ -101,7 +101,7 @@ function path_entries(environment::String)::Vector{String}
     manifest = Base.project_file_manifest_path(environment)
     isnothing(manifest) && return String[]
     deps = Base.get_deps(TOML.parsefile(manifest))
-    return [abspath(dirname(manifest), entry["path"]) for entries in values(deps) for entry in entries if haskey(entry, "path")]
+    return [abspath(dirname(manifest), entry["path"]::String) for entries in values(deps) for entry in entries if haskey(entry, "path")]
 end
 
 """`path` by real path when it exists."""
@@ -179,7 +179,7 @@ function content_digest(file::String, naming::Naming)::String
     foreach(entries -> filter!(entry -> get(entry, "uuid", nothing) != corset_uuid(), entries), values(deps))
     filter!(pair -> !isempty(last(pair)), deps)
     for entries in values(deps), entry in entries
-        haskey(entry, "path") && (entry["path"] = anchored(real_path(abspath(dirname(file), entry["path"])), naming.anchors))
+        haskey(entry, "path") && (entry["path"] = anchored(real_path(abspath(dirname(file), entry["path"]::String)), naming.anchors))
     end
     return bytes2hex(sha256(sprint(io -> TOML.print(io, manifest; sorted = true))))
 end
@@ -387,8 +387,8 @@ end
 function dependency_ids(root::String)::Union{Nothing, Vector{Base.PkgId}}
     project = findfirst(isfile, joinpath.(root, Base.project_names))
     isnothing(project) && return nothing
-    deps = get(TOML.parsefile(joinpath(root, Base.project_names[project])), "deps", Dict{String, Any}())
-    return [Base.PkgId(Base.UUID(uuid), name) for (name, uuid) in deps]
+    deps = get(TOML.parsefile(joinpath(root, Base.project_names[project])), "deps", Dict{String, Any}())::Dict{String, Any}
+    return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
 end
 
 """Library directory of cache `directory`: one library file per partition (`partition_key`)."""

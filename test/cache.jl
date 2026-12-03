@@ -626,7 +626,10 @@ Core.eval(
                     EFFECTS_ROWS...,
                     "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
                 ]
-                @test occursin(skipped, cold[2]) && timing_rows(cold[3]) == stages
+                @test occursin(skipped, cold[2])
+                @test timing_rows(cold[3]) == stages
+                # Store run counts units after inference stage; cold store infers each unit.
+                @test occursin(r"^corset: inference units 0 stored, \d+ new \([\d.]+ s\), 0 record \(0\.000 s\), 0 same \(0\.000 s\), 0 changed \(0\.000 s\), \d+ entryless \([\d.]+ s\)$"m, cold[3])
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
             end
         end

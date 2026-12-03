@@ -72,6 +72,8 @@ end
   Build holds file lock. Next run removes lock of dead process at once when lock is older than 30 s. Crashed build blocks no later run.
 - Relaunch Julia with `JULIA_LOAD_PATH` set to that environment and `@stdlib` only, so default environment (`@v#.#`) adds no package, trigger or method.
 - Relaunched process runs with coverage and allocation tracking off, whatever flags relaunching process has.
+- Relaunched process keeps heap size hint of relaunching process (`--heap-size-hint`): `Base.julia_cmd()` drops it.
+- Relaunched process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`) unless user sets cap. Arena per thread keeps freed memory.
 - Target loads after Corset, so its methods must invalidate no Corset code. Keep inferred types concrete; put inference barrier on dependency callee that infers abstract types. `test/invalidation.jl` checks.
 - Package stage loads in place only there and in Corset tests: `Base.locate_package` must give target entry file by real path. Other path is internal error: findings would describe other code.
 - Load each extension's trigger packages: extension activates only when all triggers are loaded.
@@ -104,7 +106,13 @@ end
 | `corset explain <rule>` | Print rule docs offline. |
 | `corset baseline [path]` | Write current findings to baseline. |
 
-Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc; `-D warnings` fails run on warnings; `--confidence definite|possible`; `--kind library|application|script` (beats config; checks package without config); `--format text|json|sarif`; `--output <file>` for `check` (report file; analyzed source fails, also through link); `--tier safe|likely|breaking` for `fix`; `--no-cache`; `--timings`.
+Flags:
+- `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc. `-D warnings` fails run on warnings.
+- `--confidence definite|possible`; `--format text|json|sarif`; `--no-cache`; `--timings`.
+- `--kind library|application|script` beats config and checks package without config.
+- `--output <file>` for `check` writes report file. Analyzed source as report file fails, also through link.
+- `--syntax-only` for `check` sets rules whose findings read later stage to `allow`. Package does not load, and fixes of later stages stay out.
+- `--tier safe|likely|breaking` for `fix`.
 
 Analysis prints `corset: stage <name> started` to stderr as each top-level stage starts: package load, inference, effects, external, rules. Cold run of large package takes hours; start lines show stage it is in. Cache hit prints none.
 
@@ -176,6 +184,7 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and `@eval` code.
 - Code digest also holds each package binding that lowered code reads: global reference, `Sub.C`, `getglobal(Sub, :C)`. Inference folds their values.
 - Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.
+- Log macro (`@info`, `@warn`) module counts by name: its log calls fold no binding (`@constprop :none`, `invokelatest`). Test checks these premises.
 - Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.
 - Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.
 - Lowering numbers gensyms (`#12`, `#12#x`, `#f#12`) in one count, so new gensym renumbers later ones.

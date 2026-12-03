@@ -162,6 +162,12 @@ loop_shape(name::Symbol)::Vector{Tuple{String, Confidence.T}} = [(write.callee, 
     @test count(spot -> spot.cause == Effects.OFFSET_UNMAPPED, SPOTS) == 1 && isempty(effects(:generated_shifting).indices.unproven)
 end
 
+@testset "lower-bounded type variable" begin
+    # `typeintersect` with offset stand-in overflows stack in Julia 1.13: unit skips offset inference.
+    spot = only(spot for spot in SPOTS if spot.cause == Effects.OFFSET_LOWER_BOUND)
+    @test spot.span == effects(:bounded_pick).site.span && isempty(effects(:bounded_pick).indices.unproven)
+end
+
 @testset "index contract" begin
     contract = only(effects(:picked_at).indices.contracts)
     @test (contract.index, contract.element, contract.array, contract.position, contract.count) == (2, false, 1, 1, 1)
@@ -318,6 +324,14 @@ end
     @test hold_shape(:hold_late_global) == [(EffectKind.io, DEFINITE)]
     # Store on other branch leaves escape on this branch counted.
     @test hold_shape(:hold_branch_global) == [(EffectKind.io, POSSIBLE)]
+    # Package call can release global lock without operand; `Base` call cannot.
+    @test hold_shape(:hold_global_lock) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_caught) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_base) == [(EffectKind.synchronization, DEFINITE)]
+    # Package type operand of `Base` call runs its constructor; `Base` type (`Int` in `parse`) runs none.
+    @test hold_shape(:hold_global_built) == [(EffectKind.synchronization, POSSIBLE)]
+    # `Base` type with package constructor method runs package code too.
+    @test hold_shape(:hold_global_converted) == [(EffectKind.synchronization, POSSIBLE)]
     # `trylock` forks path: success path holds lock at throw before result test.
     @test hold_shape(:hold_tried_late) == [(EffectKind.synchronization, DEFINITE)]
     # Release through other element load, or of lock path does not hold, leaves count in doubt.
@@ -335,7 +349,8 @@ end
     # Forks past limit share path; second `trylock` throws while first holds.
     @test hold_shape(:hold_tries!) == [(EffectKind.synchronization, DEFINITE)]
     # Release in `finally` (scope inside `try` included), function forms, same condition, `trylock` sides, loop pass, code that cannot throw.
-    for name in (:hold_finally!, :hold_scoped, :hold_forms, :hold_same_condition, :hold_tried_finally, :hold_polled, :hold_each!, :hold_safe, :hold_helper!)
+    # Release after package call that can release: bound 1 leaves none (`hold_global_scoped`, `hold_handed_finally!`).
+    for name in (:hold_finally!, :hold_scoped, :hold_forms, :hold_same_condition, :hold_tried_finally, :hold_polled, :hold_each!, :hold_safe, :hold_helper!, :hold_global_scoped, :hold_handed_finally!)
         @test isempty(hold_shape(name))
     end
 end
@@ -352,12 +367,36 @@ end
     resource, paths = (7, EffectKind.synchronization), Effects.Path[]
     # Five paths with other counts; one holds nothing.
     for count in 0:4
-        counts = count == 0 ? Effects.Counts() : Effects.Counts(resource => Effects.Hold(count, count))
+        counts = count == 0 ? Effects.Counts() : Effects.Counts(resource => Effects.Hold(count, count, count))
         Effects.add_path!(paths, Effects.Path(counts, Dict{Any, Bool}(:flag => isodd(count)), Set{Any}(), false))
     end
     joined = only(paths)
-    @test joined.counts == Effects.Counts(resource => Effects.Hold(nothing, 1))
+    # Joins of 0 and 1 keep bound 1; join with 2 passes it, so count grows without bound.
+    @test joined.counts == Effects.Counts(resource => Effects.Hold(nothing, nothing, 1))
     @test isempty(joined.conditions) && joined.dropped == Set{Any}([:flag]) && !joined.blurred
+end
+
+"""Counts with one hold of `resource`: `count` and bound `most`, acquired at statement 1."""
+one_hold(resource::Effects.Resource, count::Union{Nothing, Int}, most::Union{Nothing, Int})::Effects.Counts = Effects.Counts(resource => Effects.Hold(count, most, 1))
+
+@testset "hold bound" begin
+    resource = (7, EffectKind.synchronization)
+    # Callee can only release: count becomes unknown, bound stays; own release then frees resource.
+    counts = one_hold(resource, 1, 1)
+    Effects.forget!(counts, resource)
+    @test counts == one_hold(resource, nothing, 1)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, -1), 5)
+    @test isempty(counts)
+    # Acquire raises bound; unknown step drops it.
+    counts = one_hold(resource, nothing, 1)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, 1), 5)
+    @test counts == one_hold(resource, nothing, 2)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, nothing), 6)
+    @test counts == one_hold(resource, nothing, nothing)
+    # Join keeps larger bound, unless it passes bound of unknown side.
+    @test Effects.join_counts(one_hold(resource, nothing, 1), Effects.Counts()) == one_hold(resource, nothing, 1)
+    @test Effects.join_counts(one_hold(resource, 1, 1), one_hold(resource, 2, 2)) == one_hold(resource, nothing, 2)
+    @test Effects.join_counts(one_hold(resource, nothing, 1), one_hold(resource, 2, 2)) == one_hold(resource, nothing, nothing)
 end
 
 """Writing function and confidence of each self-alias call of fixture method `name`."""
@@ -610,6 +649,13 @@ end
     # Name tier once kept own copy of `referent`: abstract tuple of plain elements counted as pointing.
     @test !Effects.referent(Tuple{Vararg{Int}}) && !Effects.referent(Tuple{Symbol, Vararg{Union{Int, Float64}}})
     @test Effects.referent(Tuple{Vararg{Vector{Int}}}) && Effects.referent(Tuple{Int, Vararg})
+end
+
+@testset "vararg tuple position type" begin
+    # `fieldcount` throws on `Vararg` tuple: DataFrames check crashed in name tier.
+    @test Effects.step_type(Tuple{Vararg{IOBuffer}}, Step.Position(3)) == IOBuffer
+    @test Effects.step_type(Tuple{Int, Vararg{IOBuffer}}, Step.Position(1)) == Int
+    @test Effects.step_type(Tuple{Int}, Step.Position(2)) == Any
 end
 
 @testset "RNG type facts" begin

@@ -124,7 +124,7 @@ pattern gives blind write. Lock inside `IO` gives IO. Fresh lock stays local.
 """
 function lock_writes(summary::Summary, span_of::Function, kind_of::Function)::Tuple{Vector{Access}, Vector{BlindAccess}}
     writes, blind = Access[], BlindAccess[]
-    for ((node, resource), hold) in summary.held
+    for ((node, resource), hold) in summary.balance.held
         resource == Resource.lock || continue
         place = @match node begin
             Node.Placed(place) => place
@@ -150,7 +150,7 @@ Lock gives `synchronization` kind, file gives `io`. Release pattern Corset canno
 """
 function unguarded_holds(summary::Summary, span_of::Function)::Tuple{Vector{UnguardedHold}, Vector{BlindSpot}}
     holds, spots = UnguardedHold[], BlindSpot[]
-    for ((_, resource), (; hold, throws)) in summary.unguarded
+    for ((_, resource), (; hold, throws)) in summary.balance.unguarded
         if hold.level == Level.blind
             push!(spots, BlindSpot(hold.reason, span_of(hold.cause)))
         else

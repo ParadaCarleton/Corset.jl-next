@@ -39,9 +39,9 @@ function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Co
             shared |= shares_memory(walk, sources, operand)
         end
     end
-    same && breaks && return (string(nameof(callee)), Confidence.definite)
+    same && breaks && return (string(nameof(callee))::String, Confidence.definite)
     (shared && (breaks || aliasing_warned(walk, callee, operands))) || return nothing
-    return (string(nameof(callee)), Confidence.possible)
+    return (string(nameof(callee))::String, Confidence.possible)
 end
 
 """`ALIAS_BREAKS` entry of `callee`: input position (`nothing`: any input), and whether table holds `callee`."""

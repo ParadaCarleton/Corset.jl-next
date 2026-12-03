@@ -24,8 +24,9 @@ version = "1.1.2"
 
 [[deps.Argus]]
 deps = ["InteractiveUtils", "JuliaSyntax", "MacroTools", "RuntimeGeneratedFunctions", "Test"]
-git-tree-sha1 = "72c07f04fae8460d54273ff22a82b7acbf6aa962"
-registries = "General"
+git-tree-sha1 = "3c0cd79c3bd245a526f5ff87605f35d85f789efc"
+repo-rev = "db7348ebed95c27722e1ada3719aa928182df9b6"
+repo-url = "https://github.com/ParadaCarleton/Argus.jl"
 uuid = "e39743ec-b2cc-45ef-a990-b666fc093538"
 version = "0.4.2"
 
@@ -435,8 +436,8 @@ version = "1.0.0"
 
 [[deps.Salsa]]
 deps = ["ExceptionUnwrapping", "Logging", "MacroTools", "Random", "Serialization"]
-git-tree-sha1 = "a975fb2f97c2e0fa967d90057ce93cb7d7b80999"
-repo-rev = "b5ede08e8d4c99129731f0421f2bdefc96a758e6"
+git-tree-sha1 = "f24a63efe9848707a592716d22118f777ce52935"
+repo-rev = "63d0a7c56dc8818c5a7f608b7e70d4fbb4cccf85"
 repo-url = "https://github.com/ParadaCarleton/Salsa.jl"
 uuid = "1fbf2c77-44e2-4d5d-8131-0fa618a5c278"
 version = "2.5.4-DEV"

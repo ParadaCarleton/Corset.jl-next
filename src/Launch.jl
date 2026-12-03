@@ -40,9 +40,9 @@ function manifest_deps(project::String)::Dict{String, Any}
     isnothing(manifest) && return Dict{String, Any}()
     data = parse_toml(manifest)
     haskey(data, "manifest_format") || throw(ConfigError("$manifest has format 1; run `Pkg.upgrade_manifest()` in its environment"))
-    deps = get(data, "deps", Dict{String, Any}())
+    deps = get(data, "deps", Dict{String, Any}())::Dict{String, Any}
     for entries in values(deps), entry in entries
-        haskey(entry, "path") && (entry["path"] = abspath(dirname(manifest), entry["path"]))
+        haskey(entry, "path") && (entry["path"] = abspath(dirname(manifest), entry["path"]::String))
     end
     return deps
 end
@@ -51,7 +51,7 @@ end
 function source_spec(id::Base.PkgId, source::Union{Nothing, AbstractDict{String, Any}}, directory::String)::Pkg.PackageSpec
     name, uuid = id.name, id.uuid
     isnothing(source) && return Pkg.PackageSpec(; name, uuid)
-    haskey(source, "path") && return Pkg.PackageSpec(; name, uuid, path = abspath(directory, source["path"]))
+    haskey(source, "path") && return Pkg.PackageSpec(; name, uuid, path = abspath(directory, source["path"]::String))
     return Pkg.PackageSpec(; name, uuid, url = get(source, "url", nothing), rev = get(source, "rev", nothing), subdir = get(source, "subdir", nothing))
 end
 
@@ -91,7 +91,7 @@ function sources!(paths::AbstractDict{Base.UUID, String}, directory::String)::No
     for (name, source) in get(project, "sources", Dict{String, Any}())::Dict{String, Any}
         haskey(source, "path") || continue
         haskey(names, name) || throw(ConfigError("$file: `[sources]` names $name, which `[deps]`, `[weakdeps]` and `[extras]` lack"))
-        uuid, path = Base.UUID(names[name]), abspath(directory, source["path"])
+        uuid, path = Base.UUID(names[name]), abspath(directory, source["path"]::String)
         get(paths, uuid, nothing) == path && continue
         paths[uuid] = path
         sources!(paths, path)
@@ -107,10 +107,10 @@ as later `Pkg.develop` does in `build!`.
 function developed(project::ProjectFacts)::Dict{Base.UUID, String}
     paths = Dict{Base.UUID, String}()
     for entries in values(manifest_deps(joinpath(project.root, "Project.toml"))), entry in entries
-        haskey(entry, "path") && (paths[Base.UUID(entry["uuid"])] = entry["path"])
+        haskey(entry, "path") && (paths[Base.UUID(entry["uuid"]::String)] = entry["path"]::String)
     end
     roots = [something(package_id(project).uuid) => realpath(project.root); something(Base.PkgId(Base.moduleroot(@__MODULE__)).uuid) => realpath(corset_root())]
-    append!(roots, [something(spec.uuid) => spec.path for spec in test_specs(project) if !isnothing(spec.path)])
+    append!(roots, Pair{Base.UUID, String}[something(spec.uuid) => something(spec.path) for spec in test_specs(project) if !isnothing(spec.path)])
     for (uuid, path) in roots
         paths[uuid] = path
         sources!(paths, path)
@@ -237,24 +237,77 @@ function locked(body::Function, path::String)::Nothing
     return nothing
 end
 
-"""Cached temporary environment for package of `project`; build it first when missing, with note to `err`."""
-function environment(project::ProjectFacts, err::IO)::String
+"""Name of first Manifest entry of environment `env` whose source no depot holds, or `nothing`."""
+function missing_package(env::String)::Union{Nothing, String}
+    for (name, entries) in manifest_deps(joinpath(env, "Project.toml")), entry in entries
+        haskey(entry, "git-tree-sha1") || continue
+        ispath(Pkg.Operations.find_installed(name, Base.UUID(entry["uuid"]), Base.SHA1(entry["git-tree-sha1"]))) || return name
+    end
+    return nothing
+end
+
+"""Days without use after which cached environment goes. Its logged Manifest keeps its packages from `Pkg.gc` until then."""
+const ENVIRONMENT_DAYS = 30
+
+"""Stamp file in cached environment; each use touches it."""
+const USED = "used"
+
+"""Remove each entry of environment cache `cache` unused for `ENVIRONMENT_DAYS`, except environment other run holds."""
+function evict_environments!(cache::String)::Nothing
+    cutoff = time() - ENVIRONMENT_DAYS * 24 * 60 * 60
+    # Environment without stamp counts from build, when directory got its files.
+    unused(env::String)::Bool = isdir(env) && max(mtime(env), mtime(joinpath(env, USED))) < cutoff
+    for env in filter(unused, readdir(cache; join = true))
+        pidlock = try
+            mkpidlock("$env.pid"; stale_age = LOCK_STALE_SECONDS, wait = false)
+        catch error
+            error isa PidlockedError || rethrow()
+            continue
+        end
+        # Other run may have used `env` before lock.
+        try
+            unused(env) && rm(env; recursive = true)
+        finally
+            close(pidlock)
+        end
+    end
+    return nothing
+end
+
+"""Build environment for package of `project` in staging directory, then move it to `env`, with notes to `err`."""
+function build_cached!(env::String, project::ProjectFacts, err::IO)::Nothing
+    println(err, "corset: building environment for $(project.name); later runs reuse it")
+    # Relaunched process writes to same stream; note must come first.
+    flush(err)
+    mktempdir(dirname(env)) do staging
+        for (name, from, to) in build!(staging, project, unpin_tiers())
+            println(err, "corset: Manifest pins $name $from; environment uses $to, which Corset needs")
+        end
+        flush(err)
+        mv(staging, env)
+    end
+    return nothing
+end
+
+"""
+Cached temporary environment for package of `project`; build it first when missing, with note to `err`. `use` reads it
+under lock: rebuild of other run cannot remove it meanwhile. `Pkg.gc` deletes each package that no logged Manifest
+names, so each use logs Manifest of `env`, and lost package rebuilds `env`. Each use marks `env` used; each build
+evicts unused environments (`evict_environments!`).
+"""
+function environment(use::Function, project::ProjectFacts, err::IO)::String
     # Pkg cannot develop package without uuid: fail before build with clear error.
     id = package_id(project)
     cache = get_scratch!(Base.moduleroot(@__MODULE__), "environments")
     env = joinpath(cache, cache_key(project))
     locked("$env.pid") do
-        isdir(env) && return
-        println(err, "corset: building environment for $(id.name); later runs reuse it")
-        # Relaunched process writes to same stream; note must come first.
-        flush(err)
-        mktempdir(cache) do staging
-            for (name, from, to) in build!(staging, project, unpin_tiers())
-                println(err, "corset: Manifest pins $name $from; environment uses $to, which Corset needs")
-            end
-            flush(err)
-            mv(staging, env)
-        end
+        lost = isdir(env) ? missing_package(env) : nothing
+        isnothing(lost) || (println(err, "corset: environment for $(id.name) lost package $lost to `Pkg.gc`"); rm(env; recursive = true))
+        isdir(env) || (build_cached!(env, project, err); evict_environments!(cache))
+        # Build logged Manifest under staging path only.
+        Pkg.Types.write_env_usage(joinpath(env, "Manifest.toml"), "manifest_usage.toml")
+        touch(joinpath(env, USED))
+        use(env)
     end
     return env
 end
@@ -265,7 +318,7 @@ pointing at directories of this run (`relocate!`). Copy goes when process exits.
 """
 function relocated(project::ProjectFacts, err::IO)::String
     env = mktempdir()
-    relocate!(env, environment(project, err), developed(project))
+    environment(cached -> relocate!(env, cached, developed(project)), project, err)
     return env
 end
 
@@ -274,6 +327,19 @@ Command `julia` with coverage and allocation tracking off. `Base.julia_cmd()` co
 later flag wins, so relaunched process writes no `.cov` or `.mem` files into trees that cache key hashes.
 """
 untracked(julia::Cmd)::Cmd = `$julia --code-coverage=none --track-allocation=none`
+
+"""
+Command `julia` with heap size hint `hint` in bytes; zero adds none. `Base.julia_cmd()` copies no hint from running
+process, so relaunched process would grow heap past size its user asked for.
+"""
+hinted(julia::Cmd, hint::UInt64)::Cmd = iszero(hint) ? julia : `$julia --heap-size-hint=$hint`
+
+"""Most glibc malloc arenas of relaunched process: default gives each thread own arena, which keeps memory it frees."""
+const ARENAS = 2
+
+"""Command with glibc malloc arenas capped at `ARENAS`, unless `environment` sets cap (`MALLOC_ARENA_MAX`)."""
+capped(command::Cmd, environment::AbstractDict{String, String})::Cmd =
+    haskey(environment, "MALLOC_ARENA_MAX") ? command : addenv(command, "MALLOC_ARENA_MAX" => string(ARENAS))
 
 """
 Thread counts (default, interactive) of running process when its user set them with `-t` or `JULIA_NUM_THREADS`;
@@ -290,25 +356,39 @@ threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isn
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
-loading only from `env` and `@stdlib`. Task metrics are on from start, so root task has running time (`Timings.timed`).
+loading only from `env` and `@stdlib`, under heap size hint of running process, with malloc arenas `capped`. Task metrics are on
+from start, so root task has running time (`Timings.timed`).
 """
 function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
-    command = `$(threaded(untracked(Base.julia_cmd()), requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
-    return run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
+    julia = hinted(untracked(Base.julia_cmd()), Base.JLOptions().heap_size_hint)
+    command = `$(threaded(julia, requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
+    return run(pipeline(ignorestatus(addenv(capped(command, ENV), "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
+end
+
+"""
+Julia code that precompiles packages `ids`, workers under heap size hint `hint` in bytes (zero: none); precompile
+error stays for later load to report.
+"""
+function precompile_script(ids::AbstractVector{Base.PkgId}, hint::UInt64)::String
+    # `show` of `PkgId` does not parse, so spell constructor.
+    requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
+    flags = iszero(hint) ? "``" : "`--heap-size-hint=$hint`"
+    return "try Base.Precompilation.precompilepkgs(Base.PkgId[$requested]; configs = $flags => Base.CacheFlags()) catch error; error isa Base.Precompilation.PkgPrecompileError || rethrow() end"
 end
 
 """
 Build stale package images of what relaunched process in `env` loads for `project`: package, Corset and extension
 triggers. Relaunched process would build them itself, but there Corset dependencies invalidate Julia's precompile
-driver, which compiles again for seconds. Failed build stays for relaunched process to report.
+driver, which compiles again for seconds. Package precompile error stays for relaunched process to report; other
+failure throws with exit code and signal. Build process and its precompile workers keep heap size hint of running process.
 """
 function build_images(env::String, project::ProjectFacts, err::IO)::Nothing
     ids = unique!([package_id(project); Base.PkgId(Base.moduleroot(@__MODULE__)); [trigger for extension in project.extensions for trigger in extension.triggers]])
-    # `show` of `PkgId` does not parse, so spell constructor.
-    requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
-    script = "try Base.Precompilation.precompilepkgs(Base.PkgId[$requested]) catch error; error isa Base.Precompilation.PkgPrecompileError || rethrow() end"
-    command = `$(untracked(Base.julia_cmd())) --startup-file=no --project=$env -e $script`
-    run(pipeline(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH); stdout = err, stderr = err))
+    hint = Base.JLOptions().heap_size_hint
+    command = `$(hinted(untracked(Base.julia_cmd()), hint)) --startup-file=no --project=$env -e $(precompile_script(ids, hint))`
+    # `ProcessFailedException` text holds whole child environment, secrets too: check status here.
+    process = run(pipeline(ignorestatus(addenv(command, "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = err, stderr = err))
+    success(process) || error("package image build failed: exit code $(process.exitcode), signal $(process.termsignal)")
     return nothing
 end
 

@@ -8,13 +8,13 @@ using Corset.Inference:
     TypedCode, infer_package, infer, mappings, statement_nodes, broadcast_node, callee_name, spells, untyped, throw_helper, callable, callee_text,
     settled, holds_stand_in, typed_code!, helper_verdict!, HelperVerdicts
 using Corset.Widening: statement_call, code_argextype
-using Corset.Inference: reached
+using Corset.Inference: reached, single_calls
 using Base.Broadcast: broadcasted
 using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
     set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
-    Inferred, Source, Scope, framed_result, region
-using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short
+    Inferred, Source, Scope, framed_result, region, Outcome, Tally, tally!, tally_line
+using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short, constant_value, slot_reads
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
@@ -155,6 +155,9 @@ module Layered
     read_alias() = (holder = Sub; holder.C)
     read_contained() = (holder = Sub; holder.MODS[1].C)
     read_hidden() = (holder = Sub; getglobal(holder, Symbol("#C")))
+    read_logged(x::Int)::Int = (x > 1 && @warn "large" x; @debug "seen" x; x)
+    read_logged_alias()::Int = (@info "read"; holder = Sub; holder.C)
+    read_latest()::Int = (holder = Sub; invokelatest(getglobal, holder, :C))
     var"#hash"(x::Int) = x
     struct var"#Hashed"
         a::Int
@@ -279,7 +282,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test typed("defaulted", FloatStandIn, Int).result == FloatStandIn
         @test typed("assigned", FloatStandIn).result == FloatStandIn
         @test typed("radius_of", MODULE.Circle{FloatStandIn}).result == FloatStandIn
-        unreached = ("lonely", "splatted", "first_of", "unreached", "joined", "hk")
+        unreached = ("lonely", "splatted", "first_of", "joined", "hk")
         @test !any(code -> source_name(code.site.method) in unreached, TYPED)
         # Wrapper passes empty keyword splat, so body gets concrete signature.
         slurpy = [code for code in TYPED if source_name(code.site.method) == "slurpy"]
@@ -287,7 +290,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Open stand-in array and its view reach untyped helper: argument families of concrete types settle call.
         @test typed("first_value", ArrayStandIn{<:Any, 1}).result == Any
         @test count(code -> source_name(code.site.method) == "first_value", TYPED) == 2
-        @test !any(code -> source_name(code.site.method) == "tallied", TYPED)
+        @test typed("tallied", Vector).result == Int
+        # Call with concrete types and no stand-in reaches untyped package method, and default-argument stub reaches full method.
+        @test typed("literal", Int).result == Int
+        @test typed("advanced", Float64).result == typed("advanced", Float64, Nothing).result == Float64
         @test any(guess -> text(guess.cause) == "collected" && guess.type == "AbstractVector", FACTS.guesses)
         # Calls reach `nest` with ever deeper tuples until limit.
         @test count(code -> code.site.method.name === :nest, TYPED) == LIMIT
@@ -407,14 +413,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test names(computed_call, (Symbol, Float64)) == [:getproperty, nothing]
     end
     @testset "blind spots" begin
-        # `tallied` gets call with family that holds no stand-in, and worklist follows stand-ins only.
-        unreached = ["lonely", "splatted", "first_of", "unreached", "joined", "hk", "tallied"]
+        unreached = ["lonely", "splatted", "first_of", "joined", "hk"]
         @test spot_lines("untyped method no call reaches") == sort!(line_of.(unreached))
         @test spot_lines("argument without stand-in") == sort!(line_of.(["text", "mixed", "rewrapped"]))
         @test spot_lines("signatures over limit") == sort!(line_of.(["wide", "nest"]))
         @test spot_lines("inference gave no code") == [line_of("refused")]
         @test spot_lines("call fails on stand-in only") == [line_of("halved")]
-        @test length(SPOTS) == 14
+        @test length(SPOTS) == 12
     end
     @testset "failing calls" begin
         failing(name::String)::Vector{FailingCall} = [call for call in FACTS.failing if text(call.declared) == name]
@@ -461,7 +466,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
     end
     @testset "method store" begin
-        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), nothing)
+        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE); tally = true), nothing)
         fresh, saved = units.typed, saved_store!(something(runtime))
         kept = stored_keys(saved, unit_summary!)
         stored(code::TypedCode)::Bool = entry_key(code.site.method, code.signature) in kept
@@ -469,18 +474,46 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
-        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), nothing)
+        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE); tally = true), nothing)
         @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE)), nothing)
+        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE); tally = true), nothing)
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
+        # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).
         edited(change::Function) = [basename(file.path) == "callees.jl" ? Corset.Syntax.parse_file(file.path, change(file.text), file.role) : file for file in FILES]
         appended, doubled = edited(text -> text * "\n"), edited(text -> replace(text, "2x\n" => "2x # doubled\n"))
         both = edited(text -> replace(text, "2x\n" => "2x # doubled\n", "x + 1\n" => "x + 1 # plus one\n"))
         @test isempty(refreshed(appended, saved)) && refreshed(doubled, saved) == ["step_of"]
         # Two-function edit reruns summaries of edited units alone: callers read code, which comment keeps.
         @test refreshed(both, saved) == ["increment", "step_of"]
+        # Store run counts units by outcome (`Tally`): cold store infers each unit, rerun serves each unit with entry.
+        # Unit whose inference gives no code has entry but no typed code, so counts compare with store entries.
+        tallied(counted::Union{Nothing, Corset.Inference.StoreRuntime})::Dict{Outcome.T, Int} = something(store_context(something(counted)).tally).units
+        only_in(counts::Dict{Outcome.T, Int}, outcomes::Outcome.T...)::Bool = all(outcome -> outcome in outcomes || counts[outcome] == 0, instances(Outcome.T))
+        cold, served = tallied(runtime), tallied(again[4])
+        @test cold[Outcome.new] == length(kept)
+        @test cold[Outcome.entryless] == count(!stored, fresh)
+        @test cold[Outcome.entryless] > 0
+        @test only_in(cold, Outcome.new, Outcome.entryless)
+        @test served[Outcome.stored] == cold[Outcome.new]
+        @test served[Outcome.entryless] == cold[Outcome.entryless]
+        @test only_in(served, Outcome.stored, Outcome.entryless)
+        # Text edit changes source of edited units: their summaries count `changed`.
+        retexted = tallied(run_on(doubled, saved)[4])
+        @test retexted[Outcome.changed] > 0
+        @test retexted[Outcome.changed] + retexted[Outcome.stored] == cold[Outcome.new]
+        @test only_in(retexted, Outcome.stored, Outcome.changed, Outcome.entryless)
+        # Store without effects records infers each unit with entry again when run needs records.
+        recorded_run = tallied(last(infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE); tally = true), nothing)))
+        @test recorded_run[Outcome.record] == cold[Outcome.new]
+        @test only_in(recorded_run, Outcome.record, Outcome.entryless)
+        # Line gives units per outcome and seconds of inferred ones.
+        sample = Tally()
+        tally!(sample, Outcome.stored, 0.0)
+        tally!(sample, Outcome.same, 1.25)
+        tally!(sample, Outcome.same, 0.5)
+        @test tally_line(sample) == "corset: inference units 1 stored, 0 new (0.000 s), 0 record (0.000 s), 2 same (1.750 s), 0 changed (0.000 s), 0 entryless (0.000 s)"
         @test length(store_context(something(run_on(both, saved)[4])).fresh) == count(code -> stored(code) && source_name(code.site.method) in ("increment", "step_of"), fresh)
         # Rerun after edit gives answer of run without store.
         @test all(files -> repr(run_on(files, saved)[1:2]) == repr(run_on(files, nothing)[1:2]), (appended, doubled, both))
@@ -497,6 +530,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Method whose code changed invalidates callers that read it, through `map` too.
         stale(name::String)::Vector{UInt8} = tampered(loaded -> set_method_code!(loaded, method_id(only(methods(getglobal(MODULE, Symbol(name))))), "stale"))
         @test refreshed(FILES, stale("increment")) == ["increment", "stepped"] && refreshed(FILES, stale("step_of")) == ["mapped", "step_of"]
+        # Code input change that keeps answer infers readers again to equal summary (`same`): early cutoff would skip them.
+        kept_answer = tallied(run_on(FILES, stale("increment"))[4])
+        @test kept_answer[Outcome.same] > 0
+        @test kept_answer[Outcome.same] + kept_answer[Outcome.stored] == cold[Outcome.new]
+        @test only_in(kept_answer, Outcome.stored, Outcome.same, Outcome.entryless)
         # Generator that gives other code invalidates summaries that read its output.
         @test refreshed(FILES, tampered(loaded -> foreach(args -> set_generated_code!(loaded, args..., "stale"), input_args(generated_code)))) == ["doubled", "redoubled"]
         # Generator that crashed earlier run gives no digest: its readers infer again, and store keeps none of them.
@@ -505,6 +543,8 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             _, _, rerun, kept_runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), journal)
             close(journal.io)
             readers = [code for code in rerun.typed if stored(code)]
+            # Request without tally counts nothing.
+            @test isnothing(store_context(something(kept_runtime)).tally)
             @test named(readers) == ["doubled", "redoubled"]
             @test isdisjoint(stored_keys(saved_store!(something(kept_runtime)), unit_summary!), [entry_key(code.site.method, code.signature) for code in readers])
         end
@@ -717,6 +757,28 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test !any(whole ∘ reads, (Layered.read_global, Layered.read_here, Layered.read_deep)) && isempty(package_reads(lowered(Layered.read_constant), Set([Redefined])))
         # Module in slot hides field name, so code reads module whole, submodules too.
         @test module_text(Layered.Sub, layered) in reads(Layered.read_alias) && module_text(Layered.Sub, layered) != module_text(Layered.Sub.Deep, layered)
+        # Log macro passes module to log calls only: code reads no binding of it. Other read of same code still counts.
+        @test !whole(reads(Layered.read_logged)) && module_text(Layered.Sub, layered) in reads(Layered.read_logged_alias)
+        @test !(module_text(Layered, layered) in reads(Layered.read_logged_alias))
+        # Other `invokelatest` target can read binding through module.
+        @test module_text(Layered.Sub, layered) in reads(Layered.read_latest)
+        # Premises of `LOG_CALLS`: no constant propagation into logger lookup; message handler reads module through `invokelatest` only.
+        @test only(methods(Base.CoreLogging.current_logger_for_env)).constprop == 0x02
+        handled = Base.uncompressed_ast(only(methods(Base.bodyfunction(only(methods(Base.CoreLogging.handle_message_nothrow))))))
+        loads = Dict(position => statement.id for (position, statement) in enumerate(handled.code) if statement isa Core.SlotNumber)
+        passed = something(findfirst(==(:_module), handled.slotnames))
+        function latest(call::Any)::Bool
+            callee = call isa Expr && call.head === :call ? constant_value(handled, call.args[1]) : nothing
+            keyword = !isnothing(callee) && something(callee) === Core.kwcall
+            called = keyword ? constant_value(handled, call.args[3]) : callee
+            return !isnothing(called) && any(entry -> entry === something(called), (Base.invokelatest, Base.invokelatest_gr))
+        end
+        @test all(handled.code) do statement
+            call = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
+            all(read -> read.second != passed || (latest(call) && any(argument -> argument === read.first, call.args)), slot_reads(statement, loads))
+        end
+        # Phi node keeps operands in vector: load there is read too.
+        @test slot_reads(Core.PhiNode(Int32[1, 2], Any[Core.SSAValue(4), 1]), Dict(4 => 2)) == [Core.SSAValue(4) => 2]
         # Module inside constant container counts whole: index can reach it. Bits element type holds none.
         held(value::Any)::Set{Module} = held_modules(value, layered)
         # Whole module counts modules in its constant containers.
@@ -930,7 +992,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         instance = Base.method_instance(symbol_and_length, (Vector{Int},))
         parameters = Core.Compiler.sptypes_from_meth_instance(instance)
         call = only(call for call in statement_call.(code.code) if !isnothing(call) && any(argument -> argument isa Expr, call.args))
-        @test isempty(reached(code, instance)) && code_argextype(call.args[2], code, parameters) == Tuple{Symbol, String}
+        @test isempty(reached(single_calls(code, instance, Dict{String, Corset.Facts.SyntaxFile}()))) && code_argextype(call.args[2], code, parameters) == Tuple{Symbol, String}
         @test_throws ErrorException code_argextype(Expr(:call, GlobalRef(Base, :identity), 1), code, parameters)
         # Raw `argextype` outside `Widening` would assert again; effects stage reads IR through its own `value_type`.
         root = joinpath(pkgdir(Corset), "src")

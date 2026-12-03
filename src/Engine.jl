@@ -48,7 +48,11 @@ end
 
 """Findings of `rules` on `facts`, sorted by file and position."""
 function run_rules(facts::FactSet, rules::AbstractVector{RuleEntry} = REGISTRY)::Vector{Finding}
-    findings = reduce(vcat, (entry.run(facts) for entry in rules); init = Finding[])
+    # Accumulator keeps result type `Vector{Finding}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+    findings = Finding[]
+    for entry in rules
+        append!(findings, entry.run(facts))
+    end
     return sort!(findings; by = finding -> (finding.primary.span.file, finding.primary.span.first_byte, finding.rule))
 end
 
@@ -87,7 +91,7 @@ needs_lifecycle(settings::Settings)::Bool = wants(settings, Stage.lifecycle)
 needs_package(settings::Settings)::Bool = any(entry -> entry.fix_stage != Stage.syntax && enabled(settings, entry), REGISTRY)
 
 """Whether run under `settings` loads package of `project`: package project, and enabled rule after `syntax` stage."""
-loads(project::Union{Nothing, ProjectFacts}, settings::Settings)::Bool = !isnothing(project) && needs_package(settings)
+loads(project::Union{Nothing, ProjectFacts}, settings::Settings)::Bool = !isnothing(project) && !settings.syntax_only && needs_package(settings)
 
 """
 Loaded package of `sources` with method sites in its files, and its load errors and blind spots.
@@ -107,7 +111,7 @@ function method_entry(path::String)::String
     root = realpath(something(found))
     project = TOML.parsefile(joinpath(root, "Project.toml"))
     # Read of file, unlike `Base.project_file_name_uuid`: that gives project without UUID one derived from its path.
-    name::String, uuid::String = get(project, "name", ""), get(project, "uuid", "")
+    name, uuid = get(project, "name", "")::String, get(project, "uuid", "")::String
     return "$name $uuid\n$(Cache.anchored(path, [root => Cache.ROOT_LABEL]))\nmethod store"
 end
 
@@ -139,7 +143,8 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
     key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Crash journal records store keys, so journal run keeps store without cache too.
-    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))))
+    counting = !isnothing(timings) && timings.times
+    store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))); tally = counting)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
     partition = isnothing(cache) ? "" : Cache.library_partition()
     cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
@@ -162,11 +167,21 @@ library instances, and records run generators. Stage times go to `timings` unles
 function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
     keep && isnothing(store) && throw(ArgumentError("run that keeps store records needs store request"))
     facts, spots, units, runtime = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
+    print_tally(timings, runtime)
     effects || return facts, spots, runtime, nothing, nothing
     run = stage(() -> Effects.effects_facts(package, units, journal, library; timings), timings, "effects")
     # Run without cache saves no store, so it keeps no records.
     keep && timed(() -> Effects.store_records!(something(runtime), units, run), timings, "method store update")
     return facts, spots, runtime, run, lifecycle ? timed(() -> Lifecycle.lifecycle_facts(package, run.ordered), timings, "lifecycle") : nothing
+end
+
+"""Print units of inference run by outcome (`Inference.tally_line`) to `timings` when store `runtime` counts them."""
+function print_tally(timings::Union{Nothing, Sink}, runtime::Union{Nothing, Inference.StoreRuntime})::Nothing
+    tally = isnothing(runtime) ? nothing : Inference.store_context(something(runtime)).tally
+    (isnothing(timings) || isnothing(tally)) && return nothing
+    println(timings.io, Inference.tally_line(tally))
+    flush(timings.io)
+    return nothing
 end
 
 """
@@ -180,8 +195,9 @@ function journaled(stages::Function, directory::String, timings::Union{Nothing, 
     journal = Inference.open_journal(directory)
     # Earlier notes sit in stderr buffer when stderr is file; they must precede stage lines and stay out of log.
     flush(stderr)
-    # Copy of descriptor 2 keeps writing where stderr wrote before redirect.
-    live = isnothing(timings) || timings.io !== stderr ? nothing : open(Libc.dup(RawFD(2)))
+    # Copy of descriptor 2 keeps writing where stderr wrote before redirect. Barrier: `open(::RawFD)` infers
+    # `Any`, so later string methods would invalidate it and this function.
+    live = isnothing(timings) || timings.io !== stderr ? nothing : Base.inferencebarrier(open)(Libc.dup(RawFD(2)))::IO
     try
         sink = isnothing(live) ? timings : Sink(live, timings.times)
         return open(stream -> redirect_stderr(() -> stages(journal, sink), stream), log, "a")
@@ -244,7 +260,8 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     # ExplicitImports.jl finds extensions in table of loaded packages: copies stand there meanwhile.
     external = stage(() -> Package.with_copies(() -> external_facts(sources.project, loaded.facts, sources.files, settings), Package.facts_copies(loaded); hold = true), timings, "external")
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
-    kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY)), timings, "rules")
+    checked = Set(rule.name for rule in REGISTRY if Facts.built(facts, rule.stage))
+    kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")
     leveled = diagnostics(kept, settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
@@ -319,9 +336,13 @@ function cached(path::String, flags::Flags, cache::String, load_path::AbstractVe
     return isnothing(stored) ? nothing : (Config.settings(project_root(path), flags, REGISTRY), stored)
 end
 
+"""Whether baseline `key` names rule that `settings` leave at `allow`: run did not check it, so its entry is not stale."""
+unchecked(settings::Settings, key::Baseline.Key)::Bool = any(entry -> string(entry.name) == key.rule && !enabled(settings, entry), REGISTRY)
+
 """Report of `analyzed` under `settings`; baseline at project root hides known findings."""
 function report(settings::Settings, analyzed::Analysis)::Report
     covered, stale = Baseline.cover(Baseline.read_baseline(analyzed.root), analyzed.keys)
+    filter!(key -> !unchecked(settings, key), stale)
     reported = [@view(analyzed.leveled[.!covered]); analyzed.problems]
     sort!(reported; by = diagnostic -> (diagnostic.finding.primary.span.file, diagnostic.finding.primary.span.first_byte, diagnostic.finding.rule))
     sources = Dict(file => read(file, String) for file in analyzed.files)

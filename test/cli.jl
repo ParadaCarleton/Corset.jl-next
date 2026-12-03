@@ -25,6 +25,8 @@ const SARIF_SCHEMA = JSONSchema.Schema(JSON.parsefile(joinpath(@__DIR__, "fixtur
     # `--kind` gives kind that config lacks, and beats config: script preset turns performance group off.
     @test occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"))[3]) && !occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"), "--kind", "library")[3])
     @test occursin("corset: 2 errors, 0 warnings", corset("check", LIBRARY, "--kind", "script")[2]) && first(corset("check", LIBRARY, "--kind", "binary")) == 2
+    # Fixture findings read syntax alone, so `--syntax-only` keeps them; only `check` takes it.
+    @test corset("check", LIBRARY, "--syntax-only")[1:2] == corset("check", LIBRARY)[1:2] && first(corset("fix", LIBRARY, "--syntax-only")) == 2
     @test first(redirect_stdout(() -> corset("--help"), devnull)) == 0
     @test redirect_stdout(() -> Corset.main(["explain", "baseline"]), devnull) == 0
 end
@@ -528,6 +530,19 @@ end
     options = "print(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log)"
     @test read(`$tracked --startup-file=no -e $options`, String) == "11"
     @test read(`$(Corset.Launch.untracked(tracked)) --startup-file=no -e $options`, String) == "00"
+    # Relaunched process keeps heap size hint of running process; zero hint adds no flag.
+    hint = "print(Base.JLOptions().heap_size_hint)"
+    @test read(`$(Corset.Launch.hinted(Base.julia_cmd(), UInt64(6) << 30)) --startup-file=no -e $hint`, String) == string(UInt64(6) << 30)
+    @test Corset.Launch.hinted(Base.julia_cmd(), UInt64(0)) == Base.julia_cmd()
+    # Relaunched process caps malloc arenas, unless user set cap.
+    arenas = `$(Base.julia_cmd()) --startup-file=no -e 'print(ENV["MALLOC_ARENA_MAX"])'`
+    @test read(Corset.Launch.capped(arenas, Dict{String, String}()), String) == "2"
+    @test Corset.Launch.capped(arenas, Dict("MALLOC_ARENA_MAX" => "8")) == arenas
+    # Precompile workers get hint as worker flags; no hint gives default config.
+    ids = [Base.PkgId(Corset)]
+    @test occursin("configs = `--heap-size-hint=$(UInt64(6) << 30)` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(6) << 30))
+    @test occursin("configs = `` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(0)))
+    @test Meta.parse(Corset.Launch.precompile_script(ids, UInt64(6) << 30)) isa Expr
     # Relaunched process runs on thread counts user set, else on all cores.
     counts = "print(Threads.nthreads(:default), ',', Threads.nthreads(:interactive))"
     @test read(`$(Corset.Launch.threaded(Base.julia_cmd(), (3, 1))) --startup-file=no -e $counts`, String) == "3,1"
@@ -659,6 +674,56 @@ end
                 @test !built("Relaunched")
                 Corset.Launch.build_images(env, target, IOBuffer())
                 @test built("Relaunched")
+                # `Pkg.gc` keeps packages of logged Manifest only: build logs final path, and lost package rebuilds environment.
+                cached = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
+                manifest = joinpath(cached, "Manifest.toml")
+                @test occursin("\"$manifest\"", read(joinpath(first(DEPOT_PATH), "logs", "manifest_usage.toml"), String))
+                @test isnothing(Corset.Launch.missing_package(cached))
+                gone = "\n[[deps.Gone]]\ngit-tree-sha1 = \"$("0"^40)\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\nversion = \"1.0.0\"\n"
+                open(io -> write(io, gone), manifest, "a")
+                @test Corset.Launch.missing_package(cached) == "Gone"
+                # Older Pkg installed under four-character slug; Pkg still loads from there.
+                mktempdir() do depot
+                    entry = only(Corset.Launch.manifest_deps(joinpath(cached, "Project.toml"))["Gone"])
+                    mkpath(joinpath(depot, "packages", "Gone", Base.version_slug(Base.UUID(entry["uuid"]), Base.SHA1("0"^40), 4)))
+                    pushfirst!(DEPOT_PATH, depot)
+                    try
+                        @test isnothing(Corset.Launch.missing_package(cached))
+                    finally
+                        popfirst!(DEPOT_PATH)
+                    end
+                end
+                # Reader holds lock: rebuild in other run cannot remove files mid-copy.
+                held = Ref(false)
+                rebuilt = IOBuffer()
+                # Build evicts environment unused for `ENVIRONMENT_DAYS`, except one other run holds.
+                old, busy = (mkpath(joinpath(dirname(cached), name)) for name in ("0"^16, "1"^16))
+                aged = round(Int, time()) - (Corset.Launch.ENVIRONMENT_DAYS + 1) * 24 * 60 * 60
+                # `recent` has old directory but new stamp: recent use keeps it.
+                recent = mkpath(joinpath(dirname(cached), "2"^16))
+                touch(joinpath(recent, Corset.Launch.USED))
+                foreach(dir -> run(`touch -d @$aged $dir`), (old, busy, recent))
+                Corset.Launch.locked("$busy.pid") do
+                    @test Corset.Launch.environment(env -> (held[] = isfile("$env.pid")), target, rebuilt) == cached
+                end
+                @test held[]
+                @test !isdir(old)
+                @test isdir(busy)
+                @test isdir(recent)
+                @test isfile(joinpath(cached, Corset.Launch.USED))
+                rm(busy)
+                rm(recent; recursive = true)
+                @test isnothing(Corset.Launch.missing_package(cached))
+                @test occursin("corset: environment for Relaunched lost package Gone to `Pkg.gc`", String(take!(rebuilt)))
+                # Failed build process throws with exit code; error text holds no child environment.
+                mktempdir(@__DIR__; prefix = ".jl_") do broken
+                    write(joinpath(broken, "Project.toml"), "name = = broken\n")
+                    output = IOBuffer()
+                    failure = @test_throws ErrorException Corset.Launch.build_images(broken, target, output)
+                    @test occursin("exit code 1", sprint(showerror, failure.value))
+                    @test !occursin("JULIA_LOAD_PATH", sprint(showerror, failure.value))
+                    @test occursin("ERROR", String(take!(output)))
+                end
             end
             # Report file holds report alone: text that package prints as it loads goes to standard output.
             mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -706,18 +771,20 @@ end
                 # Stale lock of dead run clears at once, well before waiting attempt checks staleness.
                 # Age between stale age and 5 times it: dead pid alone makes lock stale.
                 target = something(Corset.Engine.load_target(root, Corset.Config.Flags()))
-                env = Corset.Launch.environment(target, IOBuffer())
+                # `--syntax-only` run loads no package, though `annotation` fixes read inference.
+                @test isnothing(Corset.Engine.load_target(root, Corset.Config.Flags(; syntax_only = true)))
+                env = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 write("$env.pid", "$(typemax(Int32)) $(gethostname())")
                 run(`touch -d @$(round(Int, time()) - 2 * Corset.Launch.LOCK_STALE_SECONDS) $env.pid`)
                 @test_logs (:warn, r"stale pidfile") begin
-                    waiting = @async Corset.Launch.environment(target, IOBuffer())
+                    waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                     @test timedwait(() -> istaskdone(waiting), Corset.Launch.LOCK_STALE_SECONDS / 3) === :ok && fetch(waiting) == env && !isfile("$env.pid")
                 end
                 # Lock of live run holds until its holder releases it.
                 release = Channel{Nothing}(1)
                 holder = @async Corset.Launch.locked(() -> take!(release), "$env.pid")
                 @test timedwait(() -> isfile("$env.pid"), 10) === :ok
-                waiting = @async Corset.Launch.environment(target, IOBuffer())
+                waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 sleep(1)
                 @test !istaskdone(waiting)
                 put!(release, nothing)
