@@ -13,7 +13,7 @@ using Base.Broadcast: broadcasted
 using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
     set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
-    Inferred, Source, Scope, framed_result, region
+    Inferred, Source, Scope, framed_result, region, Outcome, Tally, tally!, tally_line
 using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short, constant_value, slot_reads
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
@@ -464,7 +464,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
     end
     @testset "method store" begin
-        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), nothing)
+        facts, spots, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE); tally = true), nothing)
         fresh, saved = units.typed, saved_store!(something(runtime))
         kept = stored_keys(saved, unit_summary!)
         stored(code::TypedCode)::Bool = entry_key(code.site.method, code.signature) in kept
@@ -472,18 +472,46 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
-        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), nothing)
+        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE); tally = true), nothing)
         @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE)), nothing)
+        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE); tally = true), nothing)
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
+        # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).
         edited(change::Function) = [basename(file.path) == "callees.jl" ? Corset.Syntax.parse_file(file.path, change(file.text), file.role) : file for file in FILES]
         appended, doubled = edited(text -> text * "\n"), edited(text -> replace(text, "2x\n" => "2x # doubled\n"))
         both = edited(text -> replace(text, "2x\n" => "2x # doubled\n", "x + 1\n" => "x + 1 # plus one\n"))
         @test isempty(refreshed(appended, saved)) && refreshed(doubled, saved) == ["step_of"]
         # Two-function edit reruns summaries of edited units alone: callers read code, which comment keeps.
         @test refreshed(both, saved) == ["increment", "step_of"]
+        # Store run counts units by outcome (`Tally`): cold store infers each unit, rerun serves each unit with entry.
+        # Unit whose inference gives no code has entry but no typed code, so counts compare with store entries.
+        tallied(counted::Union{Nothing, Corset.Inference.StoreRuntime})::Dict{Outcome.T, Int} = something(store_context(something(counted)).tally).units
+        only_in(counts::Dict{Outcome.T, Int}, outcomes::Outcome.T...)::Bool = all(outcome -> outcome in outcomes || counts[outcome] == 0, instances(Outcome.T))
+        cold, served = tallied(runtime), tallied(again[4])
+        @test cold[Outcome.new] == length(kept)
+        @test cold[Outcome.entryless] == count(!stored, fresh)
+        @test cold[Outcome.entryless] > 0
+        @test only_in(cold, Outcome.new, Outcome.entryless)
+        @test served[Outcome.stored] == cold[Outcome.new]
+        @test served[Outcome.entryless] == cold[Outcome.entryless]
+        @test only_in(served, Outcome.stored, Outcome.entryless)
+        # Text edit changes source of edited units: their summaries count `changed`.
+        retexted = tallied(run_on(doubled, saved)[4])
+        @test retexted[Outcome.changed] > 0
+        @test retexted[Outcome.changed] + retexted[Outcome.stored] == cold[Outcome.new]
+        @test only_in(retexted, Outcome.stored, Outcome.changed, Outcome.entryless)
+        # Store without effects records infers each unit with entry again when run needs records.
+        recorded_run = tallied(last(infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE); tally = true), nothing)))
+        @test recorded_run[Outcome.record] == cold[Outcome.new]
+        @test only_in(recorded_run, Outcome.record, Outcome.entryless)
+        # Line gives units per outcome and seconds of inferred ones.
+        sample = Tally()
+        tally!(sample, Outcome.stored, 0.0)
+        tally!(sample, Outcome.same, 1.25)
+        tally!(sample, Outcome.same, 0.5)
+        @test tally_line(sample) == "corset: inference units 1 stored, 0 new (0.000 s), 0 record (0.000 s), 2 same (1.750 s), 0 changed (0.000 s), 0 entryless (0.000 s)"
         @test length(store_context(something(run_on(both, saved)[4])).fresh) == count(code -> stored(code) && source_name(code.site.method) in ("increment", "step_of"), fresh)
         # Rerun after edit gives answer of run without store.
         @test all(files -> repr(run_on(files, saved)[1:2]) == repr(run_on(files, nothing)[1:2]), (appended, doubled, both))
@@ -500,6 +528,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Method whose code changed invalidates callers that read it, through `map` too.
         stale(name::String)::Vector{UInt8} = tampered(loaded -> set_method_code!(loaded, method_id(only(methods(getglobal(MODULE, Symbol(name))))), "stale"))
         @test refreshed(FILES, stale("increment")) == ["increment", "stepped"] && refreshed(FILES, stale("step_of")) == ["mapped", "step_of"]
+        # Code input change that keeps answer infers readers again to equal summary (`same`): early cutoff would skip them.
+        kept_answer = tallied(run_on(FILES, stale("increment"))[4])
+        @test kept_answer[Outcome.same] > 0
+        @test kept_answer[Outcome.same] + kept_answer[Outcome.stored] == cold[Outcome.new]
+        @test only_in(kept_answer, Outcome.stored, Outcome.same, Outcome.entryless)
         # Generator that gives other code invalidates summaries that read its output.
         @test refreshed(FILES, tampered(loaded -> foreach(args -> set_generated_code!(loaded, args..., "stale"), input_args(generated_code)))) == ["doubled", "redoubled"]
         # Generator that crashed earlier run gives no digest: its readers infer again, and store keeps none of them.
@@ -508,6 +541,8 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
             _, _, rerun, kept_runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE)), journal)
             close(journal.io)
             readers = [code for code in rerun.typed if stored(code)]
+            # Request without tally counts nothing.
+            @test isnothing(store_context(something(kept_runtime)).tally)
             @test named(readers) == ["doubled", "redoubled"]
             @test isdisjoint(stored_keys(saved_store!(something(kept_runtime)), unit_summary!), [entry_key(code.site.method, code.signature) for code in readers])
         end

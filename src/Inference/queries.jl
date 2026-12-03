@@ -3,10 +3,43 @@
 using Salsa: Salsa, @declare_input, @derived
 
 """
+Outcome of unit in run with method store: store served it (`stored`), or run inferred it. Store held no summary
+(`new`), or summary without effects record that run needs (`record`). Changed input stopped held summary: inference
+gave equal summary (`same`) or other one (`changed`). Unit without store entry infers each run (`entryless`).
+"""
+@enumx Outcome stored new record same changed entryless
+
+"""
+Units of one store run by `Outcome`, and seconds their inference took: job on its thread plus merge. Units of `same`
+bound what early cutoff can skip (`incremental.md`).
+"""
+struct Tally
+    units::Dict{Outcome.T, Int}
+    seconds::Dict{Outcome.T, Float64}
+end
+
+"""Tally with no units."""
+Tally() = Tally(Dict(outcome => 0 for outcome in instances(Outcome.T)), Dict(outcome => 0.0 for outcome in instances(Outcome.T)))
+
+"""Count unit with `outcome` whose inference took `seconds` in `tally`."""
+function tally!(tally::Tally, outcome::Outcome.T, seconds::Float64)::Nothing
+    tally.units[outcome] += 1
+    tally.seconds[outcome] += seconds
+    return nothing
+end
+
+"""`--timings` line of `tally`: units per outcome, inferred ones with seconds to the millisecond."""
+function tally_line(tally::Tally)::String
+    counted(outcome::Outcome.T)::String = outcome == Outcome.stored ? "$(tally.units[outcome]) stored" : @sprintf("%d %s (%.3f s)", tally.units[outcome], Symbol(outcome), tally.seconds[outcome])
+    return "corset: inference units " * join(map(counted, instances(Outcome.T)), ", ")
+end
+
+"""
 Context of method store runtime in one run (`Salsa.context`): store `memo`, package methods by `method_id` (`index`),
 analyzed files by path with their digests and line tables, method `sites` that inference shares, crash `journal`, and
-entries this run made, with method id, by store key: inference entry (`fresh`) and effects entry (`records`). Run reads
-and writes context from one task: inputs, `kept_unit!` and `keep_summary!` run outside inference threads.
+entries this run made, with method id, by store key: inference entry (`fresh`) and effects entry (`records`). `tally`
+counts units of run that request asks for it (`StoreRequest`), else `nothing`. Run reads and writes context from one
+task: inputs, `kept_unit!` and `keep_summary!` run outside inference threads.
 """
 struct StoreContext
     memo::StoreMemo
@@ -18,6 +51,7 @@ struct StoreContext
     journal::Union{Nothing, Journal}
     fresh::Dict{String, Tuple{String, Entry}}
     records::Dict{String, Tuple{String, Entry}}
+    tally::Union{Nothing, Tally}
 end
 
 """Salsa runtime of method store: inputs and unit queries below, `StoreContext` of run."""
@@ -25,14 +59,19 @@ const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
 
 """
 Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), whether run
-needs effects record of each stored unit, and real project `root` that store paths count from (`stored_path`). Unit
-without record infers again, so `effects` stage has its typed code.
+needs effects record of each stored unit, real project `root` that store paths count from (`stored_path`), and whether
+run counts units (`Tally`). Unit without record infers again, so `effects` stage has its typed code. Count compares
+each saved summary that run infers again, so it costs work in proportion to store.
 """
 struct StoreRequest
     saved::Union{Nothing, Vector{UInt8}}
     effects::Bool
     root::String
+    tally::Bool
 end
+
+"""Store request that counts units only when `tally` holds."""
+StoreRequest(saved::Union{Nothing, Vector{UInt8}}, effects::Bool, root::String; tally::Bool = false)::StoreRequest = StoreRequest(saved, effects, root, tally)
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
 function method_code_now!(context::StoreContext, id::String)::String
@@ -147,11 +186,12 @@ end
 
 """
 Context of store run on `package` with analyzed `files` by path, file `hashes` and `lines` by path, method `sites` that
-inference shares, crash `journal`, and real project `root` (`StoreMemo`). Store reads package methods of `method_index` only.
+inference shares, crash `journal`, and real project `root` (`StoreMemo`); empty `Tally` when run counts units (`tally`).
+Store reads package methods of `method_index` only.
 """
-function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal}, root::String)::StoreContext
+function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal}, root::String, tally::Bool)::StoreContext
     index = method_index(files, Set(package.modules))
-    return StoreContext(StoreMemo(package, index, root), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}())
+    return StoreContext(StoreMemo(package, index, root), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}(), tally ? Tally() : nothing)
 end
 
 """Context of store `runtime`."""
@@ -186,20 +226,45 @@ only, since key iteration of abstract map takes `iterate` methods packages add (
 derived_keys(derived::AbstractDict, query::Union{typeof(unit_summary!), typeof(effects_record!)})::Set{String} =
     Set{String}(only(key.args) for key in keys(derived) if key isa Salsa.DerivedKey{typeof(query)})
 
+"""
+Summary of each unit that saved store in `runtime` holds, valid or not, by store key (`unit_summary!`). Run compares
+summaries it infers again with them (`inferred_outcome`); query that infers again replaces value, so read first.
+"""
+function saved_summaries(runtime::StoreRuntime)::Dict{String, Tuple{Source, Vector{UInt8}}}
+    _, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(runtime))
+    # Barrier: caller infers no `derived_summaries` instance for abstract map (`derived_keys`).
+    return Base.inferencebarrier(derived_summaries)(derived)::Dict{String, Tuple{Source, Vector{UInt8}}}
+end
+
+"""Summaries of `unit_summary!` units in `derived` map of `Salsa.Inspect` by store key; callee of barrier (`derived_keys`)."""
+derived_summaries(derived::AbstractDict)::Dict{String, Tuple{Source, Vector{UInt8}}} =
+    Dict{String, Tuple{Source, Vector{UInt8}}}(only(key.args) => first(value) for (key, value) in derived if key isa Salsa.DerivedKey{typeof(unit_summary!)})
+
+"""
+Outcome of unit under store `key` that run inferred, from store `entry` it made (`nothing`: unit gives none) and
+`saved` summaries (`saved_summaries`); `record` when store held summary and run needs record alone (`unrecorded`).
+Equal summary is `isequal`, as Salsa backdates value.
+"""
+function inferred_outcome(saved::AbstractDict{String, Tuple{Source, Vector{UInt8}}}, key::String, entry::Union{Nothing, Entry}, unrecorded::Bool)::Outcome.T
+    isnothing(entry) && return Outcome.entryless
+    unrecorded && return Outcome.record
+    old = get(saved, key, nothing)
+    isnothing(old) && return Outcome.new
+    return isequal(old, (entry.source, entry.inferred)) ? Outcome.same : Outcome.changed
+end
+
 """Unit that method store keeps (`kept_unit!`): source, serialized `Inferred` result and `effects` stage record."""
 const Kept = Tuple{Source, Vector{UInt8}, Vector{UInt8}}
 
 """
 Summary and effects record (empty without one) that store `runtime` keeps of unit under store `key` (`Kept`);
-`nothing` when summary does not hold, or record does not hold and run needs `effects`. Check of record keeps it for
-later effects run (`Salsa.sweep!`).
+`nothing` when summary does not hold. Check of record keeps it for later effects run (`Salsa.sweep!`).
 """
-function kept_unit!(runtime::StoreRuntime, key::String, effects::Bool)::Union{Nothing, Kept}
+function kept_unit!(runtime::StoreRuntime, key::String)::Union{Nothing, Kept}
     # Barriers: Salsa hashes abstract keys, so later `hash` methods invalidate `valid_value`, not this function.
     summary = Base.inferencebarrier(Salsa.valid_value)(unit_summary!, runtime, key)
     isnothing(summary) && return nothing
     record = Base.inferencebarrier(Salsa.valid_value)(effects_record!, runtime, key)
-    effects && isnothing(record) && return nothing
     # `valid_value` returns untyped `Some`: asserts keep later `convert` methods from invalidating this function.
     source, inferred = something(summary)::Tuple{Source, Vector{UInt8}}
     return source, inferred, isnothing(record) ? UInt8[] : something(record)::Vector{UInt8}
