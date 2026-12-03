@@ -2064,7 +2064,12 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </tr>
 <tr>
 <td><code>unit_summary!(key)</code></td>
-<td><code>method_file</code>, <code>method_text</code> or <code>file_digest</code>, <code>method_code</code> and <code>name_meaning</code> of each compiler edge, <code>generated_code</code></td>
+<td><code>method_file</code>, <code>method_text</code> or <code>file_digest</code>, <code>unit_answer!</code> of each unit question, <code>method_code</code> and <code>name_meaning</code> of other compiler edges, <code>generated_code</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>unit_answer!(key)</code></td>
+<td><code>unit_summary!</code></td>
 <td>yes</td>
 </tr>
 <tr>
@@ -2110,11 +2115,20 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <li>Edit seldom changes components. Then <code>call_components!</code> recomputes to equal value, and only components that edit reaches solve again.</li>
 </ul>
 </div><div class="decision"><h3>Early cutoff of units</h3>
-<p><code>unit_summary!</code> reads <code>method_code</code> of each package method that compiler edges reach, callees of callees included.
-So callee edit infers each caller again, also when callee gives same answer.
-Salsa backdates equal summary, but no unit query reads other unit summary, so backdate stops no work.
-With <code>--timings</code>, run prints units by outcome after inference stage (<code>Tally</code>).
-<code>same</code> units inferred again and gave equal summary: their count and seconds bound gain of cutoff.</p>
+<p>Callee edit that keeps callee answer infers no caller again.</p>
+<ul>
+<li>Unit question: compiler edge of unit to instance whose method and signature are key of other unit in run.</li>
+<li>Answer: return type, exception type, effect bits and constant result of unit. Summary keeps answer as text.</li>
+<li><code>unit_answer!(key)</code> reads <code>unit_summary!</code> and gives its answer. Salsa backdates equal answer, so readers stay valid.</li>
+<li><code>unit_summary!</code> reads <code>unit_answer!</code> of each unit question in place of <code>method_code</code> of callee and its callees.</li>
+<li>Other edge keeps transitive reads: library instance, package method without unit, generated code.</li>
+<li>Call result narrower than callee answer (constant propagation) is no unit question: answer does not cover it.</li>
+<li>Units in one call cycle keep transitive reads of each other: Salsa rejects query cycles.</li>
+<li>Cached callee frame skips recursion limit, so unit result can depend on inference order (<code>types.md</code>).</li>
+<li>Checking mode (tests): unit that cutoff keeps infers again; different summary throws.</li>
+<li>Equal-answer test (Tests) compares cutoff runs with cold runs.</li>
+<li>With <code>--timings</code>, run prints units by outcome after inference stage (<code>Tally</code>). <code>same</code>: inferred again, equal summary.</li>
+</ul>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
 <li>Disk storage: <code>Salsa.save</code> and <code>Salsa.load</code> (julia-vscode/Salsa.jl#72, branch <code>storage-save-load</code>). Load bumps revision.</li>

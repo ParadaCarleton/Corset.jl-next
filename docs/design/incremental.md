@@ -46,7 +46,8 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 | `syntax_tree!(path)` | `file_text` | no (transparent) |
 | `syntax_findings!(path)` | `syntax_tree!` | yes |
 | `typed_code!(id, signature)` | compiler | no (transparent) |
-| `unit_summary!(key)` | `method_file`, `method_text` or `file_digest`, `method_code` and `name_meaning` of each compiler edge, `generated_code` | yes |
+| `unit_summary!(key)` | `method_file`, `method_text` or `file_digest`, `unit_answer!` of each unit question, `method_code` and `name_meaning` of other compiler edges, `generated_code` | yes |
+| `unit_answer!(key)` | `unit_summary!` | yes |
 | `effects_record!(key)` | `unit_summary!`, inputs of entry that effects stage edges extend | yes |
 | `call_components!()` | `unit_summary!` of all units | yes |
 | `component_verdicts!(component)` | `effects_record!` of members, `component_verdicts!` of callee components, `library_summary!` | yes |
@@ -65,11 +66,19 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 
 ### Early cutoff of units
 
-`unit_summary!` reads `method_code` of each package method that compiler edges reach, callees of callees included.
-So callee edit infers each caller again, also when callee gives same answer.
-Salsa backdates equal summary, but no unit query reads other unit summary, so backdate stops no work.
-With `--timings`, run prints units by outcome after inference stage (`Tally`).
-`same` units inferred again and gave equal summary: their count and seconds bound gain of cutoff.
+Callee edit that keeps callee answer infers no caller again.
+
+- Unit question: compiler edge of unit to instance whose method and signature are key of other unit in run.
+- Answer: return type, exception type, effect bits and constant result of unit. Summary keeps answer as text.
+- `unit_answer!(key)` reads `unit_summary!` and gives its answer. Salsa backdates equal answer, so readers stay valid.
+- `unit_summary!` reads `unit_answer!` of each unit question in place of `method_code` of callee and its callees.
+- Other edge keeps transitive reads: library instance, package method without unit, generated code.
+- Call result narrower than callee answer (constant propagation) is no unit question: answer does not cover it.
+- Units in one call cycle keep transitive reads of each other: Salsa rejects query cycles.
+- Cached callee frame skips recursion limit, so unit result can depend on inference order (`types.md`).
+- Checking mode (tests): unit that cutoff keeps infers again; different summary throws.
+- Equal-answer test (Tests) compares cutoff runs with cold runs.
+- With `--timings`, run prints units by outcome after inference stage (`Tally`). `same`: inferred again, equal summary.
 
 ### Fork changes
 
