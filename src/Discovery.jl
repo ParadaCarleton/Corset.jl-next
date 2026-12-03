@@ -34,7 +34,7 @@ function discover(path::String; environment::Union{Nothing, String})::Sources
 end
 
 """Table `key` of parsed TOML `data`; empty when absent."""
-table(data::AbstractDict{String, Any}, key::String)::Dict{String, Any} = get(data, key, Dict{String, Any}())
+table(data::AbstractDict{String, Any}, key::String)::Dict{String, Any} = get(data, key, Dict{String, Any}())::Dict{String, Any}
 
 """Package identities of dependency table `names` (name to uuid), sorted by name."""
 ids(names::AbstractDict{String, Any})::Vector{Base.PkgId} = [Base.PkgId(Base.UUID(uuid), name) for (name, uuid) in sort!(collect(names); by = first)]
@@ -106,7 +106,7 @@ function test_dependencies(root::String, project::AbstractDict{String, Any})::Tu
         names = filter(name -> !haskey(deps, name), project["targets"]["test"])
         unknown = filter(name -> !haskey(known, name), names)
         isempty(unknown) || throw(ConfigError("test target names $(join(unknown, ", ")), which [extras] lacks"))
-        return TestDeps.target, ids(Dict{String, Any}(name => known[name] for name in names))
+        return TestDeps.target, ids(filter(pair -> first(pair) in names, known))
     end
     test_project = joinpath(root, "test", "Project.toml")
     isfile(test_project) || return TestDeps.none, Base.PkgId[]

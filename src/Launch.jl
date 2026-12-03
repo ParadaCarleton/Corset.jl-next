@@ -40,7 +40,7 @@ function manifest_deps(project::String)::Dict{String, Any}
     isnothing(manifest) && return Dict{String, Any}()
     data = parse_toml(manifest)
     haskey(data, "manifest_format") || throw(ConfigError("$manifest has format 1; run `Pkg.upgrade_manifest()` in its environment"))
-    deps = get(data, "deps", Dict{String, Any}())
+    deps = get(data, "deps", Dict{String, Any}())::Dict{String, Any}
     for entries in values(deps), entry in entries
         haskey(entry, "path") && (entry["path"] = abspath(dirname(manifest), entry["path"]::String))
     end
@@ -107,10 +107,10 @@ as later `Pkg.develop` does in `build!`.
 function developed(project::ProjectFacts)::Dict{Base.UUID, String}
     paths = Dict{Base.UUID, String}()
     for entries in values(manifest_deps(joinpath(project.root, "Project.toml"))), entry in entries
-        haskey(entry, "path") && (paths[Base.UUID(entry["uuid"])] = entry["path"])
+        haskey(entry, "path") && (paths[Base.UUID(entry["uuid"]::String)] = entry["path"]::String)
     end
     roots = [something(package_id(project).uuid) => realpath(project.root); something(Base.PkgId(Base.moduleroot(@__MODULE__)).uuid) => realpath(corset_root())]
-    append!(roots, [something(spec.uuid) => spec.path for spec in test_specs(project) if !isnothing(spec.path)])
+    append!(roots, Pair{Base.UUID, String}[something(spec.uuid) => something(spec.path) for spec in test_specs(project) if !isnothing(spec.path)])
     for (uuid, path) in roots
         paths[uuid] = path
         sources!(paths, path)

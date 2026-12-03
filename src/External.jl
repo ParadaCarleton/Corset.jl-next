@@ -146,7 +146,7 @@ Access from `own` module or of module to itself passes.
 function qualified_accesses!(found::AbstractVector{InternalAccess}, qualified::AbstractVector{<:Pair{Module}}, own::AbstractSet{Module}, files::ImportFiles)::Nothing
     for (_, rows) in qualified, row in rows
         span = location_span(row.location, string(row.name), files)
-        row.self_qualified || row.accessing_from in own || isnothing(span) || push!(found, InternalAccess(row.accessing_from, string(row.name), span, false))
+        row.self_qualified || row.accessing_from in own || isnothing(span) || push!(found, InternalAccess(row.accessing_from::Module, string(row.name)::String, span, false))
     end
     return nothing
 end
@@ -155,7 +155,7 @@ end
 function explicit_accesses!(found::AbstractVector{InternalAccess}, explicit::AbstractVector{<:Pair{Module}}, files::ImportFiles)::Nothing
     for (_, rows) in explicit, row in something(rows, ())
         span = location_span(row.location, string(row.name), files)
-        row.public_import || isnothing(span) || push!(found, InternalAccess(row.importing_from, string(row.name), span, true))
+        row.public_import || isnothing(span) || push!(found, InternalAccess(row.importing_from::Module, string(row.name)::String, span, true))
     end
     return nothing
 end
@@ -310,7 +310,8 @@ analyzed `files`; `logger` gets every other record.
 """
 function import_spots!(logger::AbstractLogger, records::AbstractVector{LogRecord}, entry::String, files::ImportFiles)::Vector{BlindSpot}
     for record in Iterators.filter(!skip_record, records)
-        handle_message(logger, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
+        # Barrier: untyped record fields reach `convert` methods that later packages add.
+        Base.inferencebarrier(handle_message)(logger, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
     end
     return unique!([skip_spot(record, entry, files) for record in records if skip_record(record)])
 end

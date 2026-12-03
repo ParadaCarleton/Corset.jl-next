@@ -420,7 +420,7 @@ methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(ti
 """Name of function `callee` calls: method name shared by every method, or builtin name; else `nothing`."""
 callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin
     Callee.Methods(methods) => (names = unique(method.name for method in methods); length(names) == 1 ? string(only(names)) : nothing)
-    Callee.Builtin(builtin) => string(nameof(builtin))
+    Callee.Builtin(builtin) => string(nameof(builtin))::String
     _ => nothing
 end
 

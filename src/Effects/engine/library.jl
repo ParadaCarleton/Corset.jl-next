@@ -361,7 +361,10 @@ function with_site_file(value::Union{Summary, Set{Int}, Bool}, relocate::Functio
     site = value.rng.site
     isnothing(site) && return value
     rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))), value.rng.through, value.rng.direct)
-    return Summary((name === :rng ? rng : getfield(value, name) for name in fieldnames(Summary))...)
+    return Summary(
+        value.writes, value.reads, value.edges, value.backing, value.spread, value.bound, value.callbacks, value.result, value.fresh,
+        value.closed_world, value.cut, value.returns, value.balance, rng,
+    )
 end
 
 """Whether library cache lists instance key of `instance` (`instance_key!`): only then can entry key of it match."""

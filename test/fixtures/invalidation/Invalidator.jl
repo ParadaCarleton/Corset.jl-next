@@ -1,7 +1,9 @@
 # Methods like those DataStructures, SparseArrays, ChainRulesCore, StatsBase, SparseConnectivityTracer, PooledArrays,
-# Tables and InlineStrings add: each invalidates code that iterates, sizes, converts, promotes, compares, tails, chops
-# or tests suffix of abstract values.
+# Tables, InlineStrings, InitialValues, BlockArrays, StaticArrays, Mooncake and Distributed add: each invalidates code
+# that iterates, sizes, converts, promotes, compares, tails, chops, serializes or tests suffix of abstract values.
 module Invalidator
+
+using Serialization: Serialization
 
 struct OddDict{K, V} <: AbstractDict{K, V} end
 struct OddSet{T} <: AbstractSet{T} end
@@ -12,6 +14,11 @@ struct OddStat <: Real end
 struct OddPooled{T, R, N} <: AbstractArray{T, N} end
 struct OddColumn end
 struct OddInline <: AbstractString end
+struct OddInitial end
+struct OddBlock end
+struct OddSized{S, T, N, M, A} <: AbstractArray{T, N} end
+struct OddInterpreter <: Core.Compiler.AbstractInterpreter end
+struct OddPool end
 
 Base.iterate(::Union{Base.KeySet{<:Any, <:OddDict}, Base.ValueIterator{<:OddDict}}, state::Int = 1) = nothing
 Base.valtype(::OddDict{K, V}) where {K, V} = V
@@ -29,5 +36,10 @@ Base.isapprox(::Real, ::OddStat; keywords...) = false
 Base.convert(::Type{Array{S, N}}, ::OddPooled{T, R, N}) where {S, T, R, N} = nothing
 Base.endswith(::OddColumn, ::AbstractString) = false
 Base.chop(::OddInline; head::Integer = 0, tail::Integer = 1) = nothing
+Base.convert(::Type{T}, ::OddInitial) where {T <: Union{AbstractString, Number}} = nothing
+Base.convert(::Type{T}, ::OddBlock) where {T <: Tuple} = nothing
+Base.convert(::Type{Array{T, N}}, ::OddSized{S, T, N, N, Array{T, N}}) where {S, T, N} = nothing
+Core.Compiler.cache_owner(::OddInterpreter) = nothing
+Serialization.serialize(::Serialization.AbstractSerializer, ::OddPool) = nothing
 
 end

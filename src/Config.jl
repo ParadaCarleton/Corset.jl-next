@@ -6,7 +6,7 @@ command-line flags. Rule level beats group level.
 """
 module Config
 
-using Configurations: @option, from_dict
+using Configurations: Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
 using TOML: TOML
 using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban
@@ -51,6 +51,22 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
         )::Table
         return new(kind, confidence, fix_tier, levels, banned, precompile_workload)
     end
+end
+
+# Typed field reads: Configurations default ends in `convert(T, ::Any)`, which later packages invalidate.
+"""Text or switch field `name` of option type `O`; other TOML value is conversion error."""
+function Configurations.from_dict(::Type{O}, ::OptionField{name}, ::Type{T}, setting)::T where {O <: Union{Table, BanTable}, name, T <: Union{String, Bool}}
+    return setting isa T ? setting : throw(FieldTypeConversionError(typeof(setting), name, T, O))
+end
+
+"""Table `levels` as TOML parses it: each level is text field."""
+function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String, String}}, levels)::Dict{String, String}
+    levels isa Dict{String, Any} || throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String, String}, Table))
+    read = Dict{String, String}()
+    for (key, level) in levels
+        read[key] = from_dict(Table, field, String, level)
+    end
+    return read
 end
 
 """Command-line settings; each beats config file value."""

@@ -92,7 +92,7 @@ function statement_type!(codes::IdDict{Any, Union{Nothing, Core.CodeInfo}}, edge
 end
 
 """Name of called function; called type as `scope` prints it (`Vector{Float64}`); text of other callable value."""
-callee_text(@nospecialize(callee::Any), scope::Module)::String = callee isa Function ? string(nameof(callee)) : callee isa Type ? sprint(show, Facts.canonical_type(callee); context = :module => scope) : repr(callee)
+callee_text(@nospecialize(callee::Any), scope::Module)::String = callee isa Function ? string(nameof(callee))::String : callee isa Type ? sprint(show, Facts.canonical_type(callee); context = :module => scope) : repr(callee)
 
 """
 Reached call statements of typed `code` that never return, with callee that inference knows (`called`): statement

@@ -220,7 +220,8 @@ end
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
     specialized = instance(method, signature)
     isnothing(specialized) && return nothing
-    frame = CC.typeinf_frame(Interpreter(Base.get_world_counter()), specialized, false)
+    # Barrier: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
+    frame = Base.inferencebarrier(CC.typeinf_frame)(Interpreter(Base.get_world_counter()), specialized, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) && return nothing
     return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
 end
@@ -397,8 +398,8 @@ Text of type `type` with stand-ins as their models (`StandIns.model_type`); lazy
 materializes to.
 """
 function type_text(type::Type)::String
-    type <: Base.Broadcast.Broadcasted && (type = CC._return_type(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type}))
-    return string(Facts.canonical_type(StandIns.model_type(type)))
+    type <: Base.Broadcast.Broadcasted && (type = Base.inferencebarrier(CC._return_type)(Interpreter(Base.get_world_counter()), Tuple{typeof(Base.Broadcast.materialize), type})::Type)
+    return string(Facts.canonical_type(StandIns.model_type(type)))::String
 end
 
 """Line precision span of line where `span` starts in `file`."""
@@ -564,7 +565,7 @@ function disruptions(typed::TypedCode, instance::Core.MethodInstance, nodes::Abs
         origin, file = change.origin, typed.site.file
         node = weak_node(typed.code, nodes[origin.index], origin, file)
         statement = Widening.unwrapped(typed.code.code[origin.index])
-        variable = origin.kind == Weak.variable ? string(typed.code.slotnames[(statement::Expr).args[1].id]) : ""
+        variable = origin.kind == Weak.variable ? string(typed.code.slotnames[(statement::Expr).args[1].id]::Symbol) : ""
         confidence = branch || isnothing(node) ? Confidence.possible : Confidence.definite
         # Statement node that cannot narrow may be wrong one (`hvcat` maps to last row), so line stands for it.
         span = isnothing(node) ? line_span(file, typed.spans[origin.index]) : Facts.span(file, node)
@@ -574,8 +575,8 @@ function disruptions(typed::TypedCode, instance::Core.MethodInstance, nodes::Abs
         push!(
             found, Disruption(
                 span, meeting, exit,
-                origin.kind, isnothing(node) ? repr(origin.value) : source(file, node), origin.value isa AbstractFloat ? Float64(origin.value) : nothing,
-                string(origin.kind == Weak.name ? origin.value : typeof(origin.value)), variable, type_text(StandIns.model(StandIns.FloatStandIn)), type_text(change.found), type_text(change.expected), change.exit, confidence,
+                origin.kind, isnothing(node) ? repr(origin.value) : source(file, node), origin.value isa AbstractFloat ? Float64(origin.value)::Float64 : nothing,
+                string(origin.kind == Weak.name ? origin.value : typeof(origin.value))::String, variable, type_text(StandIns.model(StandIns.FloatStandIn)), type_text(change.found), type_text(change.expected), change.exit, confidence,
                 converted_text(file, node, origin, conversion),
             )
         )
@@ -884,7 +885,9 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     looping = EndlessUnits()
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
-        wave = splice!(pending, 1:min(length(pending), WAVE * Threads.nthreads(:default)))
+        head = 1:min(length(pending), WAVE * Threads.nthreads(:default))
+        wave = pending[head]
+        deleteat!(pending, head)
         steps = Tuple{Step.T, String, Union{Nothing, Kept}}[next_step!(seen, counts, site, call_signature, runtime, effects, journal) for (site, call_signature, _) in wave]
         inferring = [position for (position, (step, _, _)) in enumerate(steps) if step == Step.inferred]
         outputs = Dict(zip(inferring, infer_wave!(journal, Tuple{Method, Type, String}[(wave[position][1].method, wave[position][2], steps[position][2]) for position in inferring], helpers, by_path)))

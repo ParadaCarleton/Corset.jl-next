@@ -299,12 +299,18 @@ each unit of one-thread run. Others run on all threads at once, as `Inference.in
 function name_records(units::AbstractVector{TypedCode}, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal})::Tuple{Vector{Union{Nothing, UnitEffects}}, Vector{Union{Nothing, Vector{Any}}}}
     firsts = unique(position -> units[position].frame.linfo, eachindex(units))
     alone = Dict(position => Threads.nthreads(:default) == 1 || offset_suspect(units[position], journal) for position in firsts)
-    single = Dict(position => unit_effects(units[position], modules, world, journal, true) for position in firsts if alone[position])
-    shared = Dict(position => spawn(() -> unit_effects(units[position], modules, world, journal, false)) for position in firsts if !alone[position])
-    found = Tuple{Union{Nothing, UnitEffects}, Union{Nothing, Vector{Any}}}[
-        haskey(single, position) ? single[position] : haskey(shared, position) ? fetch(shared[position]) : (nothing, Any[]) for position in eachindex(units)
-    ]
-    return Union{Nothing, UnitEffects}[first(pair) for pair in found], Union{Nothing, Vector{Any}}[last(pair) for pair in found]
+    # Typed tables and loops: untyped element store converts through `convert(::Type{<:Tuple}, ::Any)`, which packages extend.
+    taken = Set{Int}(firsts)
+    fresh = Union{Nothing, UnitEffects}[nothing for _ in eachindex(units)]
+    edges = Union{Nothing, Vector{Any}}[position in taken ? nothing : Any[] for position in eachindex(units)]
+    for position in firsts
+        alone[position] && ((fresh[position], edges[position]) = unit_effects(units[position], modules, world, journal, true))
+    end
+    shared = Dict{Int, Task}(position => spawn(() -> unit_effects(units[position], modules, world, journal, false)) for position in firsts if !alone[position])
+    for (position, task) in shared
+        fresh[position], edges[position] = fetch(task)::Tuple{UnitEffects, Union{Nothing, Vector{Any}}}
+    end
+    return fresh, edges
 end
 
 """

@@ -111,7 +111,7 @@ function method_entry(path::String)::String
     root = realpath(something(found))
     project = TOML.parsefile(joinpath(root, "Project.toml"))
     # Read of file, unlike `Base.project_file_name_uuid`: that gives project without UUID one derived from its path.
-    name::String, uuid::String = get(project, "name", ""), get(project, "uuid", "")
+    name, uuid = get(project, "name", "")::String, get(project, "uuid", "")::String
     return "$name $uuid\n$(Cache.anchored(path, [root => Cache.ROOT_LABEL]))\nmethod store"
 end
 

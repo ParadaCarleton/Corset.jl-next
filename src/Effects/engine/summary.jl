@@ -116,7 +116,11 @@ function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool,
     rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)
     exported = escaping(flow)
     shown(origin::Origin.Type)::Bool = !fresh_origin(origin) || origin in exported
-    edges = Dict((node_of(holder), step) => nodes_of(targets) for (holder, slots) in flow.heap if shown(holder) for (step, targets) in slots if !isempty(targets))
+    # Loop: nested generator infers `Dict{Any, Any}`, whose conversion to `Edges` stores through `convert(::Type{<:Tuple}, ::Any)`.
+    edges = Edges()
+    for (holder, slots) in flow.heap, (step, targets) in slots
+        shown(holder) && !isempty(targets) && (edges[(node_of(holder), step)] = nodes_of(targets))
+    end
     backing = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.backing if shown(holder) && !isempty(targets))
     spread = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.spread if shown(holder) && !isempty(targets))
     bound = Dict(binding => nodes_of(targets) for (binding, targets) in flow.bound if !isempty(targets))

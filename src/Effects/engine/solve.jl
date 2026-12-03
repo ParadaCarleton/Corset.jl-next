@@ -353,7 +353,7 @@ function stand_in_cut!(run::Run, frame::CC.InferenceState)::Bool
     Base.hasgenerator(method) && return true
     modeled = Inference.instance(method, model_type(instance.specTypes))
     isnothing(modeled) || push!(run.cache.modeled, instance)
-    reference = isnothing(modeled) ? nothing : CC.typeinf_frame(run.interpreter, modeled, false)
+    reference = isnothing(modeled) ? nothing : Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, modeled, false)::Union{Nothing, CC.InferenceState}
     isnothing(reference) && return true
     return any(index -> reference.src.ssavaluetypes[index] !== Union{}, failing) || any(index -> !(reference.src.code[index] isa Core.Const), dead)
 end
@@ -457,7 +457,7 @@ function inferred!(run::Run, instance::Core.MethodInstance)::Union{Tuple{CC.Infe
     key = isnothing(journal) ? "" : journal_key!(run, instance)
     isnothing(journal) || !(key in journal.crashed) || return "inference crashed process"
     isnothing(journal) || record!(journal, start_record(key, method_label(instance.def::Method), true))
-    frame = CC.typeinf_frame(run.interpreter, instance, false)
+    frame = Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, instance, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) || (run.cache.edges[instance] = frame.edges)
     # Model-type inference of cut check runs inside journal record too; library cache can spare it.
     cut = !isnothing(frame) && get!(() -> stored_or_cut!(run, instance, frame), run.cuts, instance)
