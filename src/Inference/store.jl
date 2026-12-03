@@ -278,8 +278,12 @@ of package module (`Sub.C`, `getglobal(Sub, :C)`). Inference reads binding value
 flows elsewhere (slot, argument) counts whole (`module_text`): field read through it hides its name.
 """
 function package_reads(code::Core.CodeInfo, modules::AbstractSet{Module})::Vector{String}
+    # Slot scan only for code that stores package module in slot: most code has none.
+    logged = any(statement -> fills_module(code, statement, modules), code.code) ? log_module_slots(code, modules) : Set{Int}()
     found = Set{String}()
     for statement in code.code
+        # Module of log macro counts by name: log calls fold none of its bindings (`log_module_slots`).
+        statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber && statement.args[1].id in logged && continue
         # Statement defines SSA value; its uses decide whether module flows elsewhere.
         if statement isa GlobalRef
             add_binding!(found, statement, modules)
@@ -288,6 +292,88 @@ function package_reads(code::Core.CodeInfo, modules::AbstractSet{Module})::Vecto
         end
     end
     return sort!(collect(found))
+end
+
+"""
+Base calls that log macros (`@info`, `@warn`) pass module to. Inference folds none of its bindings there:
+`current_logger_for_env` is `@constprop :none`; `handle_message_nothrow` passes module to `invokelatest` only.
+"""
+const LOG_CALLS = (Base.CoreLogging.current_logger_for_env, Base.CoreLogging.handle_message_nothrow)
+
+"""Log functions that log macros call through `invokelatest`; other `invokelatest` target can read module bindings."""
+const LATEST_LOG_CALLS = (Base.CoreLogging.shouldlog, Base.CoreLogging.logging_error)
+
+"""
+Arguments of log call `value` of lowered `code`: call or keyword call of `LOG_CALLS`, or `invokelatest` of
+`LATEST_LOG_CALLS`, or assignment of either; else empty. Functions and keyword tuple stay out.
+"""
+function log_arguments(code::Core.CodeInfo, @nospecialize(value::Any))::Vector{Any}
+    value isa Expr || return Any[]
+    value.head === :(=) && return log_arguments(code, value.args[2])
+    (value.head === :call && !isempty(value.args)) || return Any[]
+    callee = called_value(code, value.args[1])
+    isnothing(callee) && return Any[]
+    keyword = something(callee) === Core.kwcall && length(value.args) >= 3
+    called = keyword ? called_value(code, value.args[3]) : callee
+    first_argument = keyword ? 4 : 2
+    isnothing(called) && return Any[]
+    any(call -> something(called) === call, LOG_CALLS) && return value.args[first_argument:end]
+    something(called) === Base.invokelatest || return Any[]
+    invoked = length(value.args) >= first_argument ? called_value(code, value.args[first_argument]) : nothing
+    (isnothing(invoked) || !any(call -> something(invoked) === call, LATEST_LOG_CALLS)) && return Any[]
+    return value.args[(first_argument + 1):end]
+end
+
+"""Function that operand `value` of lowered `code` names: constant global (`constant_value`) or literal, as macro interpolates it."""
+function called_value(code::Core.CodeInfo, @nospecialize(value::Any))::Union{Nothing, Some{Any}}
+    value isa Core.SSAValue && return called_value(code, code.code[value.id])
+    return value isa Function ? Some{Any}(value) : constant_value(code, value)
+end
+
+"""Whether `statement` of lowered `code` assigns package module to slot."""
+fills_module(code::Core.CodeInfo, @nospecialize(statement::Any), modules::AbstractSet{Module})::Bool =
+    statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber && !isnothing(module_value(code, statement.args[2], modules))
+
+"""
+Slots of lowered `code` that log macro fills with package module: one assignment of module, and each read of slot,
+direct or through SSA load, is argument of log call (`log_arguments`). Any other read makes module flow elsewhere.
+"""
+function log_module_slots(code::Core.CodeInfo, modules::AbstractSet{Module})::Set{Int}
+    filled, other, loads, escaped = Dict{Int, Int}(), Set{Int}(), Dict{Int, Int}(), Set{Int}()
+    for (position, statement) in enumerate(code.code)
+        statement isa Core.SlotNumber && (loads[position] = statement.id; continue)
+        statement isa Core.NewvarNode && continue
+        if statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber
+            slot = statement.args[1].id
+            if fills_module(code, statement, modules)
+                filled[slot] = get(filled, slot, 0) + 1
+            else
+                push!(other, slot)
+            end
+        end
+        arguments = log_arguments(code, statement)
+        for read in slot_reads(statement, loads)
+            # Assignment target is no read; slot read stays inside log call only as its own argument.
+            any(argument -> argument == read.first, arguments) || push!(escaped, read.second)
+        end
+    end
+    return Set(slot for (slot, count) in filled if count == 1 && !(slot in other) && !(slot in escaped))
+end
+
+"""Slot reads in `value`, direct or through SSA `loads` of slot, as operand => slot; assignment target stays out."""
+function slot_reads(@nospecialize(value::Any), loads::AbstractDict{<:Integer, <:Integer})::Vector{Pair{Any, Int}}
+    value isa Core.SlotNumber && return Pair{Any, Int}[value => value.id]
+    value isa Core.SSAValue && return haskey(loads, value.id) ? Pair{Any, Int}[value => loads[value.id]] : Pair{Any, Int}[]
+    found = Pair{Any, Int}[]
+    if value isa Expr
+        operands = value.head === :(=) ? value.args[2:end] : value.args
+        foreach(operand -> append!(found, slot_reads(operand, loads)), operands)
+    elseif value isa OPERAND_NODES
+        foreach(index -> isdefined(value, index) && append!(found, slot_reads(getfield(value, index), loads)), 1:nfields(value))
+    elseif value isa Vector{Any}
+        foreach(operand -> append!(found, slot_reads(operand, loads)), value)
+    end
+    return found
 end
 
 """Add `binding_text` of global reference `ref` to `found` when package `modules` own it (`add_field!`)."""

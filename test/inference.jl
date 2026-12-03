@@ -14,7 +14,7 @@ using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
     set_name_meaning!, method_code_now!, method_file_now, method_text_now!, generated_code_now!, file_digest_now, method_digests!, staged_record, entry_key, method_id, code_digest, staged_digest, method_index, instance, shape, constant_text, digest, names_package!, holds_gensym,
     Inferred, Source, Scope, framed_result, region
-using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short
+using Corset.Inference: meanings, dispatch_name, package_callee, package_types!, package_reads, binding_text, stable_name, module_text, held_modules, plain_digest, type_layout, short, constant_value, slot_reads
 using Corset.Inference: start_record, records, crashed, suspects, unfinished, open_journal, record!, method_label, log_file, journal_file
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
@@ -155,6 +155,9 @@ module Layered
     read_alias() = (holder = Sub; holder.C)
     read_contained() = (holder = Sub; holder.MODS[1].C)
     read_hidden() = (holder = Sub; getglobal(holder, Symbol("#C")))
+    read_logged(x::Int)::Int = (x > 1 && @warn "large" x; @debug "seen" x; x)
+    read_logged_alias()::Int = (@info "read"; holder = Sub; holder.C)
+    read_latest()::Int = (holder = Sub; invokelatest(getglobal, holder, :C))
     var"#hash"(x::Int) = x
     struct var"#Hashed"
         a::Int
@@ -717,6 +720,28 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test !any(whole ∘ reads, (Layered.read_global, Layered.read_here, Layered.read_deep)) && isempty(package_reads(lowered(Layered.read_constant), Set([Redefined])))
         # Module in slot hides field name, so code reads module whole, submodules too.
         @test module_text(Layered.Sub, layered) in reads(Layered.read_alias) && module_text(Layered.Sub, layered) != module_text(Layered.Sub.Deep, layered)
+        # Log macro passes module to log calls only: code reads no binding of it. Other read of same code still counts.
+        @test !whole(reads(Layered.read_logged)) && module_text(Layered.Sub, layered) in reads(Layered.read_logged_alias)
+        @test !(module_text(Layered, layered) in reads(Layered.read_logged_alias))
+        # Other `invokelatest` target can read binding through module.
+        @test module_text(Layered.Sub, layered) in reads(Layered.read_latest)
+        # Premises of `LOG_CALLS`: no constant propagation into logger lookup; message handler reads module through `invokelatest` only.
+        @test only(methods(Base.CoreLogging.current_logger_for_env)).constprop == 0x02
+        handled = Base.uncompressed_ast(only(methods(Base.bodyfunction(only(methods(Base.CoreLogging.handle_message_nothrow))))))
+        loads = Dict(position => statement.id for (position, statement) in enumerate(handled.code) if statement isa Core.SlotNumber)
+        passed = something(findfirst(==(:_module), handled.slotnames))
+        function latest(call::Any)::Bool
+            callee = call isa Expr && call.head === :call ? constant_value(handled, call.args[1]) : nothing
+            keyword = !isnothing(callee) && something(callee) === Core.kwcall
+            called = keyword ? constant_value(handled, call.args[3]) : callee
+            return !isnothing(called) && any(entry -> entry === something(called), (Base.invokelatest, Base.invokelatest_gr))
+        end
+        @test all(handled.code) do statement
+            call = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
+            all(read -> read.second != passed || (latest(call) && any(argument -> argument === read.first, call.args)), slot_reads(statement, loads))
+        end
+        # Phi node keeps operands in vector: load there is read too.
+        @test slot_reads(Core.PhiNode(Int32[1, 2], Any[Core.SSAValue(4), 1]), Dict(4 => 2)) == [Core.SSAValue(4) => 2]
         # Module inside constant container counts whole: index can reach it. Bits element type holds none.
         held(value::Any)::Set{Module} = held_modules(value, layered)
         # Whole module counts modules in its constant containers.

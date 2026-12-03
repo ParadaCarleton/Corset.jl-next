@@ -169,6 +169,7 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and `@eval` code.
 - Code digest also holds each package binding that lowered code reads: global reference, `Sub.C`, `getglobal(Sub, :C)`. Inference folds their values.
 - Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.
+- Log macro (`@info`, `@warn`) module counts by name: its log calls fold no binding (`@constprop :none`, `invokelatest`). Test checks these premises.
 - Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.
 - Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.
 - Lowering numbers gensyms (`#12`, `#12#x`, `#f#12`) in one count, so new gensym renumbers later ones.

@@ -1904,6 +1904,7 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and <code>@eval</code> code.</li>
 <li>Code digest also holds each package binding that lowered code reads: global reference, <code>Sub.C</code>, <code>getglobal(Sub, :C)</code>. Inference folds their values.</li>
 <li>Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.</li>
+<li>Log macro (<code>@info</code>, <code>@warn</code>) module counts by name: its log calls fold no binding (<code>@constprop :none</code>, <code>invokelatest</code>). Test checks these premises.</li>
 <li>Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.</li>
 <li>Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.</li>
 <li>Lowering numbers gensyms (<code>#12</code>, <code>#12#x</code>, <code>#f#12</code>) in one count, so new gensym renumbers later ones.</li>
