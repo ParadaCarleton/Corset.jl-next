@@ -646,7 +646,8 @@ function single_calls(code::Core.CodeInfo, instance::Core.MethodInstance, by_pat
         all(settled, types) || continue
         call_signature = Tuple{types...}
         matches = Base._methods_by_ftype(call_signature, 1, Base.get_world_counter())
-        (matches isa Vector && length(matches) == 1) || continue
+        matches isa Vector || continue
+        length(matches) == 1 || continue
         analyzed = haskey(by_path, string(only(matches).method.file))
         (analyzed || holds_stand_in(call_signature)) && push!(found, SingleCall(index, call_signature, analyzed))
     end
