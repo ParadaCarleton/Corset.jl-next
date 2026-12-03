@@ -2064,17 +2064,17 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </tr>
 <tr>
 <td><code>unit_summary!(key)</code></td>
-<td><code>method_file</code>, <code>method_text</code> or <code>file_digest</code>, <code>unit_answer!</code> of each unit question, <code>method_code</code> and <code>name_meaning</code> of other compiler edges, <code>generated_code</code></td>
+<td><code>method_file</code>, <code>method_text</code> or <code>file_digest</code>, <code>unit_answer!</code> of each answer read, <code>method_code</code> and <code>name_meaning</code> of other compiler edges, <code>generated_code</code></td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>unit_answer!(key)</code></td>
-<td><code>unit_summary!</code></td>
+<td><code>unit_answer!(id, signature)</code></td>
+<td>compiler, <code>method_code</code>, <code>name_meaning</code> and <code>generated_code</code> of callee and its callees</td>
 <td>yes</td>
 </tr>
 <tr>
 <td><code>effects_record!(key)</code></td>
-<td><code>unit_summary!</code>, inputs of entry that effects stage edges extend</td>
+<td><code>unit_summary!</code>, <code>unit_answer!</code> of each answer read, inputs of entry that effects stage edges extend</td>
 <td>yes</td>
 </tr>
 <tr>
@@ -2115,15 +2115,26 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <li>Edit seldom changes components. Then <code>call_components!</code> recomputes to equal value, and only components that edit reaches solve again.</li>
 </ul>
 </div><div class="decision"><h3>Early cutoff of units</h3>
-<p>Callee edit that keeps callee answer infers no caller again.</p>
+<p>Callee edit that keeps callee answer infers no caller again.
+Rust compiler does same: check of saved result runs changed dependency query, and equal result keeps reader valid.</p>
 <ul>
-<li>Unit question: compiler edge of unit to instance whose method and signature are key of other unit in run.</li>
-<li>Answer: return type, exception type, effect bits and constant result of unit. Summary keeps answer as text.</li>
-<li><code>unit_answer!(key)</code> reads <code>unit_summary!</code> and gives its answer. Salsa backdates equal answer, so readers stay valid.</li>
-<li><code>unit_summary!</code> reads <code>unit_answer!</code> of each unit question in place of <code>method_code</code> of callee and its callees.</li>
-<li>Other edge keeps transitive reads: library instance, package method without unit, generated code.</li>
-<li>Call result narrower than callee answer (constant propagation) is no unit question: answer does not cover it.</li>
-<li>Units in one call cycle keep transitive reads of each other: Salsa rejects query cycles.</li>
+<li>Answer: return type, exception type, effect bits and constant result of code instance in Corset cache.</li>
+<li><code>unit_answer!(id, signature)</code> gives digest of answer of package method <code>id</code> on serialized <code>signature</code>.</li>
+<li>It infers instance when Corset cache holds no code instance. It reads inputs of callee and its callees (<code>dependency_methods!</code>).</li>
+<li>Method that is gone, or signature that this world cannot rebuild, gives <code>&quot;&quot;</code>.</li>
+<li>Answer read: call in typed code of unit to package method without generator, with code instance in Corset cache.</li>
+<li><code>unit_summary!</code> and <code>effects_record!</code> read <code>unit_answer!</code> of each answer read in place of callee code and its callees.</li>
+<li>These edges keep transitive reads:
+<ul>
+<li>Call with constant argument (<code>Const</code>, <code>PartialStruct</code>): constant propagation and concrete evaluation read callee code.</li>
+<li>Callee in call cycle of unit (strongly connected component of edges): cycle members infer one joint result.</li>
+<li>Library instance and edges behind it, generated code, limited frame (no code instance).</li>
+<li>Edges that stages add (call verdicts, widening, hard arrays): these stages read callee code.</li>
+</ul>
+</li>
+<li>Check of saved summary reads answers last. Changed answer inputs make check infer callee on one task.</li>
+<li>Changed callee unit infers again in its wave; its callees come from Corset cache.</li>
+<li>With answer reads, effects record no longer reads callee code. Engine verdict reads callee effects: it moves to <code>component_verdicts!</code> first (Migration, step 3).</li>
 <li>Cached callee frame skips recursion limit, so unit result can depend on inference order (<code>types.md</code>).</li>
 <li>Checking mode (tests): unit that cutoff keeps infers again; different summary throws.</li>
 <li>Equal-answer test (Tests) compares cutoff runs with cold runs.</li>
@@ -2159,6 +2170,7 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <li>Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.</li>
 <li>Inference: <code>unit_summary!</code> replaces method store. Done.</li>
 <li>Effects: <code>effects_record!</code>, <code>component_verdicts!</code>, <code>library_summary!</code>.</li>
+<li>Early cutoff of units: <code>unit_answer!</code>.</li>
 <li>External checks per module, when bench shows their work grows with package.</li>
 </ol>
 </div>

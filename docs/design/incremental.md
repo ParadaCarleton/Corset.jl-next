@@ -46,9 +46,9 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 | `syntax_tree!(path)` | `file_text` | no (transparent) |
 | `syntax_findings!(path)` | `syntax_tree!` | yes |
 | `typed_code!(id, signature)` | compiler | no (transparent) |
-| `unit_summary!(key)` | `method_file`, `method_text` or `file_digest`, `unit_answer!` of each unit question, `method_code` and `name_meaning` of other compiler edges, `generated_code` | yes |
-| `unit_answer!(key)` | `unit_summary!` | yes |
-| `effects_record!(key)` | `unit_summary!`, inputs of entry that effects stage edges extend | yes |
+| `unit_summary!(key)` | `method_file`, `method_text` or `file_digest`, `unit_answer!` of each answer read, `method_code` and `name_meaning` of other compiler edges, `generated_code` | yes |
+| `unit_answer!(id, signature)` | compiler, `method_code`, `name_meaning` and `generated_code` of callee and its callees | yes |
+| `effects_record!(key)` | `unit_summary!`, `unit_answer!` of each answer read, inputs of entry that effects stage edges extend | yes |
 | `call_components!()` | `unit_summary!` of all units | yes |
 | `component_verdicts!(component)` | `effects_record!` of members, `component_verdicts!` of callee components, `library_summary!` | yes |
 | `library_summary!(closure_key)` | `environment` | yes |
@@ -67,14 +67,22 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 ### Early cutoff of units
 
 Callee edit that keeps callee answer infers no caller again.
+Rust compiler does same: check of saved result runs changed dependency query, and equal result keeps reader valid.
 
-- Unit question: compiler edge of unit to instance whose method and signature are key of other unit in run.
-- Answer: return type, exception type, effect bits and constant result of unit. Summary keeps answer as text.
-- `unit_answer!(key)` reads `unit_summary!` and gives its answer. Salsa backdates equal answer, so readers stay valid.
-- `unit_summary!` reads `unit_answer!` of each unit question in place of `method_code` of callee and its callees.
-- Other edge keeps transitive reads: library instance, package method without unit, generated code.
-- Call result narrower than callee answer (constant propagation) is no unit question: answer does not cover it.
-- Units in one call cycle keep transitive reads of each other: Salsa rejects query cycles.
+- Answer: return type, exception type, effect bits and constant result of code instance in Corset cache.
+- `unit_answer!(id, signature)` gives digest of answer of package method `id` on serialized `signature`.
+- It infers instance when Corset cache holds no code instance. It reads inputs of callee and its callees (`dependency_methods!`).
+- Method that is gone, or signature that this world cannot rebuild, gives `""`.
+- Answer read: call in typed code of unit to package method without generator, with code instance in Corset cache.
+- `unit_summary!` and `effects_record!` read `unit_answer!` of each answer read in place of callee code and its callees.
+- These edges keep transitive reads:
+  - Call with constant argument (`Const`, `PartialStruct`): constant propagation and concrete evaluation read callee code.
+  - Callee in call cycle of unit (strongly connected component of edges): cycle members infer one joint result.
+  - Library instance and edges behind it, generated code, limited frame (no code instance).
+  - Edges that stages add (call verdicts, widening, hard arrays): these stages read callee code.
+- Check of saved summary reads answers last. Changed answer inputs make check infer callee on one task.
+- Changed callee unit infers again in its wave; its callees come from Corset cache.
+- With answer reads, effects record no longer reads callee code. Engine verdict reads callee effects: it moves to `component_verdicts!` first (Migration, step 3).
 - Cached callee frame skips recursion limit, so unit result can depend on inference order (`types.md`).
 - Checking mode (tests): unit that cutoff keeps infers again; different summary throws.
 - Equal-answer test (Tests) compares cutoff runs with cold runs.
@@ -110,4 +118,5 @@ One stage per PR; each PR deletes hand-written cache code it replaces.
 1. Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.
 2. Inference: `unit_summary!` replaces method store. Done.
 3. Effects: `effects_record!`, `component_verdicts!`, `library_summary!`.
-4. External checks per module, when bench shows their work grows with package.
+4. Early cutoff of units: `unit_answer!`.
+5. External checks per module, when bench shows their work grows with package.
