@@ -55,12 +55,12 @@ end
 
 # Typed field reads: Configurations default ends in `convert(T, ::Any)`, which later packages invalidate.
 """Text or switch field `name` of option type `O`; other TOML value is conversion error."""
-function Configurations.from_dict(::Type{O}, ::OptionField{name}, ::Type{T}, setting)::T where {O <: Union{Table, BanTable}, name, T <: Union{String, Bool}}
+function Configurations.from_dict(::Type{O}, ::OptionField{name}, ::Type{T}, setting::Any)::T where {O <: Union{Table, BanTable}, name, T <: Union{String, Bool}}
     return setting isa T ? setting : throw(FieldTypeConversionError(typeof(setting), name, T, O))
 end
 
 """Table `levels` as TOML parses it: each level is text field."""
-function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String, String}}, levels)::Dict{String, String}
+function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String, String}}, levels::Any)::Dict{String, String}
     levels isa Dict{String, Any} || throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String, String}, Table))
     read = Dict{String, String}()
     for (key, level) in levels
