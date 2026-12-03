@@ -79,7 +79,7 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
 end
 
 """`type` with `value` for its outer type variable; `nothing` when struct parameter bound inside `type` rejects `value`."""
-function applied(type::UnionAll, value::Type)::Union{Nothing, Type}
+function applied(type::UnionAll, @nospecialize(value::Any))::Union{Nothing, Type}
     return try
         type{value}
     catch error
@@ -90,15 +90,65 @@ function applied(type::UnionAll, value::Type)::Union{Nothing, Type}
 end
 
 """
+Stand-in for type variable that counts tuple length (`counts_length`): 2 runs both cases of tuple recursion
+(`first` and `Base.tail`). Free length makes inference give `Any` for `map` over `NTuple{N}`.
+"""
+const TUPLE_LENGTH = 2
+
+"""
+Whether `type` uses `variable` as tuple length: `Vararg` count (`NTuple{N, T}`), or struct parameter that field type
+of struct uses so (`Sized{N}` with `values::NTuple{N, Float64}`). `seen` holds struct parameters checked, so recursion ends.
+"""
+function counts_length(@nospecialize(type::Any), variable::TypeVar, seen::Set{Tuple{Core.TypeName, Int}})::Bool
+    type isa Union && return counts_length(type.a, variable, seen) || counts_length(type.b, variable, seen)
+    type isa UnionAll && return counts_length(type.var.ub, variable, seen) || counts_length(type.body, variable, seen)
+    Base.isvarargtype(type) && return (isdefined(type, :N) && type.N === variable) || counts_length(type.T, variable, seen)
+    type isa DataType || return false
+    for (position, parameter) in enumerate(type.parameters)
+        parameter === variable && length_parameter(type.name, position, seen) && return true
+        counts_length(parameter, variable, seen) && return true
+    end
+    return false
+end
+
+"""Whether struct `name` uses its parameter at `position` as tuple length in field type (`counts_length`)."""
+function length_parameter(name::Core.TypeName, position::Int, seen::Set{Tuple{Core.TypeName, Int}})::Bool
+    (name, position) in seen && return false
+    push!(seen, (name, position))
+    generic = Base.unwrap_unionall(name.wrapper)
+    generic isa DataType || return false
+    # Tuple and `NamedTuple` have no fixed field count; their element types reach `counts_length` as parameters.
+    count = Base.datatype_fieldcount(generic)
+    isnothing(count) && return false
+    parameter = generic.parameters[position]
+    parameter isa TypeVar || return false
+    for index in 1:count
+        counts_length(fieldtype(generic, index), parameter, seen) && return true
+    end
+    return false
+end
+
+"""
+Stand-ins for type `variable` of `body`: those its bound fits (`stand_ins`), or `TUPLE_LENGTH` for unbounded variable
+that counts tuple length. Bound that names other variable (`T <: S`) takes no stand-in, so variable stays free.
+"""
+function variable_stand_ins(variable::TypeVar, @nospecialize(body::Any), structs::AbstractVector{<:Type})::Vector{Any}
+    variable.ub isa Type || return Any[]
+    found = Any[value for value in stand_ins(variable.ub, structs) if variable.lb <: value]
+    isempty(found) || return found
+    variable.ub === Any || return found
+    variable.lb === Union{} || return found
+    return counts_length(body, variable, Set{Tuple{Core.TypeName, Int}}()) ? Any[TUPLE_LENGTH] : found
+end
+
+"""
 Types with stand-ins for type variables of `type`, outermost first; variable that no stand-in fits stays free.
 Stops after more than `LIMIT` types, so caller sees overflow.
 """
 function instantiate(type::Type, structs::AbstractVector{<:Type})::Vector{Type}
     type isa UnionAll || return Type[type]
     variable, applications = type.var, Type[]
-    # Bound that names other variable (`T <: S`) takes no stand-in, so variable stays free.
-    for value in (variable.ub isa Type ? stand_ins(variable.ub, structs) : Type[])
-        variable.lb <: value || continue
+    for value in variable_stand_ins(variable, type.body, structs)
         application = applied(type, value)
         isnothing(application) || push!(applications, application)
     end
@@ -121,7 +171,7 @@ function bounded(type::Type)::Type
     return isnothing(application) ? type : bounded(application)
 end
 
-"""Whether struct `type` has values: concrete, and no field type `Union{}` (`Sized{Any}` for `x::NTuple{N}`)."""
+"""Whether struct `type` has values: concrete, and no field type `Union{}` (bound `Any` as tuple length)."""
 inhabited(type::Type)::Bool = isconcretetype(type) && !any(field -> field === Union{}, fieldtypes(type))
 
 """First member of each of `groups`, then second of each, and so on."""
