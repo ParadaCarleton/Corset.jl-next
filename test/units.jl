@@ -487,9 +487,11 @@ end
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         cp(joinpath(dirname(@__DIR__), "src"), joinpath(directory, "src"))
         write(joinpath(directory, "Project.toml"), "name = \"Corset\"\n\n[preferences.Corset]\nkind = \"library\"\n")
-        # Corpus tests syntax stage only; copy has no dependencies, so it cannot load.
-        report = Corset.Engine.check(directory; flags = SYNTAX_ONLY)
-        @test !isempty(report.diagnostics)
+        # Corpus tests syntax stage only; copy has no dependencies, so it cannot load. Opt-in rule that Corset code
+        # breaks on purpose gives each output format real findings.
+        flags = Corset.Config.Flags(; levels = [SYNTAX_ONLY.levels; "short-circuit-statement" => Corset.Config.Level.warn])
+        report = Corset.Engine.check(directory; flags)
+        @test any(diagnostic -> diagnostic.finding.rule == Symbol("short-circuit-statement"), report.diagnostics)
         @test length(report.sources) == count(endswith(".jl"), [name for (_, _, names) in walkdir(joinpath(directory, "src")) for name in names])
         # `Package.load` loads target entry with `Base.include(container, entry)`: path is computed.
         @test [spot.cause for spot in report.blind_spots] == ["include with computed path"]
