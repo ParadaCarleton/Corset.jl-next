@@ -617,7 +617,7 @@ function reach!(run::Run, roots::AbstractVector{Variant})::Vector{Variant}
         push!(order, variant)
         slot = get!(Slot, run.slots, variant)
         stored = stored_summary!(run, variant)
-        isnothing(stored) || (slot.summary = stored; continue)
+        isnothing(stored) || (slot.summary = stored; slot.solved = true; continue)
         body = body!(run, first(variant))
         body isa Body || continue
         code = run.codes[variant] = variant_code(run, variant, body)
@@ -741,6 +741,8 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
         delete!(queued, member)
         summary, read = variant_summary!(run, member, false)
         for callee in read
+            # Call graph solves callee components first, so summary from outside cycle is final.
+            haskey(readers, callee) || run.slots[callee].solved || error("$(first(member)) read summary of $(first(callee)) before its component solved")
             haskey(readers, callee) && !(member in readers[callee]) && push!(readers[callee], member)
         end
         reruns[member] = get(reruns, member, 0) + 1
@@ -751,6 +753,7 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
             reader in queued || (push!(queue, reader); push!(queued, reader))
         end
     end
+    foreach(member -> run.slots[member].solved = true, members)
     return nothing
 end
 
@@ -890,8 +893,8 @@ function solve!(run::Run, roots::AbstractVector{Variant}; workers::Integer = Thr
         found = components(successors)
         after_successors(component_graph(successors, found); workers) do component
             members = order[found[component]]
-            # Only hit has summary before its component solves.
-            all(member -> !isnothing(run.slots[member].summary), members) || solve_cycle!(run, members)
+            # Hit, or component of earlier solve of run, is solved already.
+            all(member -> run.slots[member].solved, members) || solve_cycle!(run, members)
         end
     end
     return nothing
