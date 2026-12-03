@@ -131,7 +131,7 @@ Rules read code as written, macro arguments included. Code that package macro wr
 - Corset supports only latest Julia release, for running and for fixes.
 - Public API: exported or declared `public`. Everything else is internal.
 - `test/`, `docs/`, `benchmark/` are scripts: loading them runs them.
-- Baseline lives in `corset-baseline.toml` at project root; `corset baseline` writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until `corset baseline` rewrites file, like ESLint bulk suppressions.
+- Baseline lives in `corset-baseline.toml` at project root; `corset baseline` writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until `corset baseline` rewrites file, like ESLint bulk suppressions. Entry of rule at `allow` in run is not stale: run did not check it.
 - `corset explain` and docs page per rule follow Clippy sections under plain headings: Description, Rationale, Example, Alternative, Limitations. Text lives in rule module docstring; registry test enforces sections.
 - Fixes keep surrounding style; formatting stays formatter's job (Runic, JuliaFormatter).
 - Additive replacement for literal uses `oneunit(x)`, never `one(x)`: `one` drops units (Unitful.jl).

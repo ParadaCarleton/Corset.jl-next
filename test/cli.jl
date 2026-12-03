@@ -25,6 +25,8 @@ const SARIF_SCHEMA = JSONSchema.Schema(JSON.parsefile(joinpath(@__DIR__, "fixtur
     # `--kind` gives kind that config lacks, and beats config: script preset turns performance group off.
     @test occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"))[3]) && !occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"), "--kind", "library")[3])
     @test occursin("corset: 2 errors, 0 warnings", corset("check", LIBRARY, "--kind", "script")[2]) && first(corset("check", LIBRARY, "--kind", "binary")) == 2
+    # Fixture findings read syntax alone, so `--syntax-only` keeps them; only `check` takes it.
+    @test corset("check", LIBRARY, "--syntax-only")[1:2] == corset("check", LIBRARY)[1:2] && first(corset("fix", LIBRARY, "--syntax-only")) == 2
     @test first(redirect_stdout(() -> corset("--help"), devnull)) == 0
     @test redirect_stdout(() -> Corset.main(["explain", "baseline"]), devnull) == 0
 end
@@ -769,6 +771,8 @@ end
                 # Stale lock of dead run clears at once, well before waiting attempt checks staleness.
                 # Age between stale age and 5 times it: dead pid alone makes lock stale.
                 target = something(Corset.Engine.load_target(root, Corset.Config.Flags()))
+                # `--syntax-only` run loads no package, though `annotation` fixes read inference.
+                @test isnothing(Corset.Engine.load_target(root, Corset.Config.Flags(; syntax_only = true)))
                 env = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 write("$env.pid", "$(typemax(Int32)) $(gethostname())")
                 run(`touch -d @$(round(Int, time()) - 2 * Corset.Launch.LOCK_STALE_SECONDS) $env.pid`)

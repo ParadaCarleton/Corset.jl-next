@@ -124,6 +124,9 @@ function argument_settings()::ArgParseSettings
     @add_arg_table! settings["check"] begin
         "--output"
         help = "write report to file in place of standard output"
+        "--syntax-only"
+        help = "run only rules that read syntax; package does not load"
+        action = :store_true
     end
     @add_arg_table! settings["fix"] begin
         "--tier"
@@ -297,7 +300,7 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         command == "skill" && return install_skill(out, err, ENV)
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
-        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
+        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"), syntax_only = get(options, "syntax-only", false)::Bool)
         timings = Sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
         timings.times && !isnothing(loading) && print_timing(timings, loading)

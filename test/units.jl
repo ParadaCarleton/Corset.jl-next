@@ -337,10 +337,10 @@ const SYNTAX_ONLY = Corset.Config.Flags(;
     @test Facts.RuleEntry(:later, Group.readability, Int[], Facts.Stage.syntax, Facts.Stage.inference, identity).fix_stage == Facts.Stage.inference
     # `annotation` alone needs inference facts for its fix, though its findings read syntax only.
     alone = Dict{String, Tuple{Level.T, String}}(string(rule.name) => (Level.allow, "test") for rule in REGISTRY if rule.name != :annotation)
-    settings = Settings(Kind.library, Confidence.definite, Tier.likely, alone, false, Facts.Ban[])
+    settings = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = alone, deny_warnings = false, syntax_only = false, bans = Facts.Ban[])
     @test Corset.Engine.wants(settings, Facts.Stage.inference)
     @test Corset.Engine.needs_package(settings)
-    none = Settings(Kind.library, Confidence.definite, Tier.likely, merge(alone, Dict("annotation" => (Level.allow, "test"))), false, Facts.Ban[])
+    none = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = merge(alone, Dict("annotation" => (Level.allow, "test"))), deny_warnings = false, syntax_only = false, bans = Facts.Ban[])
     @test !Corset.Engine.wants(none, Facts.Stage.inference)
     @test !Corset.Engine.needs_package(none)
 end
@@ -525,6 +525,10 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     for broken in ("missing-kind", "bad-level", "unknown-rule", "unknown-key", "broken-toml", "not-table")
         @test_throws ConfigError fixture_settings(broken)
     end
+    # `--syntax-only` sets rules whose findings read later stage to `allow`; rules that read syntax keep levels.
+    quick = fixture_settings("library", Flags(; syntax_only = true))
+    @test quick.syntax_only && level(quick, "approx-zero") == Level.deny && level(quick, "annotation") == level(library, "annotation")
+    @test Config.level_of(quick, entry(Symbol("hidden-input"))) == (Level.allow, "`hidden-input` set in --syntax-only")
     # Kind flag gives package its kind and beats config; preset and fix tier follow it.
     @test fixture_settings("missing-kind", Flags(; kind = Kind.library)).kind == Kind.library
     scripted = fixture_settings("library", Flags(; kind = Kind.script))
@@ -637,8 +641,16 @@ end
     @test all(diagnostic.level == Level.deny for diagnostic in report.diagnostics)
     @test occursin("= note: deny from opt-out check, always on", sprint(io -> Corset.Render.render_all(io, report)))
     file = Corset.Syntax.parse_file("end.jl", "x = 1\n# corset: allow one-letter -- nothing follows\n", Role.package)
-    kept, problems = Corset.OptOuts.apply(Facts.FactSet([file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), Finding[], Set([Symbol("one-letter")]))
+    bare = Facts.FactSet([file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
+    kept, problems = Corset.OptOuts.apply(bare, Finding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")]))
     @test isempty(kept) && [problem.kind for problem in problems] == [:unused]
+    # Opt-out of rule whose stage did not run suppresses nothing, but is not unused: run did not check it.
+    hidden = Corset.Syntax.parse_file("hidden.jl", "# corset: allow hidden-input -- reads global
+f() = 1
+", Role.package)
+    unbuilt = Facts.FactSet([hidden], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
+    @test Facts.built(unbuilt, Facts.Stage.syntax) && !Facts.built(unbuilt, Facts.Stage.effects)
+    @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
 end
 
 @testset "baseline" begin
@@ -663,6 +675,9 @@ end
         fixed = Corset.Engine.check(directory)
         @test fixed.baselined == 1 && [key.definition for key in fixed.stale] == ["far"] && Corset.Engine.failed(fixed)
         @test occursin("error[baseline]: 1 baseline entry matches no finding", sprint(io -> Corset.Render.render_all(io, fixed)))
+        # Entry of rule that run leaves at `allow` is not stale: run did not check it.
+        allowed = Corset.Engine.check(directory; flags = Flags(; levels = ["approx-zero" => Level.allow]))
+        @test isempty(allowed.stale) && !Corset.Engine.failed(allowed)
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\n")
         @test_throws ConfigError Corset.Engine.check(directory)
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\nfile = \"a.jl\"\ndefinition = \"\"\nsnippet = \"s\"\ncount = 1\n")

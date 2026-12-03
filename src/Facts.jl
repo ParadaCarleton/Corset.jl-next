@@ -413,6 +413,12 @@ struct FactSet
     external::Union{Nothing, ExternalFacts}
 end
 
+"""
+Whether `facts` hold facts that rules of `stage` read. Stages after `scope` run only on loaded package; each fills field
+of its name.
+"""
+built(facts::FactSet, stage::Stage.T)::Bool = stage in (Stage.syntax, Stage.scope) || !isnothing(getfield(facts, Symbol(stage)))
+
 include("Facts/pattern_roots.jl")
 
 """

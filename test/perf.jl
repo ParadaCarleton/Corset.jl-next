@@ -267,7 +267,7 @@ end
             stages = Dict{String, Function}(
                 "parse" => path -> Corset.Syntax.parse_file(path, read(path, String), Role.package),
                 "rules" => path -> Corset.Engine.run_rules(facts[path]),
-                "opt-outs" => path -> Corset.OptOuts.apply(facts[path], findings[path], known),
+                "opt-outs" => path -> Corset.OptOuts.apply(facts[path], findings[path], known, known),
                 "baseline" => path -> Corset.Baseline.finding_keys(facts[path], directory, findings[path]),
             )
             # Allocation growth is deterministic: every rule, stage and whole run gets 2× headroom over linear.
