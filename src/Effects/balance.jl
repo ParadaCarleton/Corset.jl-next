@@ -262,7 +262,8 @@ function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
     type <: Function && return true
     type <: Type || return false
     built = type isa DataType && type.name.wrapper === Type ? only(type.parameters) : nothing
-    (built isa DataType && Base.moduleroot(parentmodule(built)) in (Base, Core)) || return true
+    built isa DataType || return true
+    Base.moduleroot(parentmodule(built)) in (Base, Core) || return true
     constructors = Base._methods_by_ftype(Tuple{Type{built}, Vararg{Any}}, -1, walk.world)
     return !(constructors isa Vector) || any(found -> found.method.module in walk.modules, constructors)
 end
