@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.StandIns: ArrayStandIn, DenseStandIn, FloatStandIn, FunctionStandIn, IntStandIn
-using Corset.Signatures: LIMIT, TUPLE_LENGTH, Provenance, method_signatures, struct_stand_ins, argument_provenance, arrays
+using Corset.Signatures: LIMIT, TUPLE_LENGTH, Provenance, method_signatures, struct_stand_ins, argument_provenance, arrays, chosen_length
 
 """Methods whose stand-in signatures tests check."""
 module SignatureCases
@@ -62,6 +62,10 @@ module SignatureCases
     struct Wrapped{N}
         inner::Sized{N}
     end
+    struct Linked{N, T <: NTuple{N, Int}}
+        values::NTuple{N, Float64}
+        extra::T
+    end
     struct Link{T}
         next::Union{Nothing, Link{T}}
     end
@@ -70,6 +74,8 @@ module SignatureCases
         values::NTuple{N, Int}
     end
     tupled(values::NTuple{N, Float64}) where {N} = values
+    spread(values::Vararg{Float64, N}) where {N} = values
+    open_first(head::Tuple{Vararg}, values::NTuple{N, Int}) where {N} = values
     counted(values::NTuple{N, T}) where {N, T <: Real} = values
     valued(::Val{N}) where {N} = N
     listed(values::Vector{Any}) = values
@@ -117,6 +123,25 @@ include("compilation.jl")
     @test struct_stand_ins(Type[CASES.Wrapped]) == Type[CASES.Wrapped{TUPLE_LENGTH}]
     @test struct_stand_ins(Type[CASES.Ring]) == Type[CASES.Ring{TUPLE_LENGTH}]
     @test struct_stand_ins(Type[CASES.Link]) == Type[CASES.Link{Any}]
+    # Bare `Vararg` before length variable: walk skips its undefined count and element type.
+    @test all(signature -> fieldtype(signature, 3) == NTuple{TUPLE_LENGTH, Int}, signatures_of(:open_first).signatures)
+    @test !isempty(signatures_of(:open_first).signatures)
+    # Stand-in length shows where declared type leaves length open, nested too; declared length is no stand-in.
+    @test chosen_length(CASES.Sized{TUPLE_LENGTH}, CASES.Sized)
+    @test chosen_length(Tuple{CASES.Sized{TUPLE_LENGTH}}, Tuple{CASES.Sized})
+    @test chosen_length(ArrayStandIn{Float64, TUPLE_LENGTH}, AbstractArray)
+    @test !chosen_length(CASES.Sized{TUPLE_LENGTH}, CASES.Sized{TUPLE_LENGTH})
+    @test !chosen_length(Matrix{Float64}, Matrix)
+    @test !chosen_length(ArrayStandIn{Float64, TUPLE_LENGTH}, AbstractMatrix)
+    @test !chosen_length(Int, Any)
+    # Value parameter under type variable (`1` of `Vector{T}`) compares as value.
+    @test !chosen_length(Vector{CASES.Sized{TUPLE_LENGTH}}, Vector{<:CASES.Sized{TUPLE_LENGTH}})
+    @test chosen_length(Vector{CASES.Sized{TUPLE_LENGTH}}, Vector{<:CASES.Sized})
+    # Parameters past last fixed tuple parameter fill `Vararg` element.
+    @test chosen_length(Tuple{Int, CASES.Sized{TUPLE_LENGTH}}, Tuple{Int, Vararg{CASES.Sized}})
+    @test !chosen_length(Tuple{Int, CASES.Sized{TUPLE_LENGTH}}, Tuple{Int, Vararg{CASES.Sized{TUPLE_LENGTH}}})
+    # Other length that bound of later parameter rejects counts as chosen: Corset cannot tell where length came from.
+    @test chosen_length(CASES.Linked{TUPLE_LENGTH, NTuple{TUPLE_LENGTH, Int}}, CASES.Linked)
     # Recursive bound nests one level per round, so rounds end.
     @test only(struct_stand_ins(Type[CASES.Node])) == CASES.Node{CASES.Node{CASES.Node{CASES.Node{CASES.Tree}}}}
     # Bound that names other variable stays free, then takes its bound.
@@ -150,6 +175,7 @@ include("compilation.jl")
         # Tuple length takes stand-in length: free length makes `map` over tuple give `Any`.
         :measure => [call(:measure, CASES.Sized{TUPLE_LENGTH})],
         :tupled => [call(:tupled, NTuple{TUPLE_LENGTH, Float64})],
+        :spread => [call(:spread, Float64, Float64)],
         :counted => [call(:counted, NTuple{TUPLE_LENGTH, FloatStandIn}), call(:counted, NTuple{TUPLE_LENGTH, IntStandIn})],
     )
     @testset "$name" for (name, signatures) in expected
@@ -215,6 +241,8 @@ include("compilation.jl")
         @test provenances(:text, Int[]) == [[code, opaque]] && provenances(:bounded, Int[]) == [[code, opaque]]
         @test provenances(:free, Int[]) == [[code, code]] && provenances(:mixed, Int[]) == [[code, code, code]]
         @test provenances(:nested, Int[]) == [[code, code], [code, code]] && provenances(:measure, Int[]) == [[code, code]]
+        # Stand-in length expands `Vararg`: later arguments compare with its element type.
+        @test provenances(:spread, Int[]) == [[code, code, code]]
         # Declared concrete type with `Any` parameter at any depth opts out.
         @test provenances(:listed, Int[]) == [[code, opt_out]] && provenances(:listed_deep, Int[]) == [[code, opt_out]]
         # Array stand-in with open part below its element: whole argument is Corset choice.

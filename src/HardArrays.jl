@@ -155,7 +155,7 @@ function changes!(edges::AbstractVector{Any}, instance::Core.MethodInstance, cod
         end
         push!(changed, Change(construction, last(exit), first(exit)))
     end
-    return changed, type_branch(code, parameters)
+    return changed, type_branch(code, instance)
 end
 
 end

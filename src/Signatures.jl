@@ -102,7 +102,8 @@ of struct uses so (`Sized{N}` with `values::NTuple{N, Float64}`). `seen` holds s
 function counts_length(@nospecialize(type::Any), variable::TypeVar, seen::Set{Tuple{Core.TypeName, Int}})::Bool
     type isa Union && return counts_length(type.a, variable, seen) || counts_length(type.b, variable, seen)
     type isa UnionAll && return counts_length(type.var.ub, variable, seen) || counts_length(type.body, variable, seen)
-    Base.isvarargtype(type) && return (isdefined(type, :N) && type.N === variable) || counts_length(type.T, variable, seen)
+    # Bare `Vararg` (`Tuple{Vararg}`) defines neither count nor element type.
+    Base.isvarargtype(type) && return (isdefined(type, :N) && type.N === variable) || (isdefined(type, :T) && counts_length(type.T, variable, seen))
     type isa DataType || return false
     for (position, parameter) in enumerate(type.parameters)
         parameter === variable && length_parameter(type.name, position, seen) && return true
@@ -126,6 +127,57 @@ function length_parameter(name::Core.TypeName, position::Int, seen::Set{Tuple{Co
         counts_length(fieldtype(generic, index), parameter, seen) && return true
     end
     return false
+end
+
+"""
+Whether unit argument type `unit` holds tuple length stand-in that `declared` argument type leaves open: struct
+parameter `TUPLE_LENGTH` at length position (`length_parameter`), and type with length 3 there still fits declared
+type (`Sized{2}` for `Sized`). Nested parameter compares with declared parameter it fills (`declared_parameter`).
+`declared` wraps its type variables.
+"""
+function chosen_length(@nospecialize(unit::Any), @nospecialize(declared::Any))::Bool
+    unit isa DataType || return false
+    declared isa TypeVar && (declared = declared.ub)
+    declared isa Type || (declared = Any)
+    bare = Base.unwrap_unionall(declared)
+    for (position, parameter) in enumerate(unit.parameters)
+        if parameter === TUPLE_LENGTH && length_parameter(unit.name, position, Set{Tuple{Core.TypeName, Int}}())
+            other = applied_at(unit, position, TUPLE_LENGTH + 1)
+            # Type that takes no other length counts too: Corset cannot tell where length came from.
+            (isnothing(other) || other <: declared) && return true
+        end
+        filled = declared_parameter(bare, unit, position)
+        # Value parameter (`1` of `Vector{T}`) is no type: `UnionAll` cannot wrap it.
+        chosen_length(parameter, filled isa Union{Type, TypeVar} ? Base.rewrap_unionall(filled, declared) : filled) && return true
+    end
+    return false
+end
+
+"""
+Parameter of declared type `bare` that parameter of `unit` at `position` fills: same position of same type name, or
+element of trailing `Vararg` past it; `Any` when `bare` has other type name.
+"""
+function declared_parameter(@nospecialize(bare::Any), unit::DataType, position::Int)::Any
+    bare isa DataType || return Any
+    bare.name === unit.name || return Any
+    parameters = bare.parameters
+    isempty(parameters) && return Any
+    position < length(parameters) && return Base.unwrapva(parameters[position])
+    Base.isvarargtype(last(parameters)) && return Base.unwrapva(last(parameters))
+    position == length(parameters) || throw(ArgumentError("$unit has parameter $position, declared $bare has $(length(parameters))"))
+    return last(parameters)
+end
+
+"""Type `unit` with parameter at `position` set to `value`; `nothing` when bounds reject it."""
+function applied_at(unit::DataType, position::Int, value::Int)::Union{Nothing, Type}
+    parameters = Any[unit.parameters...]
+    parameters[position] = value
+    return try
+        Core.apply_type(unit.name.wrapper, parameters...)
+    catch error
+        error isa TypeError || rethrow()
+        nothing
+    end
 end
 
 """
@@ -285,6 +337,17 @@ function names_any(type::Any)::Bool
 end
 
 """
+Declared type of argument `position` (1 is first argument after callee) of `method`. `Vararg` tail covers later
+positions: stand-in length expands `Vararg{T, N}` (`TUPLE_LENGTH`).
+"""
+function declared_argument(method::Method, position::Integer)::Any
+    parameters = tuple_parameters(method.sig)
+    position < length(parameters) && return Base.unwrapva(parameters[position + 1])
+    Base.isvarargtype(last(parameters)) || throw(ArgumentError("method $method has no argument $position"))
+    return Base.unwrapva(last(parameters))
+end
+
+"""
 Provenance of argument `position` (1 is first argument after callee) of `method` with unit argument type `type`.
 `stand_in`: stand-in signatures gave unit, so type that differs from declared type is stand-in Corset chose.
 `explicit_any`: source declares argument `::Any`.
@@ -298,7 +361,7 @@ function provenance(method::Method, type::Any, position::Integer, stand_in::Bool
     type isa TypeVar && return type.ub === Any ? Provenance.code : Provenance.opaque
     type === Any && return explicit_any ? Provenance.opt_out : Provenance.code
     Base.isdispatchelem(type) || return Provenance.opaque
-    type == Base.unwrapva(tuple_parameters(method.sig)[position + 1]) && return names_any(type) ? Provenance.opt_out : Provenance.code
+    type == declared_argument(method, position) && return names_any(type) ? Provenance.opt_out : Provenance.code
     return holds_open(type) ? Provenance.opaque : Provenance.code
 end
 

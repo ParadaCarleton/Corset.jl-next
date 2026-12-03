@@ -162,6 +162,21 @@ module WideningCases
     # Qualified name of fixed function stays weak; local variable can hold input at call, so it never is.
     qualified(x) = x * Base.sqrt(2)
     aliased(x) = (g = sqrt; x * g(2))
+    # Branch on tuple length: static parameter, argument length, and test inference cannot fold.
+    length_check(values::NTuple{N, Int}) where {N} = N == 3 ? 1 : 0
+    length_read(values::NTuple{N, Int}) where {N} = length(values) == 3 ? 1 : 0
+    length_open(values::NTuple{N, Int}, bound::Int) where {N} = N > bound ? 1 : 0
+    # Static parameter 2 that counts no tuple length came from call.
+    valued_half(::Val{N}) where {N} = N == 2 ? 0.5 : 1
+    # Loop copies length down chain of slots in reverse order: taint reaches `a1` through every slot.
+    @eval function length_chain(values::NTuple{N, Int}) where {N}
+        $([:($(Symbol(:a, step)) = 2) for step in 1:39]...)
+        a40 = N
+        for _ in 1:2
+            $([:($(Symbol(:a, step)) = $(Symbol(:a, step + 1))) for step in 1:39]...)
+        end
+        return a1 == 3 ? 1 : 0
+    end
 end
 
 """Changes `Widening` finds in `f` on argument types `arguments`, as (kind, value, exit, found, expected), and type branch."""
@@ -184,6 +199,12 @@ function edge_count(f::Function, arguments::Type...)::Int
 end
 
 const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, ArrayStandIn{IntStandIn, 1}
+
+"""Whether `Widening.type_branch` finds type test in `f` on argument types `arguments`."""
+function tests_type(f::Function, arguments::Type...)::Bool
+    (; instance, code) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    return Corset.Widening.type_branch(code, instance)
+end
 
 @testset "widening" begin
     cases = WideningCases
@@ -314,5 +335,13 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         @test Corset.Facts.irrational_name(3.14159) == "π"
         @test Corset.Facts.irrational_name(0.70710678) == "invsqrt2"
         @test isnothing(Corset.Facts.irrational_name(3.14))
+    end
+    @testset "branch on tuple length stand-in" begin
+        cases = WideningCases
+        @test tests_type(cases.length_check, NTuple{2, Int})
+        @test tests_type(cases.length_read, NTuple{2, Int})
+        @test tests_type(cases.length_chain, NTuple{2, Int})
+        @test !tests_type(cases.length_open, NTuple{2, Int}, Int)
+        @test !tests_type(cases.valued_half, Val{2})
     end
 end
