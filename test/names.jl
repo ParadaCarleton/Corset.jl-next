@@ -324,6 +324,14 @@ end
     @test hold_shape(:hold_late_global) == [(EffectKind.io, DEFINITE)]
     # Store on other branch leaves escape on this branch counted.
     @test hold_shape(:hold_branch_global) == [(EffectKind.io, POSSIBLE)]
+    # Package call can release global lock without operand; `Base` call cannot.
+    @test hold_shape(:hold_global_lock) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_caught) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_base) == [(EffectKind.synchronization, DEFINITE)]
+    # Package type operand of `Base` call runs its constructor; `Base` type (`Int` in `parse`) runs none.
+    @test hold_shape(:hold_global_built) == [(EffectKind.synchronization, POSSIBLE)]
+    # `Base` type with package constructor method runs package code too.
+    @test hold_shape(:hold_global_converted) == [(EffectKind.synchronization, POSSIBLE)]
     # `trylock` forks path: success path holds lock at throw before result test.
     @test hold_shape(:hold_tried_late) == [(EffectKind.synchronization, DEFINITE)]
     # Release through other element load, or of lock path does not hold, leaves count in doubt.

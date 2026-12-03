@@ -1013,7 +1013,10 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Call that passes held resource to package function makes count unknown: helper can release it.</li>
 <li>Holder of fresh resource value hands it on too: tuple, <code>new</code>, <code>φ</code>, or mutable operand and result of call that takes it.</li>
 <li>Holder that names caller-visible place (argument, global) escapes value: later call that runs package code can release it.</li>
+<li>Global resource needs no holder: call that runs package code makes its count unknown.</li>
 <li>One <code>Base</code> or <code>Core</code> method releases only through function operand it calls, so count stays exact.</li>
+<li>Package type operand runs its constructor too. Concrete <code>Base</code> or <code>Core</code> type (<code>Int</code> in <code>parse(Int, text)</code>) runs none.</li>
+<li>Exception: package adds constructor method to that type (<code>Base.Int(x::Box)</code>).</li>
 <li>Release of resource that path does not hold makes holds of its kind unknown; its throw gives them <code>possible</code>.</li>
 <li>Release that throws leaves its resource free: <code>unlock</code> throws only when task holds none (<code>ReentrantLock</code>). Lock that breaks this is its own bug.</li>
 <li>Place that summarizes several objects (array element) names none: each load is its own resource.</li>

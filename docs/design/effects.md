@@ -156,7 +156,10 @@ Facts keep hold count per resource at normal exit and at each statement that may
 - Call that passes held resource to package function makes count unknown: helper can release it.
 - Holder of fresh resource value hands it on too: tuple, `new`, `φ`, or mutable operand and result of call that takes it.
 - Holder that names caller-visible place (argument, global) escapes value: later call that runs package code can release it.
+- Global resource needs no holder: call that runs package code makes its count unknown.
 - One `Base` or `Core` method releases only through function operand it calls, so count stays exact.
+- Package type operand runs its constructor too. Concrete `Base` or `Core` type (`Int` in `parse(Int, text)`) runs none.
+- Exception: package adds constructor method to that type (`Base.Int(x::Box)`).
 - Release of resource that path does not hold makes holds of its kind unknown; its throw gives them `possible`.
 - Release that throws leaves its resource free: `unlock` throws only when task holds none (`ReentrantLock`). Lock that breaks this is its own bug.
 - Place that summarizes several objects (array element) names none: each load is its own resource.

@@ -1026,6 +1026,55 @@ function hold_branch_global(path::String, text::String, direct::Bool)::Int
     close_global()
     return parse(Int, text)
 end
+"""Lock that package code reaches without operand."""
+const HOLD_GUARD = ReentrantLock()
+"""Package function that releases global lock."""
+hold_release_global()::Nothing = unlock(HOLD_GUARD)
+"""Package call without operands can release global lock: count after call is unknown."""
+function hold_global_lock(key::String)::Int
+    lock(HOLD_GUARD)
+    hold_release_global()
+    return parse(Int, key)
+end
+"""Catch path hands global lock to package function that releases it, then throws again."""
+function hold_global_caught(key::String)::Int
+    lock(HOLD_GUARD)
+    total = try
+        parse(Int, key)
+    catch
+        hold_release_global()
+        rethrow()
+    end
+    unlock(HOLD_GUARD)
+    return total
+end
+"""`Base` call cannot release global lock: count stays exact."""
+function hold_global_base(key::String)::Int
+    lock(HOLD_GUARD)
+    total = parse(Int, key)
+    unlock(HOLD_GUARD)
+    return total
+end
+"""Box that package constructor builds."""
+struct HoldBox
+    index::Int
+end
+"""Package type operand of `Base` call runs package constructor, which can release global lock."""
+function hold_global_built(count::Int)::Int
+    lock(HOLD_GUARD)
+    boxes = ntuple(HoldBox, count)
+    unlock(HOLD_GUARD)
+    return length(boxes)
+end
+"""Package constructor method of `Base` type releases global lock."""
+Base.Float32(box::HoldBox) = (unlock(HOLD_GUARD); Float32(box.index))
+"""`Base` call with `Float32`, whose package constructor method can release global lock."""
+function hold_global_converted(boxes::Vector{HoldBox})::Float32
+    lock(HOLD_GUARD)
+    total = sum(map(Float32, boxes))
+    unlock(HOLD_GUARD)
+    return total
+end
 """Release in `finally`."""
 function hold_finally!(guard::ReentrantLock, key::String)::Int
     lock(guard)

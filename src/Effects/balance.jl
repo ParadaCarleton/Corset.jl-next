@@ -250,9 +250,24 @@ function trusted_call(walk::Walk, @nospecialize(callee::Any), operands::Abstract
 end
 
 """
+Whether trusted call can run package code through `operand`: function, or type whose constructor package can define.
+Concrete `Base` or `Core` type runs none (`Int` in `parse(Int, text)`), unless package adds constructor method to it.
+"""
+function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
+    type = present_type(walk, operand)
+    type <: Function && return true
+    type <: Type || return false
+    built = type isa DataType && type.name.wrapper === Type ? only(type.parameters) : nothing
+    (built isa DataType && Base.moduleroot(parentmodule(built)) in (Base, Core)) || return true
+    constructors = Base._methods_by_ftype(Tuple{Type{built}, Vararg{Any}}, -1, walk.world)
+    return !(constructors isa Vector) || any(found -> found.method.module in walk.modules, constructors)
+end
+
+"""
 Resources of `counts` that call or allocation statement `index` of `walk` hands on: callee can release them. Trusted
-call (`trusted_call`) hands on only what its function operands reach; `trusted` keeps answer per statement, `reach`
-holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`).
+call (`trusted_call`) hands on only what operands that run code reach (`runs_code`); `trusted` keeps answer per statement, `reach`
+holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
+and global resource: package code reaches global without operand.
 """
 function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool}, reach::Reaches)::Vector{Resource}
     isempty(counts) && return Resource[]
@@ -263,11 +278,15 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
     if statement.head === :call
         callee, arguments = call_parts(walk, statement)
         if !isnothing(callee) && !isnothing(arguments) && get!(() -> trusted_call(walk, callee, arguments), trusted, index)
-            operands = Any[operand for operand in arguments if callable(walk, operand)]
+            operands = Any[operand for operand in arguments if runs_code(walk, operand)]
             runs = !isempty(operands)
         end
     end
-    escaped(resource::Resource)::Bool = first(resource) isa Int && any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, walk, first(resource)).escapes)
+    function escaped(resource::Resource)::Bool
+        identity = first(resource)
+        identity isa Int || return !isnothing(root_global(identity))
+        return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, walk, identity).escapes)
+    end
     # Loop, not comprehension: comprehension would capture `operands` and `runs`, which code above assigns twice.
     found = Resource[]
     for resource in keys(counts)
