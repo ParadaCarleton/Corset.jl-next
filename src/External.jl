@@ -85,17 +85,23 @@ source_line(files::ImportFiles, path::AbstractString, line::Integer)::Int = hask
 
 """
 Span of `name` at ExplicitImports.jl `location` (`path:line:column`; column counts characters) in `files` by path.
-Macro location points after `@`; string macro `@r_str` written `r"…"` gets span of prefix `r`. `nothing` outside
-analyzed files; location away from name throws.
+Macro call location points after `@`, and `var"@name"` at `@`; string macro `@r_str` written `r"…"` gets span of
+prefix `r`. `nothing` outside analyzed files; location away from name throws.
 """
 function location_span(location::String, name::String, files::ImportFiles)::Union{Nothing, Span}
     path, line, column = rsplit(location, ':'; limit = 3)
     file = get(files.files, path, nothing)
     isnothing(file) && return nothing
     start = nextind(file.text, file.starts[source_line(files, path, parse(Int, line))] - 1, parse(Int, column))
-    macro_call = startswith(name, '@') && startswith(SubString(file.text, start), SubString(name, 2))
-    written = macro_call || !startswith(name, '@') ? name : replace(name[2:end], r"_(str|cmd)$" => "")
-    start -= macro_call
+    text = SubString(file.text, start)
+    written = if !startswith(name, '@') || startswith(text, name)
+        name
+    elseif startswith(text, SubString(name, 2))
+        start -= 1
+        name
+    else
+        replace(name[2:end], r"_(str|cmd)$" => "")
+    end
     startswith(SubString(file.text, start), written) || error("ExplicitImports.jl location $location does not point at `$name`")
     return Span(path, start, start + ncodeunits(written) - 1, Precision.exact)
 end

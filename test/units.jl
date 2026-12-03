@@ -191,6 +191,9 @@ end
     @test Corset.External.location_span("marked.jl:2:1", "x", Corset.External.ImportFiles([marked])) == Span("marked.jl", 56, 56, Precision.exact)
     quoted = Corset.Syntax.parse_file("quoted.jl", "s = \"\"\"\n#! explicit-imports: off\nhidden\n#! explicit-imports: on\n\"\"\"\nx = 1\n", Role.package)
     @test Corset.External.location_span("quoted.jl:4:1", "x", Corset.External.ImportFiles([quoted])) == Span("quoted.jl", 69, 69, Precision.exact)
+    # Macro name written `var"@name"`: location points at `@` itself.
+    named = Corset.Syntax.parse_file("named.jl", "const var\"@meta\" = Base.var\"@inline\"\n", Role.package)
+    @test Corset.External.location_span("named.jl:1:11", "@meta", Corset.External.ImportFiles([named])) == Span("named.jl", 11, 15, Precision.exact)
     @test isempty(rows.lines)
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
