@@ -26,7 +26,7 @@ Corset never reads or runs package tests. Signatures come from annotations: stan
 - Macro that rebuilds struct (`@concrete struct`) gives constructors its own file; struct ties to its form by name.
 - Function argument: stand-in function returns `Any` (inference barrier). Its call has unknown compiler effects, so compaction keeps it; `effects` reads it as call of function value without name. Method stable under that assumption is exempt: stable whenever `f` is. Problems method causes itself are reported. Code after `f`'s result stays analyzed; values from that result give no findings. Opaque result type truncates inference frames.
 - No stand-in yet (`AbstractString`, `AbstractDict`, abstract type without package subtype) and explicit `::Any`: no findings from that argument's data.
-- Unannotated method reached from analyzed caller is analyzed through caller inference: `inference` stage keeps explicit worklist of package frames reached from stand-in callers. Unannotated method nothing calls is skipped; `annotation` reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until `annotation` fixer runs.
+- Unannotated method reached from analyzed caller is analyzed through caller inference. `inference` stage keeps explicit worklist of package frames that analyzed callers reach. Call with stand-in reaches its method. Call with settled types reaches its method when it dispatches to one method in analyzed file. Unannotated method nothing calls is skipped; `annotation` reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until `annotation` fixer runs.
 - Method Corset cannot analyze is blind spot: coverage line counts it with reason.
 
 ### `type-disruption` engine

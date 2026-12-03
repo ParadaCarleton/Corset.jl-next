@@ -70,6 +70,13 @@ struct Units
     stored::Vector{StoredUnit}
 end
 
+"""Call in typed code with concrete argument types and one method: statement index, signature, method in analyzed file."""
+struct SingleCall
+    index::Int
+    signature::DataType
+    analyzed::Bool
+end
+
 """
 Result of inferring one method on one signature, as method store keeps it: call signatures of package methods its calls
 reach, call statements that never return by statement index (`call_failures`), confidence that unit never returns nor
@@ -626,43 +633,40 @@ function settled(@nospecialize(type::Any))::Bool
 end
 
 """
-Calls in typed `code` of `instance` to function of package `modules` with concrete argument types that dispatch to one
-method of analyzed files (`by_path`): statement index, signature, and type inference gives call there. Annotation
-guesses and endless cycles read them.
+Calls in typed `code` of `instance` with concrete argument types that dispatch to one method, which lies in analyzed
+files (`by_path`) or takes stand-in: statement index, signature, and whether method lies in analyzed files.
 """
-function package_calls(code::Core.CodeInfo, instance::Core.MethodInstance, modules::AbstractSet{Module}, by_path::AbstractDict{String, SyntaxFile})::Vector{Tuple{Int, Type, Type}}
+function single_calls(code::Core.CodeInfo, instance::Core.MethodInstance, by_path::AbstractDict{String, SyntaxFile})::Vector{SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
-    found = Tuple{Int, Type, Type}[]
+    found = SingleCall[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        callee = CC.widenconst(code_argextype(call.args[1], code, parameters))
-        (callee isa DataType && callee <: Function && parentmodule(callee) in modules) || continue
         types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
         all(settled, types) || continue
         call_signature = Tuple{types...}
         matches = Base._methods_by_ftype(call_signature, 1, Base.get_world_counter())
-        (matches isa Vector && length(matches) == 1 && haskey(by_path, string(only(matches).method.file))) || continue
-        push!(found, (index, call_signature, statement_type(code, index)))
+        (matches isa Vector && length(matches) == 1) || continue
+        analyzed = haskey(by_path, string(only(matches).method.file))
+        (analyzed || holds_stand_in(call_signature)) && push!(found, SingleCall(index, call_signature, analyzed))
     end
     return found
 end
 
-"""Signatures of calls in `code` with concrete argument types that hold stand-in and dispatch to one method."""
-function reached(code::Core.CodeInfo, instance::Core.MethodInstance)::Vector{Type}
-    parameters = CC.sptypes_from_meth_instance(instance)
-    found = Type[]
-    for statement in code.code
-        call = statement_call(statement)
-        isnothing(call) && continue
-        types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
-        call_signature = Tuple{types...}
-        all(settled, types) && any(holds_stand_in, types) || continue
-        matches = Base._methods_by_ftype(call_signature, 1, Base.get_world_counter())
-        matches isa Vector && length(matches) == 1 && push!(found, call_signature)
-    end
-    return found
+"""
+Calls of `calls` to function of package `modules` with method in analyzed files: statement index, signature, and type
+inference gives call in `code`. Annotation guesses and endless cycles read them.
+"""
+function package_calls(code::Core.CodeInfo, calls::AbstractVector{SingleCall}, modules::AbstractSet{Module})::Vector{Tuple{Int, Type, Type}}
+    owned(call::SingleCall)::Bool = (callee = call.signature.parameters[1]; callee isa DataType && callee <: Function && parentmodule(callee) in modules)
+    return Tuple{Int, Type, Type}[(call.index, call.signature, statement_type(code, call.index)) for call in calls if call.analyzed && owned(call)]
 end
+
+"""
+Signatures of `calls`. Call without stand-in reaches method of analyzed files: `iterate(lines, nothing)` reaches untyped
+`iterate(lines, state)`.
+"""
+reached(calls::AbstractVector{SingleCall})::Vector{Type} = Type[call.signature for call in calls]
 
 """Method call `signature` dispatches to; stage keeps only signatures that dispatch to one method."""
 dispatched(signature::Type)::Method = only(Base._methods_by_ftype(signature, 1, Base.get_world_counter())::Vector).method
@@ -874,6 +878,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
         append!(pending, ((site, signature, true) for signature in found.signatures))
     end
     by_path = Dict(file.path => file for file in files)
+    untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
     sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
@@ -918,10 +923,11 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     changes, branch = Widening.changes!(edges, instance, code)
                     constructions, array_branch = HardArrays.changes!(edges, instance, code)
                     lost = narrowings(last(typed), nodes, Narrowing.losses(code, flow, CC.sptypes_from_meth_instance(instance)))
-                    called = package_calls(code, instance, modules, by_path)
+                    calls = single_calls(code, instance, by_path)
+                    called = package_calls(code, calls, modules)
                     stuck = isnothing(endless) ? Pair{Span, Type}[] : Pair{Span, Type}[last(typed).spans[index] => signature for (index, signature, result) in called if result === Union{}]
                     Inferred(
-                        returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(code, instance), failures, endless, stuck, true,
+                        returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(calls), failures, endless, stuck, true,
                         Widening.type_branch(code, CC.sptypes_from_meth_instance(instance)), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
                     )
@@ -950,7 +956,8 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             for signature in inferred.reached
                 method = dispatched(signature)
                 file = get(by_path, string(method.file), nothing)
-                isnothing(file) && continue
+                # Typed method has stand-in signatures already; call without stand-in adds unit only to untyped one.
+                (isnothing(file) || !(holds_stand_in(signature) || method in untyped_methods)) && continue
                 push!(pending, (get!(() -> Package.method_site(method, file, lines[file.path]), sites, method), signature, false))
             end
             for (index, failure) in inferred.failures

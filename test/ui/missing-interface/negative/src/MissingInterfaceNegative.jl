@@ -79,7 +79,8 @@ struct Lines
     text::String
 end
 
-Base.iterate(lines::Lines, state = nothing) = iterate(eachsplit(lines.text, '\n'), something(state, ()))
+Base.iterate(lines::Lines) = Base.iterate(eachsplit(lines.text, '\n'))
+Base.iterate(lines::Lines, state) = Base.iterate(eachsplit(lines.text, '\n'), state)
 Base.IteratorSize(::Type{Lines}) = Base.SizeUnknown()
 
 """Decimal digits; size trait on value."""
