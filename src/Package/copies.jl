@@ -203,9 +203,9 @@ function with_copies(work::Function, copies::AbstractVector{Copy}; hold::Bool)::
 end
 
 """
-Held from copy load until `retire!` deleted methods of its copies. One set at a time: copy load swaps state of session
-(table of loaded packages, include callbacks), and copy methods change method table that other loads read. Semaphore
-has no owner task, so background task of `retire!` releases it.
+Held from copy load until `retire!` of its copies. One set at a time: copy load swaps state of session (table of loaded
+packages, include callbacks), and copy methods change method table that other loads read. Semaphore has no owner task,
+so `retire!` can run in other task. Next holder waits for background deletion of `retire!` (`retired`).
 """
 const COPIES = Base.Semaphore(1)
 
@@ -243,6 +243,7 @@ function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, Blind
     # Wait before first copy: copy world starts window whose `@eval` methods retire.
     Base.acquire(COPIES)
     try
+        retired()
         root = fresh_copy(id)
         push!(copies, root)
         thrown = failure(() -> evaluate!(root, project.entry))
@@ -322,10 +323,9 @@ end
 Delete methods that `copies` added to functions outside them (`copy_methods`); deletion of copy method restores loaded
 method it replaced. Method that call without package value of copies can match (`requires`) goes before return; rest go
 in background task, which next load waits for (`retired`). Failure of earlier deletion rethrows after these copies go.
-Release of `COPIES` that copy load took ends task, or this call when task did not start.
+Call ends with release of `COPIES` that copy load took.
 """
 function retire!(copies::AbstractVector{Copy})::Nothing
-    started = false
     try
         retired()
     finally
@@ -334,19 +334,10 @@ function retire!(copies::AbstractVector{Copy})::Nothing
             found = copy_methods(copies)
             foreach(Base.delete_method, filter(method -> !requires(method.sig, roots), found))
             rest = filter(method -> requires(method.sig, roots), found)
-            # Task releases `COPIES` under lock, so `RETIRING` holds it before next copy load can start.
-            @lock COPYING begin
-                RETIRING[] = Timings.spawn() do
-                    try
-                        foreach(Base.delete_method, rest)
-                    finally
-                        @lock COPYING Base.release(COPIES)
-                    end
-                end
-                started = true
-            end
+            # `RETIRING` holds task before release, so next holder of `COPIES` waits for it.
+            @lock COPYING RETIRING[] = Timings.spawn(() -> foreach(Base.delete_method, rest))
         finally
-            started || Base.release(COPIES)
+            Base.release(COPIES)
         end
     end
     return nothing
