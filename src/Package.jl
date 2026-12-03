@@ -435,8 +435,7 @@ function load(sources::Sources)::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     entry, id = project.entry, package_id(project)
     # Copy methods of earlier run would mix with this run.
-    retired()
-    require_no_copy()
+    copies_gone()
     before = haskey(Base.loaded_modules, id)
     mod = try
         load_module(id, entry)

@@ -149,13 +149,15 @@ function evaluate!(copied::Copy, entry::String)::Nothing
     push!(Base.include_callbacks, dispatch)
     push!(copied.files, entry)
     try
-        task_local_storage(:SOURCE_PATH, entry) do
-            toplevel = Module()
-            Base.include_string(form -> entry_form!(form, root, defined, toplevel), toplevel, read(entry, String), entry)
+        Base.ScopedValues.@with COPY_CODE => true begin
+            task_local_storage(:SOURCE_PATH, entry) do
+                toplevel = Module()
+                Base.include_string(form -> entry_form!(form, root, defined, toplevel), toplevel, read(entry, String), entry)
+            end
+            defined[] || throw(missing_module(nameof(root)))
+            # `__init__` that includes file adds copy file too.
+            Base.invokelatest(initialize, root)
         end
-        defined[] || throw(missing_module(nameof(root)))
-        # `__init__` that includes file adds copy file too.
-        Base.invokelatest(initialize, root)
     finally
         # Callback that load of new dependency registered stays.
         added = filter(callback -> callback !== dispatch, Base.include_callbacks)
@@ -200,36 +202,49 @@ function with_copies(work::Function, copies::AbstractVector{Copy}; hold::Bool)::
     end
 end
 
-"""Guards `LIVE` and `RETIRING`."""
-const COPYING = ReentrantLock()
+"""
+Held from copy load until `retire!` deleted methods of its copies. One set at a time: copy load swaps state of session
+(table of loaded packages, include callbacks), and copy methods change method table that other loads read. Semaphore
+has no owner task, so background task of `retire!` releases it.
+"""
+const COPIES = Base.Semaphore(1)
 
-"""
-Whether copies exist whose methods `retire!` has not deleted yet. One set at a time: copy load swaps state of session
-(table of loaded packages, include callbacks), and copy methods change method table that other loads read.
-"""
-const LIVE = Ref(false)
+"""Guards `RETIRING`."""
+const COPYING = ReentrantLock()
 
 """Task that deletes methods of copies `retire!` got last; `nothing` once `retired` waited for it."""
 const RETIRING = Ref{Union{Nothing, Task}}(nothing)
 
-"""Throw when copies of other check are live: their methods are in method table this load would read."""
-function require_no_copy()::Nothing
-    @lock COPYING LIVE[] && error("package copy of other check is live; run checks one at a time")
+"""
+Whether copy code runs in this task or task it started (`evaluate!`): check it starts would wait for own copies. Task
+that copy code starts keeps mark after retire.
+"""
+const COPY_CODE = Base.ScopedValues.ScopedValue(false)
+
+"""Wait until no copy of other check is live: its methods are in method table this load would read."""
+function copies_gone()::Nothing
+    COPY_CODE[] && error("check started from package copy code or task it started; check would wait for own copies, so start it from other task")
+    Base.acquire(COPIES)
+    Base.release(COPIES)
+    retired()
     return nothing
 end
 
 """
 `Loaded` of package of `sources` from copies of its current text: root, then each extension whose triggers loaded
 (`spots` holds `nothing`). Copy that throws becomes `load-error` finding, as load of package does. Copies stay in result
-for `retire!`; abort meanwhile retires them before it unwinds.
+for `retire!`; abort meanwhile retires them before it unwinds. Copy load waits while copies of other check are live, and
+holds `COPIES` until `retire!` of its copies.
 """
 function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, BlindSpot}})::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
-    root = fresh_copy(id)
-    copies = [root]
-    @lock COPYING (LIVE[] && error("package copy of other check is live; run checks one at a time"); LIVE[] = true)
+    copies = Copy[]
+    # Wait before first copy: copy world starts window whose `@eval` methods retire.
+    Base.acquire(COPIES)
     try
+        root = fresh_copy(id)
+        push!(copies, root)
         thrown = failure(() -> evaluate!(root, project.entry))
         if !isnothing(thrown)
             finding = load_error(thrown..., project.entry, files, "package", "rules after `syntax` stage did not run")
@@ -307,10 +322,9 @@ end
 Delete methods that `copies` added to functions outside them (`copy_methods`); deletion of copy method restores loaded
 method it replaced. Method that call without package value of copies can match (`requires`) goes before return; rest go
 in background task, which next load waits for (`retired`). Failure of earlier deletion rethrows after these copies go.
-Abort before background task starts leaves no live copy behind.
+Release of `COPIES` that copy load took ends task, or this call when task did not start.
 """
 function retire!(copies::AbstractVector{Copy})::Nothing
-    isempty(copies) && return nothing
     started = false
     try
         retired()
@@ -320,19 +334,19 @@ function retire!(copies::AbstractVector{Copy})::Nothing
             found = copy_methods(copies)
             foreach(Base.delete_method, filter(method -> !requires(method.sig, roots), found))
             rest = filter(method -> requires(method.sig, roots), found)
-            # Task clears `LIVE` under lock, so `RETIRING` holds it before it can end.
+            # Task releases `COPIES` under lock, so `RETIRING` holds it before next copy load can start.
             @lock COPYING begin
                 RETIRING[] = Timings.spawn() do
                     try
                         foreach(Base.delete_method, rest)
                     finally
-                        @lock COPYING LIVE[] = false
+                        @lock COPYING Base.release(COPIES)
                     end
                 end
                 started = true
             end
         finally
-            started || @lock COPYING LIVE[] = false
+            started || Base.release(COPIES)
         end
     end
     return nothing

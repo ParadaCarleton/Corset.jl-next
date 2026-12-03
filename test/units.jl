@@ -517,8 +517,13 @@ fresh_copy(name::String)::Corset.Package.Copy = Corset.Package.Copy(Corset.Packa
             pop!(Base.include_callbacks)
         end
         @test paths == [other]
+        # Check that copy code starts would wait for own copies: it fails loud.
+        Core.eval(Main, :(corset_nested_check = $(Corset.Package.copies_gone)))
+        @test_throws "check would wait for own copies" Corset.Package.evaluate!(fresh_copy("Nested"), entry("Nested", "module Nested\nMain.corset_nested_check()\nend\n"))
         # Method that copy file defines in other module (`@eval Base`) during copy load goes with copy.
         Core.eval(Main, :(Base.repr(::Val{:corset_eval}) = "loaded"))
+        # `retire!` releases hold that copy load takes.
+        Base.acquire(Corset.Package.COPIES)
         pirate = fresh_copy("Pirate")
         Corset.Package.evaluate!(pirate, entry("Pirate", "module Pirate\n@eval Base repr(::Val{:corset_eval}) = \"copied\"\nend\n"))
         @test Base.invokelatest(repr, Val(:corset_eval)) == "copied"
@@ -644,10 +649,14 @@ end
             @test Base.invokelatest(repr, Val(:corset_revised)) == "revised"
             Corset.Package.retired()
             @test !any(method -> method.module === root, methods(Int)) && any(method -> method.module === root, methods(root.Thing))
-            # Other check while copy is live fails loud.
+            # Load of other check waits until copies of earlier check are gone, then loads its own copies.
             live = Corset.Package.load(sources())
-            @test_throws "package copy of other check is live" Corset.Package.load(sources())
+            waiting = Threads.@spawn Corset.Package.load(sources())
+            @test timedwait(() -> !isempty(Corset.Package.COPIES.cond_wait.waitq), 600.0) === :ok && !istaskdone(waiting)
             Corset.Package.retire!(live.copies)
+            later = fetch(waiting)
+            @test length(later.copies) == 2 && first(later.facts.modules) !== first(live.facts.modules)
+            Corset.Package.retire!(later.copies)
             # Extension edit that throws: `load-error` finding; facts leave extension out, and its copy still goes.
             write(ext_file, replace(read(ext_file, String), "end\n" => "error(\"broken extension\")\nend\n"))
             partial = Corset.Package.load(sources())
@@ -673,7 +682,7 @@ end
             # Entry and `part.jl` each wrap it in `LoadError`.
             @test stopped isa LoadError && stopped.error isa LoadError && Corset.Package.interrupt(stopped)
             Corset.Package.retired()
-            @test !Corset.Package.LIVE[] && Base.loaded_modules[id] === original
+            @test Corset.Package.COPIES.curr_cnt == 0 && Base.loaded_modules[id] === original
         end
     end
 end
