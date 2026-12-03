@@ -599,7 +599,9 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Package abstract type (<code>s::Shape</code>): infer once per concrete subtype package defines, with stand-ins for its parameters.</li>
 <li>Struct parameter takes every stand-in its bound fits, package struct stand-ins included (<code>Outer{S &lt;: Inner}</code>).</li>
 <li>Struct parameter no stand-in fits takes its bound. Field of type <code>Any</code> acts as <code>::Any</code> argument: its data gives no findings.</li>
-<li>Struct that bound makes empty gets no stand-in: <code>Sized{N}</code> with <code>N = Any</code> has field type <code>Union{}</code>.</li>
+<li>Unbounded type variable that counts tuple length (<code>NTuple{N}</code>, <code>Sized{N}</code> with <code>values::NTuple{N, Float64}</code>) takes length 2. Free length makes inference give <code>Any</code> for <code>map</code> over tuple.</li>
+<li>Branch that inference folds on length stand-in (<code>N == 3</code>, <code>length(xs) == 3</code>) counts as type test: method is incomplete, and weak-value findings are <code>possible</code>.</li>
+<li>Struct that bound makes empty gets no stand-in: field type <code>Union{}</code>.</li>
 <li>Union or abstract argument takes first stand-in of each struct before second of any, so cut at signature limit reaches most structs.</li>
 <li>Macro that rebuilds struct (<code>@concrete struct</code>) gives constructors its own file; struct ties to its form by name.</li>
 <li>Function argument: stand-in function returns <code>Any</code> (inference barrier). Its call has unknown compiler effects, so compaction keeps it; <code>effects</code> reads it as call of function value without name. Method stable under that assumption is exempt: stable whenever <code>f</code> is. Problems method causes itself are reported. Code after <code>f</code>'s result stays analyzed; values from that result give no findings. Opaque result type truncates inference frames.</li>
@@ -1088,7 +1090,9 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Effects reads units of <code>inference</code> stage: method and stand-in signature, plus signatures package calls reach. Effects adds no roots.</li>
 <li>Method gets verdict from its units only. Unannotated method no call reaches has none; <code>inference</code> stage counts it.</li>
 <li>Verdict of method: worst over its units.</li>
-<li>Incomplete method gets no definite none: signatures over limit, crash, inference without code, or type test (<code>inference</code> stage <code>incomplete</code>), or stand-in cut. Coverage reason names cause.</li>
+<li>Incomplete method gets no definite none. Coverage reason names cause.</li>
+<li>Causes: signatures over limit, crash, inference without code, type test (<code>inference</code> stage <code>incomplete</code>), stand-in cut.</li>
+<li>Branch on tuple length stand-in counts as type test.</li>
 <li>Unit that always throws on its signature gives no verdict. Coverage reason: <code>always throws on stand-ins</code>.</li>
 </ul>
 </div><div class="decision"><h3>IR</h3>

@@ -79,7 +79,7 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
 end
 
 """`type` with `value` for its outer type variable; `nothing` when struct parameter bound inside `type` rejects `value`."""
-function applied(type::UnionAll, value::Type)::Union{Nothing, Type}
+function applied(type::UnionAll, @nospecialize(value::Any))::Union{Nothing, Type}
     return try
         type{value}
     catch error
@@ -90,15 +90,117 @@ function applied(type::UnionAll, value::Type)::Union{Nothing, Type}
 end
 
 """
+Stand-in for type variable that counts tuple length (`counts_length!`): 2 runs both cases of tuple recursion
+(`first` and `Base.tail`). Free length makes inference give `Any` for `map` over `NTuple{N}`.
+"""
+const TUPLE_LENGTH = 2
+
+"""
+Whether `type` uses `variable` as tuple length: `Vararg` count (`NTuple{N, T}`), or struct parameter that field type
+of struct uses so (`Sized{N}` with `values::NTuple{N, Float64}`). `seen` holds struct parameters checked, so recursion ends.
+"""
+function counts_length!(@nospecialize(type::Any), variable::TypeVar, seen::AbstractSet{<:Tuple{Core.TypeName, Integer}})::Bool
+    type isa Union && return counts_length!(type.a, variable, seen) || counts_length!(type.b, variable, seen)
+    type isa UnionAll && return counts_length!(type.var.ub, variable, seen) || counts_length!(type.body, variable, seen)
+    # Bare `Vararg` (`Tuple{Vararg}`) defines neither count nor element type.
+    Base.isvarargtype(type) && return (isdefined(type, :N) && type.N === variable) || (isdefined(type, :T) && counts_length!(type.T, variable, seen))
+    type isa DataType || return false
+    for (position, parameter) in enumerate(type.parameters)
+        parameter === variable && length_parameter!(type.name, position, seen) && return true
+        counts_length!(parameter, variable, seen) && return true
+    end
+    return false
+end
+
+"""Whether struct `name` uses its parameter at `position` as tuple length in field type (`counts_length!`)."""
+function length_parameter!(name::Core.TypeName, position::Integer, seen::AbstractSet{<:Tuple{Core.TypeName, Integer}})::Bool
+    (name, position) in seen && return false
+    push!(seen, (name, position))
+    generic = Base.unwrap_unionall(name.wrapper)
+    generic isa DataType || return false
+    # Tuple and `NamedTuple` have no fixed field count; their element types reach `counts_length!` as parameters.
+    count = Base.datatype_fieldcount(generic)
+    isnothing(count) && return false
+    parameter = generic.parameters[position]
+    parameter isa TypeVar || return false
+    for index in 1:count
+        counts_length!(fieldtype(generic, index), parameter, seen) && return true
+    end
+    return false
+end
+
+"""
+Whether unit argument type `unit` holds tuple length stand-in that `declared` argument type leaves open: struct
+parameter `TUPLE_LENGTH` at length position (`length_parameter!`), and type with length 3 there still fits declared
+type (`Sized{2}` for `Sized`). Nested parameter compares with declared parameter it fills (`declared_parameter`).
+`declared` wraps its type variables.
+"""
+function chosen_length(@nospecialize(unit::Any), @nospecialize(declared::Any))::Bool
+    unit isa DataType || return false
+    declared isa TypeVar && (declared = declared.ub)
+    declared isa Type || (declared = Any)
+    bare = Base.unwrap_unionall(declared)
+    for (position, parameter) in enumerate(unit.parameters)
+        if parameter === TUPLE_LENGTH && length_parameter!(unit.name, position, Set{Tuple{Core.TypeName, Int}}())
+            other = other_length(unit, position)
+            # Type that takes no other length counts too: Corset cannot tell where length came from.
+            (isnothing(other) || other <: declared) && return true
+        end
+        filled = declared_parameter(bare, unit, position)
+        # Value parameter (`1` of `Vector{T}`) is no type: `UnionAll` cannot wrap it.
+        chosen_length(parameter, filled isa Union{Type, TypeVar} ? Base.rewrap_unionall(filled, declared) : filled) && return true
+    end
+    return false
+end
+
+"""
+Parameter of declared type `bare` that parameter of `unit` at `position` fills: same position of same type name, or
+element of trailing `Vararg` past it; `Any` when `bare` has other type name.
+"""
+function declared_parameter(@nospecialize(bare::Any), unit::DataType, position::Integer)::Any
+    bare isa DataType || return Any
+    bare.name === unit.name || return Any
+    parameters = bare.parameters
+    isempty(parameters) && return Any
+    position < length(parameters) && return Base.unwrapva(parameters[position])
+    Base.isvarargtype(last(parameters)) && return Base.unwrapva(last(parameters))
+    position == length(parameters) || throw(ArgumentError("$unit has parameter $position, declared $bare has $(length(parameters))"))
+    return last(parameters)
+end
+
+"""Type `unit` with other length `TUPLE_LENGTH + 1` at `position`; `nothing` when bounds reject it."""
+function other_length(unit::DataType, position::Integer)::Union{Nothing, Type}
+    parameters = Any[unit.parameters...]
+    parameters[position] = TUPLE_LENGTH + 1
+    return try
+        Core.apply_type(unit.name.wrapper, parameters...)
+    catch error
+        error isa TypeError || rethrow()
+        nothing
+    end
+end
+
+"""
+Stand-ins for type `variable` of `body`: those its bound fits (`stand_ins`), or `TUPLE_LENGTH` for unbounded variable
+that counts tuple length. Bound that names other variable (`T <: S`) takes no stand-in, so variable stays free.
+"""
+function variable_stand_ins(variable::TypeVar, @nospecialize(body::Any), structs::AbstractVector{<:Type})::Vector{Any}
+    variable.ub isa Type || return Any[]
+    found = Any[value for value in stand_ins(variable.ub, structs) if variable.lb <: value]
+    isempty(found) || return found
+    variable.ub === Any || return found
+    variable.lb === Union{} || return found
+    return counts_length!(body, variable, Set{Tuple{Core.TypeName, Int}}()) ? Any[TUPLE_LENGTH] : found
+end
+
+"""
 Types with stand-ins for type variables of `type`, outermost first; variable that no stand-in fits stays free.
 Stops after more than `LIMIT` types, so caller sees overflow.
 """
 function instantiate(type::Type, structs::AbstractVector{<:Type})::Vector{Type}
     type isa UnionAll || return Type[type]
     variable, applications = type.var, Type[]
-    # Bound that names other variable (`T <: S`) takes no stand-in, so variable stays free.
-    for value in (variable.ub isa Type ? stand_ins(variable.ub, structs) : Type[])
-        variable.lb <: value || continue
+    for value in variable_stand_ins(variable, type.body, structs)
         application = applied(type, value)
         isnothing(application) || push!(applications, application)
     end
@@ -121,7 +223,7 @@ function bounded(type::Type)::Type
     return isnothing(application) ? type : bounded(application)
 end
 
-"""Whether struct `type` has values: concrete, and no field type `Union{}` (`Sized{Any}` for `x::NTuple{N}`)."""
+"""Whether struct `type` has values: concrete, and no field type `Union{}` (bound `Any` as tuple length)."""
 inhabited(type::Type)::Bool = isconcretetype(type) && !any(field -> field === Union{}, fieldtypes(type))
 
 """First member of each of `groups`, then second of each, and so on."""
@@ -235,6 +337,17 @@ function names_any(type::Any)::Bool
 end
 
 """
+Declared type of argument `position` (1 is first argument after callee) of `method`. `Vararg` tail covers later
+positions: stand-in length expands `Vararg{T, N}` (`TUPLE_LENGTH`).
+"""
+function declared_argument(method::Method, position::Integer)::Any
+    parameters = tuple_parameters(method.sig)
+    position < length(parameters) && return Base.unwrapva(parameters[position + 1])
+    Base.isvarargtype(last(parameters)) || throw(ArgumentError("method $method has no argument $position"))
+    return Base.unwrapva(last(parameters))
+end
+
+"""
 Provenance of argument `position` (1 is first argument after callee) of `method` with unit argument type `type`.
 `stand_in`: stand-in signatures gave unit, so type that differs from declared type is stand-in Corset chose.
 `explicit_any`: source declares argument `::Any`.
@@ -248,7 +361,7 @@ function provenance(method::Method, type::Any, position::Integer, stand_in::Bool
     type isa TypeVar && return type.ub === Any ? Provenance.code : Provenance.opaque
     type === Any && return explicit_any ? Provenance.opt_out : Provenance.code
     Base.isdispatchelem(type) || return Provenance.opaque
-    type == Base.unwrapva(tuple_parameters(method.sig)[position + 1]) && return names_any(type) ? Provenance.opt_out : Provenance.code
+    type == declared_argument(method, position) && return names_any(type) ? Provenance.opt_out : Provenance.code
     return holds_open(type) ? Provenance.opaque : Provenance.code
 end
 

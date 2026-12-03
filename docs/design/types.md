@@ -21,7 +21,9 @@ Corset never reads or runs package tests. Signatures come from annotations: stan
 - Package abstract type (`s::Shape`): infer once per concrete subtype package defines, with stand-ins for its parameters.
 - Struct parameter takes every stand-in its bound fits, package struct stand-ins included (`Outer{S <: Inner}`).
 - Struct parameter no stand-in fits takes its bound. Field of type `Any` acts as `::Any` argument: its data gives no findings.
-- Struct that bound makes empty gets no stand-in: `Sized{N}` with `N = Any` has field type `Union{}`.
+- Unbounded type variable that counts tuple length (`NTuple{N}`, `Sized{N}` with `values::NTuple{N, Float64}`) takes length 2. Free length makes inference give `Any` for `map` over tuple.
+- Branch that inference folds on length stand-in (`N == 3`, `length(xs) == 3`) counts as type test: method is incomplete, and weak-value findings are `possible`.
+- Struct that bound makes empty gets no stand-in: field type `Union{}`.
 - Union or abstract argument takes first stand-in of each struct before second of any, so cut at signature limit reaches most structs.
 - Macro that rebuilds struct (`@concrete struct`) gives constructors its own file; struct ties to its form by name.
 - Function argument: stand-in function returns `Any` (inference barrier). Its call has unknown compiler effects, so compaction keeps it; `effects` reads it as call of function value without name. Method stable under that assumption is exempt: stable whenever `f` is. Problems method causes itself are reported. Code after `f`'s result stays analyzed; values from that result give no findings. Opaque result type truncates inference frames.

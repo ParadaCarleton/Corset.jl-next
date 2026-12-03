@@ -57,4 +57,18 @@ function pair_sum(entries::Any)
     return total
 end
 
+# Tuple length takes stand-in length, so `map` over flag tuple gives tuple: restart and escape after start are safe.
+struct Flags{L}
+    left::NTuple{L, Bool}
+    right::NTuple{L, Bool}
+end
+fold(op::F, values::Tuple{Any}) where {F} = first(values)
+fold(op::F, values::Tuple) where {F} = op(first(values), fold(op, Base.tail(values)))
+set_count(matches::NTuple{L, Bool}) where {L} = fold(+, map(Int, matches))
+function matching(flags::Flags{L}, wanted::Bool)::Int where {L}
+    matches = map((left, right) -> left & (right == wanted), flags.left, flags.right)
+    fold(+, map(Int, matches)) <= 2 && return 0
+    return set_count(matches)
+end
+
 end

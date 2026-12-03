@@ -10,8 +10,9 @@ unconverted alone: changed type of returned or stored value is escape; changed n
 """
 module Widening
 
-using ..Facts: Weak, Exit
+using ..Facts: Weak, Exit, tuple_parameters
 using ..StandIns: StandIns, FloatStandIn
+using ..Signatures: TUPLE_LENGTH, chosen_length, counts_length!
 using ..Interpreters: Interpreter
 
 const CC = Core.Compiler
@@ -527,19 +528,99 @@ end
 const TYPE_TESTS = Base.IdSet{Any}([isa, <:, ===, ==, !=, isequal])
 
 """
-Whether typed `code` tests type: `x isa Float64`, `T <: Integer`, `T === Float32`. Tests lowering adds for declared
-types do not count: global (`global g = v`), result (`f(x)::Real`) and local (`y::Real = v`).
+Whether typed `code` tests type: `x isa Float64`, `T <: Integer`, `T === Float32`, or branch on tuple length stand-in
+(`length_branch`). Tests lowering adds for declared types do not count: global (`global g = v`), result (`f(x)::Real`)
+and local (`y::Real = v`).
 """
-function type_branch(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+function type_branch(code::Core.CodeInfo, instance::Core.MethodInstance)::Bool
+    parameters = CC.sptypes_from_meth_instance(instance)
     for statement in code.code
         call = statement_call(statement)
         isnothing(call) && continue
         callee = code_argextype(call.args[1], code, parameters)
         callee isa Core.Const || continue
         callee.val in TYPE_TESTS || continue
-        any(argument -> binding_type(code, argument, parameters), call.args[2:end]) && continue
+        any(argument -> binding_type(code, argument, parameters), @view(call.args[2:end])) && continue
         callee.val === isa && declared_conversion(code, call) && continue
-        any(argument -> argument_type(code, argument, parameters) <: Type, call.args[2:end]) && return true
+        any(argument -> argument_type(code, argument, parameters) <: Type, @view(call.args[2:end])) && return true
+    end
+    return length_branch(code, instance, parameters)
+end
+
+"""
+Push ids of SSA values and slots that `argument` of typed code reads to `values` and `slots`; whether it reads static
+parameter in `lengths`. Assignment reads its value only.
+"""
+function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::BitSet)::Bool
+    argument isa Core.SSAValue && (push!(values, argument.id); return false)
+    argument isa Core.SlotNumber && (push!(slots, argument.id); return false)
+    argument isa Expr || return false
+    argument.head === :static_parameter && return argument.args[1] in lengths
+    direct = false
+    for inner in (argument.head === :(=) ? argument.args[2:2] : argument.args)
+        direct |= reads!(values, slots, inner, lengths)
+    end
+    return direct
+end
+
+"""Type variables of `type`, outermost first: static parameter order."""
+function type_variables(@nospecialize(type::Any))::Vector{TypeVar}
+    found = TypeVar[]
+    while type isa UnionAll
+        push!(found, type.var)
+        type = type.body
+    end
+    return found
+end
+
+"""
+Whether typed `code` of `instance` branches on tuple length stand-in: static parameter of value `TUPLE_LENGTH`, or
+argument whose type holds stand-in length (`chosen_length`), reaches condition through SSA values and slots, and
+inference folds condition. Other length can take other branch (`N == 3`, `length(xs) == 3`). `parameters`: static
+parameter types of `instance`.
+"""
+function length_branch(code::Core.CodeInfo, instance::Core.MethodInstance, parameters::AbstractVector{CC.VarState})::Bool
+    method = instance.def::Method
+    variables = type_variables(method.sig)
+    # Only variable that counts tuple length takes stand-in length: `Val{N}` with `N == 2` came from call.
+    lengths = BitSet(index for (index, parameter) in enumerate(parameters) if parameter.typ isa Core.Const && parameter.typ.val === TUPLE_LENGTH && counts_length!(method.sig, variables[index], Set{Tuple{Core.TypeName, Int}}()))
+    units, declared = tuple_parameters(instance.specTypes), tuple_parameters(method.sig)
+    arguments = 2:min(Int(method.nargs), length(units), length(declared))
+    # Argument types carry static parameter length too (`NTuple{N}`): each argument starts tainted then.
+    slots = isempty(lengths) ? BitSet(position for position in arguments if chosen_length(Base.unwrapva(units[position]), Base.rewrap_unionall(Base.unwrapva(declared[position]), method.sig))) : BitSet(2:Int(method.nargs))
+    isempty(lengths) && isempty(slots) && return false
+    # Statements that read each SSA value and slot: taint spreads along them once (worklist).
+    value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
+    pending, values, read_slots = Int[], Int[], Int[]
+    for (index, statement) in enumerate(code.code)
+        empty!(values)
+        empty!(read_slots)
+        reads!(values, read_slots, unwrapped(statement), lengths) && push!(pending, index)
+        foreach(id -> push!(value_users[id], index), values)
+        foreach(id -> push!(slot_users[id], index), read_slots)
+    end
+    foreach(slot -> append!(pending, slot_users[slot]), slots)
+    statements = BitSet()
+    while !isempty(pending)
+        index = pop!(pending)
+        index in statements && continue
+        push!(statements, index)
+        append!(pending, value_users[index])
+        statement = unwrapped(code.code[index])
+        Meta.isexpr(statement, :(=)) || continue
+        target = statement.args[1]
+        target isa Core.SlotNumber || continue
+        target.id in slots && continue
+        push!(slots, target.id)
+        append!(pending, slot_users[target.id])
+    end
+    for statement in code.code
+        statement = unwrapped(statement)
+        statement isa Core.GotoIfNot || continue
+        condition = statement.cond
+        condition isa Union{Core.SSAValue, Core.SlotNumber} || continue
+        condition.id in (condition isa Core.SSAValue ? statements : slots) || continue
+        code_argextype(condition, code, parameters) isa Core.Const && return true
     end
     return false
 end
@@ -584,7 +665,7 @@ function changes!(edges::AbstractVector{Any}, instance::Core.MethodInstance, cod
         at, kind = exit
         push!(changed, Change(origin, kind, at, exit_types(left, baseline, parameters, arguments, at)...))
     end
-    return changed, type_branch(code, parameters)
+    return changed, type_branch(code, instance)
 end
 
 end

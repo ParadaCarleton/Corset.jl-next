@@ -435,6 +435,16 @@ cut_spots(name::Symbol)::Vector{BlindSpot} = [spot for spot in SPOTS if spot.cau
     @test isempty(cut_spots(:set_maybe_bump!))
     # Branch dead on declared signature too: no cut. Type test alone makes method incomplete.
     @test isempty(unit(:integer_bump!).cuts) && isempty(cut_spots(:integer_bump!))
+    # Branch on tuple length stand-in makes method incomplete; branch inference cannot fold does not.
+    @test unit(:length_bump!).signature == Tuple{typeof(CASES.length_bump!), NTuple{2, Int}}
+    @test isempty(unit(:length_bump!).cuts)
+    @test !named(:length_bump!).complete
+    @test isempty(unit(:length_read_bump!).cuts)
+    @test !named(:length_read_bump!).complete
+    @test unit(:lengthed_bump!).signature == Tuple{typeof(CASES.lengthed_bump!), CASES.Lengthed{2}}
+    @test !named(:lengthed_bump!).complete
+    @test isempty(unit(:length_above!).cuts)
+    @test named(:length_above!).complete
     # Call that fails on stand-in only is cut; dead return conversion is dead on declared signature too.
     zero = unit(:maybe_zero!)
     @test !isempty(zero.cuts) && all(index -> zero.code.ssavaluetypes[index] === Union{}, zero.cuts) && !isempty(dead_calls(zero.code))

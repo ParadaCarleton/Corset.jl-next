@@ -18,7 +18,9 @@ Engine code lives in `src/Effects/engine/`, module `Effects.Summaries`.
 - Effects reads units of `inference` stage: method and stand-in signature, plus signatures package calls reach. Effects adds no roots.
 - Method gets verdict from its units only. Unannotated method no call reaches has none; `inference` stage counts it.
 - Verdict of method: worst over its units.
-- Incomplete method gets no definite none: signatures over limit, crash, inference without code, or type test (`inference` stage `incomplete`), or stand-in cut. Coverage reason names cause.
+- Incomplete method gets no definite none. Coverage reason names cause.
+- Causes: signatures over limit, crash, inference without code, type test (`inference` stage `incomplete`), stand-in cut.
+- Branch on tuple length stand-in counts as type test.
 - Unit that always throws on its signature gives no verdict. Coverage reason: `always throws on stand-ins`.
 
 ### IR
