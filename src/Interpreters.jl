@@ -1,6 +1,10 @@
 """
-Corset type inference: native inference rules over own code cache. Native cache holds what package images and earlier
-calls in session inferred, and inference result depends on cache: cached callee escapes recursion limit.
+Corset type inference: native inference rules over own code cache, with cache reads that keep result order-free.
+Native limit and cycle checks compare callee method with methods of inference stack; cached callee skips them. So each
+entry carries callees: methods its inference called. Cache stores entry only when callees missed stack below it, and
+serves entry only when callees miss current stack. Then cache hit gives same answer as new inference, and result of call
+depends on call and stack alone, never on calls inferred before (`docs/design/types.md`, Inference). Entry whose callees
+met stack stays with interpreter, keyed by frames it met, and serves later call on stack with same frames.
 """
 module Interpreters
 
@@ -29,6 +33,12 @@ no run reads entry that other load inferred.
 """
 const CACHE = Base.OncePerProcess{CodeCache}(() -> CodeCache([Shard(IdDict{Core.MethodInstance, Vector{Core.CodeInstance}}(), Threads.PaddedSpinLock()) for _ in 1:SHARDS]))
 
+"""Method numbers of this process for `Callees` sets; spin lock guards table, as in `Shard`."""
+const Numbers = Base.Lockable{IdDict{Method, Int}, Threads.PaddedSpinLock}
+
+"""Method numbers of this process, empty at start like `CACHE`."""
+const NUMBERS = Base.OncePerProcess{Numbers}(() -> Numbers(IdDict{Method, Int}(), Threads.PaddedSpinLock()))
+
 """Shard of `cache` that holds code instances of `instance`."""
 shard(cache::CodeCache, instance::Core.MethodInstance)::Shard = cache.shards[(objectid(instance) & (SHARDS - 1)) + 1]
 
@@ -46,12 +56,6 @@ function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, 
     end
     return isnothing(code) ? default : code
 end
-Base.haskey(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
-function Base.getindex(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Core.CodeInstance
-    code = get(view, instance, nothing)
-    isnothing(code) && throw(KeyError(instance))
-    return code
-end
 function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, instance::Core.MethodInstance)::CC.WorldView{CodeCache}
     code.owner === view.cache || throw(ArgumentError("code instance of other owner than Corset code cache"))
     part = shard(view.cache, instance)
@@ -59,9 +63,56 @@ function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, 
     return view
 end
 
+"""Methods that inference of code instance or local result called, own method included, as method numbers."""
+struct Callees
+    methods::BitSet
+end
+
+"""Stack frame whose method callees hold, with cycle id: native checks read frame and its cycle."""
+const Met = @NamedTuple{frame::CC.AbsIntState, cycle::Int}
+
+"""Code instance that stays out of cache, and frames below it that its callees met (`context`)."""
+struct Volatile
+    context::Vector{Met}
+    code::Core.CodeInstance
+end
+
+"""
+Inference state of one `Interpreter`; one task uses interpreter at a time. `current`: frame whose stack cache reads check
+(`nothing`: empty stack). `callees`: methods each open frame called so far, by frame result. `sealed`: root frames that
+native rules would limit as callee (`seal_root!`). `members`: code instance of each frame of finishing cycle.
+`volatile`: code instances whose callees met stack, by instance. `contexts`: frames that local results met.
+"""
+mutable struct Track
+    current::Union{Nothing, CC.AbsIntState}
+    const callees::IdDict{CC.InferenceResult, BitSet}
+    const sealed::Base.IdSet{CC.InferenceState}
+    members::IdDict{Core.MethodInstance, Core.CodeInstance}
+    const volatile::IdDict{Core.MethodInstance, Vector{Volatile}}
+    const contexts::IdDict{CC.InferenceResult, Vector{Met}}
+    const numbers::Numbers
+    const known::IdDict{Method, Int}
+end
+
+"""Empty inference state over method `numbers`."""
+Track(numbers::Numbers)::Track = Track(
+    nothing, IdDict{CC.InferenceResult, BitSet}(), Base.IdSet{CC.InferenceState}(), IdDict{Core.MethodInstance, Core.CodeInstance}(),
+    IdDict{Core.MethodInstance, Vector{Volatile}}(), IdDict{CC.InferenceResult, Vector{Met}}(), numbers, IdDict{Method, Int}(),
+)
+
+"""
+Code cache of `Interpreter`: reads serve entry only when its callees miss stack of `track.current` (`served!`), else
+volatile entry whose frames that stack holds (`recall!`).
+"""
+struct CheckedCache
+    cache::CodeCache
+    track::Track
+end
+
 """
 Corset inference at `world`: method lookups cached per interpreter (`methods`), local inference results (`results`).
-Holds code `cache` from construction: first `CACHE()` call takes lock that yields, so inference callbacks never call it.
+Holds code `cache` and method numbers from construction: first `CACHE()` and `NUMBERS()` calls take lock that yields,
+so inference callbacks never call them.
 """
 struct Interpreter <: CC.AbstractInterpreter
     world::UInt
@@ -70,10 +121,17 @@ struct Interpreter <: CC.AbstractInterpreter
     results::Vector{CC.InferenceResult}
     inference::CC.InferenceParams
     optimization::CC.OptimizationParams
+    track::Track
 end
 
-"""Corset inference at `world` with native parameters."""
-Interpreter(world::UInt)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+"""
+Corset inference at `world` with native parameters, except inliner: it reads `invoke` target of compiled signature,
+which no inference of run reaches, so cache presence of target depends on calls inferred before.
+"""
+Interpreter(world::UInt)::Interpreter = Interpreter(
+    world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(),
+    CC.OptimizationParams(; compilesig_invokes = false), Track(NUMBERS()),
+)
 
 CC.InferenceParams(interpreter::Interpreter)::CC.InferenceParams = interpreter.inference
 CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpreter.optimization
@@ -81,10 +139,393 @@ CC.get_inference_world(interpreter::Interpreter)::UInt = interpreter.world
 CC.get_inference_cache(interpreter::Interpreter)::Vector{CC.InferenceResult} = interpreter.results
 CC.method_table(interpreter::Interpreter)::CC.CachedMethodTable{CC.InternalMethodTable} = interpreter.methods
 CC.cache_owner(interpreter::Interpreter)::CodeCache = interpreter.cache
-CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(interpreter.cache, CC.WorldRange(interpreter.world))
+CC.code_cache(interpreter::Interpreter)::CC.WorldView{CheckedCache} = CC.WorldView(CheckedCache(interpreter.cache, interpreter.track), CC.WorldRange(interpreter.world))
 
-"""Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
-cached_code(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
-    get(CC.WorldView(CACHE(), CC.WorldRange(world)), instance, nothing)
+function Base.get(view::CC.WorldView{CheckedCache}, instance::Core.MethodInstance, default::Any)::Any
+    track = view.cache.track
+    code = get(CC.WorldView(view.cache.cache, view.worlds), instance, nothing)
+    isnothing(code) || !served!(track, code) || return code
+    recalled = recall!(track, instance)
+    return isnothing(recalled) ? default : recalled
+end
+Base.haskey(view::CC.WorldView{CheckedCache}, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
+function Base.getindex(view::CC.WorldView{CheckedCache}, instance::Core.MethodInstance)::Core.CodeInstance
+    code = get(view, instance, nothing)
+    isnothing(code) && throw(KeyError(instance))
+    return code
+end
+function Base.setindex!(view::CC.WorldView{CheckedCache}, code::Core.CodeInstance, instance::Core.MethodInstance)::CC.WorldView{CheckedCache}
+    CC.WorldView(view.cache.cache, view.worlds)[instance] = code
+    return view
+end
+
+"""Compiler functions that Corset overrides, with argument types of native method that override calls (`native`)."""
+const NATIVE = (
+    CC.abstract_call_method => Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, Bool, CC.StmtInfo, CC.AbsIntState},
+    CC.return_cached_result => Tuple{CC.AbstractInterpreter, Method, Core.CodeInstance, CC.AbsIntState, Bool, Bool},
+    CC.return_localcache_result => Tuple{CC.AbstractInterpreter, CC.InferenceResult, CC.AbsIntState},
+    CC.typeinf_edge => Tuple{CC.AbstractInterpreter, Method, Any, Core.SimpleVector, CC.AbsIntState, Bool, Bool},
+    CC.const_prop_methodinstance_heuristic => Tuple{CC.AbstractInterpreter, Core.MethodInstance, CC.ArgInfo, CC.AbsIntState},
+    CC.semi_concrete_eval_call => Tuple{CC.AbstractInterpreter, Core.MethodInstance, CC.MethodCallResult, CC.ArgInfo, CC.AbsIntState},
+    CC.const_prop_call => Tuple{CC.AbstractInterpreter, Core.MethodInstance, CC.MethodCallResult, CC.ArgInfo, CC.AbsIntState, Union{Nothing, CC.ConstCallResult}},
+    CC.finish_nocycle => Tuple{CC.AbstractInterpreter, CC.InferenceState, UInt64},
+    CC.finish_cycle => Tuple{CC.AbstractInterpreter, Vector{CC.AbsIntState}, Int, UInt64},
+    CC.result_edges => Tuple{CC.AbstractInterpreter, CC.InferenceState},
+    CC.abstract_eval_invoke_inst => Tuple{CC.AbstractInterpreter, CC.Instruction, CC.IRInterpretationState},
+)
+
+"""Native method of Compiler function, with its `invoke` compiled in: one method per row of `NATIVE`."""
+function native_method end
+
+# Type value argument (`Any`) stays unspecialized. Dynamic `invoke` caches each type value apart, so its lookup grows.
+for (f, types) in NATIVE
+    names = [Symbol(:argument, index) for index in eachindex(types.parameters)]
+    declared = [type === Any ? :(@nospecialize($name)) : name for (name, type) in zip(names, types.parameters)]
+    @eval native_method(::typeof($f), $(declared...)) = invoke($f, $types, $(names...))
+end
+
+"""
+Native method of Compiler function `f` (`NATIVE`), called through barrier: override keeps no edge to native code, which
+methods of other interpreters (`cache_owner`) invalidate.
+"""
+native(@nospecialize(f::Function), @nospecialize(arguments...))::Any = Base.inferencebarrier(native_method)(f, arguments...)
+
+"""Number of `method` in this process; first request gives next free number."""
+function number!(track::Track, method::Method)::Int
+    found = get(track.known, method, 0)
+    iszero(found) || return found
+    found = @lock track.numbers get!(track.numbers[], method, length(track.numbers[]) + 1)
+    track.known[method] = found
+    return found
+end
+
+"""Callees of code instance or local result; `nothing` when inference of it has not finished."""
+callees_of(code::Union{Core.CodeInstance, CC.InferenceResult})::Union{Nothing, BitSet} =
+    CC.traverse_analysis_results(result -> result isa Callees ? result.methods : nothing, code)
+
+"""Whether `callees` hold method of some frame in `frames[1:upto]`."""
+function meets!(track::Track, callees::BitSet, frames::AbstractVector{CC.AbsIntState}, upto::Integer)::Bool
+    for index in 1:upto
+        method = CC.frame_instance(frames[index]).def
+        method isa Method && number!(track, method) in callees && return true
+    end
+    return false
+end
+
+"""Frames in `frames[1:upto]` whose method `callees` hold, with cycle ids: frames that native checks of inference read."""
+function context(track::Track, callees::BitSet, frames::AbstractVector{CC.AbsIntState}, upto::Integer)::Vector{Met}
+    met = Met[]
+    for frame in @view frames[1:upto]
+        method = CC.frame_instance(frame).def
+        method isa Method && number!(track, method) in callees && push!(met, (frame = frame, cycle = frame isa CC.InferenceState ? frame.cycleid : 0))
+    end
+    return met
+end
+
+"""
+Whether cache may serve `code` to stack of `track.current`: its callees miss every method on stack, so new inference
+there would run same checks and give same answer. Empty stack takes any entry.
+"""
+function served!(track::Track, code::Core.CodeInstance)::Bool
+    frame = track.current
+    isnothing(frame) && return true
+    callees = callees_of(code)
+    isnothing(callees) && return false
+    frames = frame.callstack::Vector{CC.AbsIntState}
+    return !meets!(track, callees, frames, length(frames))
+end
+
+"""
+Volatile code instance of `instance` whose context stack of `track.current` repeats: same frames answer same checks,
+so new inference there gives same answer. Drops entries whose frames left stack.
+"""
+function recall!(track::Track, instance::Core.MethodInstance)::Union{Nothing, Core.CodeInstance}
+    frame = track.current
+    isnothing(frame) && return nothing
+    entries = get(track.volatile, instance, nothing)
+    isnothing(entries) && return nothing
+    frames = frame.callstack::Vector{CC.AbsIntState}
+    filter!(entry -> all(met -> met.frame.frameid <= length(frames) && frames[met.frame.frameid] === met.frame, entry.context), entries)
+    for entry in entries
+        context(track, callees_of(entry.code)::BitSet, frames, length(frames)) == entry.context && return entry.code
+    end
+    return nothing
+end
+
+"""
+Result of nearest inference frame at or above `frame`: semi-concrete frame records into frame that called it. `nothing`
+under root that stays off stack (`CC.typeinf_frame`): native checks never see that root.
+"""
+function owner(frame::CC.AbsIntState)::Union{Nothing, CC.InferenceResult}
+    while !(frame isa CC.InferenceState)
+        frame = CC.frame_parent(frame)
+        isnothing(frame) && return nothing
+    end
+    return frame.result
+end
+
+"""Add `methods` to callees of open frame that owns `frame`."""
+function absorb!(track::Track, frame::CC.AbsIntState, methods::BitSet)::Nothing
+    result = owner(frame)
+    isnothing(result) || union!(get!(BitSet, track.callees, result), methods)
+    return nothing
+end
+
+"""
+Seal root frame when native rules limit call to its method at root itself (`CC.abstract_call_method`). Root has no
+parent, so limit marks root alone and native store keeps it; same frame as callee marks its parent and stays unstored.
+Seal makes root unstored too, so cache presence of instance never depends on how inference first reached it. Constant
+call result drops native limit and callee enters cache, but seal still holds root out: re-inference, same result.
+"""
+function seal_root!(track::Track, interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, hardlimit::Bool, info::CC.StmtInfo, frame::CC.AbsIntState)::Nothing
+    frame isa CC.InferenceState || return nothing
+    frames = frame.callstack::Vector{CC.AbsIntState}
+    isempty(frames) && return nothing
+    root = first(frames)
+    root isa CC.InferenceState || return nothing
+    root.parentid == 0 || return nothing
+    CC.frame_instance(root).def === method || return nothing
+    # Native call gives up before limit on these signatures.
+    tuple = Base.unwrap_unionall(signature)
+    tuple isa DataType || return nothing
+    all(parameter -> CC.isvarargtype(parameter) || CC.valid_as_lattice(parameter, true), tuple.parameters) || return nothing
+    CC.is_nospecializeinfer(method) && (signature = CC.get_nospecializeinfer_sig(method, signature, parameters))
+    topmost = nothing
+    for other in CC.AbsIntStackUnwind(frame)
+        instance = CC.frame_instance(other)
+        method === instance.def || continue
+        instance.specTypes::Type == signature::Type && return nothing
+        isnothing(topmost) && Base.inferencebarrier(CC.edge_matches_sv)(interpreter, other, method, signature, parameters, hardlimit, frame)::Bool && (topmost = other)
+    end
+    topmost === root || return nothing
+    # Same limit as native `abstract_call_method`.
+    width = length((Base.unwrap_unionall(method.sig)::DataType).parameters) + 1
+    caller = CC.frame_instance(frame)
+    hard = hardlimit || isdefined(method, :recursion_relation)
+    comparison = if method === caller.def
+        width = max(width, length((Base.unwrap_unionall(caller.specTypes)::DataType).parameters))
+        caller.specTypes
+    else
+        hard ? method.sig : CC.frame_instance(root).specTypes
+    end
+    limited = CC.limit_type_size(signature, comparison, hard ? comparison : caller.specTypes, CC.InferenceParams(interpreter).tuple_complexity_limit_depth, width)
+    limited === signature || CC.call_result_unused(info) || push!(track.sealed, root)
+    return nothing
+end
+
+function CC.abstract_call_method(interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, hardlimit::Bool, info::CC.StmtInfo, frame::CC.AbsIntState)
+    track = interpreter.track
+    result = owner(frame)
+    isnothing(result) || push!(get!(BitSet, track.callees, result), number!(track, method))
+    seal_root!(track, interpreter, method, signature, parameters, hardlimit, info, frame)
+    return native(CC.abstract_call_method, interpreter, method, signature, parameters, hardlimit, info, frame)::CC.Future{CC.MethodCallResult}
+end
+
+function CC.return_cached_result(interpreter::Interpreter, method::Method, code::Core.CodeInstance, caller::CC.AbsIntState, edgecycle::Bool, edgelimited::Bool)
+    absorb!(interpreter.track, caller, callees_of(code)::BitSet)
+    return native(CC.return_cached_result, interpreter, method, code, caller, edgecycle, edgelimited)::CC.Future{CC.MethodCallResult}
+end
+
+function CC.return_localcache_result(interpreter::Interpreter, result::CC.InferenceResult, frame::CC.AbsIntState)
+    absorb!(interpreter.track, frame, callees_of(result)::BitSet)
+    return native(CC.return_localcache_result, interpreter, result, frame)::CC.ConstCallResult
+end
+
+# Wrappers below set frame whose stack cache reads check; closure over signature type would compile per type.
+function CC.typeinf_edge(interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, caller::CC.AbsIntState, edgecycle::Bool, edgelimited::Bool)
+    track = interpreter.track
+    saved, track.current = track.current, caller
+    try
+        return native(CC.typeinf_edge, interpreter, method, signature, parameters, caller, edgecycle, edgelimited)::CC.Future{CC.MethodCallResult}
+    finally
+        track.current = saved
+    end
+end
+
+function CC.const_prop_methodinstance_heuristic(interpreter::Interpreter, instance::Core.MethodInstance, arguments::CC.ArgInfo, frame::CC.AbsIntState)
+    track = interpreter.track
+    saved, track.current = track.current, frame
+    try
+        return native(CC.const_prop_methodinstance_heuristic, interpreter, instance, arguments, frame)::Bool
+    finally
+        track.current = saved
+    end
+end
+
+function CC.semi_concrete_eval_call(interpreter::Interpreter, instance::Core.MethodInstance, result::CC.MethodCallResult, arguments::CC.ArgInfo, frame::CC.AbsIntState)
+    track = interpreter.track
+    saved, track.current = track.current, frame
+    try
+        return native(CC.semi_concrete_eval_call, interpreter, instance, result, arguments, frame)::Union{Nothing, CC.ConstCallResult}
+    finally
+        track.current = saved
+    end
+end
+
+"""
+Local results of `instance` whose context differs from frames that their callees meet on stack of `frame`, taken out of
+`results`. Unfinished results stay: they belong to frames on stack, and native lookup reads them as cycle.
+"""
+function hide!(results::Vector{CC.InferenceResult}, instance::Core.MethodInstance, track::Track, frame::CC.AbsIntState)::Vector{CC.InferenceResult}
+    hidden = CC.InferenceResult[]
+    any(result -> result.linfo === instance, results) || return hidden
+    frames = frame.callstack::Vector{CC.AbsIntState}
+    filter!(results) do result
+        callees = result.linfo === instance ? callees_of(result) : nothing
+        isnothing(callees) && return true
+        met = context(track, callees, frames, length(frames))
+        keep = met == get(track.contexts, result, Met[])
+        keep || push!(hidden, result)
+        return keep
+    end
+    return hidden
+end
+
+function CC.const_prop_call(interpreter::Interpreter, instance::Core.MethodInstance, result::CC.MethodCallResult, arguments::CC.ArgInfo, frame::CC.AbsIntState, concrete::Union{Nothing, CC.ConstCallResult})
+    results = interpreter.results
+    hidden = hide!(results, instance, interpreter.track, frame)
+    mark = length(results)
+    try
+        found = native(CC.const_prop_call, interpreter, instance, result, arguments, frame, concrete)::Union{Nothing, CC.ConstCallResult}
+        # Native frame that hits cycle leaves unfinished result, which later lookup reads as cycle on other stack.
+        # Constant frame never joins cycle (`CC.resolve_call_cycle!` limits it), so that path stays closed.
+        all(entry -> !isnothing(entry.result), @view(results[(mark + 1):end])) || error("constant inference left unfinished result")
+        return found
+    finally
+        append!(results, hidden)
+    end
+end
+
+"""
+Freeze callees of finished `frames` (cycle members, `entry` first) into their results, and add it to parent of `entry`.
+Only `entry` may stay in cache, and only when callees miss methods below it on stack and `seal_root!` did not seal it.
+Other frames turn volatile: inliner still reads their code. Gives frames below `entry` that its callees met (`context`).
+"""
+function settle!(track::Track, frames::AbstractVector{CC.InferenceState}, entry::CC.InferenceState)::Vector{Met}
+    callees = BitSet()
+    for frame in frames
+        union!(callees, pop!(track.callees, frame.result, BitSet()))
+        method = CC.frame_instance(frame).def
+        method isa Method && push!(callees, number!(track, method))
+    end
+    met = context(track, callees, entry.callstack::Vector{CC.AbsIntState}, entry.frameid - 1)
+    visible = entry in track.sealed || !isempty(met)
+    delete!(track.sealed, entry)
+    for frame in frames
+        CC.stack_analysis_result!(frame.result, Callees(callees))
+        (frame !== entry || visible) && CC.is_cached(frame) && (frame.cache_mode = CC.CACHE_MODE_VOLATILE)
+    end
+    parent = CC.frame_parent(entry)
+    isnothing(parent) || absorb!(track, parent, callees)
+    return met
+end
+
+"""
+Keep finished `entry` with frames `met` that its callees met, so later call on stack with same frames reuses it: code
+instance in `track.volatile`, local result in `track.contexts`. Entry that met no frame needs neither. Limited entry
+(`tombstone`) stays out of `track.volatile`: its code instance holds widened type, and caller would lose limit.
+"""
+function remember!(track::Track, entry::CC.InferenceState, met::Vector{Met})::Nothing
+    isempty(met) && return nothing
+    if entry.cache_mode == CC.CACHE_MODE_LOCAL
+        track.contexts[entry.result] = met
+    elseif isdefined(entry.result, :ci) && !entry.result.tombstone
+        push!(get!(Vector{Volatile}, track.volatile, entry.linfo), Volatile(met, entry.result.ci))
+    end
+    return nothing
+end
+
+"""
+Drop kept entries when stack of `track` empties: frames they met never return. Local results with frames leave
+`results` too, since no later stack holds their frames.
+"""
+function forget!(track::Track, results::Vector{CC.InferenceResult})::Nothing
+    empty!(track.volatile)
+    isempty(track.contexts) && return nothing
+    filter!(result -> !haskey(track.contexts, result), results)
+    empty!(track.contexts)
+    return nothing
+end
+
+function CC.finish_nocycle(interpreter::Interpreter, frame::CC.InferenceState, time_before::UInt64)
+    track = interpreter.track
+    met = settle!(track, CC.InferenceState[frame], frame)
+    saved, track.current = track.current, frame
+    try
+        native(CC.finish_nocycle, interpreter, frame, time_before)
+    finally
+        track.current = saved
+    end
+    remember!(track, frame, met)
+    frame.frameid == 1 && forget!(track, interpreter.results)
+    return nothing
+end
+
+function CC.finish_cycle(interpreter::Interpreter, frames::Vector{CC.AbsIntState}, cycleid::Int, time_before::UInt64)
+    track = interpreter.track
+    members = CC.InferenceState[frames[index]::CC.InferenceState for index in cycleid:length(frames)]
+    entry = first(members)
+    met = settle!(track, members, entry)
+    track.members = IdDict{Core.MethodInstance, Core.CodeInstance}(member.linfo => member.result.ci for member in members if isdefined(member.result, :ci))
+    saved, track.current = track.current, entry
+    try
+        native(CC.finish_cycle, interpreter, frames, cycleid, time_before)
+    finally
+        track.current = saved
+        track.members = IdDict{Core.MethodInstance, Core.CodeInstance}()
+    end
+    remember!(track, entry, met)
+    cycleid == 1 && forget!(track, interpreter.results)
+    return nothing
+end
+
+"""
+Edges of finished `frame`, with method instance edge replaced by code instance of same instance: of finishing cycle
+member, else of other edge of frame. Members stay out of cache, and inliner adds method instance edge when cache
+lookup at its stack misses; reader would find no edges behind it.
+"""
+function CC.result_edges(interpreter::Interpreter, frame::CC.InferenceState)::Core.SimpleVector
+    edges = native(CC.result_edges, interpreter, frame)::Core.SimpleVector
+    any(edge -> edge isa Core.MethodInstance, edges) || return edges
+    codes = copy(interpreter.track.members)
+    for edge in edges
+        edge isa Core.CodeInstance && get!(codes, CC.get_ci_mi(edge), edge)
+    end
+    return Core.svec(Any[edge isa Core.MethodInstance ? get(codes, edge, edge) : edge for edge in edges]...)
+end
+
+# Store check reads every entry: stack of finishing frame holds its own method, so checked read would miss it.
+CC.is_already_cached(interpreter::Interpreter, result::CC.InferenceResult, ::Core.CodeInstance)::Bool =
+    !isnothing(get(CC.WorldView(interpreter.cache, result.valid_worlds), result.linfo, nothing))
+
+"""
+Invoke target of call that inliner keeps: code that inference of call gave (`code`). Native inliner reads cache
+instead, so target would depend on calls inferred before.
+"""
+function CC.compileable_specialization(code::Union{Core.MethodInstance, Core.CodeInstance}, effects::CC.Effects, edges::CC.InliningEdgeTracker, info::CC.CallInfo, state::CC.InliningState{Interpreter})
+    instance = code isa Core.CodeInstance ? CC.get_ci_mi(code) : code
+    any(parameter -> parameter isa TypeVar, instance.sparam_vals) && return nothing
+    CC.add_inlining_edge!(edges, code)
+    return CC.InvokeCase(code, effects, info)
+end
+
+"""
+Semi-concrete result of `invoke` statement: none for method instance target. Target names call that inference of code
+left without code instance, so cache presence of target depends on calls inferred before.
+"""
+function CC.abstract_eval_invoke_inst(interpreter::Interpreter, instruction::CC.Instruction, state::CC.IRInterpretationState)
+    (instruction[:stmt]::Expr).args[1] isa Core.MethodInstance && return Pair{Any, Tuple{Bool, Bool}}(nothing, (false, false))
+    return native(CC.abstract_eval_invoke_inst, interpreter, instruction, state)::Pair{Any, Tuple{Bool, Bool}}
+end
+
+"""
+Escape facts for optimizer: those of code instance edge; none for method instance edge. Inlined callee code can name
+method instance that inference of this frame never reached, so its cache presence depends on calls inferred before.
+"""
+struct EscapeFacts
+    native::CC.GetNativeEscapeCache{CC.WorldView{CheckedCache}}
+end
+(facts::EscapeFacts)(code::Union{Core.CodeInstance, Core.MethodInstance})::Any = code isa Core.MethodInstance ? false : facts.native(code)
+CC.get_escape_cache(interpreter::Interpreter)::EscapeFacts = EscapeFacts(CC.GetNativeEscapeCache(interpreter))
 
 end

@@ -184,23 +184,22 @@ end
 
 """
 Whether native inference `edges` (callee code instances) reach instance whose compiler effects can miss effects on model
-types: method that `claims!` effects, instance that stand-ins cut (`cut!`), or callee without cached code. Search that
-finds none marks every instance it visited trusted.
+types: method that `claims!` effects, instance that stand-ins cut (`cut!`), or callee without inference of its own
+(method instance edge, `edges_of`). Search that finds none marks every instance it visited trusted.
 """
 function reaches_untrusted!(run::Run, edges::Union{AbstractVector{Any}, Core.SimpleVector})::Bool
     visited, pending = Base.IdSet{Core.MethodInstance}(), Union{AbstractVector{Any}, Core.SimpleVector}[edges]
     while !isempty(pending)
         for edge in pop!(pending)
-            edge isa Union{Core.CodeInstance, Core.MethodInstance} || continue
-            instance = edge isa Core.CodeInstance ? edge.def : edge
+            edge isa Core.MethodInstance && return true
+            edge isa Core.CodeInstance || continue
+            instance = edge.def
             instance isa Core.ABIOverride && (instance = instance.def)
             (instance in run.trusted || instance in visited) && continue
             push!(visited, instance)
             instance.def isa Method && claims!(run, instance.def) && return true
-            code = edge isa Core.CodeInstance ? edge : CC.get(CC.code_cache(run.interpreter), instance, nothing)
-            code isa Core.CodeInstance || return true
-            cut!(run, instance, CC.decode_effects(code.ipo_purity_bits)) && return true
-            push!(pending, code.edges)
+            cut!(run, instance, CC.decode_effects(edge.ipo_purity_bits)) && return true
+            push!(pending, edge.edges)
         end
     end
     union!(run.trusted, visited)

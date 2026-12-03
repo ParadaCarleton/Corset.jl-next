@@ -232,8 +232,12 @@ end
             corset_precompile(lib.ping, Int)
             run = start_run(nothing, Module[], Library())
             ping, pong = instance_of(lib.ping, Int), instance_of(lib.pong, Int)
+            # Cycle member under entry stays out of cache; its own root inference stores it.
+            @test isnothing(instance_node(run, pong))
+            corset_precompile(lib.pong, Int)
             # Mutual recursion gives one component: either walk order gives same keys.
-            @test any(edge -> edge_instance(edge) === pong, instance_node(run, ping).edges) && any(edge -> edge_instance(edge) === ping, instance_node(run, pong).edges)
+            @test any(edge -> edge_instance(edge) === pong, instance_node(run, ping).edges)
+            @test any(edge -> edge_instance(edge) === ping, instance_node(run, pong).edges)
             forward, backward = fresh(), fresh()
             keys_forward = [closure_key!(run, forward, ping), closure_key!(run, forward, pong)]
             keys_backward = reverse([closure_key!(run, backward, pong), closure_key!(run, backward, ping)])

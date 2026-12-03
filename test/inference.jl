@@ -38,6 +38,76 @@ for name in (:Primed, :Unprimed)
     end
 end
 Primed.g(0.5)
+# Order twins: `outer` limits nested `down` frame; `inner` infers that frame first in `After` modules, so cache holds it.
+for name in (:Alone, :After, :NativeAlone, :NativeAfter)
+    @eval module $name
+    apply(f, x) = f(x)
+    down(::Val{0}, x) = x
+    down(::Val{N}, x) where {N} = apply(y -> down(Val(N - 1), (y,)), x)
+    outer(x::Float64) = down(Val(3), x)
+    inner(x::Float64) = down(Val(2), (x,))
+    end
+end
+# Seal twins: root `nest` limits call to own method, directly and through `relay`; callee `nest` marks its caller instead.
+# Run-time `flag` gives call two methods, so limit is hard; constant condition would fold to one method.
+# Base case returns its argument: constant call result drops limit, so callee would enter cache.
+for name in (:SealAlone, :SealAfter)
+    @eval module $name
+    nest(x::Int, flag::Bool) = x
+    nest(x::Tuple, flag::Bool) = nest(flag ? 1 : (x,), flag)
+    outer(x::Float64, flag::Bool) = nest((x,), flag)
+    relayed(x::Int, flag::Bool) = x
+    relayed(x::Tuple, flag::Bool) = relay(x, flag)
+    relay(x::Tuple, flag::Bool) = relayed(flag ? 1 : (x,), flag)
+    end
+end
+# Fan: each level calls next level twice, and last level calls `top`, which root holds on stack. So no level enters
+# cache, and only reuse in interpreter keeps inference linear in depth. Constant call `bump(1)` meets `top` too.
+module Fan
+const COUNT = Ref(0)
+top(x) = x isa Int ? level1(x) + bump(1) : 0
+@inline bump(n) = n > 0 ? top(float(n)) + COUNT[] : 0
+for depth in 1:11
+    @eval $(Symbol(:level, depth))(x) = $(Symbol(:level, depth + 1))(x) + $(Symbol(:level, depth + 1))(x)
+end
+level12(x) = top(float(x))
+end
+# Many calls: each call gives `wrap` own signature, so inference passes 40 signature types to native `typeinf_edge`.
+module ManyCalls
+wrap(x) = (x,)
+@eval calls() = tuple($([:(wrap(Val($index))) for index in 1:40]...))
+end
+"""Entries in run-time `invoke` cache of `method`: one per argument types that dynamic `invoke` called it with."""
+function invoke_entries(method::Method)::Int
+    entries = Ref(0)
+    isnothing(method.invokes) || Base.visit(_ -> (entries[] += 1), method.invokes)
+    return entries[]
+end
+"""Code instances that `code` reaches through code instance edges, `code` included."""
+function edge_closure(code::Core.CodeInstance)::Base.IdSet{Core.CodeInstance}
+    seen = Base.IdSet{Core.CodeInstance}()
+    pending = Core.CodeInstance[code]
+    while !isempty(pending)
+        next = pop!(pending)
+        next in seen && continue
+        push!(seen, next)
+        append!(pending, Core.CodeInstance[edge for edge in next.edges if edge isa Core.CodeInstance])
+    end
+    return seen
+end
+# Call cycle: `ping` enters it, `pong` is member.
+module Rally
+ping(n::Int) = n <= 0 ? 0 : pong(n - 1)
+pong(n::Int) = n <= 0 ? 1 : ping(n - 1)
+end
+"""Root inference of `f` on argument `types` with Corset cache (`CC.typeinf_ext`)."""
+root_inference(f::Function, types::Tuple)::Core.CodeInstance =
+    Core.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), Base.method_instance(f, types), Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+"""Return type and effects that inference with `interpreter` gives `f` on argument `types`."""
+inferred_call(f::Function, types::Tuple, interpreter::Core.Compiler.AbstractInterpreter)::Tuple{Type, Core.Compiler.Effects} =
+    (Base.infer_return_type(f, types; interp = interpreter), Base.infer_effects(f, types; interp = interpreter))
+"""Corset inference at current world."""
+corset_interpreter()::Corset.Interpreters.Interpreter = Corset.Interpreters.Interpreter(Base.get_world_counter())
 # Native run gives `natively_run(::Float64)` native code instance and no Corset one.
 natively_run(x::Float64) = x + 1.0
 natively_run(0.5)
@@ -248,7 +318,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test isdefined(run, :cache) && isnothing(corset_code(run)) && isempty(Corset.Inference.edges_of(run))
         @test_throws KeyError Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run]
         code = Core.Compiler.typeinf_ext(Corset.Interpreters.Interpreter(Base.get_world_counter()), run, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
-        @test corset_code(run) === code && Corset.Inference.edges_of(run) === code.edges && !isempty(code.edges)
+        @test corset_code(run) === code
+        @test Corset.Inference.edges_of(code) === code.edges
+        @test !isempty(code.edges)
+        # Method instance edge names callee without own inference: no edges, cached or not.
+        @test isempty(Corset.Inference.edges_of(run))
         # Compiler reads cached code by index only when other thread cached same instance first; read here so each run does.
         @test Core.Compiler.code_cache(Corset.Interpreters.Interpreter(Base.get_world_counter()))[run] === code
         @test chained_codes() == 0
@@ -256,6 +330,64 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test all(shard -> shard.lock isa Base.Threads.AbstractSpinLock, Corset.Interpreters.CACHE().shards)
         # First `CACHE()` call takes lock that yields: interpreter holds cache, so callbacks never make that call.
         @test Corset.Interpreters.Interpreter(Base.get_world_counter()).cache === Corset.Interpreters.CACHE()
+    end
+    @testset "results never depend on calls inferred before" begin
+        native = Core.Compiler.NativeInterpreter()
+        # Fixture still shows native dependence: cached `down` frame of `inner` escapes limit in `outer`.
+        inferred_call(NativeAfter.inner, (Float64,), native)
+        @test inferred_call(NativeAfter.outer, (Float64,), native) != inferred_call(NativeAlone.outer, (Float64,), native)
+        inferred_call(After.inner, (Float64,), corset_interpreter())
+        @test inferred_call(After.outer, (Float64,), corset_interpreter()) == inferred_call(Alone.outer, (Float64,), corset_interpreter())
+        # Root that limits call to own method stays out of cache, as same instance does when callee. Native inference leaves
+        # callee out too; native optimizer then infers it as root and keeps it.
+        nested = Base.method_instance(SealAlone.nest, (Tuple{Float64}, Bool))
+        Base.infer_return_type(SealAlone.outer, (Float64, Bool); interp = native)
+        @test isnothing(Core.Compiler.get(Core.Compiler.code_cache(native), nested, nothing))
+        Base.infer_effects(SealAlone.outer, (Float64, Bool); interp = native)
+        @test Core.Compiler.get(Core.Compiler.code_cache(native), nested, nothing) isa Core.CodeInstance
+        alone = inferred_call(SealAlone.outer, (Float64, Bool), corset_interpreter())
+        @test isnothing(corset_code(nested))
+        for sealed in (SealAfter.nest, SealAfter.relayed)
+            root_inference(sealed, (Tuple{Float64}, Bool))
+            @test isnothing(corset_code(Base.method_instance(sealed, (Tuple{Float64}, Bool))))
+        end
+        @test inferred_call(SealAfter.outer, (Float64, Bool), corset_interpreter()) == alone
+        # Cycle entry stays in cache, member stays out; edge to member names its code instance, so readers reach its edges.
+        entry = root_inference(Rally.ping, (Int,))
+        member = Base.method_instance(Rally.pong, (Int,))
+        @test corset_code(Base.method_instance(Rally.ping, (Int,))) === entry
+        @test isnothing(corset_code(member))
+        @test any(edge -> edge isa Core.CodeInstance && edge.def === member, entry.edges)
+        @test !any(edge -> edge isa Core.MethodInstance, entry.edges)
+        # Second call to volatile level on same stack reuses first code instance: one per instance, where 2^12 at last.
+        fan = corset_interpreter()
+        levels = [Base.method_instance(getfield(Fan, Symbol(:level, depth)), (Int,)) for depth in 1:12]
+        top = Core.Compiler.typeinf_ext(fan, Base.method_instance(Fan.top, (Int,)), Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+        @test top.rettype == Int
+        @test count(code -> Core.Compiler.get_ci_mi(code).def.module === Fan, edge_closure(top)) == 15
+        @test all(level -> isnothing(corset_code(level)), levels)
+        # Empty stack drops kept entries: no later stack holds frames they met.
+        @test isempty(fan.track.volatile)
+        @test isempty(fan.track.contexts)
+        @test !any(result -> result.linfo.def.module === Fan, fan.results)
+        # Level as root holds no `top` frame below it, so it enters cache.
+        @test Core.Compiler.typeinf_ext(fan, levels[5], Core.Compiler.SOURCE_MODE_NOT_REQUIRED).rettype == Int
+        @test corset_code(levels[12]) isa Core.CodeInstance
+        # Semi-concrete frame records into frame that called it; one without caller has no owner.
+        plus = Base.method_instance(+, (Int, Int))
+        plus_code = Core.Compiler.typeinf_ext(fan, plus, Core.Compiler.SOURCE_MODE_GET_SOURCE)
+        semi = Core.Compiler.IRInterpretationState(fan, plus_code, plus, Any[typeof(+), Int, Int], Base.get_world_counter())
+        @test isnothing(Corset.Interpreters.owner(semi))
+        caller = Core.Compiler.typeinf_frame(fan, plus, false)
+        semi.callstack, semi.parentid = Core.Compiler.AbsIntState[caller, semi], 1
+        @test Corset.Interpreters.owner(semi) === caller.result
+    end
+    @testset "native calls" begin
+        # Run-time `invoke` of native method cached each signature apart, and lookup slowed as cache grew.
+        edge = which(Core.Compiler.typeinf_edge, Dict(Corset.Interpreters.NATIVE)[Core.Compiler.typeinf_edge])
+        before = invoke_entries(edge)
+        @test inferred_call(ManyCalls.calls, (), corset_interpreter())[1] <: Tuple
+        @test invoke_entries(edge) == before
     end
     @testset "stand-in signatures infer" begin
         @test typed("scale", FloatStandIn, IntStandIn).result == FloatStandIn
