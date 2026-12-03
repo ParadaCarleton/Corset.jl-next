@@ -222,6 +222,7 @@ Engine follows task body as call of body. Else `@spawn`, `@async` and `@threads`
 - `@assume_effects` makes compiler trust claim. Shortcut holds only when no instance it reaches carries claim outside Base or stand-in cut.
 - Claim: `@assume_effects` on method or on block in it. Generated method and method without source count as claim.
 - Native inference edges tell reach. Callee without cached code counts as claim. Corset, Moshi and Compiler carry claims, so each run checks reach of claims.
+- Claim and cut never change in run: search that finds one marks instances on its path, and later search stops at them. Callee without code stays unmarked.
 - Compaction deletes unused call when compiler effects allow. Call that reaches claim or cut stays, and so does statement under block claim of claiming method.
 - Unit keeps every call: call facts need discarded calls (Facts). Unit with shortcut keeps code too; its summary stays empty.
 - Own analysis runs on every method with claim outside Base. `false-effects` compares claims of package methods.

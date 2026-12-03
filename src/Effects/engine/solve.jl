@@ -85,8 +85,8 @@ end
 State of one effects run: world of dispatch and native inference, crash journal, package modules; per
 instance its body, shortcut or blind spot cause, caller that first reached it, and its variant parameters (`variant_parameters!`);
 per method whether it claims effects and whether it catches; throw-helper verdict per callee (`throw_helper`); per
-instance whether stand-ins cut its own code; instances whose reach compiler effects describe on model types too
-(`reaches_untrusted!`); per variant its code and solve slot (`Slot`); summary cache state (`Lookup`).
+instance whether stand-ins cut its own code; instances whose reach compiler effects describe on model types too, and
+instances that reach untrusted one for good (`reaches_untrusted!`); per variant its code and solve slot (`Slot`); summary cache state (`Lookup`).
 """
 struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache state nests in `Lookup`
     world::UInt
@@ -102,6 +102,7 @@ struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache 
     cuts::IdDict{Core.MethodInstance, Bool}
     frames::IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}
     trusted::Base.IdSet{Core.MethodInstance}
+    untrusted::Base.IdSet{Core.MethodInstance}
     codes::Dict{Variant, Code}
     slots::Dict{Variant, Slot}
     cache::Lookup
@@ -124,7 +125,7 @@ function start_run(journal::Union{Nothing, Journal}, modules::AbstractVector{Mod
     parameters, claims, catches = IdDict{Core.MethodInstance, Set{Int}}(), IdDict{Method, Bool}(), IdDict{Method, Bool}()
     helpers, cuts, trusted = IdDict{Any, Tuple{Bool, Vector{Any}}}(), IdDict{Core.MethodInstance, Bool}(), Base.IdSet{Core.MethodInstance}()
     return Run(
-        world, Interpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Dict{Variant, Code}(), Dict{Variant, Slot}(),
+        world, Interpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Base.IdSet{Core.MethodInstance}(), Dict{Variant, Code}(), Dict{Variant, Slot}(),
         Lookup(
             library, IdDict{Core.MethodInstance, String}(), IdDict{Any, Tuple{String, Vector{Module}}}(), IdDict{Module, Union{Nothing, Vector{String}}}(),
             IdDict{Module, Union{Nothing, String}}(), IdDict{Any, Tuple{String, Vector{Any}}}(), Closure(Base.IdSet{Core.MethodInstance}()), IdDict{Any, Bool}(), IdDict{Core.MethodInstance, Vector{Any}}(),
@@ -182,29 +183,47 @@ function cut!(run::Run, instance::Core.MethodInstance, effects::CC.Effects)::Boo
     return last(inferred)
 end
 
+"""Callee `edges` that search still walks, and instance whose code holds them (`nothing`: edges of query)."""
+const Search = @NamedTuple{parent::Union{Nothing, Core.MethodInstance}, edges::Union{AbstractVector{Any}, Core.SimpleVector}}
+
 """
 Whether native inference `edges` (callee code instances) reach instance whose compiler effects can miss effects on model
 types: method that `claims!` effects, instance that stand-ins cut (`cut!`), or callee without cached code. Search that
-finds none marks every instance it visited trusted.
+finds none marks every instance it visited trusted. Claim and cut stay fixed, so search that finds one marks instances
+on path to it untrusted (`untrusted!`), and later search stops there. Callee without code stays unmarked: code can come later.
 """
 function reaches_untrusted!(run::Run, edges::Union{AbstractVector{Any}, Core.SimpleVector})::Bool
-    visited, pending = Base.IdSet{Core.MethodInstance}(), Union{AbstractVector{Any}, Core.SimpleVector}[edges]
+    visited, parents = Base.IdSet{Core.MethodInstance}(), IdDict{Core.MethodInstance, Union{Nothing, Core.MethodInstance}}()
+    pending = Search[(parent = nothing, edges = edges)]
     while !isempty(pending)
-        for edge in pop!(pending)
+        search = pop!(pending)
+        parent = search.parent
+        for edge in search.edges
             edge isa Union{Core.CodeInstance, Core.MethodInstance} || continue
             instance = edge isa Core.CodeInstance ? edge.def : edge
             instance isa Core.ABIOverride && (instance = instance.def)
             (instance in run.trusted || instance in visited) && continue
+            instance in run.untrusted && return untrusted!(run, parents, parent)
             push!(visited, instance)
-            instance.def isa Method && claims!(run, instance.def) && return true
+            parents[instance] = parent
+            instance.def isa Method && claims!(run, instance.def) && return untrusted!(run, parents, instance)
             code = edge isa Core.CodeInstance ? edge : CC.get(CC.code_cache(run.interpreter), instance, nothing)
             code isa Core.CodeInstance || return true
-            cut!(run, instance, CC.decode_effects(code.ipo_purity_bits)) && return true
-            push!(pending, code.edges)
+            cut!(run, instance, CC.decode_effects(code.ipo_purity_bits)) && return untrusted!(run, parents, instance)
+            push!(pending, (parent = instance, edges = code.edges))
         end
     end
     union!(run.trusted, visited)
     return false
+end
+
+"""Mark `instance` and instances that first reached it in search (`parents`) untrusted; gives `true`."""
+function untrusted!(run::Run, parents::AbstractDict{Core.MethodInstance, Union{Nothing, Core.MethodInstance}}, instance::Union{Nothing, Core.MethodInstance})::Bool
+    while !isnothing(instance)
+        push!(run.untrusted, instance)
+        instance = parents[instance]
+    end
+    return true
 end
 
 """Callee code instances of call with inference `info`."""

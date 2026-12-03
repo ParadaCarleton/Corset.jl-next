@@ -402,6 +402,16 @@ aliased(values::Vector{ComplexF64})::Int = length(values)
     @test reaches_untrusted!(run, Any[Base.method_instance(never_called, (Int,))])
     plus = Base.method_instance(+, (Int, Int))
     @test !reaches_untrusted!(run, Any[1, Int, plus]) && plus in run.trusted && !reaches_untrusted!(run, Core.svec(plus))
+    @test !(Base.method_instance(never_called, (Int,)) in run.untrusted)
+    # Search that finds claim marks path to it untrusted; later search stops at marked instance, so claim cache goes unread.
+    claimer = Core.Compiler.typeinf_ext(run.interpreter, instance_of(CASES.call_claim_bump!), Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+    bump = instance_of(CASES.claim_bump!)
+    @test reaches_untrusted!(run, Any[claimer])
+    @test claimer.def in run.untrusted
+    @test bump in run.untrusted
+    run.claims[bump.def] = false
+    @test reaches_untrusted!(run, Any[claimer])
+    run.claims[bump.def] = true
 end
 
 """Library helper outside Base whose type test stand-in decides."""
