@@ -134,7 +134,8 @@ end
         write(skill_target(config), MARK * "\nold text")
         chmod(dirname(skill_target(config)), 0o555)
         build_log = joinpath(config, "build.log")
-        @test success(pipeline(addenv(`$(Base.julia_cmd()) --startup-file=no $build`, "CLAUDE_CONFIG_DIR" => config); stderr = build_log))
+        # Color codes split log line: CI runs Julia with `--color=yes`, and `julia_cmd` passes it on.
+        @test success(pipeline(addenv(`$(Base.julia_cmd()) --color=no --startup-file=no $build`, "CLAUDE_CONFIG_DIR" => config); stderr = build_log))
         @test occursin("Warning: $(message(Skill.unwritable, config))", read(build_log, String))
         chmod(dirname(skill_target(config)), 0o755)
     end
