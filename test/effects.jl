@@ -1932,6 +1932,18 @@ end
     end
 end
 
+@testset "summary read order" begin
+    # Solve marks each slot final; component that reads summary from outside its cycle before that summary is final fails loud.
+    ordered = start_run(nothing, Module[])
+    caller = (root_instance(ordered.world, wrap_fill, Vector{Int}), Pair{Int, Any}[])
+    held = (root_instance(ordered.world, fill_held!, Vector{Int}), Pair{Int, Any}[])
+    solve!(ordered, [caller])
+    @test all(slot -> slot.solved, values(ordered.slots))
+    ordered.slots[held].solved = false
+    @test_throws "before its component solved" Summaries.solve_cycle!(ordered, [caller])
+    @test_throws "read before solve gave one" held_summary(Dict(held => Slot()), held)
+end
+
 @testset "effects budget" begin
     # Flow past budget stops: variant gets open summary with budget cause, and root keeps no call facts.
     tight = start_run(nothing, Module[]; work_limit = 0)
