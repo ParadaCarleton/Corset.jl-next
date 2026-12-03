@@ -12,6 +12,12 @@ using TOML: TOML
 using ..Facts: Facts, SyntaxFile, FactSet, Finding, SyntaxNode
 using ..Config: ConfigError
 
+"""
+Plain data table of `pairs` (JSON, TOML). Each value goes in with key typed `String`: `Dict{String, Any}(pairs...)` stores
+through key `convert`, which methods of loaded packages can invalidate.
+"""
+record(pairs::Pair{String}...)::Dict{String, Any} = (table = Dict{String, Any}(); foreach(pair -> table[pair.first] = pair.second, pairs); table)
+
 """Baseline file name at project root."""
 const FILE = "corset-baseline.toml"
 
@@ -88,7 +94,7 @@ function write_baseline(root::String, keys::AbstractVector{Key})::Nothing
     counts = Dict{Key, Int}()
     foreach(key -> counts[key] = get(counts, key, 0) + 1, keys)
     tables = [
-        Dict{String, Any}("rule" => key.rule, "file" => key.file, "definition" => key.definition, "snippet" => key.snippet, "count" => count)
+        record("rule" => key.rule, "file" => key.file, "definition" => key.definition, "snippet" => key.snippet, "count" => count)
             for (key, count) in sort!(collect(counts); by = pair -> (pair[1].file, pair[1].rule, pair[1].definition, pair[1].snippet))
     ]
     open(joinpath(root, FILE), "w") do io

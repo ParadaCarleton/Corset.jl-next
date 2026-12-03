@@ -514,7 +514,7 @@ function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{S
 end
 
 """Name of node kind as string; Argus pattern forms start with `~`."""
-kind_name(node::JS.TreeNode)::String = string(JS.kind(node))
+kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
 
 """Successful match of pattern at `node` with its pattern variable bindings."""
 struct Match
@@ -608,7 +608,7 @@ end
 macro_name(file::SyntaxFile, node::SyntaxNode)::String = (name = macro_span(file, node); file.text[name.first_byte:thisind(file.text, name.last_byte)])
 
 """Name of identifier `node`; `nothing` for other kinds."""
-identifier_name(node::JS.TreeNode)::Union{Nothing, String} = kind_name(node) == "Identifier" ? string(node.val) : nothing
+identifier_name(node::JS.TreeNode)::Union{Nothing, String} = kind_name(node) == "Identifier" ? string(node.val)::String : nothing
 
 """Module paths whose names count as Base names, as written before `.`: `Base.error`, `Core.Task`, `Threads.@spawn`."""
 const BASE_MODULES = ("Base", "Core", "Threads", "Base.Threads")
@@ -668,7 +668,7 @@ function descendants(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Value of leaf `node` as string (`"@ccall"` for macro name); `nothing` for inner node."""
-leaf_value(node::SyntaxNode)::Union{Nothing, String} = JS.is_leaf(node) ? string(node.val) : nothing
+leaf_value(node::SyntaxNode)::Union{Nothing, String} = JS.is_leaf(node) ? string(node.val)::String : nothing
 
 """Children of leaf."""
 const NO_CHILDREN = ReadOnlyVector(SyntaxNode[])

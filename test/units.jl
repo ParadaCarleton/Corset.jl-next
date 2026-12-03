@@ -567,6 +567,11 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         project_file = joinpath(directory, "Project.toml")
         write(project_file, "name = \"P\"\n")
         @test Config.read_table(project_file, ("preferences", "Corset")) == Config.Table()
+        # Field of wrong TOML type is config error: text field, level, ban text.
+        for text in ("kind = 1\n", "levels = 1\n", "levels = { readability = 1 }\n", "banned = [{ name = 1, reason = \"r\" }]\n", "precompile_workload = 1\n")
+            write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n" * text)
+            @test_throws "FieldTypeConversionError" Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",))
+        end
         for text in ("preferences = 1\n", "[preferences]\nCorset = \"library\"\n")
             write(project_file, text)
             @test_throws ConfigError Config.read_table(project_file, ("preferences", "Corset"))
