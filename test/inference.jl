@@ -8,7 +8,7 @@ using Corset.Inference:
     TypedCode, infer_package, infer, mappings, statement_nodes, broadcast_node, callee_name, spells, untyped, throw_helper, callable, callee_text,
     settled, holds_stand_in, typed_code!, helper_verdict!, HelperVerdicts
 using Corset.Widening: statement_call, code_argextype
-using Corset.Inference: reached
+using Corset.Inference: reached, single_calls
 using Base.Broadcast: broadcasted
 using Corset.Inference:
     Salsa, StoreRequest, saved_store!, stored_keys, store_context, STORE_VERSION, unit_summary!, generated_code, name_meaning, set_method_code!, set_generated_code!,
@@ -282,7 +282,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test typed("defaulted", FloatStandIn, Int).result == FloatStandIn
         @test typed("assigned", FloatStandIn).result == FloatStandIn
         @test typed("radius_of", MODULE.Circle{FloatStandIn}).result == FloatStandIn
-        unreached = ("lonely", "splatted", "first_of", "unreached", "joined", "hk")
+        unreached = ("lonely", "splatted", "first_of", "joined", "hk")
         @test !any(code -> source_name(code.site.method) in unreached, TYPED)
         # Wrapper passes empty keyword splat, so body gets concrete signature.
         slurpy = [code for code in TYPED if source_name(code.site.method) == "slurpy"]
@@ -290,7 +290,10 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         # Open stand-in array and its view reach untyped helper: argument families of concrete types settle call.
         @test typed("first_value", ArrayStandIn{<:Any, 1}).result == Any
         @test count(code -> source_name(code.site.method) == "first_value", TYPED) == 2
-        @test !any(code -> source_name(code.site.method) == "tallied", TYPED)
+        @test typed("tallied", Vector).result == Int
+        # Call with concrete types and no stand-in reaches untyped package method, and default-argument stub reaches full method.
+        @test typed("literal", Int).result == Int
+        @test typed("advanced", Float64).result == typed("advanced", Float64, Nothing).result == Float64
         @test any(guess -> text(guess.cause) == "collected" && guess.type == "AbstractVector", FACTS.guesses)
         # Calls reach `nest` with ever deeper tuples until limit.
         @test count(code -> code.site.method.name === :nest, TYPED) == LIMIT
@@ -410,14 +413,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test names(computed_call, (Symbol, Float64)) == [:getproperty, nothing]
     end
     @testset "blind spots" begin
-        # `tallied` gets call with family that holds no stand-in, and worklist follows stand-ins only.
-        unreached = ["lonely", "splatted", "first_of", "unreached", "joined", "hk", "tallied"]
+        unreached = ["lonely", "splatted", "first_of", "joined", "hk"]
         @test spot_lines("untyped method no call reaches") == sort!(line_of.(unreached))
         @test spot_lines("argument without stand-in") == sort!(line_of.(["text", "mixed", "rewrapped"]))
         @test spot_lines("signatures over limit") == sort!(line_of.(["wide", "nest"]))
         @test spot_lines("inference gave no code") == [line_of("refused")]
         @test spot_lines("call fails on stand-in only") == [line_of("halved")]
-        @test length(SPOTS) == 14
+        @test length(SPOTS) == 12
     end
     @testset "failing calls" begin
         failing(name::String)::Vector{FailingCall} = [call for call in FACTS.failing if text(call.declared) == name]
@@ -955,7 +957,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         instance = Base.method_instance(symbol_and_length, (Vector{Int},))
         parameters = Core.Compiler.sptypes_from_meth_instance(instance)
         call = only(call for call in statement_call.(code.code) if !isnothing(call) && any(argument -> argument isa Expr, call.args))
-        @test isempty(reached(code, instance)) && code_argextype(call.args[2], code, parameters) == Tuple{Symbol, String}
+        @test isempty(reached(single_calls(code, instance, Dict{String, Corset.Facts.SyntaxFile}()))) && code_argextype(call.args[2], code, parameters) == Tuple{Symbol, String}
         @test_throws ErrorException code_argextype(Expr(:call, GlobalRef(Base, :identity), 1), code, parameters)
         # Raw `argextype` outside `Widening` would assert again; effects stage reads IR through its own `value_type`.
         root = joinpath(pkgdir(Corset), "src")
