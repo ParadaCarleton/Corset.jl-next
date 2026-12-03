@@ -9,7 +9,7 @@ module Config
 using Configurations: Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
 using TOML: TOML
-using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban
+using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, Stage
 
 """Lint level, as in Clippy: `deny` findings fail run; `allow` findings are not reported."""
 @enumx Level allow warn deny
@@ -69,22 +69,27 @@ function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::
     return read
 end
 
-"""Command-line settings; each beats config file value."""
+"""Command-line settings; each beats config file value. `syntax_only` sets each rule whose findings read later stage to `allow`."""
 @kwdef struct Flags
     levels::Vector{Pair{String, Level.T}} = Pair{String, Level.T}[]
     kind::Union{Nothing, Kind.T} = nothing
     confidence::Union{Nothing, Confidence.T} = nothing
     tier::Union{Nothing, Tier.T} = nothing
     deny_warnings::Bool = false
+    syntax_only::Bool = false
 end
 
-"""Resolved settings for one run. `levels` maps group or rule name to level and where it was set."""
-struct Settings
+"""
+Resolved settings for one run. `levels` maps group or rule name to level and where it was set. `syntax_only` run loads
+no package: rules that read syntax report findings, and fixes of later stages stay out.
+"""
+@kwdef struct Settings
     kind::Kind.T
     confidence::Confidence.T
     tier::Tier.T
     levels::Dict{String, Tuple{Level.T, String}}
     deny_warnings::Bool
+    syntax_only::Bool
     bans::Vector{Ban}
 end
 
@@ -215,9 +220,12 @@ function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVec
         name in names || throw(ConfigError("$source level names no rule or group: $(repr(name))"))
         levels[name] = (level, source)
     end
+    # Rule whose findings read later stage needs loaded package.
+    later = flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) : RuleEntry[]
+    foreach(entry -> levels[string(entry.name)] = (Level.allow, "--syntax-only"), later)
     confidence = something(flags.confidence, isnothing(table.confidence) ? Confidence.definite : parse_enum(Confidence.T, table.confidence, "confidence"))
     tier = something(flags.tier, isnothing(table.fix_tier) ? last(PRESETS[kind]) : parse_enum(Tier.T, table.fix_tier, "fix_tier"))
-    return Settings(kind, confidence, tier, levels, flags.deny_warnings, bans(table))
+    return Settings(; kind, confidence, tier, levels, flags.deny_warnings, flags.syntax_only, bans = bans(table))
 end
 
 """Level of `entry` under `settings`, and where it was set. Rule setting beats group setting; group setting beats preset."""

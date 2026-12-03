@@ -91,7 +91,7 @@ needs_lifecycle(settings::Settings)::Bool = wants(settings, Stage.lifecycle)
 needs_package(settings::Settings)::Bool = any(entry -> entry.fix_stage != Stage.syntax && enabled(settings, entry), REGISTRY)
 
 """Whether run under `settings` loads package of `project`: package project, and enabled rule after `syntax` stage."""
-loads(project::Union{Nothing, ProjectFacts}, settings::Settings)::Bool = !isnothing(project) && needs_package(settings)
+loads(project::Union{Nothing, ProjectFacts}, settings::Settings)::Bool = !isnothing(project) && !settings.syntax_only && needs_package(settings)
 
 """
 Loaded package of `sources` with method sites in its files, and its load errors and blind spots.
@@ -255,7 +255,8 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     inference, inference_spots, effects, effects_spots, lifecycle = stages
     external = stage(() -> external_facts(sources.project, loaded.facts, sources.files, settings), timings, "external")
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
-    kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY)), timings, "rules")
+    checked = Set(rule.name for rule in REGISTRY if Facts.built(facts, rule.stage))
+    kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")
     leveled = diagnostics(kept, settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
@@ -330,9 +331,13 @@ function cached(path::String, flags::Flags, cache::String, load_path::AbstractVe
     return isnothing(stored) ? nothing : (Config.settings(project_root(path), flags, REGISTRY), stored)
 end
 
+"""Whether baseline `key` names rule that `settings` leave at `allow`: run did not check it, so its entry is not stale."""
+unchecked(settings::Settings, key::Baseline.Key)::Bool = any(entry -> string(entry.name) == key.rule && !enabled(settings, entry), REGISTRY)
+
 """Report of `analyzed` under `settings`; baseline at project root hides known findings."""
 function report(settings::Settings, analyzed::Analysis)::Report
     covered, stale = Baseline.cover(Baseline.read_baseline(analyzed.root), analyzed.keys)
+    filter!(key -> !unchecked(settings, key), stale)
     reported = [@view(analyzed.leveled[.!covered]); analyzed.problems]
     sort!(reported; by = diagnostic -> (diagnostic.finding.primary.span.file, diagnostic.finding.primary.span.first_byte, diagnostic.finding.rule))
     sources = Dict(file => read(file, String) for file in analyzed.files)

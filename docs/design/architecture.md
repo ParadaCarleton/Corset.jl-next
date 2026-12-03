@@ -97,7 +97,13 @@ end
 | `corset explain <rule>` | Print rule docs offline. |
 | `corset baseline [path]` | Write current findings to baseline. |
 
-Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc; `-D warnings` fails run on warnings; `--confidence definite|possible`; `--kind library|application|script` (beats config; checks package without config); `--format text|json|sarif`; `--output <file>` for `check` (report file; analyzed source fails, also through link); `--tier safe|likely|breaking` for `fix`; `--no-cache`; `--timings`.
+Flags:
+- `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc. `-D warnings` fails run on warnings.
+- `--confidence definite|possible`; `--format text|json|sarif`; `--no-cache`; `--timings`.
+- `--kind library|application|script` beats config and checks package without config.
+- `--output <file>` for `check` writes report file. Analyzed source as report file fails, also through link.
+- `--syntax-only` for `check` sets rules whose findings read later stage to `allow`. Package does not load, and fixes of later stages stay out.
+- `--tier safe|likely|breaking` for `fix`.
 
 Analysis prints `corset: stage <name> started` to stderr as each top-level stage starts: package load, inference, effects, external, rules. Cold run of large package takes hours; start lines show stage it is in. Cache hit prints none.
 

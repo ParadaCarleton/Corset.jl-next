@@ -24,8 +24,9 @@ version = "1.1.2"
 
 [[deps.Argus]]
 deps = ["InteractiveUtils", "JuliaSyntax", "MacroTools", "RuntimeGeneratedFunctions", "Test"]
-git-tree-sha1 = "72c07f04fae8460d54273ff22a82b7acbf6aa962"
-registries = "General"
+git-tree-sha1 = "3c0cd79c3bd245a526f5ff87605f35d85f789efc"
+repo-rev = "db7348ebed95c27722e1ada3719aa928182df9b6"
+repo-url = "https://github.com/ParadaCarleton/Argus.jl"
 uuid = "e39743ec-b2cc-45ef-a990-b666fc093538"
 version = "0.4.2"
 
