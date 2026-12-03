@@ -2781,6 +2781,47 @@ function scoped_sum(x::Int)
     end
 end
 lock_either!(flag::Bool, a::ReentrantLock, b::ReentrantLock) = (lock(flag ? a : b); nothing)
+"""Release in `finally`: throw exit releases too."""
+function release_finally!(s::Base.Semaphore, x::Vector{Int})
+    try
+        x[1] = 1
+    finally
+        Base.release(s)
+    end
+    return nothing
+end
+const GLOBAL_SLOT = Base.Semaphore(1)
+"""Global slot released in `finally`: throw exit releases too."""
+function release_global_finally!(x::Vector{Int})
+    try
+        x[1] = 1
+    finally
+        Base.release(GLOBAL_SLOT)
+    end
+    return nothing
+end
+"""Catch path hands slot to callee that releases it in `finally`; normal path keeps slot for later release."""
+function acquire_caught!(s::Base.Semaphore, x::Vector{Int})
+    Base.acquire(s)
+    try
+        x[1] = 1
+    catch
+        release_finally!(s, x)
+        rethrow()
+    end
+    return nothing
+end
+"""Same hand-off with global slot."""
+function acquire_global_caught!(x::Vector{Int})
+    Base.acquire(GLOBAL_SLOT)
+    try
+        x[1] = 1
+    catch
+        release_global_finally!(x)
+        rethrow()
+    end
+    return nothing
+end
 
 """Hold of `summary` by caller node and resource: count and level."""
 holds(table::HoldCounts)::Dict{Tuple{Node.Type, Resource.T}, Tuple{Int, Level.T}} = Dict(key => (hold.count, hold.level) for (key, hold) in table)
@@ -2815,6 +2856,15 @@ placed(position::Int, steps::Step.Type...)::Node.Type = Node.Placed(parameter(po
     @test holds(summary_of(lock_through!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (1, none))
     @test holds(summary_of(closure_throw!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (0, code))
     @test holds(summary_of(hold_global).balance.held) == Dict((Node.Placed(global_place(@__MODULE__, :GLOBAL_LOCK)), lock_) => (1, none))
+    # Callee that releases in `finally` releases at both exits, so catch path that calls it holds nothing on throw.
+    slot_node = Node.Placed(global_place(@__MODULE__, :GLOBAL_SLOT))
+    @test holds(summary_of(release_finally!, Base.Semaphore, Vector{Int}).balance.held) == Dict((placed(2), lock_) => (-1, none))
+    @test holds(summary_of(release_finally!, Base.Semaphore, Vector{Int}).balance.thrown) == Dict((placed(2), lock_) => (-1, none))
+    @test holds(summary_of(release_global_finally!, Vector{Int}).balance.held) == Dict((slot_node, lock_) => (-1, none))
+    @test holds(summary_of(release_global_finally!, Vector{Int}).balance.thrown) == Dict((slot_node, lock_) => (-1, none))
+    @test holds(summary_of(acquire_caught!, Base.Semaphore, Vector{Int}).balance.held) == Dict((placed(2), lock_) => (1, none))
+    @test isempty(summary_of(acquire_caught!, Base.Semaphore, Vector{Int}).balance.unguarded)
+    @test isempty(summary_of(acquire_global_caught!, Vector{Int}).balance.unguarded)
     # Callee throw-exit count alone is no F98 fact; catch turns it into `possible` hold.
     caught = summary_of(catch_pair!, Guarded, Vector{Int})
     @test holds(caught.balance.held) == Dict((placed(2, lk), lock_) => (0, code)) && isempty(caught.balance.unguarded)
