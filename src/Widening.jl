@@ -12,7 +12,7 @@ module Widening
 
 using ..Facts: Weak, Exit, tuple_parameters
 using ..StandIns: StandIns, FloatStandIn
-using ..Signatures: TUPLE_LENGTH, chosen_length, counts_length
+using ..Signatures: TUPLE_LENGTH, chosen_length, counts_length!
 using ..Interpreters: Interpreter
 
 const CC = Core.Compiler
@@ -540,9 +540,9 @@ function type_branch(code::Core.CodeInfo, instance::Core.MethodInstance)::Bool
         callee = code_argextype(call.args[1], code, parameters)
         callee isa Core.Const || continue
         callee.val in TYPE_TESTS || continue
-        any(argument -> binding_type(code, argument, parameters), call.args[2:end]) && continue
+        any(argument -> binding_type(code, argument, parameters), @view(call.args[2:end])) && continue
         callee.val === isa && declared_conversion(code, call) && continue
-        any(argument -> argument_type(code, argument, parameters) <: Type, call.args[2:end]) && return true
+        any(argument -> argument_type(code, argument, parameters) <: Type, @view(call.args[2:end])) && return true
     end
     return length_branch(code, instance, parameters)
 end
@@ -551,7 +551,7 @@ end
 Push ids of SSA values and slots that `argument` of typed code reads to `values` and `slots`; whether it reads static
 parameter in `lengths`. Assignment reads its value only.
 """
-function reads!(values::Vector{Int}, slots::Vector{Int}, @nospecialize(argument::Any), lengths::BitSet)::Bool
+function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::BitSet)::Bool
     argument isa Core.SSAValue && (push!(values, argument.id); return false)
     argument isa Core.SlotNumber && (push!(slots, argument.id); return false)
     argument isa Expr || return false
@@ -583,7 +583,7 @@ function length_branch(code::Core.CodeInfo, instance::Core.MethodInstance, param
     method = instance.def::Method
     variables = type_variables(method.sig)
     # Only variable that counts tuple length takes stand-in length: `Val{N}` with `N == 2` came from call.
-    lengths = BitSet(index for (index, parameter) in enumerate(parameters) if parameter.typ isa Core.Const && parameter.typ.val === TUPLE_LENGTH && counts_length(method.sig, variables[index], Set{Tuple{Core.TypeName, Int}}()))
+    lengths = BitSet(index for (index, parameter) in enumerate(parameters) if parameter.typ isa Core.Const && parameter.typ.val === TUPLE_LENGTH && counts_length!(method.sig, variables[index], Set{Tuple{Core.TypeName, Int}}()))
     units, declared = tuple_parameters(instance.specTypes), tuple_parameters(method.sig)
     arguments = 2:min(Int(method.nargs), length(units), length(declared))
     # Argument types carry static parameter length too (`NTuple{N}`): each argument starts tainted then.
@@ -618,8 +618,9 @@ function length_branch(code::Core.CodeInfo, instance::Core.MethodInstance, param
         statement = unwrapped(statement)
         statement isa Core.GotoIfNot || continue
         condition = statement.cond
-        tainted = (condition isa Core.SSAValue && condition.id in statements) || (condition isa Core.SlotNumber && condition.id in slots)
-        tainted && code_argextype(condition, code, parameters) isa Core.Const && return true
+        condition isa Union{Core.SSAValue, Core.SlotNumber} || continue
+        condition.id in (condition isa Core.SSAValue ? statements : slots) || continue
+        code_argextype(condition, code, parameters) isa Core.Const && return true
     end
     return false
 end
