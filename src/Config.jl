@@ -30,7 +30,7 @@ Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: "
     name::Union{Nothing, String} = nothing
     reason::String
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
-    BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String) = new(pattern, name, reason)
+    BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String)::BanTable = new(pattern, name, reason)
 end
 
 """
@@ -48,7 +48,7 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
     function Table(
             kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
             banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool},
-        )
+        )::Table
         return new(kind, confidence, fix_tier, levels, banned, precompile_workload)
     end
 end
