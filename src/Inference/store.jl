@@ -27,15 +27,11 @@ function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInst
 end
 
 """
-Compiler edges of inference behind `edge`: those of code instance, or of Corset code instance of method instance; none
-when Corset cache holds none. Edge to limited frame has none, and new inference of it would grow its type without end.
+Compiler edges of inference behind `edge`: those of code instance; none for other edge. Method instance edge names
+callee with no inference of its own (inference disabled in its module); cache entry of it would depend on calls
+inferred before.
 """
-function edges_of(@nospecialize(edge::Any))::Core.SimpleVector
-    edge isa Core.CodeInstance && return edge.edges
-    instance = edge_instance(edge)
-    code = isnothing(instance) ? nothing : cached_code(instance, Base.get_world_counter())
-    return isnothing(code) ? Core.svec() : code.edges
-end
+edges_of(@nospecialize(edge::Any))::Core.SimpleVector = edge isa Core.CodeInstance ? edge.edges : Core.svec()
 
 """
 Whether `type` names type or function of package `modules`, parameters included; `named` caches answers. Parameters

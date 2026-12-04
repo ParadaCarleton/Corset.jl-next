@@ -401,7 +401,12 @@ aliased(values::Vector{ComplexF64})::Int = length(values)
     # Callee without inferred code counts as untrusted. Search that finds none marks instances it visited; other edges skip.
     @test reaches_untrusted!(run, Any[Base.method_instance(never_called, (Int,))])
     plus = Base.method_instance(+, (Int, Int))
-    @test !reaches_untrusted!(run, Any[1, Int, plus]) && plus in run.trusted && !reaches_untrusted!(run, Core.svec(plus))
+    plus_code = Core.Compiler.typeinf_ext(run.interpreter, plus, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+    @test !reaches_untrusted!(run, Any[1, Int, plus_code])
+    @test plus in run.trusted
+    @test !reaches_untrusted!(run, Core.svec(plus_code))
+    # Method instance edge names callee without inference of its own: untrusted, though cache holds code of it.
+    @test reaches_untrusted!(run, Any[plus])
 end
 
 """Library helper outside Base whose type test stand-in decides."""

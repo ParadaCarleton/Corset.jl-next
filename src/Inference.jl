@@ -22,7 +22,7 @@ using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
 using ..Guesses: annotation_guesses
-using ..Interpreters: Interpreter, cached_code
+using ..Interpreters: Interpreter
 using ..Signatures: LIMIT, Provenance, method_signatures, struct_stand_ins, argument_provenance
 
 const CC = Core.Compiler
