@@ -4,7 +4,8 @@ Native limit and cycle checks read inference stack; cached callee skips them. So
 conditions under which those checks of its inference would read frame below it. Cache stores entry only when no frame
 below it meets them, and serves entry only when no frame of current stack meets them. Then cache hit gives same answer as
 new inference, and result of call depends on call and stack alone, never on calls inferred before (`docs/design/types.md`,
-Inference). Entry that met stack stays with interpreter, keyed by frames it met, and serves later call on same frames.
+Inference). Finished entry that meets cached frame below joins cycle of that frame (`join!`), so cycle infers it once.
+Entry that met other frame stays with interpreter, keyed by frames it met, and serves later call on same frames.
 """
 module Interpreters
 
@@ -541,19 +542,51 @@ function CC.const_prop_call(interpreter::Interpreter, instance::Core.MethodInsta
     end
 end
 
-"""
-Freeze conditions of finished `frames` (cycle members, `entry` first) into their results, and add them to parent of
-`entry`. Only `entry` may stay in cache, and only when no frame below it meets them and `seal_root!` did not seal it.
-Other frames turn volatile: inliner still reads their code. Gives frames below `entry` that conditions met (`context`).
-"""
-function settle!(track::Track, frames::AbstractVector{CC.InferenceState}, entry::CC.InferenceState)::Vector{Met}
+"""Conditions of finished `frames` (cycle members): those they collected, and own instances."""
+function conditions(track::Track, frames::AbstractVector{CC.InferenceState})::Callees
     collected = Collected()
     for frame in frames
-        own = pop!(track.callees, frame.result, nothing)
+        own = get(track.callees, frame.result, nothing)
         isnothing(own) || gather!(collected, own)
         push!(collected.instances, objectid(frame.linfo))
     end
-    callees = freeze(collected)
+    return freeze(collected)
+end
+
+"""
+Frame whose cycle finished frames up to `top` join: lowest frame that their conditions `met`. Native cycle holds cached
+inference frames alone (`CC.resolve_call_cycle!`), so `nothing` when other frame lies between; frames stay volatile.
+"""
+function join_target(met::Vector{Met}, top::CC.InferenceState)::Union{Nothing, CC.InferenceState}
+    isempty(met) && return nothing
+    lowest = first(met).frame
+    frames = top.callstack::Vector{CC.AbsIntState}
+    all(frame -> frame isa CC.InferenceState && CC.is_cached(frame), @view frames[lowest.frameid:top.frameid]) || return nothing
+    return lowest::CC.InferenceState
+end
+
+"""
+Join finished `frames` (cycle members, `entry` first) to cycle of lowest frame below that their conditions meet, as
+native check joins call that finds own instance on stack. Result of call then depends on frames below that cycle
+alone, so it stays order-free without new inference per stack. Gives whether frames joined; joined frames stay open.
+"""
+function join!(interpreter::Interpreter, frames::AbstractVector{CC.InferenceState}, entry::CC.InferenceState, callees::Callees)::Bool
+    met = context(interpreter.track, callees, entry.callstack::Vector{CC.AbsIntState}, entry.frameid - 1, CC.frame_parent(entry))
+    target = join_target(met, last(frames))
+    isnothing(target) && return false
+    CC.merge_call_chain!(interpreter, last(frames), target)
+    return true
+end
+
+"""
+Freeze `callees` of finished `frames` (cycle members, `entry` first) into their results, and add them to parent of
+`entry`. Only `entry` may stay in cache, and only when no frame below it meets them and `seal_root!` did not seal it.
+Other frames turn volatile: inliner still reads their code. Gives frames below `entry` that conditions met (`context`).
+"""
+function settle!(track::Track, frames::AbstractVector{CC.InferenceState}, entry::CC.InferenceState, callees::Callees)::Vector{Met}
+    for frame in frames
+        delete!(track.callees, frame.result)
+    end
     parent = CC.frame_parent(entry)
     met = context(track, callees, entry.callstack::Vector{CC.AbsIntState}, entry.frameid - 1, parent)
     visible = entry in track.sealed || !isempty(met)
@@ -595,7 +628,10 @@ end
 
 function CC.finish_nocycle(interpreter::Interpreter, frame::CC.InferenceState, time_before::UInt64)
     track = interpreter.track
-    met = settle!(track, CC.InferenceState[frame], frame)
+    frames = CC.InferenceState[frame]
+    callees = conditions(track, frames)
+    join!(interpreter, frames, frame, callees) && return nothing
+    met = settle!(track, frames, frame, callees)
     saved, track.current = track.current, frame
     try
         native(CC.finish_nocycle, interpreter, frame, time_before)
@@ -611,7 +647,9 @@ function CC.finish_cycle(interpreter::Interpreter, frames::Vector{CC.AbsIntState
     track = interpreter.track
     members = CC.InferenceState[frames[index]::CC.InferenceState for index in cycleid:length(frames)]
     entry = first(members)
-    met = settle!(track, members, entry)
+    callees = conditions(track, members)
+    join!(interpreter, members, entry, callees) && return nothing
+    met = settle!(track, members, entry, callees)
     track.members = IdDict{Core.MethodInstance, Core.CodeInstance}(member.linfo => member.result.ci for member in members if isdefined(member.result, :ci))
     saved, track.current = track.current, entry
     try
