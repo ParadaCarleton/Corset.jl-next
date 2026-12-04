@@ -34,8 +34,10 @@ whose entries would change key they are stored under.
 """
 function tree_files(root::String, cache::String)::Vector{String}
     files = String[]
+    # Link can name cache (macOS `/var` is `/private/var`), so directory matches it by file identity, never by path.
+    skipped = stat(cache)
     for (directory, directories, names) in walkdir(root)
-        filter!(name -> !startswith(name, '.') && joinpath(directory, name) != cache, directories)
+        filter!(name -> !startswith(name, '.') && !(ispath(skipped) && samefile(stat(joinpath(directory, name)), skipped)), directories)
         # Symbolic link to directory arrives in `names`; `isfile` drops it.
         kept = [joinpath(directory, name) for name in names if !startswith(name, '.')]
         append!(files, filter(isfile, kept))
