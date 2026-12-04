@@ -1,10 +1,10 @@
 """
 Corset type inference: native inference rules over own code cache, with cache reads that keep result order-free.
-Native limit and cycle checks compare callee method with methods of inference stack; cached callee skips them. So each
-entry carries callees: methods its inference called. Cache stores entry only when callees missed stack below it, and
-serves entry only when callees miss current stack. Then cache hit gives same answer as new inference, and result of call
-depends on call and stack alone, never on calls inferred before (`docs/design/types.md`, Inference). Entry whose callees
-met stack stays with interpreter, keyed by frames it met, and serves later call on stack with same frames.
+Native limit and cycle checks read inference stack; cached callee skips them. So each entry carries `Callees`: stack
+conditions under which those checks of its inference would read frame below it. Cache stores entry only when no frame
+below it meets them, and serves entry only when no frame of current stack meets them. Then cache hit gives same answer as
+new inference, and result of call depends on call and stack alone, never on calls inferred before (`docs/design/types.md`,
+Inference). Entry that met stack stays with interpreter, keyed by frames it met, and serves later call on same frames.
 """
 module Interpreters
 
@@ -63,12 +63,56 @@ function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, 
     return view
 end
 
-"""Methods that inference of code instance or local result called, own method included, as method numbers."""
+"""
+Stack conditions that inference of code instance or local result leaves to frames below it; native check reads frame
+that meets one (`record_call!`). Methods by number (`number!`). `hard`: callee methods of hard-limit calls that frame
+of callee method changes. `pairs`: caller and callee methods of soft-limit calls (`pair`), sorted. `instances`:
+`objectid` of instances that inference called or inferred, own included, sorted: frame of one forms cycle. Id collision
+only refuses entry. `limited`: methods of limited calls, which constant inference checks against constant frames.
+"""
 struct Callees
-    methods::BitSet
+    hard::BitSet
+    pairs::Vector{UInt64}
+    instances::Vector{UInt64}
+    limited::BitSet
 end
 
-"""Stack frame whose method callees hold, with cycle id: native checks read frame and its cycle."""
+"""Stack conditions that open frame collects, unsorted with repeats; `freeze` makes `Callees`."""
+mutable struct Collected
+    const hard::BitSet
+    const pairs::Vector{UInt64}
+    const instances::Vector{UInt64}
+    const limited::BitSet
+    "Lengths of `pairs` and `instances` after last sort."
+    sorted::@NamedTuple{pairs::Int, instances::Int}
+end
+Collected()::Collected = Collected(BitSet(), UInt64[], UInt64[], BitSet(), (pairs = 0, instances = 0))
+
+"""Sort repeats out of `ids` when it doubled since last sort at length `sorted`; gives length after last sort."""
+function compact!(ids::Vector{UInt64}, sorted::Int)::Int
+    length(ids) > max(1024, 2 * sorted) || return sorted
+    unique!(sort!(ids))
+    return length(ids)
+end
+
+"""Soft-limit pair of `caller` and `callee` method numbers."""
+pair(caller::Integer, callee::Integer)::UInt64 = UInt64(caller) << 32 | UInt64(callee)
+
+"""Add conditions of `callees` to `collected`, then sort repeats out of grown id lists (`compact!`)."""
+function gather!(collected::Collected, callees::Union{Callees, Collected})::Collected
+    union!(collected.hard, callees.hard)
+    append!(collected.pairs, callees.pairs)
+    append!(collected.instances, callees.instances)
+    union!(collected.limited, callees.limited)
+    collected.sorted = (pairs = compact!(collected.pairs, collected.sorted.pairs), instances = compact!(collected.instances, collected.sorted.instances))
+    return collected
+end
+
+"""Conditions of `collected` as `Callees`; reuses its storage."""
+freeze(collected::Collected)::Callees =
+    Callees(collected.hard, unique!(sort!(collected.pairs)), unique!(sort!(collected.instances)), collected.limited)
+
+"""Stack frame that conditions of entry meet, with cycle id: native checks read frame and its cycle."""
 const Met = @NamedTuple{frame::CC.AbsIntState, cycle::Int}
 
 """Code instance that stays out of cache, and frames below it that its callees met (`context`)."""
@@ -79,13 +123,13 @@ end
 
 """
 Inference state of one `Interpreter`; one task uses interpreter at a time. `current`: frame whose stack cache reads check
-(`nothing`: empty stack). `callees`: methods each open frame called so far, by frame result. `sealed`: root frames that
+(`nothing`: empty stack). `callees`: conditions each open frame collected so far, by frame result. `sealed`: root frames that
 native rules would limit as callee (`seal_root!`). `members`: code instance of each frame of finishing cycle.
 `volatile`: code instances whose callees met stack, by instance. `contexts`: frames that local results met.
 """
 mutable struct Track
     current::Union{Nothing, CC.AbsIntState}
-    const callees::IdDict{CC.InferenceResult, BitSet}
+    const callees::IdDict{CC.InferenceResult, Collected}
     const sealed::Base.IdSet{CC.InferenceState}
     members::IdDict{Core.MethodInstance, Core.CodeInstance}
     const volatile::IdDict{Core.MethodInstance, Vector{Volatile}}
@@ -96,13 +140,13 @@ end
 
 """Empty inference state over method `numbers`."""
 Track(numbers::Numbers)::Track = Track(
-    nothing, IdDict{CC.InferenceResult, BitSet}(), Base.IdSet{CC.InferenceState}(), IdDict{Core.MethodInstance, Core.CodeInstance}(),
+    nothing, IdDict{CC.InferenceResult, Collected}(), Base.IdSet{CC.InferenceState}(), IdDict{Core.MethodInstance, Core.CodeInstance}(),
     IdDict{Core.MethodInstance, Vector{Volatile}}(), IdDict{CC.InferenceResult, Vector{Met}}(), numbers, IdDict{Method, Int}(),
 )
 
 """
-Code cache of `Interpreter`: reads serve entry only when its callees miss stack of `track.current` (`served!`), else
-volatile entry whose frames that stack holds (`recall!`).
+Code cache of `Interpreter`: reads serve entry only when no frame of stack of `track.current` meets its conditions
+(`served!`), else volatile entry whose frames that stack holds (`recall!`).
 """
 struct CheckedCache
     cache::CodeCache
@@ -172,6 +216,7 @@ const NATIVE = (
     CC.finish_cycle => Tuple{CC.AbstractInterpreter, Vector{CC.AbsIntState}, Int, UInt64},
     CC.result_edges => Tuple{CC.AbstractInterpreter, CC.InferenceState},
     CC.abstract_eval_invoke_inst => Tuple{CC.AbstractInterpreter, CC.Instruction, CC.IRInterpretationState},
+    CC.abstract_call_method_with_const_args => Tuple{CC.AbstractInterpreter, CC.MethodCallResult, Any, CC.ArgInfo, CC.StmtInfo, Core.MethodMatch, CC.AbsIntState, Union{Nothing, CC.InvokeCall}},
 )
 
 """Native method of Compiler function, with its `invoke` compiled in: one method per row of `NATIVE`."""
@@ -199,31 +244,67 @@ function number!(track::Track, method::Method)::Int
     return found
 end
 
-"""Callees of code instance or local result; `nothing` when inference of it has not finished."""
-callees_of(code::Union{Core.CodeInstance, CC.InferenceResult})::Union{Nothing, BitSet} =
-    CC.traverse_analysis_results(result -> result isa Callees ? result.methods : nothing, code)
+"""Number of `definition` (`number!`); 0 for module of top-level code, which no call names."""
+method_number(track::Track, definition::Union{Method, Module})::Int = definition isa Method ? number!(track, definition) : 0
 
-"""Whether `callees` hold method of some frame in `frames[1:upto]`."""
-function meets!(track::Track, callees::BitSet, frames::AbstractVector{CC.AbsIntState}, upto::Integer)::Bool
+"""Stack conditions of code instance or local result; `nothing` when inference of it has not finished."""
+callees_of(code::Union{Core.CodeInstance, CC.InferenceResult})::Union{Nothing, Callees} =
+    CC.traverse_analysis_results(result -> result isa Callees ? result : nothing, code)
+
+"""Whether soft-limit pair of `caller` frame and `callee` method number is among `pairs` (`pair`)."""
+pairs_hold(track::Track, pairs::Vector{UInt64}, caller::CC.AbsIntState, callee::Integer)::Bool =
+    insorted(pair(method_number(track, CC.frame_instance(caller).def), callee), pairs)
+
+"""
+Whether native check of call that `callees` record reads `frame` below entry: frame is instance of call, has method of
+hard-limit call, is constant frame of limited call, or has callee method of soft-limit pair whose caller method its cycle
+parent or cycle member has (`CC.edge_matches_sv`).
+"""
+function holds(track::Track, callees::Callees, frame::CC.AbsIntState)::Bool
+    instance = CC.frame_instance(frame)
+    insorted(objectid(instance), callees.instances) && return true
+    method = method_number(track, instance.def)
+    method in callees.hard && return true
+    method in callees.limited && CC.is_constproped(frame) && return true
+    isempty(callees.pairs) && return false
+    parent = CC.cycle_parent(frame)
+    !isnothing(parent) && pairs_hold(track, callees.pairs, parent, method) && return true
+    return any(member -> pairs_hold(track, callees.pairs, member, method), CC.callers_in_cycle(frame))
+end
+
+"""
+Whether soft-limit pairs of `callees` hold method of `parent` as caller: entry under `parent` makes it cycle parent of
+own cycle frames, so soft check of call from frame of that method finds them.
+"""
+function adopts(track::Track, callees::Callees, parent::CC.AbsIntState)::Bool
+    caller = UInt64(method_number(track, CC.frame_instance(parent).def))
+    index = searchsortedfirst(callees.pairs, caller << 32)
+    return index <= length(callees.pairs) && callees.pairs[index] >> 32 == caller
+end
+
+"""Whether native checks of entry with `callees` under `parent` read `frame`, one of frames below entry."""
+reads(track::Track, callees::Callees, frame::CC.AbsIntState, parent::Union{Nothing, CC.AbsIntState})::Bool =
+    holds(track, callees, frame) || (frame === parent && adopts(track, callees, frame))
+
+"""Whether native checks of entry with `callees` under `parent` read some frame of `frames[1:upto]`."""
+function meets!(track::Track, callees::Callees, frames::AbstractVector{CC.AbsIntState}, upto::Integer, parent::Union{Nothing, CC.AbsIntState})::Bool
     for index in 1:upto
-        method = CC.frame_instance(frames[index]).def
-        method isa Method && number!(track, method) in callees && return true
+        reads(track, callees, frames[index], parent) && return true
     end
     return false
 end
 
-"""Frames in `frames[1:upto]` whose method `callees` hold, with cycle ids: frames that native checks of inference read."""
-function context(track::Track, callees::BitSet, frames::AbstractVector{CC.AbsIntState}, upto::Integer)::Vector{Met}
+"""Frames of `frames[1:upto]` that native checks of entry with `callees` under `parent` read, with cycle ids."""
+function context(track::Track, callees::Callees, frames::AbstractVector{CC.AbsIntState}, upto::Integer, parent::Union{Nothing, CC.AbsIntState})::Vector{Met}
     met = Met[]
     for frame in @view frames[1:upto]
-        method = CC.frame_instance(frame).def
-        method isa Method && number!(track, method) in callees && push!(met, (frame = frame, cycle = frame isa CC.InferenceState ? frame.cycleid : 0))
+        reads(track, callees, frame, parent) && push!(met, (frame = frame, cycle = frame isa CC.InferenceState ? frame.cycleid : 0))
     end
     return met
 end
 
 """
-Whether cache may serve `code` to stack of `track.current`: its callees miss every method on stack, so new inference
+Whether cache may serve `code` to stack of `track.current`: no frame of stack meets its conditions, so new inference
 there would run same checks and give same answer. Empty stack takes any entry.
 """
 function served!(track::Track, code::Core.CodeInstance)::Bool
@@ -232,7 +313,7 @@ function served!(track::Track, code::Core.CodeInstance)::Bool
     callees = callees_of(code)
     isnothing(callees) && return false
     frames = frame.callstack::Vector{CC.AbsIntState}
-    return !meets!(track, callees, frames, length(frames))
+    return !meets!(track, callees, frames, length(frames), frame)
 end
 
 """
@@ -247,7 +328,7 @@ function recall!(track::Track, instance::Core.MethodInstance)::Union{Nothing, Co
     frames = frame.callstack::Vector{CC.AbsIntState}
     filter!(entry -> all(met -> met.frame.frameid <= length(frames) && frames[met.frame.frameid] === met.frame, entry.context), entries)
     for entry in entries
-        context(track, callees_of(entry.code)::BitSet, frames, length(frames)) == entry.context && return entry.code
+        context(track, callees_of(entry.code)::Callees, frames, length(frames), frame) == entry.context && return entry.code
     end
     return nothing
 end
@@ -264,10 +345,67 @@ function owner(frame::CC.AbsIntState)::Union{Nothing, CC.InferenceResult}
     return frame.result
 end
 
-"""Add `methods` to callees of open frame that owns `frame`."""
-function absorb!(track::Track, frame::CC.AbsIntState, methods::BitSet)::Nothing
+"""Add conditions of `callees` to those of open frame that owns `frame`."""
+function absorb!(track::Track, frame::CC.AbsIntState, callees::Callees)::Nothing
     result = owner(frame)
-    isnothing(result) || union!(get!(BitSet, track.callees, result), methods)
+    isnothing(result) || gather!(get!(Collected, track.callees, result), callees)
+    return nothing
+end
+
+"""Whether native `abstract_call_method` runs stack checks on `signature`; it gives up first on others."""
+function checked_signature(@nospecialize(signature::Any))::Bool
+    tuple = Base.unwrap_unionall(signature)
+    return tuple isa DataType && all(parameter -> CC.isvarargtype(parameter) || CC.valid_as_lattice(parameter, true), tuple.parameters)
+end
+
+"""Whether native limit (`CC.limit_type_size`) changes `signature` against `comparison` within `width` parameters."""
+widens(interpreter::Interpreter, @nospecialize(signature::Any), @nospecialize(comparison::Type), width::Integer)::Bool =
+    CC.limit_type_size(signature, comparison, comparison, CC.InferenceParams(interpreter).tuple_complexity_limit_depth, width) !== signature
+
+"""
+Record stack conditions of call from `frame` to `method` (`CC.abstract_call_method`). Frame of call instance cancels
+limit and forms cycle. Limit check finds frame of `method`: any one for hard limit, one whose cycle parent or member
+has caller method for soft limit. Found frame sets cycle flag and widens signature when limit changes it. Flag alone
+changes constant inference of unused result and of opaque closure; other readers of flag check call instance.
+"""
+function record_call!(track::Track, interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, hardlimit::Bool, info::CC.StmtInfo, frame::CC.AbsIntState)::Nothing
+    checked_signature(signature) || return nothing
+    CC.is_nospecializeinfer(method) && (signature = CC.get_nospecializeinfer_sig(method, signature, parameters))
+    # One instance per signature (`CC.specialize_method`): instance identity is native signature equality.
+    collected = called!(track, frame, method, signature, parameters)
+    isnothing(collected) && return nothing
+    caller = CC.frame_instance(frame)
+    callee = number!(track, method)
+    flag = CC.call_result_unused(info) || method.is_for_opaque_closure
+    width = length((Base.unwrap_unionall(method.sig)::DataType).parameters) + 1
+    if method === caller.def
+        # Hard self call finds caller frame or frame above it first; generator can give frames other limit methods.
+        hardlimit && !CC.hasgenerator(method) && return nothing
+        width = max(width, length((Base.unwrap_unionall(caller.specTypes)::DataType).parameters))
+        (flag || widens(interpreter, signature, caller.specTypes, width)) || return nothing
+        hardlimit ? push!(collected.hard, callee) : push!(collected.pairs, pair(callee, callee))
+    elseif hardlimit
+        (flag || widens(interpreter, signature, method.sig, width)) && push!(collected.hard, callee)
+    else
+        # Soft limit compares signature with found frame, so any found frame can widen it.
+        push!(collected.pairs, pair(method_number(track, caller.def), callee))
+    end
+    return nothing
+end
+
+"""Add instance of `method` for `signature` to instances of open frame that owns `frame`; returns that open record."""
+function called!(track::Track, frame::CC.AbsIntState, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector)::Union{Nothing, Collected}
+    result = owner(frame)
+    isnothing(result) && return nothing
+    collected = get!(Collected, track.callees, result)
+    push!(collected.instances, objectid(CC.specialize_method(method, signature, parameters)))
+    return collected
+end
+
+"""Add `method` to limited methods of open frame that owns `frame`."""
+function limited!(track::Track, frame::CC.AbsIntState, method::Method)::Nothing
+    result = owner(frame)
+    isnothing(result) || push!(get!(Collected, track.callees, result).limited, number!(track, method))
     return nothing
 end
 
@@ -315,25 +453,32 @@ end
 
 function CC.abstract_call_method(interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, hardlimit::Bool, info::CC.StmtInfo, frame::CC.AbsIntState)
     track = interpreter.track
-    result = owner(frame)
-    isnothing(result) || push!(get!(BitSet, track.callees, result), number!(track, method))
+    record_call!(track, interpreter, method, signature, parameters, hardlimit, info, frame)
     seal_root!(track, interpreter, method, signature, parameters, hardlimit, info, frame)
     return native(CC.abstract_call_method, interpreter, method, signature, parameters, hardlimit, info, frame)::CC.Future{CC.MethodCallResult}
 end
 
+# Constant inference of limited call looks for constant frame of its method anywhere on stack (`CC.is_constprop_recursed`).
+function CC.abstract_call_method_with_const_args(interpreter::Interpreter, result::CC.MethodCallResult, @nospecialize(f::Any), arguments::CC.ArgInfo, info::CC.StmtInfo, match::Core.MethodMatch, frame::CC.AbsIntState, invoked::Union{Nothing, CC.InvokeCall} = nothing)
+    result.edgecycle && result.edgelimited && limited!(interpreter.track, frame, match.method)
+    return native(CC.abstract_call_method_with_const_args, interpreter, result, f, arguments, info, match, frame, invoked)::Union{Nothing, CC.ConstCallResult}
+end
+
 function CC.return_cached_result(interpreter::Interpreter, method::Method, code::Core.CodeInstance, caller::CC.AbsIntState, edgecycle::Bool, edgelimited::Bool)
-    absorb!(interpreter.track, caller, callees_of(code)::BitSet)
+    absorb!(interpreter.track, caller, callees_of(code)::Callees)
     return native(CC.return_cached_result, interpreter, method, code, caller, edgecycle, edgelimited)::CC.Future{CC.MethodCallResult}
 end
 
 function CC.return_localcache_result(interpreter::Interpreter, result::CC.InferenceResult, frame::CC.AbsIntState)
-    absorb!(interpreter.track, frame, callees_of(result)::BitSet)
+    absorb!(interpreter.track, frame, callees_of(result)::Callees)
     return native(CC.return_localcache_result, interpreter, result, frame)::CC.ConstCallResult
 end
 
 # Wrappers below set frame whose stack cache reads check; closure over signature type would compile per type.
 function CC.typeinf_edge(interpreter::Interpreter, method::Method, @nospecialize(signature::Any), parameters::Core.SimpleVector, caller::CC.AbsIntState, edgecycle::Bool, edgelimited::Bool)
     track = interpreter.track
+    # Limit can widen signature, and cycle check reads frame of widened instance.
+    called!(track, caller, method, signature, parameters)
     saved, track.current = track.current, caller
     try
         return native(CC.typeinf_edge, interpreter, method, signature, parameters, caller, edgecycle, edgelimited)::CC.Future{CC.MethodCallResult}
@@ -373,7 +518,7 @@ function hide!(results::Vector{CC.InferenceResult}, instance::Core.MethodInstanc
     filter!(results) do result
         callees = result.linfo === instance ? callees_of(result) : nothing
         isnothing(callees) && return true
-        met = context(track, callees, frames, length(frames))
+        met = context(track, callees, frames, length(frames), frame)
         keep = met == get(track.contexts, result, Met[])
         keep || push!(hidden, result)
         return keep
@@ -397,25 +542,26 @@ function CC.const_prop_call(interpreter::Interpreter, instance::Core.MethodInsta
 end
 
 """
-Freeze callees of finished `frames` (cycle members, `entry` first) into their results, and add it to parent of `entry`.
-Only `entry` may stay in cache, and only when callees miss methods below it on stack and `seal_root!` did not seal it.
-Other frames turn volatile: inliner still reads their code. Gives frames below `entry` that its callees met (`context`).
+Freeze conditions of finished `frames` (cycle members, `entry` first) into their results, and add them to parent of
+`entry`. Only `entry` may stay in cache, and only when no frame below it meets them and `seal_root!` did not seal it.
+Other frames turn volatile: inliner still reads their code. Gives frames below `entry` that conditions met (`context`).
 """
 function settle!(track::Track, frames::AbstractVector{CC.InferenceState}, entry::CC.InferenceState)::Vector{Met}
-    callees = BitSet()
+    collected = Collected()
     for frame in frames
-        union!(callees, pop!(track.callees, frame.result, BitSet()))
-        method = CC.frame_instance(frame).def
-        method isa Method && push!(callees, number!(track, method))
+        own = pop!(track.callees, frame.result, nothing)
+        isnothing(own) || gather!(collected, own)
+        push!(collected.instances, objectid(frame.linfo))
     end
-    met = context(track, callees, entry.callstack::Vector{CC.AbsIntState}, entry.frameid - 1)
+    callees = freeze(collected)
+    parent = CC.frame_parent(entry)
+    met = context(track, callees, entry.callstack::Vector{CC.AbsIntState}, entry.frameid - 1, parent)
     visible = entry in track.sealed || !isempty(met)
     delete!(track.sealed, entry)
     for frame in frames
-        CC.stack_analysis_result!(frame.result, Callees(callees))
+        CC.stack_analysis_result!(frame.result, callees)
         (frame !== entry || visible) && CC.is_cached(frame) && (frame.cache_mode = CC.CACHE_MODE_VOLATILE)
     end
-    parent = CC.frame_parent(entry)
     isnothing(parent) || absorb!(track, parent, callees)
     return met
 end

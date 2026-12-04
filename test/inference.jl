@@ -61,21 +61,54 @@ for name in (:SealAlone, :SealAfter)
     relay(x::Tuple, flag::Bool) = relayed(flag ? 1 : (x,), flag)
     end
 end
-# Fan: each level calls next level twice, and last level calls `top`, which root holds on stack. So no level enters
-# cache, and only reuse in interpreter keeps inference linear in depth. Constant call `bump(1)` meets `top` too.
+# Fan: `top` calls `hop`, each level calls next level twice, and last level calls `top` again. Its `hop` call finds `hop`
+# frame whose parent is `top` frame, so soft limit meets stack and no level enters cache. Only reuse in interpreter
+# keeps inference linear in depth. Constant call `bump(1)` meets that frame too.
 module Fan
-const COUNT = Ref(0)
-top(x) = x isa Int ? level1(x) + bump(1) : 0
-@inline bump(n) = n > 0 ? top(float(n)) + COUNT[] : 0
-for depth in 1:11
-    @eval $(Symbol(:level, depth))(x) = $(Symbol(:level, depth + 1))(x) + $(Symbol(:level, depth + 1))(x)
+    const COUNT = Ref(0)
+    top(x) = hop(x)
+    hop(x) = x isa Int ? level1(x) + bump(1) : 0
+    @inline bump(n) = n > 0 ? top(float(n)) + COUNT[] : 0
+    for depth in 1:11
+        @eval $(Symbol(:level, depth))(x) = $(Symbol(:level, depth + 1))(x) + $(Symbol(:level, depth + 1))(x)
+    end
+    level12(x) = top(float(x))
 end
-level12(x) = top(float(x))
+# Detour: `side` calls `hop` with `hop` frame on stack, but parent of that frame is `top`, so soft limit finds no frame.
+module Detour
+    top(x) = hop(x)
+    hop(x) = x isa Int ? side(x) : 0
+    side(x) = hop(float(x))
+end
+# Chain: methods for stack frames of stack condition checks; `grow` has generator, `twin` static parameter.
+module Chain
+    head(x) = middle(x)
+    middle(x) = tail(x)
+    tail(x) = x
+    @generated grow(x) = :(x)
+    twin(x::T, y::T) where {T} = x
+end
+"""
+Inference frames of `instances` on one stack, each frame parent of next. Frames at `cycle` indices form one cycle.
+"""
+function stack_of(interpreter::Corset.Interpreters.Interpreter, instances::Vector{Core.MethodInstance}, cycle::UnitRange{Int})::Vector{Core.Compiler.InferenceState}
+    stack = Core.Compiler.AbsIntState[]
+    for (index, instance) in enumerate(instances)
+        frame = Core.Compiler.InferenceState(Core.Compiler.InferenceResult(instance), :global, interpreter)::Core.Compiler.InferenceState
+        frame.callstack = stack
+        push!(stack, frame)
+        frame.frameid = frame.cycleid = index
+        frame.parentid = index - 1
+    end
+    for index in cycle
+        stack[index].cycleid = first(cycle)
+    end
+    return Core.Compiler.InferenceState[frame for frame in stack]
 end
 # Many calls: each call gives `wrap` own signature, so inference passes 40 signature types to native `typeinf_edge`.
 module ManyCalls
-wrap(x) = (x,)
-@eval calls() = tuple($([:(wrap(Val($index))) for index in 1:40]...))
+    wrap(x) = (x,)
+    @eval calls() = tuple($([:(wrap(Val($index))) for index in 1:40]...))
 end
 """Entries in run-time `invoke` cache of `method`: one per argument types that dynamic `invoke` called it with."""
 function invoke_entries(method::Method)::Int
@@ -97,8 +130,8 @@ function edge_closure(code::Core.CodeInstance)::Base.IdSet{Core.CodeInstance}
 end
 # Call cycle: `ping` enters it, `pong` is member.
 module Rally
-ping(n::Int) = n <= 0 ? 0 : pong(n - 1)
-pong(n::Int) = n <= 0 ? 1 : ping(n - 1)
+    ping(n::Int) = n <= 0 ? 0 : pong(n - 1)
+    pong(n::Int) = n <= 0 ? 1 : ping(n - 1)
 end
 """Root inference of `f` on argument `types` with Corset cache (`CC.typeinf_ext`)."""
 root_inference(f::Function, types::Tuple)::Core.CodeInstance =
@@ -364,13 +397,15 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         levels = [Base.method_instance(getfield(Fan, Symbol(:level, depth)), (Int,)) for depth in 1:12]
         top = Core.Compiler.typeinf_ext(fan, Base.method_instance(Fan.top, (Int,)), Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
         @test top.rettype == Int
-        @test count(code -> Core.Compiler.get_ci_mi(code).def.module === Fan, edge_closure(top)) == 15
+        @test count(code -> Core.Compiler.get_ci_mi(code).def.module === Fan, edge_closure(top)) == 17
         @test all(level -> isnothing(corset_code(level)), levels)
+        # Root `top` frame is parent of `hop` frame that soft limit finds, so `hop` stays out too.
+        @test isnothing(corset_code(Base.method_instance(Fan.hop, (Int,))))
         # Empty stack drops kept entries: no later stack holds frames they met.
         @test isempty(fan.track.volatile)
         @test isempty(fan.track.contexts)
         @test !any(result -> result.linfo.def.module === Fan, fan.results)
-        # Level as root holds no `top` frame below it, so it enters cache.
+        # Level as root has no `hop` frame below it, so it enters cache.
         @test Core.Compiler.typeinf_ext(fan, levels[5], Core.Compiler.SOURCE_MODE_NOT_REQUIRED).rettype == Int
         @test corset_code(levels[12]) isa Core.CodeInstance
         # Semi-concrete frame records into frame that called it; one without caller has no owner.
@@ -381,6 +416,84 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         caller = Core.Compiler.typeinf_frame(fan, plus, false)
         semi.callstack, semi.parentid = Core.Compiler.AbsIntState[caller, semi], 1
         @test Corset.Interpreters.owner(semi) === caller.result
+    end
+    @testset "stack conditions" begin
+        # Soft limit needs found frame whose parent has caller method: `side` finds `hop` frame under `top`, so it enters cache.
+        root_inference(Detour.top, (Int,))
+        @test corset_code(Base.method_instance(Detour.side, (Int,))) isa Core.CodeInstance
+        interpreter = corset_interpreter()
+        track = interpreter.track
+        number(f::Function)::Int = Corset.Interpreters.number!(track, only(methods(f)))
+        chain = Core.MethodInstance[Base.method_instance(f, (Int,)) for f in (Chain.head, Chain.middle, Chain.tail)]
+        head_frame, middle_frame, tail_frame = stack_of(interpreter, chain, 1:0)
+        conditions(; hard::Vector{Int} = Int[], pairs::Vector{UInt64} = UInt64[], instances::Vector{UInt64} = UInt64[], limited::Vector{Int} = Int[]) =
+            Corset.Interpreters.Callees(BitSet(hard), sort(pairs), sort(instances), BitSet(limited))
+        meets(callees::Corset.Interpreters.Callees, frame::Core.Compiler.AbsIntState)::Bool = Corset.Interpreters.holds(track, callees, frame)
+        pair(caller::Function, callee::Function)::UInt64 = Corset.Interpreters.pair(number(caller), number(callee))
+        # Frame of called instance forms cycle.
+        @test meets(conditions(instances = [objectid(chain[2])]), middle_frame)
+        @test !meets(conditions(instances = [objectid(chain[2])]), head_frame)
+        # Hard limit finds any frame of callee method.
+        @test meets(conditions(hard = [number(Chain.middle)]), middle_frame)
+        @test !meets(conditions(hard = [number(Chain.middle)]), tail_frame)
+        # Soft limit finds frame of callee method whose cycle parent or cycle member has caller method.
+        @test meets(conditions(pairs = [pair(Chain.head, Chain.middle)]), middle_frame)
+        @test !meets(conditions(pairs = [pair(Chain.tail, Chain.middle)]), middle_frame)
+        @test !meets(conditions(pairs = [pair(Chain.head, Chain.middle)]), tail_frame)
+        _, cycled_middle, cycled_tail = stack_of(interpreter, chain, 2:3)
+        @test meets(conditions(pairs = [pair(Chain.tail, Chain.middle)]), cycled_middle)
+        @test meets(conditions(pairs = [pair(Chain.head, Chain.tail)]), cycled_tail)
+        # Constant inference of limited call finds constant frame of its method alone.
+        constant_result = Core.Compiler.InferenceResult(chain[2], Any[typeof(Chain.middle), Core.Const(1)], BitVector([false, true]))
+        constant_frame = Core.Compiler.InferenceState(constant_result, :no, interpreter)
+        @test meets(conditions(limited = [number(Chain.middle)]), constant_frame)
+        @test !meets(conditions(limited = [number(Chain.middle)]), middle_frame)
+        # Entry under parent makes parent cycle parent of entry frame: soft limit of call from parent method finds entry.
+        adopted = conditions(pairs = [pair(Chain.head, Chain.tail)])
+        @test Corset.Interpreters.reads(track, adopted, head_frame, head_frame)
+        @test !Corset.Interpreters.reads(track, adopted, head_frame, nothing)
+        @test !Corset.Interpreters.reads(track, adopted, middle_frame, middle_frame)
+    end
+    @testset "stack condition records" begin
+        interpreter = corset_interpreter()
+        track = interpreter.track
+        number(f::Function)::Int = Corset.Interpreters.number!(track, only(methods(f)))
+        """Conditions that call to `callee` on `signature` from frame of `caller` records; `nothing` when it records none."""
+        function recorded(caller::Core.MethodInstance, callee::Function, signature::Type, hardlimit::Bool, used::Bool)::Union{Nothing, Corset.Interpreters.Collected}
+            frame = only(stack_of(interpreter, Core.MethodInstance[caller], 1:0))
+            Corset.Interpreters.record_call!(track, interpreter, only(methods(callee)), signature, Core.svec(), hardlimit, Core.Compiler.StmtInfo(used, false), frame)
+            return pop!(track.callees, frame.result, nothing)
+        end
+        head = Base.method_instance(Chain.head, (Int,))
+        nested = Base.method_instance(Chain.head, (Tuple{Int},))
+        flat = Tuple{typeof(Chain.middle), Int}
+        deep = Tuple{typeof(Chain.middle), Tuple{Int}}
+        # Every call records its instance; hard call records callee method when limit widens or cycle flag shows.
+        plain = recorded(head, Chain.middle, flat, true, true)
+        @test plain.instances == [objectid(Base.method_instance(Chain.middle, (Int,)))]
+        @test isempty(plain.hard)
+        @test isempty(plain.pairs)
+        @test collect(recorded(head, Chain.middle, deep, true, true).hard) == [number(Chain.middle)]
+        # Unused result: cycle flag alone stops constant inference.
+        @test collect(recorded(head, Chain.middle, flat, true, false).hard) == [number(Chain.middle)]
+        # Soft call records caller and callee methods, limit or not.
+        @test recorded(head, Chain.middle, flat, false, true).pairs == [Corset.Interpreters.pair(number(Chain.head), number(Chain.middle))]
+        # Self call: hard limit finds caller frame first; soft limit records only when limit against caller widens.
+        @test isempty(recorded(nested, Chain.head, Tuple{typeof(Chain.head), Tuple{Tuple{Int}}}, true, true).hard)
+        @test isempty(recorded(nested, Chain.head, Tuple{typeof(Chain.head), Tuple{Int}}, false, true).pairs)
+        @test recorded(nested, Chain.head, Tuple{typeof(Chain.head), Tuple{Tuple{Int}}}, false, true).pairs == [Corset.Interpreters.pair(number(Chain.head), number(Chain.head))]
+        # Generator can give frames other limit methods, so hard self call of generated method records.
+        grown = Base.method_instance(Chain.grow, (Tuple{Int},))
+        @test collect(recorded(grown, Chain.grow, Tuple{typeof(Chain.grow), Tuple{Tuple{Int}}}, true, true).hard) == [number(Chain.grow)]
+        # Instance identity stands for native signature equality: equal signatures give one instance, any static parameters.
+        paired = only(methods(Chain.twin))
+        concrete = Core.Compiler.specialize_method(paired, Tuple{typeof(Chain.twin), Int, Int}, Core.svec(Int))
+        @test Core.Compiler.specialize_method(paired, Tuple{typeof(Chain.twin), Int, Int}, Core.svec()) === concrete
+        @test Core.Compiler.specialize_method(paired, Tuple{typeof(Chain.twin), T, T} where {T <: Int}, Core.svec()) === concrete
+        bounded = Core.Compiler.specialize_method(paired, Tuple{typeof(Chain.twin), T, T} where {T <: Integer}, Core.svec())
+        @test Core.Compiler.specialize_method(paired, Tuple{typeof(Chain.twin), S, S} where {S <: Integer}, Core.svec()) === bounded
+        # Native call gives up before stack checks on signature that is no tuple type.
+        @test isnothing(recorded(head, Chain.middle, Union{}, true, true))
     end
     @testset "native calls" begin
         # Run-time `invoke` of native method cached each signature apart, and lookup slowed as cache grew.
