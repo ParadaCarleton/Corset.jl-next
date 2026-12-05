@@ -21,6 +21,8 @@ module SignatureCases
     area(shape::Shape) = shape
     scale(x::Real, factor::Integer) = x * factor
     total(values::AbstractVector{<:Real}) = sum(values)
+    range(values::AbstractUnitRange) = values
+    float_range(values::AbstractUnitRange{Float64}) = values
     first_item(values::AbstractVector) = values[1]
     any_rank(values::AbstractArray) = values
     real_rank(values::AbstractArray{<:Real}) = values
@@ -152,6 +154,7 @@ include("compilation.jl")
         :total => [call(:total, ArrayStandIn{FloatStandIn, 1}), call(:total, ArrayStandIn{IntStandIn, 1})],
         # Array stand-in keeps what bound leaves open; number element bound takes number stand-ins.
         :first_item => [call(:first_item, ArrayStandIn{<:Any, 1})],
+        :range => [call(:range, UnitRange{IntStandIn})],
         :any_rank => [call(:any_rank, ArrayStandIn)],
         :real_rank => [call(:real_rank, ArrayStandIn{FloatStandIn}), call(:real_rank, ArrayStandIn{IntStandIn})],
         :either => [call(:either, ArrayStandIn{<:Any, 1}), call(:either, ArrayStandIn{<:Any, 2})],
@@ -193,6 +196,7 @@ include("compilation.jl")
     @testset "argument without stand-in keeps declared type" begin
         @test signatures_of(:apply).signatures == [call(:apply, FunctionStandIn, Any)] && signatures_of(:apply).bare == [2]
         @test signatures_of(:text).signatures == [call(:text, AbstractString)] && signatures_of(:text).bare == [1]
+        @test signatures_of(:float_range).signatures == [call(:float_range, AbstractUnitRange{Float64})] && signatures_of(:float_range).bare == [1]
         # `Val` parameter is no tuple length, so it stays free.
         @test signatures_of(:valued).signatures == [only(methods(CASES.valued)).sig]
         free = signatures_of(:free)

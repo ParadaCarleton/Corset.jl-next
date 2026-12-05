@@ -74,6 +74,8 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
     isempty(numbers) || return numbers
     found = bound <: AbstractArray ? arrays(bound) : Type[]
     isempty(found) || return found
+    range = UnitRange{StandIns.IntStandIn}
+    bound <: AbstractUnitRange && range <: bound && return Type[range]
     FunctionStandIn <: bound && return Type[FunctionStandIn]
     return fitting(structs, bound)
 end

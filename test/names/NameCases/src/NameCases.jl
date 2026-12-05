@@ -744,6 +744,26 @@ function reuse_inner(groups::Any)::Int
     end
     return total
 end
+
+"""Restart each range returned by `partition`."""
+function reuse_partition_range(block::AbstractUnitRange, owner::AbstractVector{<:Integer}, width::Integer)::Int
+    total = 0
+    for columns in Iterators.partition(first(block):length(owner), width)
+        for draw in owner[first(columns)]:owner[last(columns)]
+            total += draw + first(columns)
+        end
+    end
+    return total
+end
+
+"""Restart each group, which can be a stateful iterator."""
+function reuse_partition_stateful(groups::AbstractVector{Any})::Int
+    total = 0
+    for group in groups
+        total += first(group) + first(group)
+    end
+    return total
+end
 """`isempty` on `eachline` result: `isdone` checks end of stream without reading line."""
 function kept_lines(io::IO)::Int
     lines = eachline(io)

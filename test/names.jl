@@ -425,6 +425,8 @@ end
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
 @testset "stateful reuses" begin
+    @test isempty(reuse_shape(:reuse_partition_range))
+    @test !isempty(reuse_shape(:reuse_partition_stateful))
     # Second start of one argument: `first` then loop, `first` inside loop (restarts each pass), zip with itself.
     @test reuse_shape(:reuse_first) == [(false, false, "itr", DEFINITE)]
     @test reuse_shape(:reuse_loop) == [(false, false, "itr", DEFINITE)]
