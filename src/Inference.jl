@@ -189,7 +189,7 @@ function untyped(site::MethodSite, body::Bool)::Bool
     isnothing(parts) && return false
     body && return any(untyped_argument, argument_nodes(parts))
     # Keyword group comes last, and method for omitted default values declares fewer arguments, so slice leaves out both.
-    return any(untyped_argument, @view(parts.arguments[1:(length(Facts.tuple_parameters(site.method.sig)) - 1)]))
+    return any(untyped_argument, @view(parts.arguments[1:Facts.source_arguments(site.method)]))
 end
 
 """
@@ -199,7 +199,7 @@ default values or keyword group.
 function forwards(site::MethodSite)::Bool
     parts = isnothing(site.node) ? nothing : signature(site.node)
     isnothing(parts) && return false
-    return length(Facts.tuple_parameters(site.method.sig)) - 1 < length(parts.arguments)
+    return Facts.source_arguments(site.method) < length(parts.arguments)
 end
 
 """Method instance of `method` on `signature`, with static parameters bound; `nothing` when `signature` misses method."""
