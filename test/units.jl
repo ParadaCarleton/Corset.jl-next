@@ -1060,6 +1060,8 @@ module UseCases
     nested(rows::Vector{Set{Int}}) = Entry(rows[1])
     each_closure(rows::Vector{Set{Int}}) = foreach(row -> Entry(row), rows)
     converted(::Type{T}, values::Set{Int}) where {T} = T(values)
+    # Julia expands fixed-count `Vararg` into two signature parameters; site still ties to definition.
+    paired_counts(counts::Vararg{Int, 2}) = counts
     malformed(values::Set{Int}) = Vector{Int, Int}(values)
     self_assigned(values::Set{Int}) = (local callback; callback = callback; callback(values))
     self_applied(values::Set{Int}) = (local T; T = Vector{T}; T(values))
@@ -1087,6 +1089,8 @@ end
     # Package facts read closure bodies, which have no method site.
     facts = Corset.Package.package_facts([UseCases], [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)])
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
+    paired_site = only(site for site in facts.methods if site.method === only(Base.methods(UseCases.paired_counts)))
+    @test !isnothing(paired_site.node)
 end
 
 module WorldCases

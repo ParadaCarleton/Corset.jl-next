@@ -146,7 +146,8 @@ function fits(node::SyntaxNode, method::Method)::Bool
         keywords = Facts.kind_name(part) == "parameters"
         declared += keywords ? (source_name(method) == string(method.name) ? 0 : length(Facts.children_of(part)) + 1) : 1
     end
-    return declared >= length(Facts.tuple_parameters(method.sig)) - 1
+    # `nargs` counts arguments as source declares them: Julia expands `Vararg{T, N}` into `N` signature parameters.
+    return declared >= method.nargs - 1
 end
 
 """
