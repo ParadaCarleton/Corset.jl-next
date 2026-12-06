@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The effects engine is off for now: it runs for hours on large packages, about half of it in garbage collection. Rules of the `effects` and `lifecycle` stages report nothing, and `corset rules` shows them as `allow` ("effects engine off"). Corset warns when your config sets one of them by name.
 - The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.
 - New flag `--timings`: prints the seconds of each stage to standard error, the load of Corset in the second process included.
 - New group `restriction`: rules against idiomatic forms, off in every project kind. Turn each rule on by its level.

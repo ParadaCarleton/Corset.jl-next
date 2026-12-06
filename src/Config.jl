@@ -208,6 +208,12 @@ project_table(root::String)::Table = overlay(
     read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)),
 )
 
+"""
+Stages whose rules are off: effects engine runs for hours on large packages, half in GC. Lifecycle stage reads effects.
+Their rules report `allow`, so run skips both stages (`Engine.wants`). Engine code and its tests stay.
+"""
+const OFF_STAGES = (Stage.effects, Stage.lifecycle)
+
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
     project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
@@ -230,6 +236,7 @@ end
 
 """Level of `entry` under `settings`, and where it was set. Rule setting beats group setting; group setting beats preset."""
 function level_of(settings::Settings, entry::RuleEntry)::Tuple{Level.T, String}
+    entry.stage in OFF_STAGES && return Level.allow, "effects engine off"
     rule, group = string(entry.name), string(entry.group)
     haskey(settings.levels, rule) && return settings.levels[rule][1], "`$rule` set in $(settings.levels[rule][2])"
     haskey(settings.levels, group) && return settings.levels[group][1], "$group group set in $(settings.levels[group][2])"

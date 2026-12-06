@@ -9,7 +9,7 @@ module CLI
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
-using ..Config: ConfigError, Flags, Kind, Level
+using ..Config: Config, ConfigError, Flags, Kind, Level
 using ..Rules: Rules
 using ..Engine: Engine, Report, Analysis
 using ..Config: Settings
@@ -200,6 +200,13 @@ function budget_warning(report::Report)::Union{Nothing, String}
     return "corset: warning: effects work limit gave $budget blind $(budget == 1 ? "spot" : "spots"); calls to those methods trust `!` names (`possible`)"
 end
 
+"""Warning when config or flags of `settings` set rules of effects engine, which is off, by name to `warn` or `deny`."""
+function off_warning(settings::Settings)::Union{Nothing, String}
+    named = [string(entry.name) for entry in Rules.REGISTRY if entry.stage in Config.OFF_STAGES && first(get(settings.levels, string(entry.name), (Level.allow, ""))) != Level.allow]
+    isempty(named) && return nothing
+    return "corset: warning: effects engine is off, so $(join(("`$name`" for name in named), ", ")) report nothing"
+end
+
 """
 Throw `UsageError` when report file `output` cannot take report of `analyzed`: directory, missing parent directory, or
 analyzed source, also through link.
@@ -228,8 +235,9 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
     else
         open(io -> write_report(io, report, format), output, "w")
     end
-    warning = budget_warning(report)
-    isnothing(warning) || println(err, warning)
+    for warning in (off_warning(settings), budget_warning(report))
+        isnothing(warning) || println(err, warning)
+    end
     return Engine.failed(report) ? EXIT_FAIL : EXIT_PASS
 end
 

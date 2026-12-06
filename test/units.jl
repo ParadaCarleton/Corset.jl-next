@@ -738,7 +738,14 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     # `--syntax-only` sets rules whose findings read later stage to `allow`; rules that read syntax keep levels.
     quick = fixture_settings("library", Flags(; syntax_only = true))
     @test quick.syntax_only && level(quick, "approx-zero") == Level.deny && level(quick, "annotation") == level(library, "annotation")
-    @test Config.level_of(quick, entry(Symbol("hidden-input"))) == (Level.allow, "`hidden-input` set in --syntax-only")
+    @test Config.level_of(quick, entry(Symbol("overspecified-type"))) == (Level.allow, "`overspecified-type` set in --syntax-only")
+    # Effects engine is off: its rules report `allow` even when config names them, so run skips effects stage.
+    named = fixture_settings("library", Flags(; levels = ["hidden-input" => Level.deny]))
+    @test Config.level_of(named, entry(Symbol("hidden-input"))) == (Level.allow, "effects engine off")
+    @test Config.level_of(library, entry(Symbol("bang-convention"))) == (Level.allow, "effects engine off")
+    @test !Corset.Engine.needs_effects(named) && !Corset.Engine.needs_lifecycle(library)
+    @test Corset.CLI.off_warning(named) == "corset: warning: effects engine is off, so `hidden-input` report nothing"
+    @test isnothing(Corset.CLI.off_warning(library))
     # Kind flag gives package its kind and beats config; preset and fix tier follow it.
     @test fixture_settings("missing-kind", Flags(; kind = Kind.library)).kind == Kind.library
     scripted = fixture_settings("library", Flags(; kind = Kind.script))
