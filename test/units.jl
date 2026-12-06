@@ -1091,6 +1091,9 @@ end
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
     paired_site = only(site for site in facts.methods if site.method === only(Base.methods(UseCases.paired_counts)))
     @test !isnothing(paired_site.node)
+    # Inference reads source arguments of site: one here, though signature has two parameters.
+    @test !Corset.Inference.untyped(paired_site, false)
+    @test !Corset.Inference.forwards(paired_site)
 end
 
 module WorldCases
