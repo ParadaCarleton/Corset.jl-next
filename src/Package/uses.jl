@@ -5,7 +5,7 @@ const Origin = Union{Int, Symbol}
 const Uses = Dict{Origin, ArgumentUse}
 
 """Use without need: start of join (`record!`)."""
-const NO_USE = ArgumentUse(Any[])
+const NO_USE = ArgumentUse(Any[], Symbol[])
 
 """
 Locals of one lowered body, by slot: values each gets (`assigned`), origins (`Origin`) each holds, joined over every
@@ -144,10 +144,10 @@ end
 
 """Join `use` into entry `key` of `uses`; return whether entry grew."""
 function record!(uses::Uses, key::Origin, use::ArgumentUse)::Bool
-    old = get(uses, key, NO_USE).stored
-    stored = union(old, use.stored)
-    length(stored) == length(old) && return false
-    uses[key] = ArgumentUse(stored)
+    old = get(uses, key, NO_USE)
+    stored, properties = union(old.stored, use.stored), union(old.properties, use.properties)
+    length(stored) == length(old.stored) && length(properties) == length(old.properties) && return false
+    uses[key] = ArgumentUse(stored, properties)
     return true
 end
 
@@ -159,7 +159,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
     wrapper = Base.unwrap_unionall(type)
     wrapper isa DataType || return nothing
     (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
-    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field]) for field in fieldtypes(wrapper)]
+    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[]) for field in fieldtypes(wrapper)]
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
@@ -194,6 +194,19 @@ function targets!(targets::Targets, @nospecialize(callee::Any))::Vector{Method}
 end
 
 """
+Fields that `getproperty` or `getfield` call `callee` with field `name` reads from operand of `type`: constant name, field
+at constant position, or every field of concrete `type` for computed name. Unknown fields of other type: none.
+"""
+function read_fields(@nospecialize(callee::Any), name::Union{Nothing, Some{Any}}, @nospecialize(type::Type))::Vector{Symbol}
+    !isnothing(name) && something(name) isa Symbol && return Symbol[something(name)]
+    # Tuple field names are positions: wider tuple type keeps them.
+    (type isa DataType && isconcretetype(type) && !(type <: Tuple)) || return Symbol[]
+    position = callee === getfield && !isnothing(name) && something(name) isa Int ? something(name) : nothing
+    isnothing(position) || return 1 <= position <= fieldcount(type) ? Symbol[fieldname(type, position)] : Symbol[]
+    return collect(Symbol, fieldnames(type))
+end
+
+"""
 Steps of `method` with lowered `code` for `argument_uses`: fixed uses of operand origins, and links from origin to entry
 `key` of other methods. `targets!` gives package methods callee value can run.
 """
@@ -205,11 +218,16 @@ function use_steps!(code::AbstractVector{Any}, method::Method, targets::Targets,
         types = Type[operand_type(code, method, operand, origins) for (operand, origins) in zip(operands, held)]
         callee === Core.kwcall && length(operands) >= 2 && ((callee, head, operands, held, types) = (lowered_value(code, operands[2]), operands[2], operands[3:end], held[3:end], types[3:end]))
         push_field_uses!(fixed, callee, held, modules)
+        # Property read (`x.name`) needs type that has property: wider type need not.
+        if (callee === getproperty || callee === getfield) && length(operands) >= 2
+            read = read_fields(callee, constant_value(code, locals, operands[2]), types[1])
+            isempty(read) || foreach(origin -> push!(fixed, (origin, ArgumentUse(Any[], read))), held[1])
+        end
         # Result annotation lowers to `convert` to constant type: argument there must fit, as in field store.
         target = callee === convert && length(operands) == 2 ? constant_value(code, locals, operands[1]) : nothing
         if !isnothing(target) && something(target) isa Type
             for origin in held[2]
-                push!(fixed, (origin, ArgumentUse(Any[something(target)])))
+                push!(fixed, (origin, ArgumentUse(Any[something(target)], Symbol[])))
             end
         end
         constant = constant_value(code, locals, head)

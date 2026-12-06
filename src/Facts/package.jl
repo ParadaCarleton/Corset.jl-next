@@ -44,13 +44,15 @@ struct FieldIssue
 end
 
 """
-Use of package method argument that needs declared container type (`package` stage fact): body stores argument into
-struct field, or converts it (`convert`, result annotation), to type in `stored`. Use is direct, through closure that
-captures argument, or through argument of package callee. Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
+Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
+field, or converts it (`convert`, result annotation), to type in `stored`; or reads property of argument named in
+`properties` (`x.name`, `getfield(x, :name)`; `getfield(x, 1)` names field 1, computed name names every field). Use is direct, through closure that captures argument, or through
+argument of package callee. Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
 """
 struct ArgumentUse
     stored::Vector{Any}
+    properties::Vector{Symbol}
 end
 
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""

@@ -2,7 +2,7 @@
 """Package whose annotations name what code needs, or fast paths beside generic methods."""
 module OverspecifiedTypeNegative
 
-export scale, norm2, encode, zero_of, half, bounded, anything, Counter, Geometry, generic
+export scale, norm2, area, reduced, labeled, painted, zero_of, half, bounded, anything, Counter, Geometry, generic
 
 """Scaled copy of values."""
 scale(values::AbstractVector{<:Real}, factor::Real) = values .* factor
@@ -11,8 +11,20 @@ scale(values::AbstractVector{<:Real}, factor::Real) = values .* factor
 norm2(values::AbstractVector) = sqrt(sum(abs2, values))
 norm2(values::Vector{Float64}) = sqrt(sum(abs2, values))
 
-"""Flags, bytes, characters, text and C integers pass."""
-encode(flag::Bool, byte::UInt8, letter::Char, text::String, code::Cint) = (flag, byte, letter, text, code)
+"""Area of circle; abstract annotation passes."""
+area(radius::AbstractFloat) = pi * radius^2
+
+"""Reduction by `sum`; type with one value passes."""
+reduced(::typeof(sum), values::AbstractVector) = sum(values)
+
+"""Name with tag; concrete types without wider type of same shape pass."""
+labeled(name::Symbol, tag::Some{Symbol}, parent::Nothing) = name
+
+"""Colors to paint."""
+@enum Color red green
+
+"""Painted color; enum and `Bool` pass."""
+painted(color::Color, bright::Bool) = color
 
 """Exact type and value parameters pass."""
 zero_of(::Type{Float64}, ::Val{3}) = 0.0
@@ -64,12 +76,6 @@ copied_names(names::Vector{Symbol}) = convert(Vector{Symbol}, names)
 """Names through `names_or_flag`, whose parameter type needs argument type."""
 forwarded_names(names::Vector{Symbol}) = names_or_flag(names)
 
-"""First item; rule reads no `where` inside annotation."""
-first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
-
-"""First item of first reference; rule reads no `where` inside annotation."""
-first_ref(items::Vector{Ref{T}} where {T}) = first(items)[]
-
 """Own `Vector` type; annotation names it, not Base `Vector`."""
 module Geometry
 export Vector, squared
@@ -83,5 +89,12 @@ end
 """Squared length."""
 squared(vector::Vector) = vector.x^2 + vector.y^2
 end
+
+"""Two floats through alias of `Vararg`: fix has no element type to replace, so it passes."""
+const TwoFloats = Vararg{Float64, 2}
+paired_alias(xs::TwoFloats) = xs
+
+"""No floats: `Vararg{Float64, 0}` fills no position of signature, so annotation rejects no caller."""
+no_floats(xs::Vararg{Float64, 0}) = xs
 
 end

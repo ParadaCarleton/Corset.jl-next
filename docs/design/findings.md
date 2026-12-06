@@ -94,7 +94,7 @@ Preset over groups and fix tier. Answers "who uses this code?"
 Each fix declares tier by risk to callers; one setting picks highest tier applied automatically. Test: would anyone's code need to change?
 
 - `safe`: proven equivalent, or fixes definite bug inside method (`where-binding` parentheses, `untyped-empty` on local array).
-- `likely`: changes types callers see (`overspecified-type`: `::Float64` → `::Real`).
+- `likely`: changes types callers see (`overspecified-type`: `::Float64` → `::Number`).
 - `breaking`: changes public API (`type-disruption` adds array-type parameter). Ratchet absorbs new findings.
 - `manual`: needs human choice (new name, sum type). Shown, never applied. Later: prompt for choice in CLI, or hand off to LLM.
 

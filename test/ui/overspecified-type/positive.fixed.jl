@@ -3,48 +3,48 @@
 """Package whose functions annotate narrower types than their code needs."""
 module OverspecifiedTypePositive
 
-export scale, area, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
+export scale, encode, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
 public counted, sizes, members, mean
 
 """Scaled copy of values."""
-scale(values::AbstractVector{<:Real}, factor::Real) = values .* factor
+scale(values::AbstractVector{<:Number}, factor::Number) = values .* factor
 
-"""Area of circle."""
-area(radius::Real) = pi * radius^2
+"""Bytes, characters, text and C integers widen too; `Bool` flag passes."""
+encode(flag::Bool, byte::Number, letter::AbstractChar, text::AbstractString, code::Number) = (flag, byte, letter, text, code)
 
 """Sum of counts."""
-total(counts::AbstractDict{String, <:Integer}) = sum(values(counts))
+total(counts::AbstractDict{<:AbstractString, <:Number}) = sum(values(counts))
 
 """Midpoint of two integers."""
-middle(low::Integer, high::Real) = (low + high) / 2
+middle(low::Number, high::Number) = (low + high) / 2
 
 """Half sum of pair, times weight."""
-weighted(pair::NTuple{2, Real}; weight::Real = 1.0f0) = weight * sum(pair) / 2
+weighted(pair::Tuple{Number, Number}; weight::Number = 1.0f0) = weight * sum(pair) / 2
 
 """Whether value is present."""
-present(value::Union{Nothing, Real}) = value !== nothing
+present(value::Union{Nothing, Number}) = value !== nothing
 
 """Row count of grid."""
 rows(grid::AbstractMatrix{<:Real}) = size(grid, 1)
 
 """Sum of absolute values."""
-absolute(values::AbstractVector{<:Real}) = sum(abs, values)
+absolute(values::AbstractVector{<:Number}) = sum(abs, values)
 
 """Count plus start; two methods, one report per annotation."""
-counted(items::AbstractVector{<:Integer}, start::Integer = 0) = start + length(items)
+counted(items::AbstractVector{<:Number}, start::Number = 0) = start + length(items)
 
 """Point in plane; inner constructor takes only `Float64`."""
 struct Point
     x::Float64
     y::Float64
-    Point(x::Real, y::Real) = new(x, y)
+    Point(x::Number, y::Number) = new(x, y)
 end
 
 """Member count of vector or set."""
-members(collection::Union{AbstractVector, AbstractSet}) = length(collection)
+members(collection::Union{AbstractSet, AbstractVector}) = length(collection)
 
 """Mean of values with float elements."""
-mean(values::AbstractVector{<:Real}) = sum(values) / length(values)
+mean(values::AbstractVector{<:Number}) = sum(values) / length(values)
 
 """Power of base; widened method would overlap `Integer` method, so call `power(2, 3)` becomes ambiguous."""
 power(base::Float64, exponent::Int) = base^exponent
@@ -54,25 +54,25 @@ power(base::Integer, exponent) = base^exponent
 code(value::Int8) = 1
 code(value::Int) = 2
 
-"""Rounded value; widened methods nest, `Integer` inside `Real`, so dispatch keeps both."""
-rounded(value::Real) = round(Int, value)
+"""Rounded value; widened `Float64` method nests `Integer` method, so dispatch keeps both."""
+rounded(value::Number) = round(Int, value)
 rounded(value::Integer) = value
 
 """Length of values; private helper takes only `Vector{Float64}`, so public function does too."""
 forwarded(values) = forwarded_length(values)
-forwarded_length(values::AbstractVector{<:Real}) = length(values)
+forwarded_length(values::AbstractVector{<:Number}) = length(values)
 
 """Private helper."""
-helper(x::Real) = 2x
+helper(x::Number) = 2x
 
 """Private struct; its constructor takes only `Float64`."""
 struct Hidden
     value::Float64
-    Hidden(value::Real) = new(value)
+    Hidden(value::Number) = new(value)
 end
 
 """Lengths of named groups."""
-sizes(groups::AbstractDict{Symbol, <:AbstractVector{<:Real}}) = Dict(name => length(group) for (name, group) in groups)
+sizes(groups::AbstractDict{Symbol, <:AbstractVector{<:Number}}) = Dict(name => length(group) for (name, group) in groups)
 
 """Half of float, else zero; widened private `halved` would change `applicable` answer, so fix is manual."""
 halve(x) = Base.applicable(halved, x) ? halved(x) : 0
@@ -111,16 +111,16 @@ doubled(x) = applicable(doubler, x) ? doubler(x) : 0
 
 
 """Count as float; result annotation converts number by value, so `Real` caller fits."""
-as_float(count::Real)::Float64 = count
+as_float(count::Number)::Float64 = count
 
 """Appends one; resized argument widens container and element type."""
-appended(items::AbstractVector{<:Real}) = push!(items, 1.0)
+appended(items::AbstractVector{<:Number}) = push!(items, 1.0)
 
 """Appends one through bounded element type: argument type is `UnionAll`, widened as whole."""
-appended_bound(items::AbstractVector{<:Real}) = push!(items, 1.0)
+appended_bound(items::AbstractVector{<:Number}) = push!(items, 1.0)
 
 """Appends zero to each row; rows and outer container widen."""
-function padded(rows::AbstractVector{<:AbstractVector{<:Real}})
+function padded(rows::AbstractVector{<:AbstractVector{<:Number}})
     for row in rows
         push!(row, 0.0)
     end
@@ -128,7 +128,7 @@ function padded(rows::AbstractVector{<:AbstractVector{<:Real}})
 end
 
 """Tags float vector after append; widened method nests integer method."""
-tagged(items::AbstractVector{<:Real}) = (push!(items, 1.0); :float)
+tagged(items::AbstractVector{<:Number}) = (push!(items, 1.0); :float)
 tagged(items::AbstractVector{<:Integer}) = :integer
 
 """Registers name; inserted dictionary widens."""
@@ -140,19 +140,19 @@ collect_into(items::AbstractVector{Any}, values) = foreach(value -> push!(items,
 """Forwards resized vector to package function."""
 forward_into(items::AbstractVector{Any}) = collect_into(items, (1, 2))
 
-"""Float vector under alias name; fix keeps alias, which overlaps abstract method, so fixes are manual."""
+"""Float vector under alias name; both methods widen to same signature, so fixes are manual."""
 const FloatValues = Vector{Float64}
 aliased(values::FloatValues, factor::Float64) = factor
 aliased(values::AbstractVector{Float64}, factor::Int) = factor
 
-"""Shapes values; fixed signature keeps dotted names, literals, `where` and method variables."""
-shaped(cell::Base.RefValue{<:Real}, mode::Tuple{Val{:fast}, AbstractArray{<:Real, 2}}, pair::Tuple{Real, T}, table::AbstractDict{<:Real, Ref{U} where {U <: Integer}}) where {T} = pair
+"""Shapes values; fixed signature keeps literals, `where` and method variables."""
+shaped(cell::Ref{<:Number}, mode::Tuple{Val{:fast}, AbstractMatrix{<:Number}}, pair::Tuple{Number, T}, table::(AbstractDict{<:Number, Ref{U} where U<:Integer})) where {T} = pair
 
-"""Picks first; call inside annotation leaves fixed signature unknown, so both fixes are manual."""
+"""Picks first; both methods widen to `Tuple{Number, Val{2}}`, so fixes are manual."""
 picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
 picked(pair::Tuple{Int, Val{2}}) = pair[1]
 
-"""Module without `AbstractVector`: widened annotation names no binding there, so fix is manual."""
+"""Module without `Base` binding: fix cannot name `Base.AbstractVector`, so it is manual."""
 baremodule Bare
 import Base: Vector, Int, first
 """First item."""
@@ -160,43 +160,60 @@ head(items::Vector{Int}) = first(items)
 end
 
 TagType = Int
-"""Tags pair; `TagType` can change after definition, so fixed signature is unknown and both fixes are manual."""
-tupled(pair::Tuple{TagType, Float64}) = :tagged
-tupled(pair::Tuple{Signed, Int}) = :signed
+"""Tags pair; signature holds `Int`, which `TagType` names at definition; `Tuple` head rules out `Vararg`."""
+tupled(pair::Tuple{Number, Number}) = :tagged
+tupled(pair::Tuple{Signed, Number}) = :signed
 
-"""Scales count; `Float64` fix makes `scaled(1, "x", 1)` ambiguous, with or without `Int` fix, so both are manual."""
-scaled(count::Integer, label::String, factor::Float64) = count
+"""Scales count; `factor` fix makes `scaled(1, "x", 1)` ambiguous, so fixes are manual."""
+scaled(count::Int, label::String, factor::Float64) = count
 scaled(count::Signed, label::String, factor::Int) = count
 
 """Steps count; `step` and `factor` fixes together make `stepped(1, 0x01, 1)` ambiguous, so both are manual."""
-stepped(count::Integer, step::Int, factor::Float64) = count
+stepped(count::Int, step::Int, factor::Float64) = count
 stepped(count::Signed, step::UInt8, factor::Signed) = count
 
 """First of six; two methods have 12 fixes, too many combinations to check, so each fix is manual."""
 sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
 sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
 
-"""Module whose `Real` names no type: fixed bound is unknown, so fix is manual."""
-module NoReal
-const Real = 1
+"""Module whose `Number` names no type: fix names `Core.Number`."""
+module NoNumber
+const Number = 1
 """First item."""
-first_real(items::Vector{Float64}) = first(items)
-end
-
-"""Module whose `Integer` names no type: fixed annotation would break definition, so fixes are manual."""
-module NoInteger
-const Integer = 1
-"""Same count."""
-same(count::Int) = count
+first_number(items::AbstractVector{<:Core.Number}) = first(items)
 """Keyword count."""
-counted(; count::Int = 1) = count
+counted(; count::Core.Number = 1) = count
 end
 
-"""Module whose `AbstractVector` names no type: Julia rejects fixed annotation, so fix is manual."""
+"""Module whose `AbstractVector` names no type: fix names `Base.AbstractVector`."""
 module NoVector
 const AbstractVector = 1
 """First item."""
-first_item(items::Vector{Float64}) = first(items)
+first_item(items::Base.AbstractVector{<:Number}) = first(items)
 end
+
+"""First item; `where` inside annotation widens too."""
+first_of(items::(Union{AbstractSet{T}, AbstractVector{T}} where T)) = first(items)
+
+"""Shape with concrete subtype; method on subtype widens to `Shape`, but body reads `radius`, so fix is manual."""
+abstract type Shape end
+"""Circle of radius."""
+struct Circle <: Shape
+    radius::Float64
+end
+"""Circumference of circle."""
+circumference(circle::Circle) = 2pi * circle.radius
+"""Radius of circle, read by field position: wider type need not have field 1, so fix is manual."""
+radius(circle::Circle) = getfield(circle, 1)
+
+"""Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
+tabled(pairs::Pair{<:AbstractString}...) = Dict(pairs)
+
+"""Pair of floats as fixed-count vararg; fix widens element type and keeps count."""
+paired(xs::Vararg{Number, 2}) = xs
+
+OneFloat = Vararg{Float64, 1}
+"""Packs one float into tuple; `OneFloat` is not constant and holds `Vararg`, so fix is manual."""
+packed(xs::OneFloat) = xs
 
 end

@@ -2,14 +2,14 @@
 """Package whose functions annotate narrower types than their code needs."""
 module OverspecifiedTypePositive
 
-export scale, area, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
+export scale, encode, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
 public counted, sizes, members, mean
 
 """Scaled copy of values."""
 scale(values::Vector{Float64}, factor::Float64) = values .* factor
 
-"""Area of circle."""
-area(radius::AbstractFloat) = pi * radius^2
+"""Bytes, characters, text and C integers widen too; `Bool` flag passes."""
+encode(flag::Bool, byte::UInt8, letter::Char, text::String, code::Cint) = (flag, byte, letter, text, code)
 
 """Sum of counts."""
 total(counts::Dict{String, Int}) = sum(values(counts))
@@ -53,9 +53,9 @@ power(base::Integer, exponent) = base^exponent
 code(value::Int8) = 1
 code(value::Int) = 2
 
-"""Rounded value; widened methods nest, `Integer` inside `Real`, so dispatch keeps both."""
+"""Rounded value; widened `Float64` method nests `Integer` method, so dispatch keeps both."""
 rounded(value::Float64) = round(Int, value)
-rounded(value::Int) = value
+rounded(value::Integer) = value
 
 """Length of values; private helper takes only `Vector{Float64}`, so public function does too."""
 forwarded(values) = forwarded_length(values)
@@ -128,7 +128,7 @@ end
 
 """Tags float vector after append; widened method nests integer method."""
 tagged(items::Vector{Float64}) = (push!(items, 1.0); :float)
-tagged(items::AbstractVector{Int}) = :integer
+tagged(items::AbstractVector{<:Integer}) = :integer
 
 """Registers name; inserted dictionary widens."""
 register(table::Dict{Symbol, Any}, name::Symbol) = (table[name] = nothing; table)
@@ -139,19 +139,19 @@ collect_into(items::Vector{Any}, values) = foreach(value -> push!(items, value),
 """Forwards resized vector to package function."""
 forward_into(items::Vector{Any}) = collect_into(items, (1, 2))
 
-"""Float vector under alias name; fix keeps alias, which overlaps abstract method, so fixes are manual."""
+"""Float vector under alias name; both methods widen to same signature, so fixes are manual."""
 const FloatValues = Vector{Float64}
 aliased(values::FloatValues, factor::Float64) = factor
 aliased(values::AbstractVector{Float64}, factor::Int) = factor
 
-"""Shapes values; fixed signature keeps dotted names, literals, `where` and method variables."""
+"""Shapes values; fixed signature keeps literals, `where` and method variables."""
 shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
 
-"""Picks first; call inside annotation leaves fixed signature unknown, so both fixes are manual."""
+"""Picks first; both methods widen to `Tuple{Number, Val{2}}`, so fixes are manual."""
 picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
 picked(pair::Tuple{Int, Val{2}}) = pair[1]
 
-"""Module without `AbstractVector`: widened annotation names no binding there, so fix is manual."""
+"""Module without `Base` binding: fix cannot name `Base.AbstractVector`, so it is manual."""
 baremodule Bare
 import Base: Vector, Int, first
 """First item."""
@@ -159,11 +159,11 @@ head(items::Vector{Int}) = first(items)
 end
 
 TagType = Int
-"""Tags pair; `TagType` can change after definition, so fixed signature is unknown and both fixes are manual."""
+"""Tags pair; signature holds `Int`, which `TagType` names at definition; `Tuple` head rules out `Vararg`."""
 tupled(pair::Tuple{TagType, Float64}) = :tagged
 tupled(pair::Tuple{Signed, Int}) = :signed
 
-"""Scales count; `Float64` fix makes `scaled(1, "x", 1)` ambiguous, with or without `Int` fix, so both are manual."""
+"""Scales count; `factor` fix makes `scaled(1, "x", 1)` ambiguous, so fixes are manual."""
 scaled(count::Int, label::String, factor::Float64) = count
 scaled(count::Signed, label::String, factor::Int) = count
 
@@ -175,27 +175,44 @@ stepped(count::Signed, step::UInt8, factor::Signed) = count
 sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
 sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
 
-"""Module whose `Real` names no type: fixed bound is unknown, so fix is manual."""
-module NoReal
-const Real = 1
+"""Module whose `Number` names no type: fix names `Core.Number`."""
+module NoNumber
+const Number = 1
 """First item."""
-first_real(items::Vector{Float64}) = first(items)
-end
-
-"""Module whose `Integer` names no type: fixed annotation would break definition, so fixes are manual."""
-module NoInteger
-const Integer = 1
-"""Same count."""
-same(count::Int) = count
+first_number(items::Vector{Float64}) = first(items)
 """Keyword count."""
 counted(; count::Int = 1) = count
 end
 
-"""Module whose `AbstractVector` names no type: Julia rejects fixed annotation, so fix is manual."""
+"""Module whose `AbstractVector` names no type: fix names `Base.AbstractVector`."""
 module NoVector
 const AbstractVector = 1
 """First item."""
 first_item(items::Vector{Float64}) = first(items)
 end
+
+"""First item; `where` inside annotation widens too."""
+first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
+
+"""Shape with concrete subtype; method on subtype widens to `Shape`, but body reads `radius`, so fix is manual."""
+abstract type Shape end
+"""Circle of radius."""
+struct Circle <: Shape
+    radius::Float64
+end
+"""Circumference of circle."""
+circumference(circle::Circle) = 2pi * circle.radius
+"""Radius of circle, read by field position: wider type need not have field 1, so fix is manual."""
+radius(circle::Circle) = getfield(circle, 1)
+
+"""Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
+tabled(pairs::Pair{String}...) = Dict(pairs)
+
+"""Pair of floats as fixed-count vararg; fix widens element type and keeps count."""
+paired(xs::Vararg{Float64, 2}) = xs
+
+OneFloat = Vararg{Float64, 1}
+"""Packs one float into tuple; `OneFloat` is not constant and holds `Vararg`, so fix is manual."""
+packed(xs::OneFloat) = xs
 
 end

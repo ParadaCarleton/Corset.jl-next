@@ -1087,6 +1087,18 @@ module UseCases
     wrapped(items::Vector{Int}) = Wrapped(items)
     shaped(items::Vector{Int}) = Shape(items)
     pushed(items::Vector{Int}) = (push!(items, 1); nothing)
+    # Property reads: direct, through package callee, through closure capture, by `getfield`.
+    read_value(entry::Entry) = entry.value
+    read_through(entry::Entry) = read_value(entry)
+    read_captured(entry::Entry, keys::Vector{Int}) = map(key -> entry.value, keys)
+    read_field(entry::Entry) = getfield(entry, :value)
+    # Field read by position names that field; computed name names every field.
+    read_position(entry::Entry) = getfield(entry, 1)
+    read_computed(entry::Entry, name::Symbol) = getfield(entry, name)
+    # No field 2, tuple position, abstract type: no field to name.
+    read_missing(entry::Entry) = getfield(entry, 2)
+    read_tuple(pair::Tuple{Int, Int}) = getfield(pair, 1)
+    read_abstract(shape::Shape, name::Symbol) = getfield(shape, name)
 end
 
 @testset "argument uses" begin
@@ -1103,6 +1115,11 @@ end
     blind = [UseCases.by_module, UseCases.splatted, UseCases.into_vararg, UseCases.by_keyword, UseCases.nested, UseCases.each_closure, UseCases.malformed, UseCases.self_assigned, UseCases.self_applied]
     @test all(f -> isnothing(use(f, 1)), blind) && isnothing(use(UseCases.by_argument, 2)) && isnothing(use(UseCases.converted, 2))
     @test all(f -> isnothing(use(f, 1)), [UseCases.built, UseCases.wrapped, UseCases.shaped, UseCases.pushed])
+    property_names(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.properties
+    @test all(f -> property_names(use(f, 1)) == [:value], [UseCases.read_value, UseCases.read_through, UseCases.read_captured, UseCases.read_field, UseCases.read_position, UseCases.read_computed])
+    @test all(f -> isnothing(use(f, 1)), [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract])
+    @test isempty(property_names(use(UseCases.stored, 1)))
+    @test isnothing(use(UseCases.read_captured, 2))
     # Package facts read closure bodies, which have no method site.
     facts = Corset.Package.package_facts([UseCases], [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)])
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
