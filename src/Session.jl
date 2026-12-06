@@ -75,8 +75,7 @@ function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothin
     report = Engine.report(Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...)
     # Journal that holds no crash serves no later run.
     isempty(unfinished(records(journal))) && rm(journal; recursive = true)
-    warning = CLI.budget_warning(report)
-    isnothing(warning) || println(stderr, warning)
+    foreach(warning -> println(stderr, warning), CLI.warnings(report))
     return report
 end
 

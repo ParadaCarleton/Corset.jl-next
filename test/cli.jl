@@ -122,6 +122,11 @@ end
         @test occursin("applied 1 edits", err) && code == 1
         @test startswith(read(joinpath(directory, "a.jl"), String), "(f(x::T)::T) where T = x\n")
         @test occursin("wrote 1 findings", corset("baseline", directory, "-A", "one-letter")[3])
+        # Baseline keeps entries of rules run leaves unchecked: effects engine is off, so it retires no `hidden-input`.
+        open(io -> write(io, "\n[[finding]]\ncount = 1\ndefinition = \"\"\nfile = \"a.jl\"\nrule = \"hidden-input\"\nsnippet = \"kept\"\n"), joinpath(directory, "corset-baseline.toml"), "a")
+        kept = corset("baseline", directory, "-A", "one-letter", "-D", "hidden-input")[3]
+        @test occursin("effects engine is off, so `hidden-input` report nothing", kept) && occursin("wrote 2 findings", kept)
+        @test occursin("snippet = \"kept\"", read(joinpath(directory, "corset-baseline.toml"), String))
         @test first(corset("check", directory, "-A", "one-letter")) == 0
         write(joinpath(directory, "a.jl"), "x = 1\n")
         stale = corset("check", directory, "--format", "sarif", "-A", "one-letter")
@@ -363,7 +368,10 @@ end
         # `--timings` adds stage times to stderr and keeps report.
         timed_code, timed_out, timed_err = corset("check", package, "--timings")
         @test (timed_code, timed_out) == (code, out)
-        @test timing_rows(timed_err) == ["discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules"]
+        @test timing_rows(timed_err) == ["discovery", "package load", "inference", "external", "rules"]
+        # `--effects` runs effects engine and lifecycle stage; it and `--no-effects` together are usage error.
+        @test timing_rows(corset("check", package, "--timings", "--effects")[3]) == ["discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules"]
+        @test first(corset("check", package, "--effects", "--no-effects")) == 2
         @test occursin("warning[internal-access]: `Base.unwrap_unionall` is internal to `Base`\n --> src/Ambiguous.jl:5:25", out)
         # Access in file outside checked path drops.
         @test !occursin("internal-access", corset("check", joinpath(package, "src", "side.jl"))[2])
@@ -650,7 +658,7 @@ end
                 fresh = launched("check", root, "-A", "annotation", "--timings", "--no-cache")
                 @test fresh[1:2] == (code, out)
                 # Crash journal of relaunched process serves as method store; run without cache fills none.
-                @test timing_rows(fresh[3]) == ["environment", "package images", "load Corset", "discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules", "analysis process"]
+                @test timing_rows(fresh[3]) == ["environment", "package images", "load Corset", "discovery", "package load", "inference", "external", "rules", "analysis process"]
                 # Copy elsewhere reuses environment and analysis of `root`: key names root by anchor, and skips Corset
                 # root, which holds `root`.
                 mktempdir() do elsewhere

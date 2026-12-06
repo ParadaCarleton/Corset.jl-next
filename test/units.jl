@@ -339,11 +339,11 @@ const SYNTAX_ONLY = Corset.Config.Flags(;
     @test Facts.RuleEntry(:same, Group.readability, Int[], Facts.Stage.syntax, identity).fix_stage == Facts.Stage.syntax
     @test Facts.RuleEntry(:later, Group.readability, Int[], Facts.Stage.syntax, Facts.Stage.inference, identity).fix_stage == Facts.Stage.inference
     # `annotation` alone needs inference facts for its fix, though its findings read syntax only.
-    alone = Dict{String, Tuple{Level.T, String}}(string(rule.name) => (Level.allow, "test") for rule in REGISTRY if rule.name != :annotation)
-    settings = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = alone, deny_warnings = false, syntax_only = false, bans = Facts.Ban[])
+    alone = Dict{String, Config.LevelSetting}(string(rule.name) => Config.LevelSetting(Level.allow, "test") for rule in REGISTRY if rule.name != :annotation)
+    settings = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = alone, deny_warnings = false, syntax_only = false, effects = false, bans = Facts.Ban[])
     @test Corset.Engine.wants(settings, Facts.Stage.inference)
     @test Corset.Engine.needs_package(settings)
-    none = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = merge(alone, Dict("annotation" => (Level.allow, "test"))), deny_warnings = false, syntax_only = false, bans = Facts.Ban[])
+    none = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = merge(alone, Dict("annotation" => Config.LevelSetting(Level.allow, "test"))), deny_warnings = false, syntax_only = false, effects = false, bans = Facts.Ban[])
     @test !Corset.Engine.wants(none, Facts.Stage.inference)
     @test !Corset.Engine.needs_package(none)
 end
@@ -739,13 +739,22 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     quick = fixture_settings("library", Flags(; syntax_only = true))
     @test quick.syntax_only && level(quick, "approx-zero") == Level.deny && level(quick, "annotation") == level(library, "annotation")
     @test Config.level_of(quick, entry(Symbol("overspecified-type"))) == (Level.allow, "`overspecified-type` set in --syntax-only")
-    # Effects engine is off: its rules report `allow` even when config names them, so run skips effects stage.
+    # Effects engine starts off: its rules report `allow` even when config names them, so run skips effects stage.
     named = fixture_settings("library", Flags(; levels = ["hidden-input" => Level.deny]))
-    @test Config.level_of(named, entry(Symbol("hidden-input"))) == (Level.allow, "effects engine off")
+    @test !named.effects && Config.level_of(named, entry(Symbol("hidden-input"))) == (Level.allow, "effects engine off")
     @test Config.level_of(library, entry(Symbol("bang-convention"))) == (Level.allow, "effects engine off")
     @test !Corset.Engine.needs_effects(named) && !Corset.Engine.needs_lifecycle(library)
-    @test Corset.CLI.off_warning(named) == "corset: warning: effects engine is off, so `hidden-input` report nothing"
+    @test Config.unrun_rules(named, REGISTRY) == [Symbol("hidden-input")] && isempty(Config.unrun_rules(library, REGISTRY))
+    @test Corset.CLI.off_warning(named) == "corset: warning: effects engine is off, so `hidden-input` report nothing; pass `--effects` to run it"
     @test isnothing(Corset.CLI.off_warning(library))
+    # `--effects` turns engine on; config key `effects` too, and flag beats it.
+    running = fixture_settings("library", Flags(; levels = ["hidden-input" => Level.deny], effects = true))
+    @test level(running, "hidden-input") == Level.deny && Corset.Engine.needs_effects(running) && isempty(Config.unrun_rules(running, REGISTRY))
+    @test fixture_settings("effects").effects && !fixture_settings("effects", Flags(; effects = false)).effects
+    @test Corset.CLI.effects_option(Dict{String, Any}("effects" => true, "no-effects" => false)) === true
+    @test Corset.CLI.effects_option(Dict{String, Any}("effects" => false, "no-effects" => true)) === false
+    @test isnothing(Corset.CLI.effects_option(Dict{String, Any}("effects" => false, "no-effects" => false)))
+    @test_throws Corset.CLI.UsageError Corset.CLI.effects_option(Dict{String, Any}("effects" => true, "no-effects" => true))
     # Kind flag gives package its kind and beats config; preset and fix tier follow it.
     @test fixture_settings("missing-kind", Flags(; kind = Kind.library)).kind == Kind.library
     scripted = fixture_settings("library", Flags(; kind = Kind.script))

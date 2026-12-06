@@ -105,7 +105,7 @@ function package_workload()::Nothing
     path = joinpath(@__DIR__, "PackageSample.jl")
     files = [Syntax.parse_file(path, read(path, String), Facts.Role.package)]
     package = Package.package_facts([PackageSample], files)
-    # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off (`Config.OFF_STAGES`).
+    # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off by default.
     mktempdir() do cache
         Engine.stage_facts(path, package, files, true, false, false, cache, nothing, nothing, nothing)
         _, saved = Engine.read_store(path, package, files, cache)
@@ -116,7 +116,7 @@ function package_workload()::Nothing
         settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
         loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[])
         facts, _ = Engine.analyze_loaded(path, settings, cache, mktempdir(), nothing, loaded)
-        isnothing(facts.effects) || error("precompile workload: package analysis ran effects stage, which is off")
+        isnothing(facts.effects) || error("precompile workload: package analysis ran effects stage, which is off by default")
     end
     return nothing
 end

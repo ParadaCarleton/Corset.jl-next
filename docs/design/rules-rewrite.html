@@ -1876,6 +1876,7 @@ Build holds file lock. Next run removes lock of dead process at once when lock i
 <li><code>--confidence definite|possible</code>; <code>--format text|json|sarif</code>; <code>--no-cache</code>; <code>--timings</code>.</li>
 <li><code>--kind library|application|script</code> beats config and checks package without config.</li>
 <li><code>--output &lt;file&gt;</code> for <code>check</code> writes report file. Analyzed source as report file fails, also through link.</li>
+<li>Effects engine is off by default (<code>Config.EFFECTS_DEFAULT</code>): its stages run only under config <code>effects = true</code> or <code>--effects</code>. Off, rules of <code>effects</code> and <code>lifecycle</code> stages read <code>allow</code>.</li>
 <li><code>--syntax-only</code> for <code>check</code> sets rules whose findings read later stage to <code>allow</code>. Package does not load, and fixes of later stages stay out.</li>
 <li><code>--tier safe|likely|breaking</code> for <code>fix</code>.</li>
 </ul>
