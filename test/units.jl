@@ -1096,6 +1096,20 @@ end
     @test !Corset.Inference.forwards(paired_site)
 end
 
+module VarargCases
+    # Julia expands fixed-count `Vararg` into two signature parameters; definition declares one argument.
+    paired_counts(counts::Vararg{Int, 2}) = counts
+end
+
+@testset "fixed-count Vararg through inference" begin
+    files = [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)]
+    facts = Corset.Package.package_facts([VarargCases], files)
+    @test !isnothing(only(site for site in facts.methods if site.method.name === :paired_counts).node)
+    # Inference reads source arguments of site: slice past one declared argument threw.
+    _, spots, _, _ = Corset.Inference.infer_package(facts, files, nothing, nothing)
+    @test isempty(spots)
+end
+
 module WorldCases
     struct Point end
     shown(::Point) = 1
