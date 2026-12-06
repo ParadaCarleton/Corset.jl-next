@@ -111,6 +111,7 @@ Flags:
 - `--confidence definite|possible`; `--format text|json|sarif`; `--no-cache`; `--timings`.
 - `--kind library|application|script` beats config and checks package without config.
 - `--output <file>` for `check` writes report file. Analyzed source as report file fails, also through link.
+- Effects engine is off by default (`Config.EFFECTS_DEFAULT`): its stages run only under config `effects = true` or `--effects`. Off, rules of `effects` and `lifecycle` stages read `allow`.
 - `--syntax-only` for `check` sets rules whose findings read later stage to `allow`. Package does not load, and fixes of later stages stay out.
 - `--tier safe|likely|breaking` for `fix`.
 

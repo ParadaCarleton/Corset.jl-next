@@ -9,7 +9,7 @@ module CLI
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
-using ..Config: ConfigError, Flags, Kind, Level
+using ..Config: Config, ConfigError, Flags, Kind, Level
 using ..Rules: Rules
 using ..Engine: Engine, Report, Analysis
 using ..Config: Settings
@@ -119,6 +119,12 @@ function argument_settings()::ArgParseSettings
             "--timings"
             help = "print seconds of each stage to standard error as it ends"
             action = :store_true
+            "--effects"
+            help = "run effects engine and its rules; config `effects` sets default"
+            action = :store_true
+            "--no-effects"
+            help = "skip effects engine and its rules"
+            action = :store_true
         end
     end
     @add_arg_table! settings["check"] begin
@@ -200,6 +206,23 @@ function budget_warning(report::Report)::Union{Nothing, String}
     return "corset: warning: effects work limit gave $budget blind $(budget == 1 ? "spot" : "spots"); calls to those methods trust `!` names (`possible`)"
 end
 
+"""Warning when config or flags of `settings` set rules of effects engine by name, though engine is off (`unrun_rules`)."""
+function off_warning(settings::Settings)::Union{Nothing, String}
+    named = Config.unrun_rules(settings, Rules.REGISTRY)
+    isempty(named) && return nothing
+    return "corset: warning: effects engine is off, so $(join(("`$name`" for name in named), ", ")) report nothing; pass `--effects` to run it"
+end
+
+"""Warnings of run that gave `report`, as `corset check` and `Corset.check` print them: `off_warning`, `budget_warning`."""
+warnings(report::Report)::Vector{String} = String[something(warning) for warning in (off_warning(report.settings), budget_warning(report)) if !isnothing(warning)]
+
+"""Effects switch of parsed `options`: `--effects` on, `--no-effects` off, neither leaves config to decide. Both throw."""
+function effects_option(options::AbstractDict{String, Any})::Union{Nothing, Bool}
+    on, off = options["effects"]::Bool, options["no-effects"]::Bool
+    on && off && throw(UsageError("give one of --effects and --no-effects"))
+    return on ? true : off ? false : nothing
+end
+
 """
 Throw `UsageError` when report file `output` cannot take report of `analyzed`: directory, missing parent directory, or
 analyzed source, also through link.
@@ -218,7 +241,9 @@ Finish `command` on `analyzed` under `settings`: write baseline, or write report
 """
 function finish(command::String, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
     if command == "baseline"
-        println(err, "corset: wrote ", Engine.baseline(analyzed), " findings to ", Baseline.FILE)
+        warning = off_warning(settings)
+        isnothing(warning) || println(err, warning)
+        println(err, "corset: wrote ", Engine.baseline(settings, analyzed), " findings to ", Baseline.FILE)
         return EXIT_PASS
     end
     isnothing(output) || check_output(output, analyzed)
@@ -228,8 +253,7 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
     else
         open(io -> write_report(io, report, format), output, "w")
     end
-    warning = budget_warning(report)
-    isnothing(warning) || println(err, warning)
+    foreach(warning -> println(err, warning), warnings(report))
     return Engine.failed(report) ? EXIT_FAIL : EXIT_PASS
 end
 
@@ -301,7 +325,7 @@ function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecia
         command == "skill" && return install_skill(out, err, ENV)
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
-        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"), syntax_only = get(options, "syntax-only", false)::Bool)
+        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"), syntax_only = get(options, "syntax-only", false)::Bool, effects = effects_option(options))
         timings = Sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
         timings.times && !isnothing(loading) && print_timing(timings, loading)

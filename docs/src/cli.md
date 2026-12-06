@@ -32,6 +32,7 @@ The guide section "Load errors" describes this environment.
 | `--kind` | `library`, `application`, `script` | from the configuration |
 | `--no-cache` | (flag) | cache on |
 | `--timings` | (flag) | off |
+| `--effects`, `--no-effects` | (flag) | from the configuration, else off |
 
 `fix` also takes `--tier` with `safe`, `likely` or `breaking`. The default comes from the configuration.
 
@@ -40,7 +41,7 @@ Text that the package prints as it loads stays on standard output.
 A `FILE` that is an analyzed source file, also through a link, stops the run with exit code `2`.
 
 `check` also takes `--syntax-only`. It runs only the rules that read syntax, so the package does not load. Fixes that need a loaded package stay out. Use it for a quick check before a push.
-A baseline entry of a rule that the run leaves at `allow` is not stale.
+A baseline entry of a rule that the run leaves at `allow` is not stale, and `corset baseline` keeps it.
 
 `--timings` prints the seconds of each stage to standard error when the stage ends: wall time, task time, compile time and garbage collection time. Task time is how long the Corset tasks of the stage held a thread, blocking calls included and garbage collection threads excluded. Task time over wall time gives the threads the stage held. `Corset.check(path; timings = true)` prints task time only on a task created while task metrics were on: start Julia with `--task-metrics=yes`, or call `Base.Experimental.task_metrics(true)` and run the check on a new task.
 The `effects` stage also prints its steps before its own line: name tier, bodies, reach, solve and verdicts.

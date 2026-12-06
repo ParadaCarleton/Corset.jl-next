@@ -642,16 +642,22 @@ Core.eval(
             # `--timings` on cold cache times store reads and writes too; hit times lookup only.
             mktempdir(@__DIR__; prefix = ".jl_") do cache
                 cold = cached_corset(cache, "check", package, "--timings")
-                stages = [
-                    "cache lookup", "discovery", "cache lookup", "package load", "method store read", "library read", "shipped library read", "inference",
-                    EFFECTS_ROWS...,
-                    "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
-                ]
+                # Effects engine is off by default: no library summaries read or written.
+                stages = ["cache lookup", "discovery", "cache lookup", "package load", "method store read", "inference", "method store write", "external", "rules", "cache write"]
                 @test occursin(skipped, cold[2])
                 @test timing_rows(cold[3]) == stages
                 # Store run counts units after inference stage; cold store infers each unit.
                 @test occursin(r"^corset: inference units 0 stored, \d+ new \([\d.]+ s\), 0 record \(0\.000 s\), 0 same \(0\.000 s\), 0 changed \(0\.000 s\), \d+ entryless \([\d.]+ s\)$"m, cold[3])
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
+                # `--effects` misses entry of default run: it reads stored and shipped library summaries and writes library
+                # file. Repeat hits own entry.
+                effects_stages = [
+                    "cache lookup", "discovery", "cache lookup", "package load", "method store read", "library read", "shipped library read", "inference",
+                    EFFECTS_ROWS...,
+                    "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
+                ]
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == effects_stages
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == ["cache lookup"]
             end
         end
     end

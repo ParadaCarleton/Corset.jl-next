@@ -1,0 +1,6 @@
+name = "Effects"
+uuid = "5d0c4c5e-3f0b-4c39-9d63-2a54f1a7c1e2"
+
+[preferences.Corset]
+kind = "library"
+effects = true

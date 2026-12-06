@@ -64,9 +64,11 @@ reason = "name what the value holds"
 | `fix_tier` | `safe`, `likely`, `breaking` | from the kind |
 | `levels` | group or rule name to `allow`, `warn`, `deny` | from the kind |
 | `banned` | list of tables with `pattern` or `name`, and `reason` | no bans |
+| `effects` | `true`, `false` | `false` |
 
 A `[Corset]` table in `LocalPreferences.toml` overrides the same keys for one machine.
 `levels` merge name by name. A `banned` list replaces the full list.
+`effects = true` turns on the effects engine. Its rules (`effects` and `lifecycle` stages) report nothing while it is off.
 
 Each `banned` entry has exactly one of two keys:
 

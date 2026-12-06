@@ -14,8 +14,8 @@ using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
 const BLESS = get(ENV, "CORSET_BLESS", "") == "1"
-"""Settings UI cases render under: library preset with restriction rules on, both confidences."""
-const UI_SETTINGS = Settings(; kind = Kind.library, confidence = Confidence.possible, tier = Tier.breaking, levels = Dict("restriction" => (Level.warn, "UI cases")), deny_warnings = false, syntax_only = false, bans = Ban[])
+"""Settings UI cases render under: library preset with restriction rules and effects engine on, both confidences."""
+const UI_SETTINGS = Settings(; kind = Kind.library, confidence = Confidence.possible, tier = Tier.breaking, levels = Dict("restriction" => Corset.Config.LevelSetting(Level.warn, "UI cases")), deny_warnings = false, syntax_only = false, effects = true, bans = Ban[])
 
 """Bans of `[Corset]` table in `config.toml` next to case, as LocalPreferences.toml holds them; none without file."""
 case_bans(directory::String)::Vector{Ban} = Corset.Config.bans(Corset.Config.read_table(joinpath(directory, "config.toml"), ("Corset",)))

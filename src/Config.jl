@@ -44,12 +44,13 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
     levels::Dict{String, String} = Dict{String, String}()
     banned::Union{Nothing, Vector{BanTable}} = nothing
     precompile_workload::Union{Nothing, Bool} = nothing
+    effects::Union{Nothing, Bool} = nothing
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
     function Table(
             kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
-            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool},
+            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool}, effects::Union{Nothing, Bool},
         )::Table
-        return new(kind, confidence, fix_tier, levels, banned, precompile_workload)
+        return new(kind, confidence, fix_tier, levels, banned, precompile_workload, effects)
     end
 end
 
@@ -69,7 +70,10 @@ function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::
     return read
 end
 
-"""Command-line settings; each beats config file value. `syntax_only` sets each rule whose findings read later stage to `allow`."""
+"""
+Command-line settings; each beats config file value. `syntax_only` sets each rule whose findings read later stage to
+`allow`. `effects` turns effects engine on or off (`nothing`: config decides).
+"""
 @kwdef struct Flags
     levels::Vector{Pair{String, Level.T}} = Pair{String, Level.T}[]
     kind::Union{Nothing, Kind.T} = nothing
@@ -77,19 +81,28 @@ end
     tier::Union{Nothing, Tier.T} = nothing
     deny_warnings::Bool = false
     syntax_only::Bool = false
+    effects::Union{Nothing, Bool} = nothing
+end
+
+"""Level that config or flags give one group or rule, and where it was set."""
+struct LevelSetting
+    level::Level.T
+    source::String
 end
 
 """
-Resolved settings for one run. `levels` maps group or rule name to level and where it was set. `syntax_only` run loads
-no package: rules that read syntax report findings, and fixes of later stages stay out.
+Resolved settings for one run. `levels` maps group or rule name to its setting. `syntax_only` run loads no package:
+rules that read syntax report findings, and fixes of later stages stay out. `effects` runs effects engine
+(`EFFECTS_STAGES`).
 """
 @kwdef struct Settings
     kind::Kind.T
     confidence::Confidence.T
     tier::Tier.T
-    levels::Dict{String, Tuple{Level.T, String}}
+    levels::Dict{String, LevelSetting}
     deny_warnings::Bool
     syntax_only::Bool
+    effects::Bool
     bans::Vector{Ban}
 end
 
@@ -140,6 +153,7 @@ overlay(under::Table, over::Table)::Table = Table(;
     fix_tier = something(over.fix_tier, under.fix_tier, Some(nothing)),
     levels = merge(under.levels, over.levels),
     banned = something(over.banned, under.banned, Some(nothing)),
+    effects = something(over.effects, under.effects, Some(nothing)),
 )
 
 """
@@ -208,32 +222,50 @@ project_table(root::String)::Table = overlay(
     read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)),
 )
 
+"""Stages of effects engine: lifecycle stage reads effects. Run with engine off sets their rules to `allow` (`level_of`)."""
+const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
+
+"""Effects engine starts off: it runs for hours on large packages, half in GC. Config `effects` or `--effects` turns it on."""
+const EFFECTS_DEFAULT = false
+
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
     project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
     table = isnothing(root) ? Table() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, project) : something(flags.kind)
     names = Set([map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]])
-    levels = Dict{String, Tuple{Level.T, String}}()
+    levels = Dict{String, LevelSetting}()
     written = [name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels]
     for (source, pairs) in ("config" => written, "command line" => flags.levels), (name, level) in pairs
         name in names || throw(ConfigError("$source level names no rule or group: $(repr(name))"))
-        levels[name] = (level, source)
+        levels[name] = LevelSetting(level, source)
     end
     # Rule whose findings read later stage needs loaded package.
     later = flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) : RuleEntry[]
-    foreach(entry -> levels[string(entry.name)] = (Level.allow, "--syntax-only"), later)
+    foreach(entry -> levels[string(entry.name)] = LevelSetting(Level.allow, "--syntax-only"), later)
     confidence = something(flags.confidence, isnothing(table.confidence) ? Confidence.definite : parse_enum(Confidence.T, table.confidence, "confidence"))
     tier = something(flags.tier, isnothing(table.fix_tier) ? last(PRESETS[kind]) : parse_enum(Tier.T, table.fix_tier, "fix_tier"))
-    return Settings(; kind, confidence, tier, levels, flags.deny_warnings, flags.syntax_only, bans = bans(table))
+    effects = something(flags.effects, table.effects, EFFECTS_DEFAULT)
+    return Settings(; kind, confidence, tier, levels, flags.deny_warnings, flags.syntax_only, effects, bans = bans(table))
 end
 
-"""Level of `entry` under `settings`, and where it was set. Rule setting beats group setting; group setting beats preset."""
+"""
+Level of `entry` under `settings`, and where it was set. Effects engine off sets rules of `EFFECTS_STAGES` to `allow`.
+Rule setting beats group setting; group setting beats preset.
+"""
 function level_of(settings::Settings, entry::RuleEntry)::Tuple{Level.T, String}
+    !settings.effects && entry.stage in EFFECTS_STAGES && return Level.allow, "effects engine off"
     rule, group = string(entry.name), string(entry.group)
-    haskey(settings.levels, rule) && return settings.levels[rule][1], "`$rule` set in $(settings.levels[rule][2])"
-    haskey(settings.levels, group) && return settings.levels[group][1], "$group group set in $(settings.levels[group][2])"
+    haskey(settings.levels, rule) && return settings.levels[rule].level, "`$rule` set in $(settings.levels[rule].source)"
+    haskey(settings.levels, group) && return settings.levels[group].level, "$group group set in $(settings.levels[group].source)"
     return preset_level(settings.kind, entry.group), "$group group, $(settings.kind) preset"
+end
+
+"""Rules among `rules` that config or flags of `settings` set by name to `warn` or `deny`, though effects engine is off."""
+function unrun_rules(settings::Settings, rules::AbstractVector{RuleEntry})::Vector{Symbol}
+    settings.effects && return Symbol[]
+    named(entry::RuleEntry)::Bool = haskey(settings.levels, string(entry.name)) && settings.levels[string(entry.name)].level != Level.allow
+    return [entry.name for entry in rules if entry.stage in EFFECTS_STAGES && named(entry)]
 end
 
 end

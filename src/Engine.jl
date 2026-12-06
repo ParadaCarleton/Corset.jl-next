@@ -146,8 +146,9 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     counting = !isnothing(timings) && timings.times
     store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))); tally = counting)
     library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
-    partition = isnothing(cache) ? "" : Cache.library_partition()
-    cached_library = isnothing(cache) ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
+    # Library summaries serve effects stage alone: run without it hashes and reads none.
+    partition = isnothing(cache) || !effects ? "" : Cache.library_partition()
+    cached_library = isnothing(cache) || !effects ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
     read_shipped = effects && !isnothing(shipped)
     library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
     stages(journal::Union{Nothing, Inference.Journal}, sink::Union{Nothing, Sink}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, sink)
@@ -360,14 +361,19 @@ relaunched process passes crash `journal` directory. Stage times go to `timings`
 """
 check(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::Report = report(analysis(path, flags, cache, journal, timings)...)
 
-"""Write baseline of `analyzed` at its project root from every reported finding; return entry count."""
-function baseline(analyzed::Analysis)::Int
-    Baseline.write_baseline(analyzed.root, analyzed.keys)
-    return length(analyzed.keys)
+"""
+Write baseline of `analyzed` at its project root: every reported finding, and old entries of rules `settings` leave
+unchecked (`unchecked`), which run can neither confirm nor retire. Return entry count.
+"""
+function baseline(settings::Settings, analyzed::Analysis)::Int
+    kept = [key for (key, count) in Baseline.read_baseline(analyzed.root) if unchecked(settings, key) for _ in 1:count]
+    keys = [analyzed.keys; kept]
+    Baseline.write_baseline(analyzed.root, keys)
+    return length(keys)
 end
 
-"""Write baseline at project root of `path` from every reported finding; return entry count. `cache` as in `check`."""
-baseline(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing)::Int = baseline(last(analysis(path, flags, cache, nothing, nothing)))
+"""Write baseline at project root of `path` as `baseline` of its analysis does; return entry count. `cache` as in `check`."""
+baseline(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing)::Int = baseline(analysis(path, flags, cache, nothing, nothing)...)
 
 """
 Apply fixes of reported findings under `path` up to fix tier. Return number of edits applied, and whether check of
