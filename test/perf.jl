@@ -245,9 +245,6 @@ end
             @test rules(last(facts)) == found
             @test specializations(Corset, Base) == before
         end
-        # Store record holds signature as new `UnionAll`: equal signature built apart finds same contracts.
-        apart = (Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{T}} where {T}) for _ in 1:2)
-        @test allequal(apart) && allequal(hash.(apart))
     end
     @testset "cost linear in function size" begin
         # Every UI and opt-out case inside one function, 16 and 128 copies: linear cost grows 8×, quadratic 64×.

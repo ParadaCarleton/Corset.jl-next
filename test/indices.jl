@@ -1,4 +1,5 @@
 # Fixtures of `one-based-range` run on offset arrays: code with index proof gives same result; code without throws.
+using Corset: Corset
 using EvilArrays: EvilArray
 using Test: @test, @testset, @test_throws
 
@@ -178,4 +179,12 @@ end
     @test !Effects.self_keyed(AbstractUnitRange{Int})
     @test !Effects.self_keyed(Vector{Int})
     @test !Effects.self_keyed(Union{Base.OneTo{Int}, UnitRange{Int}})
+end
+
+@testset "contract key of equal signatures built apart" begin
+    # Store record holds signature as new `UnionAll`: equal signature built apart finds same contracts.
+    apart = [Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{T}} where {T}) for _ in 1:2]
+    @test allequal(apart)
+    @test allequal(hash.(apart))
+    @test apart[1] != Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{Int}})
 end
