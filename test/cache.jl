@@ -649,15 +649,15 @@ Core.eval(
                 # Store run counts units after inference stage; cold store infers each unit.
                 @test occursin(r"^corset: inference units 0 stored, \d+ new \([\d.]+ s\), 0 record \(0\.000 s\), 0 same \(0\.000 s\), 0 changed \(0\.000 s\), \d+ entryless \([\d.]+ s\)$"m, cold[3])
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
-            end
-            # `--effects` on cold cache reads stored and shipped library summaries, and writes library file.
-            mktempdir(@__DIR__; prefix = ".jl_") do cache
-                stages = [
+                # `--effects` misses entry of default run: it reads stored and shipped library summaries and writes library
+                # file. Repeat hits own entry.
+                effects_stages = [
                     "cache lookup", "discovery", "cache lookup", "package load", "method store read", "library read", "shipped library read", "inference",
                     EFFECTS_ROWS...,
                     "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
                 ]
-                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == stages
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == effects_stages
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == ["cache lookup"]
             end
         end
     end
