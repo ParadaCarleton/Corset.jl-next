@@ -22,6 +22,27 @@ struct StructSite
     private::Bool
 end
 
+"""Problem with declared type of struct field: `Concrete` type, or `Vague` type (abstract or missing)."""
+@data FieldProblem begin
+    Concrete()
+    Vague()
+end
+
+"""
+Field of package struct whose declared type is not type parameter: `concrete-field` and `vague-field` read it.
+`parameter` names new type parameter for fix, free in struct and its module.
+"""
+struct FieldIssue
+    site::StructSite
+    field::Symbol
+    node::SyntaxNode
+    # Declared type: `Type`, `TypeVar` or `Union`; `Any` written out, as rule allows.
+    type::Any
+    annotated::Bool
+    problem::FieldProblem.Type
+    parameter::Symbol
+end
+
 """
 Use of package method argument that needs declared container type (`package` stage fact): body stores argument into
 struct field, or converts it (`convert`, result annotation), to type in `stored`. Use is direct, through closure that
@@ -46,6 +67,7 @@ public names reach, and sites of methods and structs package modules define in a
 `methods` keeps methods later definitions replaced; `overwrites` pairs each (earlier, later) by same signature.
 `probed`: functions, types and callable objects package methods test for methods; new method changes what code does.
 `uses`: arguments of package methods, by position, whose uses need declared container type (`ArgumentUse`).
+`fields`: fields of `structs` whose declared type is not type parameter (`FieldIssue`).
 `keyword_bodies`: keyword body (`#f#1`) of each method in `methods` with keywords, at site of its definition. Code of
 method with keywords runs there; `methods` keeps wrapper that fills defaults.
 `world`: world age after package load. Rules look up dispatch and infer there (`matching_methods`, `invoked_method`,
@@ -59,6 +81,7 @@ struct PackageFacts
     keyword_bodies::Vector{MethodSite}
     overwrites::Vector{Tuple{MethodSite, MethodSite}}
     structs::Vector{StructSite}
+    fields::Vector{FieldIssue}
     probed::Base.IdSet{Any}
     uses::IdDict{Method, Dict{Int, ArgumentUse}}
 end

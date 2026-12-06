@@ -5,6 +5,8 @@
 - New comment `# corset: private` on its own line marks the next struct, function or module as private: only package code uses it. A comment above `module` covers everything inside. A `private` comment after code is an opt-out error.
 - New switch for the effects engine: config key `effects = true` or flag `--effects` turns it on, and `--no-effects` turns it off. The engine is off by default for now: it runs for hours on large packages, about half of it in garbage collection. With the engine off, rules of the `effects` and `lifecycle` stages report nothing, and Corset warns when your config sets one of them by name.
 - `corset baseline` keeps the entries of rules that the run does not check.
+- New rule `concrete-field`: a struct field has a concrete type, such as `Float64`, `String` or `Vector{Float64}`. The struct then converts or rejects every other type there. The `breaking` fix adds a type parameter for each field that `concrete-field` or `vague-field` reports. A struct under a `# corset: private` comment passes, because only package code builds it.
+- New rule `vague-field`: a struct field has an abstract type or no type, so each read of it has an unknown type. A field of type `Type` passes, because it holds a type value. The `breaking` fix adds a type parameter for each field that `concrete-field` or `vague-field` reports.
 - The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.
 - New flag `--timings`: prints the seconds of each stage to standard error, the load of Corset in the second process included.
 - New group `restriction`: rules against idiomatic forms, off in every project kind. Turn each rule on by its level.

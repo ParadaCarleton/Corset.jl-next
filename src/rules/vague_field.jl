@@ -1,0 +1,63 @@
+"""
+`vague-field` (F18): struct field has abstract or no declared type, so each read of it has unknown type.
+
+## Description
+Reports field of package struct whose declared type is abstract or missing: `x`, `x::Real`,
+`values::AbstractVector{Float64}`, `f::Function`, `Union{Nothing, Real}`.
+Field passes when its type is type parameter, `Any` written out (author opted out), or `Type`, `Type{<:X}` or
+`Type{X}`: parameter for type value makes one struct type per value, and containers of struct abstract.
+Concrete field type goes to `concrete-field`.
+
+## Rationale
+Julia compiles code for concrete types. Read of abstract field returns value whose type code learns only at run time,
+so each use dispatches dynamically and allocates. Type parameter keeps field concrete in each instance.
+
+## Example
+```julia
+struct Model
+    rate::Real
+    callback
+end
+```
+
+## Alternative
+```julia
+struct Model{R <: Real, C}
+    rate::R
+    callback::C
+end
+```
+
+## Limitations
+Rule reads `struct` forms that package code loads; struct from macro without `struct` form passes.
+Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
+Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
+stores `Int`), and code that names `Model{...}` breaks.
+Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new parameters. Bound that module cannot name
+makes fix manual too.
+"""
+module VagueField
+
+using ...Facts
+
+const NAME = Symbol("vague-field")
+
+"""Findings for package struct fields with abstract or missing declared type."""
+function findings(facts::FactSet)::Vector{Finding}
+    package = facts.package
+    isnothing(package) && return Finding[]
+    # One fix per struct covers its fields; each field finding carries it.
+    fixes = struct_fixes(package.fields)
+    return Finding[
+        finding(
+            NAME, issue.site.file, issue.node; kind = :vague, confidence = Confidence.definite,
+            message = "field `$(issue.field)` of `$(source(issue.site.file, definition_name(issue.site.node)))` has " * (issue.annotated ? "abstract type `$(written_type(issue))`" : "no type"),
+            label = "reads of field have unknown type", why = "each read dispatches at run time; type parameter keeps field concrete per instance",
+            fix = fixes[issue.site.node],
+        ) for issue in package.fields if isa_variant(issue.problem, FieldProblem.Vague)
+    ]
+end
+
+const ENTRY = RuleEntry(NAME, Group.performance, [18], Stage.package, findings)
+
+end

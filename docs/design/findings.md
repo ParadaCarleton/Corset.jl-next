@@ -59,7 +59,7 @@ These comments are errors: malformed comment, unknown rule, late `allow-file`, `
 
 ### Private marker
 
-`# corset: private` on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above `module` covers every definition inside, in files module includes too. Fact: `StructSite.private`.
+`# corset: private` on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above `module` covers every definition inside, in files module includes too. Private struct passes `concrete-field`: package code alone builds it. Fact: `StructSite.private`.
 
 ### Parse errors
 

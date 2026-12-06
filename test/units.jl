@@ -1127,6 +1127,67 @@ end
     @test isempty(spots)
 end
 
+module ValueParameter
+    # Value parameter `NaN` differs from itself under `==`.
+    struct Tagged{K}
+        flag::Bool
+    end
+end
+
+@testset "widened type keeps value parameter" begin
+    @test Corset.Facts.widened_type(ValueParameter.Tagged{NaN}) === ValueParameter.Tagged{NaN}
+end
+
+@testset "widened type prints as one type" begin
+    text(type::Type)::String = Corset.Facts.enclosed_text(Corset.Facts.widened_type(type), @__MODULE__)
+    # Widening nests new variables inside old ones; reorder prints each as `<:Bound`.
+    @test text(Dict{String, <:Tuple{Int, Vector{UInt8}}}) == "AbstractDict{<:AbstractString, <:Tuple{Number, AbstractVector{<:Number}}}"
+    @test text(Pair{String}) == "Pair{<:AbstractString}"
+    # `where` text gets parentheses: `Union` body and bound that names other variable keep variable order.
+    @test text(Union{Vector{T}, Set{T}} where {T}) == "(Union{AbstractSet{T}, AbstractVector{T}} where T)"
+    @test text((Tuple{T, Vector{S}} where {S <: Vector{T}}) where {T}) == "(Tuple{T, AbstractVector{S}} where {T, S<:AbstractVector{T}})"
+end
+
+module MixedFields
+    # Concrete and untyped field: `concrete-field` and `vague-field` both report struct.
+    struct Mixed
+        rate::Float64
+        callback
+    end
+end
+
+@testset "field rules fix struct in one pass" begin
+    text = read(@__FILE__, String)
+    files = [Corset.Syntax.parse_file(@__FILE__, text, Role.package)]
+    package = Corset.Package.package_facts([MixedFields], files)
+    facts = Facts.FactSet(files, String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing)
+    found = [Corset.Rules.ConcreteField.findings(facts); Corset.Rules.VagueField.findings(facts)]
+    @test length(found) == 2
+    # Both findings carry one fix, so second rule's edits never wait for another `corset fix` run.
+    fixed = Corset.Fixes.apply_edits(text, Corset.Fixes.applicable_edits(found, Tier.breaking))
+    @test occursin("struct Mixed{R <: Number, C}\n        rate::R\n        callback::C\n    end", fixed)
+end
+
+module PrivateFields
+    # corset: private
+    struct Hidden
+        rate::Float64
+        callback
+    end
+end
+
+@testset "private struct keeps concrete fields" begin
+    text = read(@__FILE__, String)
+    files = [Corset.Syntax.parse_file(@__FILE__, text, Role.package)]
+    package = Corset.Package.package_facts([PrivateFields], files)
+    # Untyped field still boxes, so `vague-field` reports it; its fix leaves concrete field alone.
+    @test [(issue.field, issue.site.private) for issue in package.fields] == [(:callback, true)]
+    facts = Facts.FactSet(files, String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing)
+    @test isempty(Corset.Rules.ConcreteField.findings(facts))
+    fixed = Corset.Fixes.apply_edits(text, Corset.Fixes.applicable_edits(Corset.Rules.VagueField.findings(facts), Tier.breaking))
+    @test occursin("struct Hidden{C}\n        rate::Float64\n        callback::C\n    end", fixed)
+end
+
 @testset "private marker covers next statement" begin
     text = """
     # corset: private

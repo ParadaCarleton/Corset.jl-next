@@ -1,0 +1,52 @@
+warning[vague-field]: field `scale` of `Settings` has abstract type `Real`
+ --> src/VagueFieldPositive.jl:7:5
+  |
+7 |     scale::Real
+  |     ^^^^^ reads of field have unknown type
+  |
+  = why: each read dispatches at run time; type parameter keeps field concrete per instance
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = docs: corset explain vague-field
+  = note: warn from performance group, library preset
+  = note: opt out with `# corset: allow vague-field -- <reason>`
+
+warning[vague-field]: field `values` of `Settings` has abstract type `AbstractVector{Float64}`
+ --> src/VagueFieldPositive.jl:8:5
+  |
+8 |     values::AbstractVector{Float64}
+  |     ^^^^^^ reads of field have unknown type
+  |
+  = why: each read dispatches at run time; type parameter keeps field concrete per instance
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = docs: corset explain vague-field
+
+warning[vague-field]: field `callback` of `Settings` has abstract type `Function`
+ --> src/VagueFieldPositive.jl:9:5
+  |
+9 |     callback::Function
+  |     ^^^^^^^^ reads of field have unknown type
+  |
+  = why: each read dispatches at run time; type parameter keeps field concrete per instance
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = docs: corset explain vague-field
+
+warning[vague-field]: field `extra` of `Settings` has no type
+  --> src/VagueFieldPositive.jl:10:5
+   |
+10 |     extra
+   |     ^^^^^ reads of field have unknown type
+   |
+   = why: each read dispatches at run time; type parameter keeps field concrete per instance
+   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+   = docs: corset explain vague-field
+
+warning[vague-field]: field `fallback` of `Settings` has abstract type `Union{Nothing, Real}`
+  --> src/VagueFieldPositive.jl:11:5
+   |
+11 |     fallback::Union{Nothing, Real}
+   |     ^^^^^^^^ reads of field have unknown type
+   |
+   = why: each read dispatches at run time; type parameter keeps field concrete per instance
+   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+   = docs: corset explain vague-field
+

@@ -17,6 +17,7 @@ include("rules/broad_catch.jl")
 include("rules/broadcast_rebind.jl")
 include("rules/c_type.jl")
 include("rules/closed_struct.jl")
+include("rules/concrete_field.jl")
 include("rules/constant_array.jl")
 include("rules/docstring.jl")
 include("rules/double_include.jl")
@@ -72,6 +73,7 @@ include("rules/unused_call.jl")
 include("rules/unused_import.jl")
 include("rules/unused_literal.jl")
 include("rules/unwritten_element.jl")
+include("rules/vague_field.jl")
 include("rules/where_binding.jl")
 include("rules/wide_struct.jl")
 include("rules/world_age.jl")
@@ -91,6 +93,7 @@ const REGISTRY = RuleEntry[
     BroadcastRebind.ENTRY,
     CType.ENTRY,
     ClosedStruct.ENTRY,
+    ConcreteField.ENTRY,
     ConstantArray.ENTRY,
     Docstring.ENTRY,
     DoubleInclude.ENTRY,
@@ -146,6 +149,7 @@ const REGISTRY = RuleEntry[
     UnusedImport.ENTRY,
     UnusedLiteral.ENTRY,
     UnwrittenElement.ENTRY,
+    VagueField.ENTRY,
     WhereBinding.ENTRY,
     WideStruct.ENTRY,
     WorldAge.ENTRY,

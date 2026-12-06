@@ -9,8 +9,7 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
-using JuliaSyntax: JuliaSyntax
-using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, field_issues, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -697,8 +696,9 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     for site in keyword_bodies
         site.method in sited && error("keyword body $(site.method) has site of its own")
     end
+    structs = struct_sites(sites, files, modules)
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end

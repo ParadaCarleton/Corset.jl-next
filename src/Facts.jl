@@ -9,6 +9,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using Moshi.Data: @data, isa_variant
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
 using ..Interpreters: Interpreter
@@ -19,6 +20,8 @@ export SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban,
 export @pattern, matches, binding, span, source, all_nodes, forms, leaves, children_of, kind_name
 export name_span, tuple_parameters, source_arguments, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
+# Rules read variant of `FieldProblem` through Facts (`isa_variant`): rule files import Facts only.
+export FieldIssue, FieldProblem, isa_variant, field_issues, struct_fixes, written_type, annotation_value, bound_value
 export takes_docstring, comment_lines_above, comments_in, discarded, literal, line_start, owned_lines, line_deletion, module_top_insertion
 export negation, exits, terms, exit_guard, later_term, returning_function, CONDITION, operand, body_text, negated, none_text, Branch, if_text, statement_indent
 
@@ -107,7 +110,7 @@ struct RuleEntry
     footguns::Vector{Int}
     stage::Stage.T
     fix_stage::Stage.T
-    run::Function
+    run::Function  # corset: allow vague-field -- registry holds functions of every rule
     function RuleEntry(name::Symbol, group::Group.T, footguns::AbstractVector{<:Integer}, stage::Stage.T, fix_stage::Stage.T, run::Function)::RuleEntry
         fix_stage >= stage || throw(ArgumentError("fix stage $fix_stage of `$name` comes before its stage $stage"))
         return new(name, group, footguns, stage, fix_stage, run)
@@ -826,17 +829,6 @@ function call_text(name::Symbol, signature::Type)::String
     return isempty(variables) ? call : "$call where {$(join(variables, ", "))}"
 end
 
-"""Field name nodes of struct definition `definition`, skipping inner constructors."""
-function struct_fields(definition::SyntaxNode)::Vector{SyntaxNode}
-    names = SyntaxNode[]
-    for field in children_of(children_of(definition)[end])
-        node = kind_name(field) == "=" ? children_of(field)[1] : field
-        node = kind_name(node) == "::" ? children_of(node)[1] : node
-        isnothing(identifier_name(node)) || push!(names, node)
-    end
-    return names
-end
-
 """Whether docstring above `definition` attaches: statement at top level, in module body or in `begin` block."""
 function takes_docstring(file::SyntaxFile, definition::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     statement = definition
@@ -985,6 +977,8 @@ line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit =
 manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
 
 include("Facts/weak.jl")
+include("Facts/annotations.jl")
+include("Facts/fields.jl")
 include("Facts/private.jl")
 include("Statements.jl")
 

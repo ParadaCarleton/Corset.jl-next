@@ -267,7 +267,7 @@ Frozen: footgun and check names as of design split. Current catalog lives in foo
 | main | `recursion-limit` | F29 Recursion with argument types that nest each call | `growing-recursion` |  |
 | main | `float-widening` | F5 Literal or constant changes input type | `type-disruption` |  |
 | main | `float64` | F5 Literal or constant changes input type | `type-disruption` | Duplicate. |
-| main | `abstract-field` | F18 Struct field with vague type | `vague-type` |  |
+| main | `abstract-field` | F18 Struct field with vague type | `vague-field` |  |
 | main | `mutable-struct` | F19 Mutable struct where immutable works | `mutable-struct` |  |
 | main | `wide-struct` | F78 Struct with too many fields | `wide-struct` |  |
 | main | `repeated-prefix` | F79 Related fields belong in nested struct, table or array | `field-prefix` |  |
