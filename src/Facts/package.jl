@@ -11,11 +11,15 @@ struct MethodSite
     span::Span
 end
 
-"""Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`."""
+"""
+Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`.
+`private` holds when `# corset: private` marks struct, or block or module around it (`private_starts`).
+"""
 struct StructSite
     type::Type
     file::SyntaxFile
     node::SyntaxNode
+    private::Bool
 end
 
 """

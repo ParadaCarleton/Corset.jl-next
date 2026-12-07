@@ -860,6 +860,7 @@ end
     @test located == [
         (Symbol("approx-zero"), :literal_zero, 10), (optout, :unused, 11), (optout, :no_reason, 12), (optout, :unknown_rule, 13),
         (optout, :malformed, 14), (optout, :late_file, 15), (optout, :legacy, 16), (optout, :legacy, 17), (optout, :legacy, 18),
+        (optout, :late_private, 19),
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [something(diagnostic.finding.fix).text for diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy]
@@ -1124,6 +1125,58 @@ end
     # Inference reads source arguments of site: slice past one declared argument threw.
     _, spots, _, _ = Corset.Inference.infer_package(facts, files, nothing, nothing)
     @test isempty(spots)
+end
+
+@testset "private marker covers next statement" begin
+    text = """
+    # corset: private
+    struct A end
+    # corset: private
+    # Note between marker and code.
+    \"\"\"Documented.\"\"\"
+    Base.@kwdef struct B
+        x::Int = 1
+    end
+    struct C end
+    # corset: private
+    module Inner
+    struct D end
+    end
+    module Outer
+    # corset: private
+    struct E end
+    struct F end
+    end
+    struct G end  # corset: private
+    struct H end
+    #= note =# # corset: private
+    struct I end
+    # corset: private
+    struct J end; struct K end
+    # corset: private
+    # corset: private
+    struct L end
+    """
+    file = Corset.Syntax.parse_file("private.jl", text, Role.package)
+    marked = Facts.private_starts(file)
+    private = [Facts.source(file, Facts.definition_name(node)) => Facts.marked_private(file, node, marked) for node in Facts.forms(file, "struct")]
+    # Marker covers struct, `@kwdef` and docstring around it, or whole module; trailing marker covers nothing.
+    @test private[1:8] == ["A" => true, "B" => true, "C" => false, "D" => true, "E" => true, "F" => false, "G" => false, "H" => false]
+    # Block comment before marker counts as blank, as opt-out check reads it; `;` chain marks first statement only.
+    @test private[9:11] == ["I" => true, "J" => true, "K" => false]
+    # Second marker before same statement reuses first scan.
+    @test private[12:end] == ["L" => true]
+    @test length(marked) == 7
+end
+
+include(joinpath(@__DIR__, "private", "PrivateSites.jl"))
+
+@testset "private module covers files it includes" begin
+    paths = [joinpath(@__DIR__, "private", name) for name in ("PrivateSites.jl", "internal_part.jl", "open_part.jl")]
+    files = [Corset.Syntax.parse_file(path, read(path, String), Role.package) for path in paths]
+    package = Corset.Package.package_facts(Corset.Package.module_tree(PrivateSites), files)
+    private = Dict(nameof(site.type) => site.private for site in package.structs)
+    @test private == Dict(:Hidden => true, :Shown => false, :Semi => true, :After => false)
 end
 
 module WorldCases
