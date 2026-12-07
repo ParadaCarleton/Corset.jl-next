@@ -26,7 +26,7 @@ function next_code(file::SyntaxFile, index::Integer, stop::Integer)::Int
 end
 
 """Whether no code comes before `comment` of `file` on its line."""
-function own_line(file::SyntaxFile, comment::UnitRange{Int})::Bool
+function own_line(file::SyntaxFile, comment::UnitRange{<:Integer})::Bool
     line = something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) + 1
     return next_code(file, line, first(comment) - 1) == first(comment)
 end
@@ -45,7 +45,7 @@ function private_starts(file::SyntaxFile)::Set{Int}
 end
 
 """Whether `node`, or node around it in `file` (`@kwdef`, docstring, block, module), starts at byte in `marked`."""
-function marked_private(file::SyntaxFile, node::SyntaxNode, marked::AbstractSet{Int})::Bool
+function marked_private(file::SyntaxFile, node::SyntaxNode, marked::AbstractSet{<:Integer})::Bool
     isempty(marked) && return false
     current = node
     while !isnothing(current)

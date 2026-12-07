@@ -250,7 +250,7 @@ Package `modules` that `# corset: private` marks, by `marked` code starts of eac
 `module` form (`Base.moduleloc`) or form around it, or marks parent module. Files that private module includes stay
 private so.
 """
-function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{String, Set{Int}})::Base.IdSet{Module}
+function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{String, <:AbstractSet{<:Integer}})::Base.IdSet{Module}
     by_path, direct = Dict(file.path => file for file in files), Base.IdSet{Module}()
     for mod in modules
         location = Base.moduleloc(mod)

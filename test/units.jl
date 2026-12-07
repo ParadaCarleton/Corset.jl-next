@@ -1177,6 +1177,11 @@ include(joinpath(@__DIR__, "private", "PrivateSites.jl"))
     package = Corset.Package.package_facts(Corset.Package.module_tree(PrivateSites), files)
     private = Dict(nameof(site.type) => site.private for site in package.structs)
     @test private == Dict(:Hidden => true, :Shown => false, :Semi => true, :After => false)
+    # `Generated` comes from `@eval` with `$name`: no form matches, so it stays public.
+    marked = Dict(file.path => Facts.private_starts(file) for file in files)
+    hidden = Corset.Package.private_modules(Corset.Package.module_tree(PrivateSites), files, marked)
+    @test hidden == Base.IdSet{Module}([PrivateSites.Internal])
+    @test isdefined(PrivateSites, :Generated)
 end
 
 module WorldCases
