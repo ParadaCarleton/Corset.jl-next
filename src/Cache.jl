@@ -1,3 +1,4 @@
+# corset: private
 """
 Disk cache of analyses: one entry per analysis key, which hashes every analysis input, so changed input misses and run
 analyzes again. Key names files relative to project root and environments (`anchors`), and entry stores paths below

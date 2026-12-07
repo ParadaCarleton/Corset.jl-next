@@ -1,3 +1,4 @@
+# corset: private
 """
 Opt-out comments, modeled on Rust lint attributes:
 

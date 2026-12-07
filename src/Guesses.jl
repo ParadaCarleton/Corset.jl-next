@@ -1,3 +1,4 @@
+# corset: private
 """
 Type guesses for missing annotations (`annotation` fix), from types inference sees: argument types at package call
 sites, literal default values, and result types. Each observed type widens to its family: numbers to `Real` (`Integer`

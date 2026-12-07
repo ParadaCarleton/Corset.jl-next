@@ -1,3 +1,4 @@
+# corset: private
 """`syntax` stage: parse files with JuliaSyntax and index nodes by kind."""
 module Syntax
 

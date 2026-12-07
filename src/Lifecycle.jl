@@ -1,3 +1,4 @@
+# corset: private
 """`lifecycle` stage (`lifecycle.md`): arrays of each package method, merged over array events of its units."""
 module Lifecycle
 

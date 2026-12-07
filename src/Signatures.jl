@@ -1,3 +1,4 @@
+# corset: private
 """
 Stand-in signatures: argument types `inference` stage infers package methods with.
 Generic argument gets stand-ins that fit its bound; package abstract type gets each package struct below it.

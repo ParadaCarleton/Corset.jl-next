@@ -1,3 +1,4 @@
+# corset: private
 """Discover files, build facts, run registered rules; apply opt-outs, levels, confidence setting and baseline."""
 module Engine
 

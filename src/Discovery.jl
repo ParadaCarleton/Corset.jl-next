@@ -1,3 +1,4 @@
+# corset: private
 """Choose files to analyze: package entry files and their include closure, like Cargo targets, or Julia files under directory."""
 module Discovery
 

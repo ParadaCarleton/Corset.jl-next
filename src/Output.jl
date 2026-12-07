@@ -1,3 +1,4 @@
+# corset: private
 """Machine-readable reports: Corset JSON and SARIF 2.1.0. Columns count code points; byte offsets are exact."""
 module Output
 

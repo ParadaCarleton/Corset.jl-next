@@ -1,3 +1,4 @@
+# corset: private
 """
 Corset type inference: native inference rules over own code cache. Native cache holds what package images and earlier
 calls in session inferred, and inference result depends on cache: cached callee escapes recursion limit.

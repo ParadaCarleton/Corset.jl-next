@@ -1,3 +1,4 @@
+# corset: private
 """
 Run settings: project kind, levels, confidence, fix tier and project bans.
 

@@ -1,3 +1,4 @@
+# corset: private
 """
 `package` stage: load target package into this process; collect package modules, public values, method sites and struct sites.
 

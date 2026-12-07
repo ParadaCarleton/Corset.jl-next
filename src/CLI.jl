@@ -1,3 +1,4 @@
+# corset: private
 """
 Command line: `corset check | fix | baseline | explain`.
 

@@ -1,3 +1,4 @@
+# corset: private
 """
 `inference` stage scan for weak values that widen input types (`type-disruption`, `intermediate-widening`).
 

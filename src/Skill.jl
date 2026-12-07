@@ -1,3 +1,4 @@
+# corset: private
 """
 Claude Code skill of Corset (`skills/corset/SKILL.md`), which install of Corset and `corset skill` copy to Claude Code
 skill directory. `deps/build.jl` includes this file alone, before Corset loads, so module uses Base only.

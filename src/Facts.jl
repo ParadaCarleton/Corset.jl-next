@@ -1,3 +1,4 @@
+# corset: private
 """
 Fact types and query API. Only module rule code may import.
 

@@ -1,3 +1,4 @@
+# corset: private
 """
 Stand-in types: types that stand for any caller type of their kind, so inference of generic method sees one known type.
 Each wraps model type, narrowest Base type of its kind, and promotes like it: `Float32`, `Int32`, `Array`.
