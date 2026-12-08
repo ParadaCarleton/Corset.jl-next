@@ -2,21 +2,31 @@
 
 """
 Value annotation text `expression` names in `mod` with method type `variables` in scope: name, dotted name, curly type
-with `<:` parameters, `where` with plain or `<:` variables, integer and symbol literals. `nothing` for other syntax:
-rule runs no code of package.
+with `<:` parameters, `where` with plain or `<:` variables, integer and symbol literals, tuple of them, module value.
+`nothing` for other syntax: rule runs no code of package.
 """
 function annotation_value(mod::Module, expression::Any, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
     expression isa Symbol && return haskey(variables, expression) ? Some{Any}(variables[expression]) : global_value(mod, expression)
-    expression isa Integer && return Some{Any}(expression)
+    # Module value stands for name that fix imports (`imported_names`).
+    expression isa Union{Integer, Module} && return Some{Any}(expression)
     expression isa QuoteNode && return Some{Any}(expression.value)
     if Meta.isexpr(expression, :., 2)
         owner = something(annotation_value(mod, expression.args[1], variables), Some{Any}(nothing))
         return owner isa Module ? global_value(owner, (expression.args[2]::QuoteNode).value::Symbol) : nothing
     end
     Meta.isexpr(expression, :curly) && return curly_value(mod, expression.args, variables)
+    # Names of `NamedTuple{(:a, :b), T}`.
+    if Meta.isexpr(expression, :tuple)
+        values = Union{Nothing, Some{Any}}[annotation_value(mod, argument, variables) for argument in expression.args]
+        return any(isnothing, values) ? nothing : Some{Any}(Tuple(Any[something(found) for found in values]))
+    end
     Meta.isexpr(expression, :where) && return where_value(mod, expression, variables)
     return nothing
 end
+
+"""`expression` with each name of `roots` replaced by its module: value as if `mod` ran `using Root: Root` for each."""
+imported_names(expression::Any, roots::AbstractDict{Symbol, Module})::Any =
+    expression isa Symbol ? get(roots, expression, expression) : expression isa Expr ? Expr(expression.head, Any[imported_names(argument, roots) for argument in expression.args]...) : expression
 
 """
 Value of constant global `name` in `mod`. `nothing` when `mod` has no such binding (`baremodule` without

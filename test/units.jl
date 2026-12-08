@@ -1172,6 +1172,36 @@ end
     @test wide(Vector{<:Integer}) == Vector{<:Integer} && wide(Float64) === Float64
 end
 
+@testset "type text names types through bindings module sees" begin
+    text(type::Type, mod::Module)::String = Corset.Facts.type_text(type, mod)
+    rule = Corset.Rules.OverspecifiedType
+    # Alias of imported module (`JuliaSyntax as JS`), Moshi type through `Type` binding, EnumX type, constant module alias.
+    @test text(Corset.Facts.JS.TreeNode{<:Corset.Facts.JS.AbstractSyntaxData}, Corset.Facts) == "JS.TreeNode{<:JS.AbstractSyntaxData}"
+    @test text(Vector{Corset.Facts.Place.Type}, rule) == "Vector{Place.Type}" && text(Confidence.T, rule) == "Confidence.T"
+    @test text(Core.Compiler.AbstractInterpreter, Corset.Interpreters) == "CC.AbstractInterpreter"
+    # Module that sees no binding on path to type keeps text Julia prints.
+    @test text(Corset.Facts.Place.Type, Corset.Interpreters) == sprint(show, Corset.Facts.Place.Type; context = :module => Corset.Interpreters)
+end
+
+module TakenRoot
+    # Name of root module holds other value: fix cannot import it.
+    const JuliaSyntax = 1
+end
+
+@testset "type naming imports root module" begin
+    syntax, none = Corset.Facts.JS, Dict{Symbol, TypeVar}()
+    tree = syntax.TreeNode{<:syntax.AbstractSyntaxData}
+    # Module that binds `SyntaxNode` alone names `JuliaSyntax` after fix imports it.
+    @test Corset.Facts.type_naming(tree, Corset.Discovery) == (text = "JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports = [syntax])
+    @test Corset.Facts.enclosed_naming(tree, Corset.Discovery).imports == [syntax]
+    @test isempty(Corset.Facts.type_naming(tree, TakenRoot).imports)
+    resolved = Corset.Facts.imported_names(Meta.parse("JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}"), Dict(:JuliaSyntax => syntax))
+    @test something(Corset.Facts.annotation_value(Corset.Discovery, resolved, none)) == tree
+    # Names of `NamedTuple` parse as tuple of symbols; unknown element leaves value unknown.
+    @test Corset.Facts.annotation_value(Main, :((:a, :b)), none) == Some{Any}((:a, :b))
+    @test isnothing(Corset.Facts.annotation_value(Main, :((:a, no_such_name)), none))
+end
+
 @testset "property kept" begin
     kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(declared, wide, name, Base.get_world_counter())
     @test kept(Union{}, UseCases.Entry, :value) && !kept(Union{}, UseCases.Entry, :other)

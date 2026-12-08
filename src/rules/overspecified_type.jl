@@ -235,24 +235,37 @@ end
 fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
     any(other -> site.method.sig <: other.method.sig && !(other.method.sig <: site.method.sig), sites)
 
+"""Line that binds root module `root` under own name."""
+import_line(root::Module)::String = "using $(nameof(root)): $(nameof(root))"
+
 """
-Finding for overspecified `annotation` of `file`, widened to `wider`, with reported parts `found`. Fix is manual with
-`blocker`, what to do first; else `likely`.
+Finding for overspecified `annotation` of `file`, widened to `wider`, with reported parts `found`; fix inserts
+`imports` (`import_line`) at module top. Fix is manual with `blocker`, what to do first; else `likely`.
 """
-function overspecified_finding(file::SyntaxFile, annotation::SyntaxNode, wider::String, found::AbstractVector{SyntaxNode}, blocker::Union{Nothing, String})::Finding
+function overspecified_finding(file::SyntaxFile, annotation::SyntaxNode, wider::String, imports::AbstractVector{Module}, found::AbstractVector{SyntaxNode}, blocker::Union{Nothing, String})::Finding
     text = source(file, annotation)
     causes = [Label(span(file, part), "names specific type") for part in found if part !== annotation]
-    fix = isnothing(blocker) ? replace_fix(file, annotation, wider, Tier.likely) : manual_fix("replace with `$wider` after $blocker")
+    fix = if !isnothing(blocker)
+        manual_fix("replace with `$wider` after $blocker")
+    elseif isempty(imports)
+        replace_fix(file, annotation, wider, Tier.likely)
+    else
+        # Fixes in same module insert same line at same byte: fix run applies it once.
+        inserted = Edit[something(module_top_insertion(file, span(file, annotation).first_byte, import_line(root))) for root in imports]
+        added = join(("`$(import_line(root))`" for root in imports), ", ")
+        Fix("replace with `$wider` and add $added", [Edit(span(file, annotation), wider); inserted], Tier.likely)
+    end
     return Finding(
         NAME, :overspecified, Confidence.definite, "`$text` rejects callers `$wider` accepts", Label(span(file, annotation), "narrower than code needs"),
         causes, "Julia compiles method for each concrete argument type, so wider annotation runs as fast", fix,
     )
 end
 
-"""Overspecified annotation of `file`: widened text, reported parts, and each method of definition with fix."""
+"""Overspecified annotation of `file`: widened text, its imports, reported parts, and each method of definition with fix."""
 struct Report
     file::SyntaxFile
     wider::String
+    imports::Vector{Module}
     reported::Vector{SyntaxNode}
     # Last annotation Corset cannot resolve: it can hold `Vararg`.
     unknown::Bool
@@ -308,16 +321,19 @@ function findings(facts::FactSet)::Vector{Finding}
                 read = keyword ? Symbol[] : read_properties(package.uses, definitions[site.node], position, positional)
                 wide = kept_widening(something(declared), read, package.world)
                 wide == something(declared) && continue
-                wider = enclosed_text(wide, site.method.module)
-                # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it).
-                parsed = annotation_value(site.method.module, Meta.parse(wider; raise = false), variables)
-                type = unknown_last || isnothing(parsed) || something(parsed) != wide ? nothing : something(parsed)
+                (wider, imports) = enclosed_naming(wide, site.method.module)
+                # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
+                roots = Dict{Symbol, Module}(nameof(root) => root for root in imports)
+                parsed = annotation_value(site.method.module, imported_names(Meta.parse(wider; raise = false), roots), variables)
+                # One-line module has no line for import.
+                placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
+                type = unknown_last || !placed || isnothing(parsed) || something(parsed) != wide ? nothing : something(parsed)
                 typed &= !isnothing(type)
                 count_kept = open_ended && isdefined(parameter, :N)
                 edit = !isnothing(type) && listed ? ArgumentEdit(positions, open_ended ? (count_kept ? Vararg{type, parameter.N} : Vararg{type}) : type) : nothing
                 isnothing(edit) || push!(own, edit)
                 reported = specific_parts(site.method.module, site.file, annotation)
-                report = get!(() -> (push!(order, annotation); Report(site.file, wider, reported, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
+                report = get!(() -> (push!(order, annotation); Report(site.file, wider, imports, reported, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
                 push!(report.sites, (site.method, edit))
             end
         end
@@ -333,7 +349,7 @@ function findings(facts::FactSet)::Vector{Finding}
             isnothing(blocker) || break
             blocker = fix_blocker(method, edit, edits, package.probed, package.world)
         end
-        push!(found, overspecified_finding(report.file, annotation, report.wider, report.reported, blocker))
+        push!(found, overspecified_finding(report.file, annotation, report.wider, report.imports, report.reported, blocker))
     end
     return found
 end

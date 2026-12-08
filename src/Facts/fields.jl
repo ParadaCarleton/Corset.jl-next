@@ -70,17 +70,116 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
     return foldr(UnionAll, variables; init = isempty(parameters) ? top : top.name.wrapper{parameters...})
 end
 
-"""Text of `type` as code of `mod` writes it: names `mod` sees stay unqualified."""
-type_text(@nospecialize(type::Any), mod::Module)::String = sprint(show, type; context = :module => mod)
+"""Type names (`Core.TypeName`) inside `type` into `found`: parameters, `Union` members and bounds too."""
+function type_names!(found::Vector{Core.TypeName}, @nospecialize(type::Any))::Vector{Core.TypeName}
+    if type isa UnionAll
+        foreach(part -> type_names!(found, part), Any[type.var.lb, type.var.ub, type.body])
+    elseif type isa Union
+        foreach(part -> type_names!(found, part), Any[type.a, type.b])
+    elseif Base.isvarargtype(type)
+        type_names!(found, type.T)
+    elseif type isa DataType
+        any(name -> name === type.name, found) || push!(found, type.name)
+        foreach(part -> type_names!(found, part), type.parameters)
+    end
+    return found
+end
+
+"""Text of `name` as code writes it: `var"…"` for name that is no identifier."""
+name_text(name::Symbol)::String = Base.isidentifier(name) ? string(name) : "var\"$name\""
+
+"""Binding of `mod` that holds module `target` (`handles`, by value); own name of `target` first."""
+function module_handle(target::Module, mod::Module, handles::AbstractVector{Pair{Symbol, Module}})::Union{Nothing, String}
+    name = nameof(target)
+    isdefined(mod, name) && getglobal(mod, name) === target && return name_text(name)
+    index = findfirst(handle -> last(handle) === target, handles)
+    return isnothing(index) ? nothing : name_text(first(handles[index]))
+end
+
+"""Text that names type or module in module, and root modules (`imports`) fix binds first with `using Root: Root`."""
+const Naming = @NamedTuple{text::String, imports::Vector{Module}}
+
+"""Whether `mod` can bind root module `root` with `using Root: Root`: package of `mod` loads it, and name is free."""
+importable(root::Module, mod::Module)::Bool = !isdefined(mod, nameof(root)) && Base.identify_package(mod, string(nameof(root))) == Base.PkgId(root)
 
 """
-`type_text` of `type` in `mod` that stays one type inside annotation or bound: text with `where` gets parentheses, since
-`x::T where S...` splats `S`.
+Shortest text that names module `target` in `mod`: binding of `mod` (`module_handle`) for `target` or module around
+it, then submodule names down to `target`. Root module without binding gets import when `mod` can load it
+(`importable`). `nothing` when neither reaches `target`.
 """
-function enclosed_text(@nospecialize(type::Any), mod::Module)::String
-    text = type_text(type, mod)
-    return occursin(" where ", text) ? "($text)" : text
+function module_path(target::Module, mod::Module, handles::AbstractVector{Pair{Symbol, Module}})::Union{Nothing, Naming}
+    steps, current = String[], target
+    handle = module_handle(current, mod, handles)
+    while isnothing(handle)
+        parent = parentmodule(current)
+        parent === current && return importable(current, mod) ? (text = join([name_text(nameof(current)); reverse(steps)], "."), imports = [current]) : nothing
+        (isdefined(parent, nameof(current)) && getglobal(parent, nameof(current)) === current) || return nothing
+        push!(steps, name_text(nameof(current)))
+        current = parent
+        handle = module_handle(current, mod, handles)
+    end
+    return (text = join([handle; reverse(steps)], "."), imports = Module[])
 end
+
+"""
+Text that names type `name` in `mod`, or `nothing`: identifier binding of its module that holds type (Moshi
+`Place.Type` for `var"typeof(Place)"`), reached through binding `mod` sees (`JS.TreeNode` for `JuliaSyntax.TreeNode`)
+or through root module fix imports (`module_path`).
+"""
+function visible_name(name::Core.TypeName, mod::Module, handles::AbstractVector{Pair{Symbol, Module}})::Union{Nothing, Naming}
+    holds(owner::Module, alias::Symbol)::Bool = isdefined(owner, alias) && getglobal(owner, alias) === name.wrapper
+    aliases = Base.isidentifier(name.name) && holds(name.module, name.name) ? [name.name] : [alias for alias in names(name.module; all = true) if Base.isidentifier(alias) && holds(name.module, alias)]
+    isempty(aliases) && return nothing
+    index = findfirst(alias -> holds(mod, alias), aliases)
+    isnothing(index) || return (text = name_text(aliases[index]), imports = Module[])
+    path = module_path(name.module, mod, handles)
+    return isnothing(path) ? nothing : (text = "$(path.text).$(name_text(first(aliases)))", imports = path.imports)
+end
+
+"""
+Text of `type` as code of `mod` writes it (`Naming`): names `mod` sees stay unqualified. Julia prints other type by
+module path from `Main`; text names it through binding of `mod` instead (`visible_name`), so it resolves in `mod`
+once `mod` binds each module of `imports`.
+"""
+function type_naming(@nospecialize(type::Any), mod::Module)::Naming
+    text = sprint(show, type; context = :module => mod)
+    hidden = [name for name in type_names!(Core.TypeName[], type) if !(isdefined(mod, name.name) && getglobal(mod, name.name) === name.wrapper)]
+    isempty(hidden) && return (; text, imports = Module[])
+    handles = Pair{Symbol, Module}[]
+    for binding in names(mod; all = true, imported = true, usings = true)
+        # Deprecated binding warns, or throws under `--depwarn=error`, when read.
+        (isdefined(mod, binding) && !Base.isdeprecated(mod, binding)) || continue
+        value = getglobal(mod, binding)
+        value isa Module && push!(handles, binding => value)
+    end
+    replacements, imports = Pair{String, String}[], Module[]
+    for name in hidden
+        printed, visible = sprint(Base.show_type_name, name; context = :module => mod), visible_name(name, mod, handles)
+        isnothing(visible) && continue
+        union!(imports, visible.imports)
+        visible.text == printed || push!(replacements, printed => visible.text)
+    end
+    # Longest first: printed name can start other printed name. Name boundary on each side keeps other names whole.
+    for (printed, visible) in sort(replacements; by = replacement -> -length(first(replacement)))
+        text = replace(text, Regex("(?<![\\w!.\"])\\Q$printed\\E(?![\\w!])") => visible)
+    end
+    return (; text, imports)
+end
+
+"""Text of `type` as code of `mod` writes it (`type_naming`), imports aside."""
+type_text(@nospecialize(type::Any), mod::Module)::String = type_naming(type, mod).text
+
+"""
+`type_naming` of `type` in `mod` that stays one type inside annotation or bound: text with `where` gets parentheses,
+since `x::T where S...` splats `S`.
+"""
+function enclosed_naming(@nospecialize(type::Any), mod::Module)::Naming
+    naming = type_naming(type, mod)
+    return occursin(" where ", naming.text) ? (text = "($(naming.text))", imports = naming.imports) : naming
+end
+
+"""Text of `enclosed_naming`, imports aside."""
+enclosed_text(@nospecialize(type::Any), mod::Module)::String = enclosed_naming(type, mod).text
 
 """Problem of `Union` or `Tuple` from problems of `members`: `Vague` beats `Concrete`, which beats none."""
 function worst_problem(members::AbstractVector{<:Union{Nothing, FieldProblem.Type}})::Union{Nothing, FieldProblem.Type}

@@ -194,6 +194,16 @@ end
 """First item; `where` inside annotation widens too."""
 first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
 
+"""Module that binds `Date` alone: fix names `Dates.AbstractTime` and adds `using Dates: Dates`."""
+module Dated
+using Dates: Date
+"""Day itself."""
+day_of(day::Date) = day
+end
+
+"""Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
+pair_sum(pair::@NamedTuple{a::Int, b::Int}) = pair.a + pair.b
+
 """Mark with labeled subtype; `Mark` lacks field `value` that body reads, so fix keeps `Labeled` and widens parameter."""
 abstract type Mark end
 """Labeled value."""
