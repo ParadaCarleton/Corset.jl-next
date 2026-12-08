@@ -42,6 +42,15 @@ end
     @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix = moved(1)), sample_finding(1:1; fix = moved(1))], Tier.safe) == moved(1).edits
     # Equal insertion of two fixes (same import) applies once.
     @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix = moved(1)), sample_finding(3:3; fix = moved(3))], Tier.safe) == [moved(1).edits; edit(3, 3, "")]
+    # Fix that carries edit of other fix applies beside it; equal replacement applies once.
+    own, carried = Fix("t", [edit(1, 3, "x")], Tier.likely), Fix("t", [edit(5, 7, "y"), edit(1, 3, "x")], Tier.likely)
+    @test Corset.Fixes.applicable_edits([sample_finding(1:3; fix = own), sample_finding(5:7; fix = carried)], Tier.likely) == [edit(1, 3, "x"), edit(5, 7, "y")]
+    # Other replacement of same bytes still skips fix whole.
+    rival = Fix("t", [edit(5, 7, "y"), edit(1, 3, "z")], Tier.likely)
+    @test Corset.Fixes.applicable_edits([sample_finding(1:3; fix = own), sample_finding(5:7; fix = rival)], Tier.likely) == [edit(1, 3, "x")]
+    # Equal insertion twice in one fix applies once.
+    twice = Fix("t", [edit(1, 0, "using A\n"), edit(5, 7, "y"), edit(1, 0, "using A\n")], Tier.likely)
+    @test Corset.Fixes.applicable_edits([sample_finding(5:7; fix = twice)], Tier.likely) == [edit(1, 0, "using A\n"), edit(5, 7, "y")]
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
