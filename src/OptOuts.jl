@@ -13,7 +13,7 @@ Problems always fail run, as rustc fails on unfulfilled `#[expect]` under `-D wa
 """
 module OptOuts
 
-using ..Facts: Facts, SyntaxFile, FactSet, Finding, Label, Span, Precision, Confidence
+using ..Facts: Facts, SyntaxFile, FactSet, Finding, Label, Span, Precision, Confidence, Tier
 
 """Rule name problems report under."""
 const NAME = Symbol("opt-out")
@@ -133,8 +133,21 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
 end
 
 """
-Findings no opt-out covers, and problems: bad comments plus opt-out rules that suppressed nothing. `known` holds rule
-names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
+`finding` with manual fix when fix edits code that opt-out of its rule covers (`optouts` by file). Fix can carry edit of
+other finding: opt-out keeps that code.
+"""
+function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVector{OptOut}})::Finding
+    fix = finding.fix
+    (isnothing(fix) || fix.tier == Tier.manual) && return finding
+    kept_code(edit) = any(optout -> finding.rule in optout.rules && edit.span.first_byte in optout.scope, get(optouts, edit.span.file, OptOut[]))
+    any(kept_code, fix.edits) || return finding
+    manual = Facts.manual_fix("$(fix.text); opt-out covers code fix edits, so apply it by hand")
+    return Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, manual)
+end
+
+"""
+Findings no opt-out covers, each fix `guarded`, and problems: bad comments plus opt-out rules that suppressed nothing.
+`known` holds rule names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
 """
 function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
     problems = Finding[]
@@ -152,7 +165,7 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
         span = finding.primary.span
         cover = findfirst(optout -> finding.rule in optout.rules && span.first_byte in optout.scope, optouts[span.file])
         if isnothing(cover)
-            push!(kept, finding)
+            push!(kept, guarded(finding, optouts))
         else
             push!(used, (span.file, optouts[span.file][cover].comment, finding.rule))
         end

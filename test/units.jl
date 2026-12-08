@@ -887,6 +887,15 @@ f() = 1
     unbuilt = Facts.FactSet([hidden], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
     @test Facts.built(unbuilt, Facts.Stage.syntax) && !Facts.built(unbuilt, Facts.Stage.effects)
     @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
+    # Fix that edits code opt-out of its rule covers turns manual; fix of own code stays.
+    guard = Corset.Syntax.parse_file("guard.jl", "f(x::Int) = x # corset: allow sample -- kept\ng(y::Int) = f(y)\n", Role.package)
+    at(bytes::UnitRange{Int}) = Span("guard.jl", first(bytes), last(bytes), Precision.exact)
+    widened(bytes::UnitRange{Int}, edits::Vector{Edit}) = Finding(:sample, :kind, Confidence.definite, "headline", Label(at(bytes), "primary"), Label[], "reason", Fix("widen", edits, Tier.likely))
+    callee, caller = 6:8, 51:53
+    findings = [widened(callee, [Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer"), Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer")])]
+    guarded, guard_problems = Corset.OptOuts.apply(Facts.FactSet([guard], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), findings, Set([:sample]), Set([:sample]))
+    @test [something(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
+    @test isempty(guard_problems)
 end
 
 @testset "baseline" begin
