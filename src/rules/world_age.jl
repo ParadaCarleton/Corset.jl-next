@@ -30,12 +30,11 @@ Fix is `manual` when call passes keywords.
 """
 module WorldAge
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("world-age")
 """Module eval `node` defines in, as written: `M` in `Core.eval(M, ex)` and `@eval M ex`; `nothing` for current module."""
-function eval_target(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, String}
+function eval_target(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
     pieces = children_of(node)
     length(pieces) == 3 || return nothing
     target = source(file, pieces[2])
@@ -46,7 +45,7 @@ end
 Name call reaches function definition inside `node` by, which evaluates code: Base-normalized name in current module,
 `M.f` in other module `M`. `nothing` when none.
 """
-function evaluated_definition(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, String}
+function evaluated_definition(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
     is_eval = base_macro(node) == "@eval" || call_head(node) == "eval"
     is_eval || return nothing
     target = eval_target(file, node)
@@ -63,14 +62,14 @@ function evaluated_definition(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:Jul
 end
 
 """Names call `node` reaches eval definition by: Base-normalized head, and callee as written (`M.f`) for prefix call."""
-function call_names(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{String}
+function call_names(file::SyntaxFile, node::SyntaxNode)::Vector{String}
     kind_name(node) == "call" || return String[]
     written = isnothing(infix_operator(node)) ? source(file, children_of(node)[1]) : nothing
     return unique!(filter(!isnothing, [call_head(node), written]))
 end
 
 """Whether call `node` is signature of method definition, as in `f(x) = …`: definition, no call."""
-function is_signature(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
+function is_signature(node::SyntaxNode)::Bool
     child, parent = node, parent_of(node)
     while !isnothing(parent) && kind_name(parent) in ("where", "::") && children_of(parent)[1] === child
         child, parent = parent, parent_of(parent)
@@ -79,7 +78,7 @@ function is_signature(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxDat
 end
 
 """Fix wrapping call `node` in `Base.invokelatest`; manual when call passes keywords."""
-function latest_fix(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Fix
+function latest_fix(file::SyntaxFile, node::SyntaxNode)::Fix
     parts = children_of(node)
     any(part -> kind_name(part) == "parameters", parts) && return manual_fix("call through `Base.invokelatest`")
     return replace_fix(file, node, "Base.invokelatest(" * join((source(file, part) for part in parts), ", ") * ")", Tier.safe)
