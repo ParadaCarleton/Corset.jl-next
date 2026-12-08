@@ -203,11 +203,11 @@ function narrow_store(uses::AbstractDict{Method, <:AbstractDict{<:Integer, Argum
 end
 
 """Names body reads from argument: properties (`x.name`) and stored fields (`getfield`)."""
-const Reads = @NamedTuple{properties::Vector{Symbol}, fields::Vector{Symbol}}
+const Reads = @NamedTuple{properties::Vector{Symbol}, fields::Vector{Facts.FieldName}}
 
 """Reads of argument at `position` over `methods` of one definition with `count` positional arguments."""
 function argument_reads(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Reads
-    found = (properties = Symbol[], fields = Symbol[])
+    found = (properties = Symbol[], fields = Facts.FieldName[])
     for method in methods
         position <= method.nargs - 1 <= count || continue
         use = get(get(uses, method, NO_USES), position, nothing)
@@ -328,7 +328,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 positions = listed && vararg && !open_ended ? (position:(length(parameters) - 1)) : (position:position)
                 declared = listed ? Some{Any}(Base.unwrapva(parameter)) : annotation_value(site.method.module, Meta.parse(source(site.file, annotation); raise = false), variables)
                 (isnothing(declared) || !bound_value(something(declared))) && continue
-                read = keyword ? (properties = Symbol[], fields = Symbol[]) : argument_reads(package.uses, definitions[site.node], position, positional)
+                read = keyword ? (properties = Symbol[], fields = Facts.FieldName[]) : argument_reads(package.uses, definitions[site.node], position, positional)
                 wide = kept_widening(something(declared), read, package.world)
                 wide == something(declared) && continue
                 # Abstract parameters alone (`AbstractVector{Real}`) that `invariant-parameter` reports each pass here.

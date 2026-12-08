@@ -9,7 +9,7 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
-using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, field_issues, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, FieldName, field_issues, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 

@@ -43,11 +43,14 @@ struct FieldIssue
     parameter::Symbol
 end
 
+"""Field that `getfield` reads: name, or position when argument type has several field lists."""
+const FieldName = Union{Symbol, Int}
+
 """
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
 field, or converts it (`convert`, result annotation), to type in `stored`; or reads property of argument named in
-`properties` (`x.name`), or reads field named in `fields` (`getfield(x, :name)`; `getfield(x, 1)` names field 1, computed
-name names every field). Use is direct, through closure that captures argument, or through argument of package callee.
+`properties` (`x.name`), or reads field of `fields` (`getfield(x, :name)`). Concrete type names field at position
+(`getfield(x, 1)`); other type keeps position. Computed name names every field of each concrete member. Use is direct, through closure that captures argument, or through argument of package callee.
 Closure field has type of value its capture site holds.
 Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
@@ -55,7 +58,7 @@ named tuple, array, `Pair`, `Ref`); function argument that other call runs.
 struct ArgumentUse
     stored::Vector{Any}
     properties::Vector{Symbol}
-    fields::Vector{Symbol}
+    fields::Vector{FieldName}
 end
 
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
@@ -104,14 +107,14 @@ invoked_method(@nospecialize(signature::Type), world::Number)::Method = Base._wh
 """Property `name` of `object`, as `x.name` reads it: `property_kept` infers it with constant name."""
 property_read(object::Any, ::Val{name}) where {name} = getproperty(object, name)
 
-"""Stored field `name` of `object`, as `getfield` reads it: package `getproperty` methods do not run."""
+"""Stored field `name` (or position) of `object`, as `getfield` reads it: package `getproperty` methods do not run."""
 field_read(object::Any, ::Val{name}) where {name} = getfield(object, name)
 
 """
 Whether `read` (`property_read` or `field_read`) of `name` cannot throw for values of type `wide` outside `declared`, in
 `world`. Inference answers for each `Union` member outside `declared`. Code reads values of `declared` already.
 """
-function property_kept(read::Union{typeof(property_read), typeof(field_read)}, @nospecialize(declared::Type), @nospecialize(wide::Type), name::Symbol, world::UInt)::Bool
+function property_kept(read::Union{typeof(property_read), typeof(field_read)}, @nospecialize(declared::Type), @nospecialize(wide::Type), name::FieldName, world::UInt)::Bool
     interp = Interpreter(world)
     for member in Base.uniontypes(wide)
         member <: declared || Base.infer_exception_type(read, Tuple{member, Val{name}}; world, interp) === Union{} || return false

@@ -1114,6 +1114,9 @@ module UseCases
     struct Solid <: Virtual
         size::Int
     end
+    # `Union` has several field lists: position stays position; computed name reads fields of each member.
+    read_union_position(item::Union{Entry, Solid}) = getfield(item, 1)
+    read_union_computed(item::Union{Entry, Solid}, name::Symbol) = getfield(item, name)
 end
 
 @testset "argument uses" begin
@@ -1135,6 +1138,7 @@ end
     @test all(f -> property_names(use(f, 1)) == [:value] && isempty(field_names(use(f, 1))), [UseCases.read_value, UseCases.read_through, UseCases.read_guarded, UseCases.read_captured])
     @test all(f -> field_names(use(f, 1)) == [:value] && isempty(property_names(use(f, 1))), [UseCases.read_field, UseCases.read_position, UseCases.read_computed])
     @test all(f -> isnothing(use(f, 1)), [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract])
+    @test field_names(use(UseCases.read_union_position, 1)) == [1] && field_names(use(UseCases.read_union_computed, 1)) == [:value, :size]
     @test property_names(use(UseCases.empty_figure, 1)) == [:side]
     @test isnothing(use(UseCases.empty_name, 1)) && isnothing(use(UseCases.empty_nested, 1))
     @test isempty(property_names(use(UseCases.stored, 1)))
@@ -1204,6 +1208,8 @@ end
     # `Any` holds mixed values on purpose; `Tuple` is covariant.
     @test Corset.Facts.widened_type(Vector{Any}) == AbstractVector{Any} && Corset.Facts.widened_type(Tuple{Real}) == Tuple{Real}
     @test Corset.Facts.opened_parameters(AbstractVector{Real}) == AbstractVector{<:Real} && Corset.Facts.opened_parameters(Type{Real}) == Type{Real}
+    # Type without abstract parameter stays, also type without parameters.
+    @test Corset.Facts.opened_parameters(String) === String && Corset.Facts.opened_parameters(Vector{Int}) === Vector{Int}
 end
 
 @testset "type text names types through bindings module sees" begin
@@ -1246,13 +1252,17 @@ end
     @test inserted(file_wide * "# corset: private\nstruct S end\n") == file_wide * "using A: A\n# corset: private\nstruct S end\n"
     # `allow-file` after other Corset comment leaves no line for import.
     @test isnothing(inserted("# corset: private\n" * file_wide * "struct S end\n"))
+    # Block comment that ends on marker line holds line start.
+    @test isnothing(inserted("#= Note\n=# # corset: private\nstruct S end\n"))
     @test inserted("# Header.\nf() = 1\n") == "# Header.\nusing A: A\nf() = 1\n"
 end
 
 @testset "property kept" begin
     kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.property_read, declared, wide, name, Base.get_world_counter())
-    field_kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.field_read, declared, wide, name, Base.get_world_counter())
+    field_kept(declared::Type, wide::Type, name::Facts.FieldName)::Bool = Corset.Facts.property_kept(Corset.Facts.field_read, declared, wide, name, Base.get_world_counter())
     @test kept(UseCases.Solid, UseCases.Virtual, :size) && !field_kept(UseCases.Solid, UseCases.Virtual, :size) && field_kept(Union{}, UseCases.Solid, :size)
+    # Position needs field there; abstract member can lack it.
+    @test field_kept(Union{}, Union{UseCases.Entry, UseCases.Solid}, 1) && !field_kept(UseCases.Solid, UseCases.Virtual, 1)
     @test kept(Union{}, UseCases.Entry, :value) && !kept(Union{}, UseCases.Entry, :other)
     @test kept(Union{}, DataType, :name) && !kept(DataType, Type, :name)
     # Member inside declared type passes: code reads its values already.

@@ -5,7 +5,7 @@ const Origin = Union{Int, Symbol}
 const Uses = Dict{Origin, ArgumentUse}
 
 """Use without need: start of join (`record!`)."""
-const NO_USE = ArgumentUse(Any[], Symbol[], Symbol[])
+const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[])
 
 """Type of each field of one closure type, by name: type of value its capture site holds (`capture_types`)."""
 const Captures = Dict{Symbol, Type}
@@ -209,7 +209,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
     wrapper = Base.unwrap_unionall(type)
     wrapper isa DataType || return nothing
     (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
-    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], Symbol[]) for field in fieldtypes(wrapper)]
+    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], FieldName[]) for field in fieldtypes(wrapper)]
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
@@ -244,16 +244,23 @@ function targets!(targets::Targets, @nospecialize(callee::Any))::Vector{Method}
 end
 
 """
-Fields that `getproperty` or `getfield` call `callee` with field `name` reads from operand of `type`: constant name, field
-at constant position, or every field of concrete `type` for computed name. Unknown fields of other type: none.
+Fields that `getproperty` or `getfield` call `callee` with field `name` reads from operand of `type`: constant name, or
+field at constant position of concrete `type`. Position on other type stays position (`Facts.field_read` proves it).
+Computed name reads each field of each concrete member; other type gives none.
 """
-function read_fields(@nospecialize(callee::Any), name::Union{Nothing, Some{Any}}, @nospecialize(type::Type))::Vector{Symbol}
-    !isnothing(name) && something(name) isa Symbol && return Symbol[something(name)]
+function read_fields(@nospecialize(callee::Any), name::Union{Nothing, Some{Any}}, @nospecialize(type::Type))::Vector{FieldName}
+    selector = isnothing(name) ? nothing : something(name)
+    selector isa Symbol && return FieldName[selector]
     # Tuple field names are positions: wider tuple type keeps them.
-    (type isa DataType && isconcretetype(type) && !(type <: Tuple)) || return Symbol[]
-    position = callee === getfield && !isnothing(name) && something(name) isa Int ? something(name) : nothing
-    isnothing(position) || return 1 <= position <= fieldcount(type) ? Symbol[fieldname(type, position)] : Symbol[]
-    return collect(Symbol, fieldnames(type))
+    type <: Tuple && return FieldName[]
+    members = Base.uniontypes(type)
+    concrete = all(member -> member isa DataType && isconcretetype(member), members)
+    if callee === getfield && selector isa Int
+        (concrete && isone(length(members))) || return FieldName[selector]
+        return 1 <= selector <= fieldcount(type) ? FieldName[fieldname(type, selector)] : FieldName[]
+    end
+    concrete || return FieldName[]
+    return unique!(FieldName[field for member in members for field in fieldnames(member)])
 end
 
 """
@@ -272,14 +279,14 @@ function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, c
         # Property read (`x.name`) needs type that has property: wider type need not.
         if (callee === getproperty || callee === getfield) && length(operands) >= 2
             read = read_fields(callee, constant_value(code, locals, operands[2]), types[1])
-            use = callee === getfield ? ArgumentUse(Any[], Symbol[], read) : ArgumentUse(Any[], read, Symbol[])
+            use = callee === getfield ? ArgumentUse(Any[], Symbol[], read) : ArgumentUse(Any[], Symbol[read...], FieldName[])
             isempty(read) || foreach(origin -> push!(fixed, (origin, use)), held[1])
         end
         # Result annotation lowers to `convert` to constant type: argument there must fit, as in field store.
         target = callee === convert && length(operands) == 2 ? constant_value(code, locals, operands[1]) : nothing
         if !isnothing(target) && something(target) isa Type
             for origin in held[2]
-                push!(fixed, (origin, ArgumentUse(Any[something(target)], Symbol[], Symbol[])))
+                push!(fixed, (origin, ArgumentUse(Any[something(target)], Symbol[], FieldName[])))
             end
         end
         constant = constant_value(code, locals, head)
