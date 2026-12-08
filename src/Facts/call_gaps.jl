@@ -9,13 +9,14 @@ end
 """
 Call in package method body that lacks method for some of its argument types. `method` holds it at `statement`.
 `call` is its argument tuple type, and `matched` holds methods it matches. `result` is type inference gives call.
-`returned`: body passes call value to `return` alone.
+`returned`: body passes call value to `return` alone. `ambiguous`: two matched methods are equally specific for some
+argument types, so call throws `MethodError` there.
 """
-const CallGap = @NamedTuple{method::Method, statement::Int, call::Type, matched::Vector{Method}, result::Any, returned::Bool}
+const CallGap = @NamedTuple{method::Method, statement::Int, call::Type, matched::Vector{Method}, result::Any, returned::Bool, ambiguous::Bool}
 
 """
 Call of package method in body: callee body `key`, `statement`, type inference gives call (`result`), whether body
-returns call value alone (`returned`), and whether lookup covers every argument type (`full`).
+returns call value alone (`returned`), and whether lookup finds one method for every argument type (`full`).
 """
 const CalleeCall = @NamedTuple{key::BodyKey, statement::Int, result::Any, returned::Bool, full::Bool}
 
@@ -122,14 +123,17 @@ function frame_gaps(frame::Core.Compiler.InferenceState, method::Method, modules
         isempty(found) && continue
         result = inferred_type(frame.ssavaluetypes[statement])
         for lookup in found
-            if !lookup.fullmatch
+            # Lookup that covers call can still find two methods equally specific: Julia throws there.
+            ambiguous = lookup.results.ambig
+            full = lookup.fullmatch && !ambiguous
+            if !full
                 matched = Method[(match::Core.MethodMatch).method for match in lookup.results.matches]
-                push!(gaps, (method = method, statement = statement, call = lookup.atype::Type, matched = matched, result = result, returned = returned[statement]))
+                push!(gaps, (method = method, statement = statement, call = lookup.atype::Type, matched = matched, result = result, returned = returned[statement], ambiguous = ambiguous))
             end
             for match in lookup.results.matches
                 callee = (match::Core.MethodMatch).method
                 callee.module in modules || continue
-                push!(callees, (key = BodyKey(callee, match.spec_types), statement = statement, result = result, returned = returned[statement], full = lookup.fullmatch))
+                push!(callees, (key = BodyKey(callee, match.spec_types), statement = statement, result = result, returned = returned[statement], full = full))
             end
         end
     end

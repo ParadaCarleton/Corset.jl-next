@@ -1237,6 +1237,9 @@ module GapCases
     wrapped(bytes::Vector{UInt8}) = buffered(bytes)
     splatted(parts::Tuple{Vector{UInt8}}) = IOBuffer(parts...)
     forward(count::Int) = invoke(identity, Tuple{Int}, count)
+    paired(a::Integer, b::Number) = a
+    paired(a::Number, b::Integer) = b
+    pair_float(x::Float64, y::Integer) = paired(x, y)
 end
 
 @testset "call gaps of widened body" begin
@@ -1266,6 +1269,10 @@ end
     # Splat call unwraps to its method lookup.
     @test isempty(gaps(GapCases.splatted, Tuple{typeof(GapCases.splatted), Tuple{Vector{UInt8}}}))
     @test only(gaps(GapCases.splatted, Tuple{typeof(GapCases.splatted), Tuple{AbstractVector{<:Number}}})).call == Tuple{Type{IOBuffer}, AbstractVector{<:Number}}
+    # Lookup covers call, yet both methods are equally specific for two integers.
+    @test isempty(gaps(GapCases.pair_float, Tuple{typeof(GapCases.pair_float), Float64, Integer}))
+    @test only(gaps(GapCases.pair_float, Tuple{typeof(GapCases.pair_float), Number, Integer})).ambiguous
+    @test !only(found).ambiguous
 end
 
 @testset "widened type opens abstract parameters" begin
