@@ -26,6 +26,9 @@ present(value::Union{Nothing, Float64}) = value !== nothing
 """Row count of grid."""
 rows(grid::Matrix{<:Real}) = size(grid, 1)
 
+"""Largest of values; fix opens abstract parameter too, so `invariant-parameter` has nothing left to fix."""
+largest(values::Vector{Real}) = maximum(values)
+
 """Sum of absolute values."""
 absolute(values::Base.Vector{Float64}) = sum(abs, values)
 

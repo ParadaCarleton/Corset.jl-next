@@ -321,6 +321,8 @@ function findings(facts::FactSet)::Vector{Finding}
                 read = keyword ? Symbol[] : read_properties(package.uses, definitions[site.node], position, positional)
                 wide = kept_widening(something(declared), read, package.world)
                 wide == something(declared) && continue
+                # Abstract parameter alone (`AbstractVector{Real}`): `invariant-parameter` reports it.
+                wide == opened_parameters(something(declared)) && continue
                 (wider, imports) = enclosed_naming(wide, site.method.module)
                 # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
                 roots = Dict{Symbol, Module}(nameof(root) => root for root in imports)

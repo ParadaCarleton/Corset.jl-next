@@ -47,9 +47,6 @@ function invariant(head::Type)::Bool
     return body isa DataType && !(body <: Tuple)
 end
 
-"""Whether `parameter` is abstract type other than `Any` and `Union{}`, so invariant parameter rejects its subtypes."""
-abstract_parameter(parameter::Type)::Bool = parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
-
 """Findings for abstract parameters of invariant types in argument annotations of `site`, keyed on parameter node in `seen`."""
 function site_findings!(site::MethodSite, seen::AbstractSet{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}})::Vector{Finding}
     parts = isnothing(site.node) ? nothing : signature(site.node)

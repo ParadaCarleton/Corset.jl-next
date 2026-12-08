@@ -1191,6 +1191,13 @@ end
     @test wide(Vector{<:Integer}) == Vector{<:Integer} && wide(Float64) === Float64
 end
 
+@testset "widened type opens abstract parameters" begin
+    @test Corset.Facts.widened_type(Vector{Real}) == AbstractVector{<:Real} && Corset.Facts.widened_type(Vector{Real}; keep_name = true) == Vector{<:Real}
+    # `Any` holds mixed values on purpose; `Tuple` is covariant.
+    @test Corset.Facts.widened_type(Vector{Any}) == AbstractVector{Any} && Corset.Facts.widened_type(Tuple{Real}) == Tuple{Real}
+    @test Corset.Facts.opened_parameters(AbstractVector{Real}) == AbstractVector{<:Real} && Corset.Facts.opened_parameters(Type{Real}) == Type{Real}
+end
+
 @testset "type text names types through bindings module sees" begin
     text(type::Type, mod::Module)::String = Corset.Facts.type_text(type, mod)
     rule = Corset.Rules.OverspecifiedType

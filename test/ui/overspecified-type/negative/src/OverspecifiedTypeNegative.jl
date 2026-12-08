@@ -34,6 +34,9 @@ half(x::Real)::Float64 = x / 2
 bounded(x::T) where {T <: AbstractFloat} = x
 anything(x::Any, pair::Tuple{Real, Real}) = (x, pair)
 
+"""Smallest of values: abstract parameter alone is `invariant-parameter` finding."""
+smallest(values::AbstractVector{Real}) = minimum(values)
+
 """Counter of items."""
 struct Counter
     count::Int

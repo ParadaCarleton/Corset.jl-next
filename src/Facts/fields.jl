@@ -34,8 +34,9 @@ end
 
 """
 Most generic type of same shape as `type`: each concrete type becomes topmost abstract supertype below `Any`, and each
-changed parameter of invariant type becomes `<:` parameter. Leaf type (concrete, supertype `Any` alone), type with one
-value (`Type{X}`, `Val{3}`, `typeof(sum)`), `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
+changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`). Leaf type (concrete,
+supertype `Any` alone), type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`), `Bool`, `Enum` and type variable stay.
+`Tuple` parameters widen in place.
 With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
 Parameter stays inside bound its type declares (`declared_bounds`).
 """
@@ -62,13 +63,34 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
     parameters = map(top.parameters) do parameter
         wider = widened_type(parameter)
         # Value parameter stays as is (`NaN` differs from itself under `==`); type parameter compares as type.
-        (wider === parameter || (parameter isa Type && wider == parameter)) && return parameter
+        (wider === parameter || (parameter isa Type && wider == parameter)) && !abstract_parameter(parameter) && return parameter
         # Name starting `#` prints as `{<:Bound}`, as Julia prints anonymous parameters.
         push!(variables, TypeVar(Symbol("#s", length(variables) + 1), wider))
         return last(variables)
     end
     top === type && isempty(variables) && return type
     return declared_bounds(foldr(UnionAll, variables; init = isempty(parameters) ? top : top.name.wrapper{parameters...}))
+end
+
+"""
+Whether `parameter` is abstract type other than `Any` and `Union{}`: invariant parameter rejects its subtypes
+(`Vector{Real}` holds no `Vector{Float64}`).
+"""
+abstract_parameter(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
+
+"""
+`type` with each abstract parameter of invariant type opened (`AbstractVector{<:Real}`), as `invariant-parameter` fix
+writes it. `Tuple`, `Type` and `Val` stay.
+"""
+function opened_parameters(@nospecialize(type::Any))::Any
+    (type isa DataType && !(type <: Tuple) && type.name !== Type.body.name && type.name !== Val.body.name) || return type
+    variables = TypeVar[]
+    parameters = map(type.parameters) do parameter
+        abstract_parameter(parameter) || return parameter
+        push!(variables, TypeVar(Symbol("#s", length(variables) + 1), parameter))
+        return last(variables)
+    end
+    return foldr(UnionAll, variables; init = type.name.wrapper{parameters...})
 end
 
 """
