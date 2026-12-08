@@ -165,12 +165,15 @@ function same_name(@nospecialize(wide::Any), @nospecialize(declared::Any))::Bool
     return wide_body isa DataType && declared_body isa DataType && wide_body.name === declared_body.name
 end
 
-"""Whether `method` belongs to function, type or callable object of `probed`, which package code tests for methods."""
-function probed_callee(method::Method, probed::AbstractSet)::Bool
+"""Whether `method` belongs to function, type or callable object package code tests for methods (`probed`)."""
+function probed_callee(method::Method, probed::Facts.Probes)::Bool
     callee = Base.rewrap_unionall(tuple_parameters(method.sig)[1], method.sig)
-    # Loop, since closure over type value compiles once per type.
-    for tested in probed
+    # Loops, since closure over type value compiles once per type.
+    for tested in probed.values
         tested isa callee && return true
+    end
+    for call in probed.calls
+        call.callee isa callee && return true
     end
     return false
 end
@@ -180,7 +183,7 @@ What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of key
 `nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
 package code tests functions of `probed` for methods. Dispatch reads package `world`.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, probed::AbstractSet, world::UInt)::Union{Nothing, String}
+function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, probed::Facts.Probes, world::UInt)::Union{Nothing, String}
     isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
     isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"

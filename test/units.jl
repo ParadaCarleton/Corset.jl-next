@@ -1013,11 +1013,16 @@ end
     owned = [value for value in bindings if value isa Function && parentmodule(value) === ProbedCases]
     # Methods of functions, types and callable objects, as package stage collects them.
     found = Corset.Package.probed(Corset.Package.lowered_bodies(unique!([method for value in bindings for method in methods(value) if method.module === ProbedCases])))
-    @test sort!([String(nameof(value)) for value in owned if value in found]) == [
-        "probed_alias", "probed_bare", "probed_direct", "probed_guarded", "probed_interrupt", "probed_local",
-        "probed_method_error", "probed_object", "probed_parametric", "probed_qualified", "probed_rewrapped", "probed_splat",
-        "probed_wrapped",
+    probed_names(tested::AbstractSet)::Vector{String} = sort!([String(nameof(value)) for value in owned if value in tested])
+    @test probed_names(found.values) == [
+        "probed_alias", "probed_direct", "probed_guarded", "probed_local", "probed_object", "probed_parametric",
+        "probed_qualified", "probed_rewrapped", "probed_splat", "probed_wrapped",
     ]
+    # Guarded call names its callee: rule checks with inference whether call can lack method.
+    @test probed_names(Base.IdSet{Any}(call.callee for call in found.calls)) == ["probed_bare", "probed_interrupt", "probed_method_error"]
+    bare = only(call for call in found.calls if call.callee === ProbedCases.probed_bare)
+    @test bare.caller === only(methods(ProbedCases.bare))
+    @test bare.statement in Corset.Package.guarded_statements(Base.uncompressed_ast(bare.caller).code)
     # Lowering pops exception before return; optimized IR can return from handler directly.
     @test Corset.Package.swallows(Any[Core.EnterNode(2), Core.ReturnNode(0)], 1, 2)
     @test !Corset.Package.swallows(Any[Core.EnterNode(2), Core.ReturnNode()], 1, 2)

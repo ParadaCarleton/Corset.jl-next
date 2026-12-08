@@ -73,11 +73,21 @@ const RESIZE_FUNCTIONS = Base.IdSet{Any}(
     ],
 )
 
+"""Call in `try` whose handler can swallow `MethodError`: method that holds it, its lowered `statement`, its callee."""
+const GuardedCall = @NamedTuple{caller::Method, statement::Int, callee::Any}
+
+"""
+Package code that tests functions, types and callable objects for methods: new method changes what code does.
+`values`: values reflection (`applicable`) tests, or guarded call gets through argument of package method.
+`calls`: guarded calls of known callee. Such call changes only where it can lack method.
+"""
+const Probes = @NamedTuple{values::Base.IdSet{Any}, calls::Vector{GuardedCall}}
+
 """
 Loaded package (`package` stage facts): package modules (root, submodules, loaded extensions; root first), values
 public names reach, and sites of methods and structs package modules define in analyzed files.
 `methods` keeps methods later definitions replaced; `overwrites` pairs each (earlier, later) by same signature.
-`probed`: functions, types and callable objects package methods test for methods; new method changes what code does.
+`probed`: functions, types and callable objects package methods test for methods (`Probes`).
 `uses`: arguments of package methods, by position, whose uses need declared container type (`ArgumentUse`).
 `fields`: fields of `structs` whose declared type is not type parameter (`FieldIssue`).
 `keyword_bodies`: keyword body (`#f#1`) of each method in `methods` with keywords, at site of its definition. Code of
@@ -94,7 +104,7 @@ struct PackageFacts
     overwrites::Vector{Tuple{MethodSite, MethodSite}}
     structs::Vector{StructSite}
     fields::Vector{FieldIssue}
-    probed::Base.IdSet{Any}
+    probed::Probes
     uses::IdDict{Method, Dict{Int, ArgumentUse}}
 end
 
