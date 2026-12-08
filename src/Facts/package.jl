@@ -47,7 +47,9 @@ end
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
 field, or converts it (`convert`, result annotation), to type in `stored`; or reads property of argument named in
 `properties` (`x.name`, `getfield(x, :name)`; `getfield(x, 1)` names field 1, computed name names every field). Use is direct, through closure that captures argument, or through
-argument of package callee. Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
+argument of package callee. Callee whose parameter type keeps property (`property_kept`) guards its read by dispatch: read
+does not count. Closure field has type of value its capture site holds.
+Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
 """
 struct ArgumentUse
@@ -97,6 +99,21 @@ end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
 invoked_method(@nospecialize(signature::Type), world::Number)::Method = Base._which(signature; world).method
+
+"""Property `name` of `object`: `property_kept` infers it with constant name."""
+property_read(object::Any, ::Val{name}) where {name} = getproperty(object, name)
+
+"""
+Whether each value of type `wide` outside `declared` has property `name` that code reads, in `world`: inference finds
+that read cannot throw, for each `Union` member outside `declared`. Code reads values of `declared` already.
+"""
+function property_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), name::Symbol, world::UInt)::Bool
+    interp = Interpreter(world)
+    for member in Base.uniontypes(wide)
+        member <: declared || Base.infer_exception_type(property_read, Tuple{member, Val{name}}; world, interp) === Union{} || return false
+    end
+    return true
+end
 
 """
 Module that creates binding `name` of `mod`, as `which(mod, name)` gives; `nothing` when `name` is undefined. Reads latest

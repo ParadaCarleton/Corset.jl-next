@@ -194,16 +194,14 @@ end
 """First item; `where` inside annotation widens too."""
 first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
 
-"""Shape with concrete subtype; method on subtype widens to `Shape`, but body reads `radius`, so fix is manual."""
-abstract type Shape end
-"""Circle of radius."""
-struct Circle <: Shape
-    radius::Float64
+"""Mark with labeled subtype; `Mark` lacks field `value` that body reads, so fix keeps `Labeled` and widens parameter."""
+abstract type Mark end
+"""Labeled value."""
+struct Labeled{T} <: Mark
+    value::T
 end
-"""Circumference of circle."""
-circumference(circle::Circle) = 2pi * circle.radius
-"""Radius of circle, read by field position: wider type need not have field 1, so fix is manual."""
-radius(circle::Circle) = getfield(circle, 1)
+"""Value of label."""
+label_value(labeled::Labeled{Float64}) = labeled.value
 
 """Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
 tabled(pairs::Pair{String}...) = Dict(pairs)

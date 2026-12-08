@@ -13,8 +13,10 @@ Method passes when other method of same function covers its signature: it is fas
 Fix is `likely` when method as fix widens it and each other method of function, before and after own fix, are disjoint
 or nested.
 Otherwise fix is manual: Julia could find call ambiguous, or drop method with same widened signature.
-Fix is manual when body reads property of argument (`circle.radius`), directly or through package callee: wider type
-need not have it.
+Body that reads property of argument (`node.parent`), directly or through closure or package callee whose parameter
+type can lack it, bounds fix: each value of fixed type has property (inference finds that read cannot throw). Fix is
+widest type of same shape that keeps it, else same type names with widened parameters (`TreeNode{<:AbstractData}`);
+argument passes when neither keeps it (`circle.radius` of `circle::Circle`).
 Fix is manual for function or callable object package code tests for methods: passes to `applicable`, `hasmethod`,
 `which` or `methods`, or calls in `try` whose handler can swallow `MethodError`, directly or through package method.
 Widening changes what that code does.
@@ -210,6 +212,25 @@ function read_properties(uses::IdDict{Method, <:AbstractDict{<:Integer, Argument
     return found
 end
 
+"""Whether each value of `wide` has every property of `read` that body reads, in `world` (`Facts.property_kept`)."""
+function reads_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), read::AbstractVector{Symbol}, world::UInt)::Bool
+    for name in read
+        Facts.property_kept(declared, wide, name, world) || return false
+    end
+    return true
+end
+
+"""
+Widened `declared` that keeps each property body reads (`read`, in `world`): widest type of same shape, else same type
+names with widened parameters, else `declared` itself.
+"""
+function kept_widening(@nospecialize(declared::Any), read::AbstractVector{Symbol}, world::UInt)::Any
+    wide = widened_type(declared)
+    (wide == declared || reads_kept(declared, wide, read, world)) && return wide
+    named = widened_type(declared; keep_name = true)
+    return reads_kept(declared, named, read, world) ? named : declared
+end
+
 """Whether wider method in `sites` covers `site`: `site` is fast path beside generic method of same function."""
 fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
     any(other -> site.method.sig <: other.method.sig && !(other.method.sig <: site.method.sig), sites)
@@ -228,13 +249,11 @@ function overspecified_finding(file::SyntaxFile, annotation::SyntaxNode, wider::
     )
 end
 
-"""Overspecified annotation of `file`: widened text, reported parts, properties read, and each method of definition with fix."""
+"""Overspecified annotation of `file`: widened text, reported parts, and each method of definition with fix."""
 struct Report
     file::SyntaxFile
     wider::String
     reported::Vector{SyntaxNode}
-    # Properties body reads from argument: wider type need not have them.
-    read::Vector{Symbol}
     # Last annotation Corset cannot resolve: it can hold `Vararg`.
     unknown::Bool
     sites::Vector{Tuple{Method, Union{Nothing, ArgumentEdit}}}
@@ -286,7 +305,8 @@ function findings(facts::FactSet)::Vector{Finding}
                 positions = listed && vararg && !open_ended ? (position:(length(parameters) - 1)) : (position:position)
                 declared = listed ? Some{Any}(Base.unwrapva(parameter)) : annotation_value(site.method.module, Meta.parse(source(site.file, annotation); raise = false), variables)
                 (isnothing(declared) || !bound_value(something(declared))) && continue
-                wide = widened_type(something(declared))
+                read = keyword ? Symbol[] : read_properties(package.uses, definitions[site.node], position, positional)
+                wide = kept_widening(something(declared), read, package.world)
                 wide == something(declared) && continue
                 wider = enclosed_text(wide, site.method.module)
                 # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it).
@@ -297,8 +317,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 edit = !isnothing(type) && listed ? ArgumentEdit(positions, open_ended ? (count_kept ? Vararg{type, parameter.N} : Vararg{type}) : type) : nothing
                 isnothing(edit) || push!(own, edit)
                 reported = specific_parts(site.method.module, site.file, annotation)
-                read = keyword ? Symbol[] : read_properties(package.uses, definitions[site.node], position, positional)
-                report = get!(() -> (push!(order, annotation); Report(site.file, wider, reported, read, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
+                report = get!(() -> (push!(order, annotation); Report(site.file, wider, reported, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
                 push!(report.sites, (site.method, edit))
             end
         end
@@ -307,10 +326,8 @@ function findings(facts::FactSet)::Vector{Finding}
     found = Finding[]
     for annotation in order
         report = reports[annotation]
-        names = join(("`$name`" for name in report.read), ", ")
-        blocker = isempty(report.read) ? nothing : "checking each `$(report.wider)` has $names, which body reads"
         text = source(report.file, annotation)
-        report.unknown && (blocker = something(blocker, "checking that `$text` holds no `Vararg`; inside `Vararg`, widen element type and keep count"))
+        blocker = report.unknown ? "checking that `$text` holds no `Vararg`; inside `Vararg`, widen element type and keep count" : nothing
         # Fix applies to every method of definition: first blocker of any decides.
         for (method, edit) in report.sites
             isnothing(blocker) || break

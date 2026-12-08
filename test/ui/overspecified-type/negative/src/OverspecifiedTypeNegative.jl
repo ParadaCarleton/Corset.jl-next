@@ -90,6 +90,20 @@ end
 squared(vector::Vector) = vector.x^2 + vector.y^2
 end
 
+"""Shape with concrete subtype; `Shape` lacks field `radius` that body reads, and `Circle` has no parameter to widen."""
+abstract type Shape end
+"""Circle of radius."""
+struct Circle <: Shape
+    radius::Float64
+end
+"""Circumference of circle."""
+circumference(circle::Circle) = 2pi * circle.radius
+"""Radius of circle, read by field position."""
+radius(circle::Circle) = getfield(circle, 1)
+
+"""Name of type; `Type` lacks field `name`, so `DataType` passes."""
+type_name(type::DataType) = type.name
+
 """Two floats through alias of `Vararg`: fix has no element type to replace, so it passes."""
 const TwoFloats = Vararg{Float64, 2}
 paired_alias(xs::TwoFloats) = xs

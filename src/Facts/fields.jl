@@ -36,22 +36,23 @@ end
 Most generic type of same shape as `type`: each concrete type becomes topmost abstract supertype below `Any`, and each
 changed parameter of invariant type becomes `<:` parameter. Leaf type (concrete, supertype `Any` alone), type with one
 value (`Type{X}`, `Val{3}`, `typeof(sum)`), `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
+With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
 """
-function widened_type(@nospecialize(type::Any))::Any
+function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
     Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T), type.N} : Vararg{widened_type(type.T)}
     if type isa UnionAll
         variable = TypeVar(type.var.name, type.var.lb, widened_type(type.var.ub))
-        wider = UnionAll(variable, widened_type(type{variable}))
+        wider = UnionAll(variable, widened_type(type{variable}; keep_name))
         return wider == type ? type : ordered_variables(wider)
     end
-    type isa Union && return Union{widened_type(type.a), widened_type(type.b)}
+    type isa Union && return Union{widened_type(type.a; keep_name), widened_type(type.b; keep_name)}
     # Type with one value (`Type{Float64}`, `Val{3}`, `typeof(sum)`) is value: no wider type holds it.
     (type isa DataType && type.name !== Type.body.name && !Base.issingletontype(type)) || return type
     # `Bool` marks flag and enum names fixed set of values: neither needs generic type.
     (type === Bool || type <: Enum) && return type
     type <: Tuple && return Tuple{Any[widened_type(parameter) for parameter in type.parameters]...}
     top = type
-    isabstracttype(type) || while supertype(top) !== Any
+    keep_name || isabstracttype(type) || while supertype(top) !== Any
         top = supertype(top)
     end
     # Supertype with variable of its own (`DataType <: Type{T}`): only its name stays.

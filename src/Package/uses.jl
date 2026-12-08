@@ -7,6 +7,12 @@ const Uses = Dict{Origin, ArgumentUse}
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[], Symbol[])
 
+"""Type of each field of one closure type, by name: type of value its capture site holds (`capture_types`)."""
+const Captures = Dict{Symbol, Type}
+
+"""Captures of method that is no closure."""
+const NO_CAPTURES = Captures()
+
 """
 Locals of one lowered body, by slot: values each gets (`assigned`), origins (`Origin`) each holds, joined over every
 value it gets, and value of each constant local (`constants`, see `constant_value`), `#self#` included. `body_locals`
@@ -68,9 +74,12 @@ function body_locals(code::AbstractVector{Any}, method::Method)::Locals
     return locals
 end
 
-"""Declared type of argument `origin` of `method`: tuple for vararg argument; `nothing` for closure field."""
-function declared_type(method::Method, origin::Origin)::Union{Nothing, Type}
-    origin isa Int || return nothing
+"""
+Declared type of argument `origin` of `method`: tuple for vararg argument. Closure field has type its capture site
+gives (`captured`); `nothing` without one.
+"""
+function declared_type(method::Method, origin::Origin, captured::AbstractDict{Symbol, Type})::Union{Nothing, Type}
+    origin isa Int || return get(captured, origin, nothing)
     parameters = Facts.tuple_parameters(method.sig)
     length(parameters) > origin || return nothing
     parameter = parameters[origin + 1]
@@ -78,11 +87,11 @@ function declared_type(method::Method, origin::Origin)::Union{Nothing, Type}
 end
 
 """
-Known type of `operand` of lowered `code` of `method`: declared type of its one origin (`held`), literal, value of
-constant global, or declared type of other global; else `Any`.
+Known type of `operand` of lowered `code` of `method` with closure fields `captured`: declared type of its one origin
+(`held`), literal, value of constant global, or declared type of other global; else `Any`.
 """
-function operand_type(code::AbstractVector{Any}, method::Method, @nospecialize(operand::Any), held::AbstractVector{<:Origin})::Type
-    declared = length(held) == 1 ? declared_type(method, only(held)) : nothing
+function operand_type(code::AbstractVector{Any}, method::Method, @nospecialize(operand::Any), held::AbstractVector{<:Origin}, captured::AbstractDict{Symbol, Type})::Type
+    declared = length(held) == 1 ? declared_type(method, only(held), captured) : nothing
     isnothing(declared) || return declared
     operand isa Core.SSAValue && (operand = code[operand.id])
     operand isa QuoteNode && return Core.Typeof(operand.value)
@@ -140,6 +149,60 @@ function built_type(code::AbstractVector{Any}, @nospecialize(operand::Any))::Any
     operand isa Core.SSAValue && (operand = code[operand.id])
     operand isa Expr && operand.head === :call && lowered_value(code, operand.args[1]) === Core.apply_type && (operand = operand.args[2])
     return lowered_value(code, operand)
+end
+
+"""Name of closure type `type` among `closures`; `nothing` for other type."""
+function closure_name(@nospecialize(type::Any), closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}})::Union{Nothing, Core.TypeName}
+    wrapper = Base.unwrap_unionall(type)
+    return wrapper isa DataType && haskey(closures, wrapper.name) ? wrapper.name : nothing
+end
+
+"""`new` statements of closure types in lowered `bodies`, by closure type name: index of body and call."""
+function capture_sites(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}})::IdDict{Core.TypeName, Vector{Tuple{Int, Expr}}}
+    sites = IdDict{Core.TypeName, Vector{Tuple{Int, Expr}}}()
+    for (index, (_, code, _)) in pairs(bodies), statement in code
+        built = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
+        (built isa Expr && built.head === :new) || continue
+        name = closure_name(built_type(code, built.args[1]), closures)
+        isnothing(name) || push!(get!(Vector{Tuple{Int, Expr}}, sites, name), (index, built))
+    end
+    return sites
+end
+
+"""
+Fields of closure type `name` (`Captures`) into `captured`, from its capture `sites`: known type of each operand of
+`new` (`operand_type`). Sites join. Site inside closure reads fields of that closure first.
+"""
+function capture_types!(captured::IdDict{Core.TypeName, Captures}, name::Core.TypeName, sites::IdDict{Core.TypeName, Vector{Tuple{Int, Expr}}}, bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, locals::AbstractVector{Locals}, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}})::Captures
+    haskey(captured, name) && return captured[name]
+    # Entry exists before sites fill it: closure that builds own type reads it unfilled, so recursion ends.
+    fields = captured[name] = Captures()
+    for (index, built) in sites[name]
+        (method, code, key) = bodies[index]
+        around = closure_name(key, closures)
+        outer = isnothing(around) || !haskey(sites, around) ? NO_CAPTURES : capture_types!(captured, around, sites, bodies, locals, closures)
+        for (field, operand) in zip(fieldnames(Base.unwrap_unionall(built_type(code, built.args[1]))), built.args[2:end])
+            type = operand_type(code, method, operand, origins(code, Int(method.nargs), locals[index], operand), outer)
+            fields[field] = haskey(fields, field) ? Union{fields[field], type} : type
+        end
+    end
+    return fields
+end
+
+"""
+`use` without properties that every value of parameter `position` of `callee` has (`Facts.property_kept` in `world`):
+dispatch lets only those values reach read. `kept` caches answers.
+"""
+function unguarded(use::ArgumentUse, callee::Method, position::Integer, world::UInt, kept::AbstractDict{Tuple{Method, Int, Symbol}, Bool})::ArgumentUse
+    declared = declared_type(callee, position, NO_CAPTURES)
+    (isempty(use.properties) || isnothing(declared)) && return use
+    properties = Symbol[]
+    for name in use.properties
+        slot = (callee, Int(position), name)
+        haskey(kept, slot) || (kept[slot] = Facts.property_kept(Union{}, declared, name, world))
+        kept[slot] || push!(properties, name)
+    end
+    return ArgumentUse(use.stored, properties)
 end
 
 """Join `use` into entry `key` of `uses`; return whether entry grew."""
@@ -207,15 +270,16 @@ function read_fields(@nospecialize(callee::Any), name::Union{Nothing, Some{Any}}
 end
 
 """
-Steps of `method` with lowered `code` for `argument_uses`: fixed uses of operand origins, and links from origin to entry
-`key` of other methods. `targets!` gives package methods callee value can run.
+Steps of `method` with lowered `code`, `locals` and closure fields `captured` for `argument_uses`: fixed uses of
+operand origins, and links from origin to entry `key` of other methods. `targets!` gives package methods callee value
+can run.
 """
-function use_steps!(code::AbstractVector{Any}, method::Method, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
+function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, captured::AbstractDict{Symbol, Type}, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
     fixed, links = Tuple{Origin, ArgumentUse}[], Tuple{Origin, Vector{Method}, Int}[]
-    nargs, locals = Int(method.nargs), body_locals(code, method)
+    nargs = Int(method.nargs)
     for (index, callee, head, operands) in lowered_calls(code)
         held = Vector{Origin}[origins(code, nargs, locals, operand) for operand in operands]
-        types = Type[operand_type(code, method, operand, origins) for (operand, origins) in zip(operands, held)]
+        types = Type[operand_type(code, method, operand, origins, captured) for (operand, origins) in zip(operands, held)]
         callee === Core.kwcall && length(operands) >= 2 && ((callee, head, operands, held, types) = (lowered_value(code, operands[2]), operands[2], operands[3:end], held[3:end], types[3:end]))
         push_field_uses!(fixed, callee, held, modules)
         # Property read (`x.name`) needs type that has property: wider type need not.
@@ -247,12 +311,11 @@ function use_steps!(code::AbstractVector{Any}, method::Method, targets::Targets,
         built.head === :new || continue
         type, held = built_type(code, built.args[1]), Vector{Origin}[origins(code, nargs, locals, operand) for operand in built.args[2:end]]
         push_field_uses!(fixed, type, held, modules)
-        wrapper = Base.unwrap_unionall(type)
-        wrapper isa DataType || continue
-        haskey(closures, wrapper.name) || continue
-        names = fieldnames(wrapper)
+        name = closure_name(type, closures)
+        isnothing(name) && continue
+        names = fieldnames(Base.unwrap_unionall(type))
         for (index, reached) in pairs(held), origin in reached
-            index > length(names) || push!(links, (origin, closures[wrapper.name], -index))
+            index > length(names) || push!(links, (origin, closures[name], -index))
         end
     end
     return fixed, links
@@ -261,9 +324,10 @@ end
 """
 Argument uses of lowered `bodies` (`lowered_bodies`) of package `modules` that need declared container type
 (`ArgumentUse`), by method and position. Passes repeat until no use grows: each joins stores of package callee
-arguments, including keyword bodies (`Core.kwcall`), and of closure fields into operands that reach them.
+arguments, including keyword bodies (`Core.kwcall`), and of closure fields into operands that reach them. Dispatch reads
+`world`.
 """
-function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, modules::AbstractSet{Module})::IdDict{Method, Dict{Int, ArgumentUse}}
+function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, modules::AbstractSet{Module}, world::UInt)::IdDict{Method, Dict{Int, ArgumentUse}}
     exact, inexact_keys, inexact_methods, closures = IdDict{Type, Vector{Method}}(), Type[], Method[], IdDict{Core.TypeName, Vector{Method}}()
     for (method, _, key) in bodies
         if isconcretetype(key)
@@ -278,18 +342,22 @@ function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any
     targets = Targets(exact, inexact_keys, inexact_methods, IdDict{Type, Vector{Method}}())
     uses = IdDict{Method, Uses}(method => Uses() for (method, _, _) in bodies)
     links = Tuple{Uses, Origin, Vector{Method}, Int}[]
-    for (method, code, _) in bodies
-        fixed, own = use_steps!(code, method, targets, closures, modules)
+    locals = Locals[body_locals(code, method) for (method, code, _) in bodies]
+    sites, captured = capture_sites(bodies, closures), IdDict{Core.TypeName, Captures}()
+    for (index, (method, code, key)) in pairs(bodies)
+        name = closure_name(key, closures)
+        fields = isnothing(name) || !haskey(sites, name) ? NO_CAPTURES : capture_types!(captured, name, sites, bodies, locals, closures)
+        fixed, own = use_steps!(code, method, locals[index], fields, targets, closures, modules)
         foreach(((found, use),) -> record!(uses[method], found, use), fixed)
         append!(links, [(uses[method], found, callees, key) for (found, callees, key) in own])
     end
-    grown = true
+    grown, kept = true, Dict{Tuple{Method, Int, Symbol}, Bool}()
     while grown
         grown = false
         for (into, key, callees, link) in links, callee in callees
-            # Negative link names closure field by position.
+            # Negative link names closure field by position; field type guards no read, as argument type would.
             use = get(uses[callee], link > 0 ? link : fieldnames(Base.unwrap_unionall(callee_type(callee)))[-link], nothing)
-            isnothing(use) || (grown |= record!(into, key, use))
+            isnothing(use) || (grown |= record!(into, key, link > 0 ? unguarded(use, callee, link, world, kept) : use))
         end
     end
     return IdDict{Method, Dict{Int, ArgumentUse}}(method => Dict{Int, ArgumentUse}(key => use for (key, use) in found if key isa Int) for (method, found) in uses if any(key -> key isa Int, keys(found)))
