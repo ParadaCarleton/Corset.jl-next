@@ -63,7 +63,7 @@ function dimension_count(@nospecialize(type::Any))::Union{Nothing, Int}
 end
 
 """Whether value of `type` is array whose axes can start anywhere: inferred `axes` type is not `OneTo` in every dimension."""
-function offset_axes!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
+function offset_axes!(cache::AbstractDict{Any, Bool}, @nospecialize(type::Any))::Bool
     type isa Type || return false
     (type !== Union{} && type <: AbstractArray) || return false
     return get!(cache, type) do
@@ -102,7 +102,7 @@ scalar(claims::AbstractSet{Claim})::Claims = Claims(claim for claim in claims if
 Origin claim of arithmetic on operands with `claims`: `Trusted` when one operand is index argument (`Trusted(0)` for
 several), `Absolute` when all have origin; none when one operand has unknown origin.
 """
-function origin(claims::AbstractVector{Claims})::Claims
+function origin(claims::AbstractVector{<:AbstractSet{Claim}})::Claims
     any(isempty ∘ scalar, claims) && return Claims()
     # Loop: nested generator iterates `Iterators.Flatten`, whose size methods packages invalidate.
     trusted = Claims()
@@ -121,7 +121,7 @@ Claims of value that is one of operands with `claims` (`min`, range bound): arra
 index argument matches any array (`min(i, lastindex(x))` indexes `x`). `Trusted` only when every operand is index
 argument: absolute operand can be result (`1:i`).
 """
-function choice_claims(claims::AbstractVector{Claims})::Claims
+function choice_claims(claims::AbstractVector{<:AbstractSet{Claim}})::Claims
     others = Claims[real_claims(scalar(operand)) for operand in claims if !(trusted_index(operand) && isempty(real_claims(scalar(operand))))]
     found = origin(claims)
     isempty(others) && return found
@@ -922,7 +922,7 @@ run of `journal`, `OFFSET_UNINFERRED` when inference gives no code, `OFFSET_UNMA
 than for unit. Journal records start and finish, as for first inference: generator can abort process on offset
 stand-in. `alone`: no other inference runs beside it. `nothing` journal records none.
 """
-function offset_inference(typed::TypedCode, signature::Type, journal::Union{Nothing, Inference.Journal}, world::UInt, alone::Bool)::Union{String, Inference.Output}
+function offset_inference(typed::TypedCode, signature::Type, journal::Union{Nothing, Inference.Journal}, world::Number, alone::Bool)::Union{String, Inference.Output}
     method = typed.site.method
     key = offset_key(method, signature)
     isnothing(journal) || !(key in journal.crashed) || return OFFSET_CRASHED
@@ -936,7 +936,7 @@ function offset_inference(typed::TypedCode, signature::Type, journal::Union{Noth
 end
 
 """Whether instances `unit` and `offset` have equal lowered code in `world`; generated method runs its generator."""
-function same_lowered(unit::Core.MethodInstance, offset::Core.MethodInstance, world::UInt)::Bool
+function same_lowered(unit::Core.MethodInstance, offset::Core.MethodInstance, world::Number)::Bool
     unit_code, offset_code = CC.retrieve_code_info(unit, world), CC.retrieve_code_info(offset, world)
     return !isnothing(unit_code) && !isnothing(offset_code) && unit_code.code == offset_code.code
 end
@@ -947,7 +947,7 @@ stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on tha
 with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
 drop its indexing branch.
 """
-function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
+function unit_indices(typed::TypedCode, walk::Walk, interpreter::CC.AbstractInterpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]

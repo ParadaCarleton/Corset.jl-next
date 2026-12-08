@@ -82,7 +82,7 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
 end
 
 """`type` with `value` for its outer type variable; `nothing` when struct parameter bound inside `type` rejects `value`."""
-function applied(type::UnionAll, @nospecialize(value::Any))::Union{Nothing, Type}
+function applied(type::Type, @nospecialize(value::Any))::Union{Nothing, Type}
     return try
         type{value}
     catch error

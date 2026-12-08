@@ -49,7 +49,7 @@ call(callee::Union{Function, Type}, type::Type, arguments::Any...)::Type = Base.
 Whether method of `callee` in `world` covers `query` with first argument narrower than `interface`; methods on `interface`
 or wider are fallbacks.
 """
-function implemented(callee::Union{Function, Type}, query::Type, interface::Type, world::UInt)::Bool
+function implemented(callee::Union{Function, Type}, query::Type, interface::Type, world::Number)::Bool
     # Loop: closure over type values compiles once per value.
     for method in matching_methods(Tuple{Core.Typeof(callee), Vararg{Any}}, world)
         query <: method.sig && !(interface <: argument_type(method, 1)) && return true
@@ -58,10 +58,10 @@ function implemented(callee::Union{Function, Type}, query::Type, interface::Type
 end
 
 """Text of call to `callee` on struct `name` with `arguments` after it: `getindex(::Ones, ::Int)`."""
-call_text(callee::Union{Function, Type}, name::String, arguments::AbstractVector{String})::String = "$(nameof(callee))($(join(["::$name"; arguments], ", ")))"
+call_text(callee::Union{Function, Type}, name::AbstractString, arguments::AbstractVector{<:AbstractString})::String = "$(nameof(callee))($(join(["::$name"; arguments], ", ")))"
 
 """Fix text that defines `gaps` in `Base`."""
-define(gaps::AbstractVector{String})::String = "define " * join(("`Base.$gap`" for gap in gaps), " and ")
+define(gaps::AbstractVector{<:AbstractString})::String = "define " * join(("`Base.$gap`" for gap in gaps), " and ")
 
 """Dimension count of array struct `body`: `Int`, or type variable of struct."""
 function rank(body::DataType)::Union{Int, TypeVar}
@@ -73,7 +73,7 @@ function rank(body::DataType)::Union{Int, TypeVar}
 end
 
 """Calls `AbstractArray` struct `type` named `name` misses in `world`: `size`, and scalar `getindex`."""
-function array_gaps(type::Type, name::String, world::UInt)::Vector{String}
+function array_gaps(type::Type, name::AbstractString, world::Number)::Vector{String}
     body, dimensions = Base.unwrap_unionall(type), rank(Base.unwrap_unionall(type))
     gaps = implemented(size, call(size, type, body), AbstractArray, world) ? String[] : [call_text(size, name, String[])]
     cartesian = implemented(getindex, call(getindex, type, body, Vararg{Int, dimensions}), AbstractArray, world)
@@ -85,7 +85,7 @@ function array_gaps(type::Type, name::String, world::UInt)::Vector{String}
 end
 
 """Calls `AbstractString` struct `type` named `name` misses in `world`."""
-function string_gaps(type::Type, name::String, world::UInt)::Vector{String}
+function string_gaps(type::Type, name::AbstractString, world::Number)::Vector{String}
     body, gaps = Base.unwrap_unionall(type), String[]
     # Loop: comprehension over type value compiles once per value.
     for (callee, count) in STRING_METHODS
@@ -101,7 +101,7 @@ sized_methods(sized::Type)::Vector{Function} = sized === Union{} || !(sized <: U
 Calls iterator struct `type` named `name` misses in `world`, as `IteratorSize` of inferred type `sized` needs; methods on
 `Any` are fallbacks.
 """
-function iteration_gaps(type::Type, name::String, sized::Type, world::UInt)::Vector{String}
+function iteration_gaps(type::Type, name::AbstractString, sized::Type, world::Number)::Vector{String}
     body, gaps = Base.unwrap_unionall(type), String[]
     # Loop: comprehension over type value compiles once per value.
     for callee in sized_methods(sized)
@@ -122,10 +122,10 @@ function iterated_types(package::PackageFacts)::Vector{Tuple{Type, MethodSite}}
 end
 
 """Label on supertype in head of struct `site`, which opts into `interface`."""
-supertype_label(site::StructSite, interface::String)::Label = Label(span(site.file, children_of(children_of(site.node)[1])[2]), "opts into $interface interface")
+supertype_label(site::StructSite, interface::AbstractString)::Label = Label(span(site.file, children_of(children_of(site.node)[1])[2]), "opts into $interface interface")
 
 """Finding for struct `site` that misses `gaps` of `interface`; `causes` label code that opts into it; `why` and `fix` explain."""
-function gap_finding(site::StructSite, interface::String, gaps::AbstractVector{String}, causes::AbstractVector{Label}, why::String, fix::String)::Finding
+function gap_finding(site::StructSite, interface::AbstractString, gaps::AbstractVector{<:AbstractString}, causes::AbstractVector{Label}, why::String, fix::String)::Finding
     name = definition_name(site.node)
     return Finding(
         NAME, :missing_method, Confidence.definite, "`$(source(site.file, name))` misses $(join(("`$gap`" for gap in gaps), ", ", " and ")) of $interface interface",

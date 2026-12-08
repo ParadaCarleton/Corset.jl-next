@@ -63,7 +63,7 @@ Function stand-in has no model and stays.
 model_type(@nospecialize(type::Any))::Any = modeled!(IdDict{TypeVar, TypeVar}(), type)
 
 """`model_type` of `type`; `variables` maps each type variable to one with modeled bounds (`P <: ArrayStandIn` of view)."""
-function modeled!(variables::IdDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
+function modeled!(variables::AbstractDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
     type isa TypeVar && return get(variables, type, type)
     type in NUMBERS && return model(type)
     type isa Union && return Union{modeled!(variables, type.a), modeled!(variables, type.b)}

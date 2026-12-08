@@ -28,7 +28,7 @@ struct UnitEffects
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitEffects, calls::UnitCalls)::UnitEffects = UnitEffects((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitEffects))...)
+with_calls(record::UnitEffects, calls::AbstractVector{<:Pair{<:Tuple{Number, Span}, CallFact}})::UnitEffects = UnitEffects((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitEffects))...)
 
 """`fact` with callee `callee`."""
 with_callee(fact::CallFact, callee::Callee.Type)::CallFact = CallFact((name === :callee ? callee : getfield(fact, name) for name in fieldnames(CallFact))...)
@@ -59,7 +59,7 @@ Unit record and engine verdict that method store entry keeps in `bytes` (`record
 `lookup` finds their callees. `nothing` for unit without record. Entry without record throws: `effects` run infers
 such unit instead.
 """
-function unit_record!(bytes::AbstractVector{UInt8}, lookup::Summaries.MethodLookup, frame::Frame)::KeptRecord
+function unit_record!(bytes::AbstractVector{<:Number}, lookup::Summaries.MethodLookup, frame::Frame)::KeptRecord
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
     stored = deserialized(Union{Nothing, Tuple{UnitEffects, StoredCalls, Vector{UInt8}}}, IOBuffer(bytes), frame, lookup.roots)
     isnothing(stored) && return nothing
@@ -72,14 +72,14 @@ end
 Kept record of each `stored` unit (`unit_record!`), in order. Decoding runs on all threads at once, one chunk per
 thread. Each chunk has own `MethodLookup` of `world` and `roots`, so tasks share no lookup.
 """
-function stored_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt, roots::Cache.Roots)::Vector{KeptRecord}
+function stored_records(stored::AbstractVector{Inference.StoredUnit}, world::Number, roots::Cache.Roots)::Vector{KeptRecord}
     size = max(1, cld(length(stored), Threads.nthreads(:default)))
     tasks = [spawn(() -> chunk_records(stored[chunk], world, roots)) for chunk in Iterators.partition(eachindex(stored), size)]
     return KeptRecord[record for task in tasks for record in fetch(task)::Vector{KeptRecord}]
 end
 
 """Kept record of each `stored` unit (`unit_record!`), in order; one `MethodLookup` of `world` and `roots` finds callees of all."""
-function chunk_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt, roots::Cache.Roots)::Vector{KeptRecord}
+function chunk_records(stored::AbstractVector{Inference.StoredUnit}, world::Number, roots::Cache.Roots)::Vector{KeptRecord}
     lookup = Summaries.MethodLookup(world, roots)
     return KeptRecord[unit_record!(unit.effects, lookup, unit.frame) for unit in stored]
 end

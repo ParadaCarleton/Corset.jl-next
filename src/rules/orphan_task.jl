@@ -26,6 +26,7 @@ Rule sees dropped statements only. Task stored in variable and never waited pass
 """
 module OrphanTask
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("orphan-task")
@@ -33,7 +34,7 @@ const NAME = Symbol("orphan-task")
 const SPAWNING = Set(["@spawn", "@async"])
 
 """Whether `node` sits inside `@sync`, which waits for tasks started in its body."""
-synced(node::SyntaxNode)::Bool = any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
+synced(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool = any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
 
 """Findings for task-starting macros whose task is discarded outside `@sync`."""
 function findings(facts::FactSet)::Vector{Finding}

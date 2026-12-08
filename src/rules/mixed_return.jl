@@ -28,6 +28,7 @@ Rule stays narrow: function ending in `if`, loop, `try`, macro call, `throw` or 
 """
 module MixedReturn
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("mixed-return")
@@ -37,7 +38,7 @@ const CONTROL = Set(["if", "for", "while", "try", "let", "block", "return", "mac
 const NO_RETURN = Set(["throw", "error", "rethrow"])
 
 """`return` nodes of function body `body`, skipping nested functions and closures."""
-function own_returns(body::SyntaxNode)::Vector{Any}
+function own_returns(body::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{Any}
     found = Any[]
     for child in children_of(body)
         kind_name(child) in ("function", "->", "do") && continue

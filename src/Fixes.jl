@@ -25,7 +25,7 @@ function applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vect
 end
 
 """`text` of one file with its `edits` applied. Overlapping edits throw: two fixes would fight over same bytes."""
-function apply_edits(text::String, edits::AbstractVector{Edit})::String
+function apply_edits(text::AbstractString, edits::AbstractVector{Edit})::String
     allequal(edit.span.file for edit in edits) || throw(ArgumentError("edits of several files"))
     # Insertion (empty span) before edit at same byte goes first.
     ordered = sort(edits; by = edit -> (edit.span.first_byte, edit.span.last_byte))

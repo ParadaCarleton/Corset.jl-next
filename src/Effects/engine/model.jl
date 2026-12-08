@@ -56,7 +56,7 @@ of parameter `p`; caller decides. Packed in 4 bytes, since targets and effects c
 """
 struct Doubt
     bits::Sources
-    function Doubt(level::Level.T, sources::Sources)::Doubt
+    function Doubt(level::Level.T, sources::Number)::Doubt
         (level == Level.code) == (sources != 0) || throw(ArgumentError("doubt has sources exactly at `code` level: $level, $sources"))
         sources & BLIND == 0 || throw(ArgumentError("doubt sources use bits below `BLIND`: $sources"))
         return new(level == Level.blind ? BLIND : sources)
@@ -298,13 +298,13 @@ const UNSETTLED = "unsettled call cycle"
 const ALIAS = "alias"
 
 """Union of `old` and `new` nodes; less doubt wins (`least`)."""
-union_nodes(old::Nodes, new::Nodes)::Nodes = mergewith(least, old, new)
+union_nodes(old::AbstractDict{Node.Type, Doubt}, new::AbstractDict{Node.Type, Doubt})::Nodes = mergewith(least, old, new)
 
 """Union of `old` and `new` stores by holder."""
-(union_stores(old::AbstractDict{K, Nodes}, new::AbstractDict{K, Nodes})::Dict{K, Nodes}) where {K} = mergewith(union_nodes, old, new)
+(union_stores(old::AbstractDict{K, <:AbstractDict{Node.Type, Doubt}}, new::AbstractDict{K, <:AbstractDict{Node.Type, Doubt}})::Dict{K, Nodes}) where {K} = mergewith(union_nodes, old, new)
 
 """Union of `old` and `new` accesses: access that differs between them becomes blind (`UNSETTLED`)."""
-widen_accesses(old::Accesses, new::Accesses)::Accesses = mergewith((first, second) -> first == second ? first : Effect(BLIND_DOUBT, first.cause, UNSETTLED), old, new)
+widen_accesses(old::AbstractDict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, new::AbstractDict{Tuple{Place.Type, Bool, EffectKind.T}, Effect})::Accesses = mergewith((first, second) -> first == second ? first : Effect(BLIND_DOUBT, first.cause, UNSETTLED), old, new)
 
 """
 Summary `new` widened by `old`: union of both; access that differs becomes blind. Join of methods is not monotone, so
@@ -333,7 +333,7 @@ end
 unsettled(hold::HoldCount)::HoldCount = HoldCount(0, Level.blind, hold.cause, UNSETTLED)
 
 """Hold counts of `old` and `new` by key, absent key 0: count that differs becomes blind (`unsettled`)."""
-function widen_holds(old::HoldCounts, new::HoldCounts)::HoldCounts
+function widen_holds(old::AbstractDict{Tuple{Node.Type, Resource.T}, HoldCount}, new::AbstractDict{Tuple{Node.Type, Resource.T}, HoldCount})::HoldCounts
     found = HoldCounts()
     for key in union(keys(old), keys(new))
         first, second = get(old, key, nothing), get(new, key, nothing)

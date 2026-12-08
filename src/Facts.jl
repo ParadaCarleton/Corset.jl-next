@@ -169,7 +169,7 @@ function IndexedPattern(pattern::Pattern)::IndexedPattern
 end
 
 """Indexed pattern from Argus pattern `text`, as config writes it; bad pattern throws `ArgumentError`."""
-function parse_pattern(text::String)::IndexedPattern
+function parse_pattern(text::AbstractString)::IndexedPattern
     expression = try
         Meta.parse(text; raise = true)
     catch error
@@ -444,7 +444,7 @@ const COMPARISONS = Dict{String, Function}("<" => <, "<=" => <=, ">" => >, ">=" 
 const MIRRORED = Dict("<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=")
 
 """Version `v"…"` literal `node` gives; `nothing` for other nodes."""
-function version_literal(node::SyntaxNode)::Union{Nothing, VersionNumber}
+function version_literal(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, VersionNumber}
     kind_name(node) == "macrocall" && length(children_of(node)) == 2 && leaf_value(children_of(node)[1]) == "@v_str" || return nothing
     pieces = children_of(children_of(node)[2])
     return length(pieces) == 1 ? tryparse(VersionNumber, something(leaf_value(pieces[1]), "")) : nothing
@@ -454,7 +454,7 @@ end
 Truth of version test `node` on running Julia and every later release; `nothing` when truth can change or form is unknown.
 Reads `isdefined(Base, :name)`, `VERSION` compared with `v"…"`, `!`, `&&` and `||`. Platform tests stay `nothing`: other hosts differ.
 """
-function settled(node::SyntaxNode)::Union{Nothing, Bool}
+function settled(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, Bool}
     pieces = children_of(node)
     if kind_name(node) in ("&&", "||")
         short = kind_name(node) == "||"
@@ -484,7 +484,7 @@ function settled(node::SyntaxNode)::Union{Nothing, Bool}
 end
 
 """Whether `node` sits in branch of `if` or `elseif` that settled version test rules out."""
-function dead_branch(node::SyntaxNode)::Bool
+function dead_branch(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     child = node
     for owner in ancestors(node)
         if kind_name(owner) in ("if", "elseif")
@@ -498,13 +498,13 @@ function dead_branch(node::SyntaxNode)::Bool
 end
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
-function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
+function include_target(file::SyntaxFile, call::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
     parts = path_parts(file, children_of(call)[end])
     return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
 end
 
 """Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{String}}
+function path_parts(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, Vector{String}}
     pieces = children_of(node)
     kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
     kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])
@@ -530,10 +530,10 @@ struct Match
 end
 
 """Forms (inner nodes) of `file` whose kind is named `name` (`"="`, `"catch"`), in source order."""
-forms(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.forms, Kind(name), SyntaxNode[])
+forms(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} = get(file.forms, Kind(name), SyntaxNode[])
 
 """Leaves of `file` whose kind is named `name` (`"Identifier"`, `"Integer"`), in source order."""
-leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
+leaves(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
 
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
@@ -563,7 +563,7 @@ end
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src
 
 """`range` of bytes in `text` without surrounding whitespace."""
-function trimmed(text::String, range::UnitRange{<:Integer})::UnitRange{Int}
+function trimmed(text::AbstractString, range::UnitRange{<:Integer})::UnitRange{Int}
     bytes = codeunits(text)
     first, last = range.start, range.stop
     while first < last && bytes[first] in (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'))
@@ -579,7 +579,7 @@ end
 Byte where each line of `text` starts. Loop, since SparseArrays.jl `_cat` method invalidates `vcat` of number and
 vector, and with it every stage that indexes lines.
 """
-function line_starts(text::String)::Vector{Int}
+function line_starts(text::AbstractString)::Vector{Int}
     starts = [1]
     for (index, byte) in enumerate(codeunits(text))
         byte == UInt8('\n') && push!(starts, index + 1)
@@ -588,10 +588,10 @@ function line_starts(text::String)::Vector{Int}
 end
 
 """Byte range of `node` in `text` without surrounding whitespace; infix nodes start at leading trivia."""
-trimmed_bytes(text::String, node::SyntaxNode)::UnitRange{Int} = trimmed(text, JS.first_byte(node):JS.last_byte(node))
+trimmed_bytes(text::AbstractString, node::JS.TreeNode{<:JS.AbstractSyntaxData})::UnitRange{Int} = trimmed(text, JS.first_byte(node):JS.last_byte(node))
 
 """Exact span of `node` in `file`."""
-function span(file::SyntaxFile, node::SyntaxNode)::Span
+function span(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Span
     bytes = trimmed_bytes(file.text, node)
     return Span(file.path, first(bytes), last(bytes), Precision.exact)
 end
@@ -600,19 +600,19 @@ end
 Source text of `node` in `file` with grouping parentheses that wrap only it; safe to paste as operand.
 Assignment pasted as call argument reads as keyword: `f((x = 1))` means `f(; x = 1)`.
 """
-function source(file::SyntaxFile, node::SyntaxNode)::String
+function source(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::String
     bytes = get(() -> trimmed_bytes(file.text, node), file.groups, node)
     return file.text[first(bytes):thisind(file.text, last(bytes))]
 end
 
 """Span of name of macro call `node` as written; `MacroName` leaf starts after its `@`, string macro name (`raw`) has none."""
-function macro_span(file::SyntaxFile, node::SyntaxNode)::Span
+function macro_span(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Span
     name = span(file, children_of(node)[1])
     return kind_name(children_of(node)[1]) == "MacroName" ? Span(name.file, name.first_byte - 1, name.last_byte, name.precision) : name
 end
 
 """Name of macro call `node` as written: `"@async"`, `"Threads.@async"`, `"raw"` for `raw"…"`."""
-macro_name(file::SyntaxFile, node::SyntaxNode)::String = (name = macro_span(file, node); file.text[name.first_byte:thisind(file.text, name.last_byte)])
+macro_name(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::String = (name = macro_span(file, node); file.text[name.first_byte:thisind(file.text, name.last_byte)])
 
 """Name of identifier `node`; `nothing` for other kinds."""
 identifier_name(node::JS.TreeNode)::Union{Nothing, String} = kind_name(node) == "Identifier" ? string(node.val)::String : nothing
@@ -637,7 +637,7 @@ end
 Base macro that macro call `node` names, read as written: `"@spawn"` for `@spawn`, `Threads.@spawn` and `Base.Threads.@spawn`.
 `nothing` for macro of other module, such as `Mine.@spawn`, and for nodes other than macro calls.
 """
-function base_macro(node::SyntaxNode)::Union{Nothing, String}
+function base_macro(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
     kind_name(node) == "macrocall" || return nothing
     name = children_of(node)[1]
     kind_name(name) == "." || return leaf_value(name)
@@ -645,17 +645,17 @@ function base_macro(node::SyntaxNode)::Union{Nothing, String}
 end
 
 """Operator of infix call `node`, dot included: `"=="` for `a == b`, `".=="` for `a .== b`; `nothing` for other nodes."""
-function infix_operator(node::SyntaxNode)::Union{Nothing, String}
+function infix_operator(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
     kind_name(node) in ("call", "dotcall") && JS.is_infix_op_call(node) || return nothing
     name = identifier_name(children_of(node)[2])
     return kind_name(node) == "dotcall" && !isnothing(name) ? "." * name : name
 end
 
 """Parent of `node`; `nothing` at root."""
-parent_of(node::SyntaxNode)::Union{Nothing, SyntaxNode} = node.parent
+parent_of(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, SyntaxNode} = node.parent
 
 """Strict ancestors of `node`, nearest first."""
-function ancestors(node::SyntaxNode)::Vector{SyntaxNode}
+function ancestors(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode}
     found = SyntaxNode[]
     current = node.parent
     while !isnothing(current)
@@ -666,7 +666,7 @@ function ancestors(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """`node` and every descendant, parents first."""
-function descendants(node::SyntaxNode)::Vector{SyntaxNode}
+function descendants(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode}
     found = SyntaxNode[node]
     for child in children_of(node)
         append!(found, descendants(child))
@@ -681,14 +681,14 @@ leaf_value(node::SyntaxNode)::Union{Nothing, String} = JS.is_leaf(node) ? string
 const NO_CHILDREN = ReadOnlyVector(SyntaxNode[])
 
 """Children of `node`, read-only and without copy; empty for leaf."""
-children_of(node::SyntaxNode)::ReadOnlyVector{SyntaxNode, Vector{SyntaxNode}} =
+children_of(node::JS.TreeNode{<:JS.AbstractSyntaxData})::ReadOnlyVector{SyntaxNode, Vector{SyntaxNode}} =
     JS.is_leaf(node) ? NO_CHILDREN : ReadOnlyVector(JS.children(node))
 
 """
 Name node of definition `node` (function, macro, struct, module): strips `where`, result type, arguments, type parameters,
 supertype. Infix definition `a ⊕ b = …` names operator; callable object method `(s::S)(x) = …` names type `S`.
 """
-function definition_name(node::SyntaxNode)::SyntaxNode
+function definition_name(node::JS.TreeNode{<:JS.AbstractSyntaxData})::SyntaxNode
     head = children_of(node)[1]
     while kind_name(head) in ("where", "::", "call", "curly", "<:") && !isempty(children_of(head))
         if kind_name(head) == "call"
@@ -705,7 +705,7 @@ end
 Signature of function definition `node` under `where` and result type: call node, argument nodes in source order with
 keyword group last, and whether result has type; `nothing` for anonymous function. Infix callee is no argument.
 """
-function signature(definition::SyntaxNode)::Union{Nothing, @NamedTuple{call::SyntaxNode, arguments::Vector{SyntaxNode}, typed::Bool}}
+function signature(definition::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, @NamedTuple{call::SyntaxNode, arguments::Vector{SyntaxNode}, typed::Bool}}
     head, typed = children_of(definition)[1], false
     while kind_name(head) in ("where", "::") && length(children_of(head)) == 2
         typed |= kind_name(head) == "::"
@@ -715,13 +715,13 @@ function signature(definition::SyntaxNode)::Union{Nothing, @NamedTuple{call::Syn
 end
 
 """Callee node of call `node`: operator of infix call `a ⊕ b`, first child otherwise."""
-callee_node(node::SyntaxNode)::SyntaxNode = children_of(node)[JS.is_infix_op_call(node) ? 2 : 1]
+callee_node(node::JS.TreeNode{<:JS.AbstractSyntaxData})::SyntaxNode = children_of(node)[JS.is_infix_op_call(node) ? 2 : 1]
 
 """Argument nodes of call `node` in source order, keyword group included: `a`, `b` of `f(a, b)` and of `a ⊕ b`."""
-call_arguments(node::SyntaxNode)::Vector{SyntaxNode} = (callee = callee_node(node); [part for part in children_of(node) if part !== callee])
+call_arguments(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode} = (callee = callee_node(node); [part for part in children_of(node) if part !== callee])
 
 """Type annotation nodes of argument `node` of signature call, through default value, splat and keyword group."""
-function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
+function argument_annotations(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode}
     kind = kind_name(node)
     kind == "parameters" && return reduce(vcat, map(argument_annotations, children_of(node)); init = SyntaxNode[])
     kind in ("=", "kw", "...") && return argument_annotations(children_of(node)[1])
@@ -729,7 +729,7 @@ function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Type name `node` (identifier or dotted name) of `file` refers to from `mod`; `nothing` for other syntax or value."""
-function resolve_type(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type}
+function resolve_type(mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, Type}
     kind_name(node) in ("Identifier", ".") || return nothing
     value = mod
     for part in split(source(file, node), '.')
@@ -808,7 +808,7 @@ end
 Return type inference finds in `world` for `trait(x)` over values `x` of struct `type`: `Base.HasLength` for
 `Base.IteratorSize`.
 """
-function trait_type(trait::Type, type::Type, world::UInt)::Type
+function trait_type(trait::Type, type::Type, world::Number)::Type
     arguments = Base.rewrap_unionall(Tuple{Base.unwrap_unionall(type)}, type)
     return Base.infer_return_type(trait, arguments; world, interp = Interpreter(world))  # corset: allow inference-dependent -- rules read inference; wide trait passes
 end
@@ -838,7 +838,7 @@ function struct_fields(definition::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether docstring above `definition` attaches: statement at top level, in module body or in `begin` block."""
-function takes_docstring(file::SyntaxFile, definition::SyntaxNode)::Bool
+function takes_docstring(file::SyntaxFile, definition::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     statement = definition
     while !isnothing(parent_of(statement)) && kind_name(parent_of(statement)) == "macrocall"
         statement = parent_of(statement)
@@ -853,7 +853,7 @@ function takes_docstring(file::SyntaxFile, definition::SyntaxNode)::Bool
 end
 
 """Byte ranges of comment lines directly above byte `first` in `text`, top first; blank line ends block."""
-function comment_lines_above(text::String, first::Integer)::Vector{UnitRange{Int}}
+function comment_lines_above(text::AbstractString, first::Integer)::Vector{UnitRange{Int}}
     lines = UnitRange{Int}[]
     stop = something(findprev(==('\n'), text, prevind(text, first)), 0)
     while stop > 0
@@ -867,7 +867,7 @@ function comment_lines_above(text::String, first::Integer)::Vector{UnitRange{Int
 end
 
 """Comment byte ranges of `file` that start inside `bytes`, in source order."""
-function comments_in(file::SyntaxFile, bytes::UnitRange{<:Integer})::Vector{UnitRange{Int}}
+function comments_in(file::SyntaxFile, bytes::AbstractVector{<:Integer})::Vector{UnitRange{Int}}
     start = searchsortedfirst(file.comments, bytes; by = first)
     stop = searchsortedlast(file.comments, last(bytes):last(bytes); by = first)
     return file.comments[start:stop]
@@ -885,7 +885,7 @@ statement of other block. Value of branch, chain tail, `let` or `begin` body goe
 Last top-level statement, through `;` lines, is file value: `include` returns it. Struct body and `let` bindings
 hold no statements. Condition, function result and macro argument count as used.
 """
-function discarded(node::SyntaxNode)::Bool
+function discarded(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     parent = parent_of(node)
     isnothing(parent) && return false
     kind = kind_name(parent)
@@ -919,7 +919,7 @@ const LAYOUT_TOKENS = (JS.K"Whitespace", JS.K"NewlineWs", JS.K"Comment")
 Source of `node` for comparison: each layout run between tokens becomes one space, docstring drops, string contents stay exact.
 Space stays significant: `[1 -2]` and `[1 - 2]` differ.
 """
-function normalized_source(file::SyntaxFile, node::SyntaxNode)::String
+function normalized_source(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::String
     kind_name(node) == "doc" && return normalized_source(file, children_of(node)[end])
     text, pieces, gap = source(file, node), SubString{String}[], false
     for token in JS.tokenize(text)
@@ -936,14 +936,14 @@ end
 
 """Finding of `rule` with primary label at `node` of `file`."""
 function finding(
-        rule::Symbol, file::SyntaxFile, node::SyntaxNode; kind::Symbol, confidence::Confidence.T, message::String,
-        label::String, why::String, fix::Union{Fix, Nothing}, causes::AbstractVector{Label} = Label[],
+        rule::Symbol, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}; kind::Symbol, confidence::Confidence.T, message::AbstractString,
+        label::AbstractString, why::AbstractString, fix::Union{Fix, Nothing}, causes::AbstractVector{Label} = Label[],
     )::Finding
     return Finding(rule, kind, confidence, message, Label(span(file, node), label), causes, why, fix)
 end
 
 """Fix replacing `node` of `file` with `replacement`."""
-replace_fix(file::SyntaxFile, node::SyntaxNode, replacement::String, tier::Tier.T)::Fix =
+replace_fix(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, replacement::String, tier::Tier.T)::Fix =
     Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
 
 """First byte of line of `file` that holds `byte`."""
@@ -978,7 +978,7 @@ function owned_lines(file::SyntaxFile, span::Span)::Union{Nothing, UnitRange{Int
 end
 
 """Edit deleting `lines` of `file` and newline after them; last line of file has none."""
-line_deletion(file::SyntaxFile, lines::UnitRange{<:Integer})::Edit =
+line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit =
     Edit(Span(file.path, first(lines), min(last(lines) + 1, ncodeunits(file.text)), Precision.exact), "")
 
 """Fix with no edits; shown, never applied."""

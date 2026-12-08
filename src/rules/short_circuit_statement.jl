@@ -29,12 +29,13 @@ Fix is manual when statement shares line with other code or holds comment.
 """
 module ShortCircuitStatement
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("short-circuit-statement")
 
 """Branch of chain `node` at `indent`: `&&` runs last term when others hold, `||` when none holds; chain tail nests."""
-function branches(file::SyntaxFile, node::SyntaxNode, indent::String)::Vector{Branch}
+function branches(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, indent::AbstractString)::Vector{Branch}
     parts = terms(node)
     head, tail = parts[1:(end - 1)], parts[end]
     all_hold = length(head) == 1 ? operand(file, only(head), CONDITION) : join((operand(file, part, :&&) for part in head), " && ")
@@ -45,7 +46,7 @@ function branches(file::SyntaxFile, node::SyntaxNode, indent::String)::Vector{Br
 end
 
 """Fix for statement chain `node`: `safe` rewrite as `if`, or manual when statement shares lines or holds comment."""
-function rewrite_fix(file::SyntaxFile, node::SyntaxNode)::Fix
+function rewrite_fix(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Fix
     indent = statement_indent(file, node)
     isnothing(indent) && return manual_fix("rewrite as `if` statement")
     return Fix("rewrite as `if` statement", [Edit(span(file, node), if_text(branches(file, node, indent), indent))], Tier.safe)

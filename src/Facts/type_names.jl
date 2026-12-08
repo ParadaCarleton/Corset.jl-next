@@ -14,7 +14,7 @@ function canonical_type(@nospecialize(type::Any))::Any
 end
 
 """`type` with each variable of `names` replaced by its image; `where` inside takes canonical variables (`canonical_where`)."""
-function renamed(@nospecialize(type::Any), names::IdDict{TypeVar, TypeVar})::Any
+function renamed(@nospecialize(type::Any), names::AbstractDict{TypeVar, TypeVar})::Any
     type isa TypeVar && return get(names, type, type)
     # Type name (`Vector`, `Base.FlipArgs`) prints as name only when it stays same object.
     type isa UnionAll && wrapper(type) && return type
@@ -33,7 +33,7 @@ end
 Canonical `where` of `type` inside outer variables `outer` (old variable to its image). Variable comes after variables
 its bounds name, so each bound names only outer variables.
 """
-function canonical_where(type::UnionAll, outer::IdDict{TypeVar, TypeVar})::UnionAll
+function canonical_where(type::UnionAll, outer::AbstractDict{TypeVar, TypeVar})::UnionAll
     variables, body = peeled(type)
     uses = uses!(Uses(), body, nothing)
     order = TypeVar[]
@@ -53,7 +53,7 @@ function canonical_where(type::UnionAll, outer::IdDict{TypeVar, TypeVar})::Union
 end
 
 """Whether `type` is type name itself (`Vector`), so `show` prints its name; alias of union (`AbstractVecOrMat`) is not."""
-wrapper(type::UnionAll)::Bool = (body = Base.unwrap_unionall(type); body isa DataType && body.name.wrapper === type)
+wrapper(type::Type)::Bool = (body = Base.unwrap_unionall(type); body isa DataType && body.name.wrapper === type)
 
 """Variables that `type` binds at its top, outermost first, and its body inside them."""
 function peeled(@nospecialize(type::Any))::Tuple{Vector{TypeVar}, Any}
@@ -104,7 +104,7 @@ end
 Name of `variable` outside `taken`: `#s` and number for anonymous variable, else name of first parameter it fills in
 `uses` (`T` when none), with number when taken.
 """
-function fresh_name(variable::TypeVar, uses::Uses, taken::AbstractSet{Symbol})::Symbol
+function fresh_name(variable::TypeVar, uses::AbstractVector{<:Pair{TypeVar, <:Union{Nothing, Symbol}}}, taken::AbstractSet{Symbol})::Symbol
     filled = [name for (used, name) in uses if used === variable && !isnothing(name)]
     base = startswith(string(variable.name), '#') ? Symbol("#s") : isempty(filled) ? :T : first(filled)
     base === Symbol("#s") || base in taken || return base

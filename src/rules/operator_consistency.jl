@@ -62,7 +62,7 @@ const CONTRACT = (==, isequal, hash, isless)
 const Sites = Dict{Symbol, Vector{MethodSite}}
 
 """Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
-fallbacks(world::UInt)::NTuple{3, Method} =
+fallbacks(world::Number)::NTuple{3, Method} =
     (invoked_method(Tuple{typeof(==), Any, Any}, world), invoked_method(Tuple{typeof(isequal), Any, Any}, world), invoked_method(Tuple{typeof(hash), Any, UInt}, world))
 
 """Function type of `method`: `typeof(==)` for method of `==`."""
@@ -79,7 +79,7 @@ function compared_type(method::Method, modules::AbstractSet{Module})::Union{Noth
 end
 
 """Method of `callee` in `world` other than Base `fallbacks` that covers every call with `arguments`; `nothing` when none does."""
-function covering(callee::Function, arguments::Tuple, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
+function covering(callee::Function, arguments::Tuple, skipped::NTuple{3, Method}, world::Number)::Union{Nothing, Method}
     signature = Tuple{typeof(callee), arguments...}
     candidates = matching_methods(signature, world)
     index = findfirst(method -> !(method in skipped) && signature <: method.sig, candidates)
@@ -93,7 +93,7 @@ names_type(method::Method, position::Integer, name::Core.TypeName)::Bool = (argu
 Method `isequal` reaches for two values of `type`: `isequal`, else `==`, other than Base fallbacks; `nothing` when values
 compare by `===`. Diagonal package method (`a::Point{T}, b::Point{T}`) covers no mixed pair, so it counts from `sites`.
 """
-function equality(type::Type, sites::Sites, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
+function equality(type::Type, sites::AbstractDict{Symbol, <:AbstractVector{MethodSite}}, skipped::NTuple{3, Method}, world::Number)::Union{Nothing, Method}
     name = Base.unwrap_unionall(type).name
     for compare in (isequal, ==)
         own = covering(compare, (type, type), skipped, world)
@@ -266,7 +266,7 @@ function order_finding(type::Type, site::MethodSite, ordered::AbstractSet{Symbol
 end
 
 """Findings for package type `type` from its methods `sites` on `CONTRACT` functions, by function."""
-function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method}, world::UInt)::Vector{Finding}
+function contract_findings(type::Type, sites::AbstractDict{Symbol, <:AbstractVector{MethodSite}}, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method}, world::Number)::Vector{Finding}
     found = Finding[]
     for site in get(sites, :hash, MethodSite[])
         site.method.nargs == 2 && push!(found, seed_finding(type, site))

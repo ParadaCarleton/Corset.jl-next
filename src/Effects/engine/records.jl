@@ -47,7 +47,7 @@ struct UnitVerdict
 end
 
 """Call facts of `root` with code in `run`, with spans from `span_of` (`root_calls!`)."""
-function unit_calls!(run::Run, root::Variant, span_of::Function)::UnitCalls
+function unit_calls!(run::Run, root::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, span_of::Function)::UnitCalls
     lines, found = run.codes[root].lines, UnitCalls()
     for (index, record) in root_calls!(run, root)
         fact = CallSummary(span_of(index), record...)
@@ -126,7 +126,7 @@ end
 Arguments of root `root` that hold default RNG by caller choice (`engine.md`, Effect kinds): `TaskLocalRNG` where
 method declares type that takes any RNG. Empty unless each call that reaches default RNG gets one of them.
 """
-function chosen_rng_arguments(run::Run, root::Variant)::Vector{Int}
+function chosen_rng_arguments(run::Run, root::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Vector{Int}
     instance, code = first(root), run.codes[root]
     types = tuple_parameters(instance.specTypes)
     method = instance.def::Method
@@ -155,7 +155,7 @@ Whether call with `signature` offers caller own RNG, as `world` dispatches (`eng
 reaches takes RNG keyword of every RNG (`rng_keyword`), or method of same function takes every RNG in place of
 `TaskLocalRNG` argument or as added argument, and reads it (`reads_argument`). Keyword call: its positional call decides.
 """
-function offers_rng(signature::Type, world::UInt)::Bool
+function offers_rng(signature::Type, world::Number)::Bool
     types = tuple_parameters(signature)
     first(types) === typeof(Core.kwcall) && return offers_rng(Base.rewrap_unionall(Tuple{types[3:end]...}, signature), world)
     # Added argument goes before trailing varargs.
@@ -177,7 +177,7 @@ end
 Dependency line that draws default RNG at statement `cause` of `root` in `run`: site of first callee summary that holds
 one, and whether that callee offers own RNG (`offers_rng`). `nothing` without such callee, or when file lost that line.
 """
-function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing, DrawSite}
+function draw_span(run::Run, root::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, cause::Integer)::Union{Nothing, DrawSite}
     code = run.codes[root]
     cause in eachindex(code.callees) || return nothing
     for callee in code.callees[cause]
@@ -192,7 +192,7 @@ function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing, Draw
 end
 
 """Verdict record of root unit `typed` with variant `root` in solved `run`."""
-function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
+function unit_verdict!(run::Run, typed::TypedCode, root::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::UnitVerdict
     own_cut = !isempty(typed.cuts)
     # Unit that always throws on stand-ins shows no behavior of declared signature.
     typed.result === Union{} && return UnitVerdict(
@@ -217,7 +217,7 @@ function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitVerdict, calls::UnitCalls)::UnitVerdict = UnitVerdict((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitVerdict))...)
+with_calls(record::UnitVerdict, calls::AbstractVector{<:Pair{<:Tuple{Number, Span}, CallSummary}})::UnitVerdict = UnitVerdict((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitVerdict))...)
 
 """
 Callee of call fact as method store keeps it: signatures of methods (`Callee.Methods`), or callee itself. Deserialized
@@ -242,7 +242,7 @@ struct MethodLookup
 end
 
 """Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
-MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup = MethodLookup(world, roots, IdDict{Type, Method}())
+MethodLookup(world::Number, roots::Cache.Roots)::MethodLookup = MethodLookup(world, roots, IdDict{Type, Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
 loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
@@ -280,7 +280,7 @@ end
 Unit record that method store entry keeps in `bytes` (`record_bytes`), spans back at `frame`; `lookup` finds its
 callees. `nothing` for unit without code. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
+function unit_record!(bytes::AbstractVector{<:Number}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
     stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame, lookup.roots)
     isnothing(stored) && return nothing
@@ -292,7 +292,7 @@ end
 Effects record of each unit in inference order, with its method: typed unit takes its record in `fresh`, stored unit
 (`Units.stored`) its record in `stored`. Order keeps first cause per access (`worst`), as run that infers all.
 """
-function ordered_records(units::Units, fresh::AbstractVector{Union{Nothing, T}}, stored::AbstractVector{Union{Nothing, T}})::Vector{Pair{Method, Union{Nothing, T}}} where {T}
+function ordered_records(units::Units, fresh::AbstractArray{<:Union{Nothing, T}, 1}, stored::AbstractArray{<:Union{Nothing, T}, 1})::Vector{Pair{Method, Union{Nothing, T}}} where {T}
     positions = [[(index, 0) for index in eachindex(units.typed)]; [(unit.position, 1) for unit in units.stored]]
     methods = Method[[typed.site.method for typed in units.typed]; [unit.site.method for unit in units.stored]]
     records = Union{Nothing, T}[fresh; stored]

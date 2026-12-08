@@ -37,7 +37,7 @@ function join_hold(first::HoldCount, second::HoldCount)::HoldCount
 end
 
 """Set hold of `key` in `state`; exact 0 leaves it absent."""
-function set_hold!(state::Counts, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount)::Nothing
+function set_hold!(state::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount)::Nothing
     if balanced(hold)
         delete!(state, key)
     else
@@ -47,7 +47,7 @@ function set_hold!(state::Counts, key::Tuple{Origin.Type, Resource.T}, hold::Hol
 end
 
 """Apply hold `changes` to `state`."""
-function apply_changes!(state::Counts, changes::Counts)::Nothing
+function apply_changes!(state::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, changes::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount})::Nothing
     for (key, change) in changes
         set_hold!(state, key, plus(get(state, key, ZERO_HOLD), change))
     end
@@ -55,7 +55,7 @@ function apply_changes!(state::Counts, changes::Counts)::Nothing
 end
 
 """Join of hold states `first` and `second`, absent key 0."""
-function join_counts(first::Counts, second::Counts)::Counts
+function join_counts(first::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, second::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount})::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
         set_hold!(found, key, join_hold(get(first, key, ZERO_HOLD), get(second, key, ZERO_HOLD)))
@@ -64,13 +64,13 @@ function join_counts(first::Counts, second::Counts)::Counts
 end
 
 """Join of `state` into `found`; `nothing` found takes `state`."""
-join_into(found::Union{Nothing, Counts}, state::Counts)::Counts = isnothing(found) ? copy(state) : join_counts(found, state)
+join_into(found::Union{Nothing, AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}}, state::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount})::Counts = isnothing(found) ? copy(state) : join_counts(found, state)
 
 """
 Origin that resource operand with `targets` names (`engine.md`, Release balance): one caller object at exact path, or
 one fresh object, since merged fresh objects of callee count together. `nothing` for other targets.
 """
-function resource_origin(targets::Targets)::Union{Nothing, Origin.Type}
+function resource_origin(targets::AbstractDict{Origin.Type, Doubt})::Union{Nothing, Origin.Type}
     length(targets) == 1 || return nothing
     origin, doubt = only(targets)
     return @match origin begin
@@ -81,7 +81,7 @@ function resource_origin(targets::Targets)::Union{Nothing, Origin.Type}
 end
 
 """Add `change` of `resource` on operand with `targets` to `changes`; operand without one origin gives blind hold on each."""
-function add_change!(changes::Counts, targets::Targets, resource::Resource.T, change::HoldCount)::Nothing
+function add_change!(changes::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, targets::AbstractDict{Origin.Type, Doubt}, resource::Resource.T, change::HoldCount)::Nothing
     origin = resource_origin(targets)
     if isnothing(origin) || change.level == Level.blind
         blind = HoldCount(0, Level.blind, change.cause, change.level == Level.blind ? change.reason : RELEASE_PATTERN)
@@ -93,7 +93,7 @@ function add_change!(changes::Counts, targets::Targets, resource::Resource.T, ch
 end
 
 """Changes callee `holds` make at `site`: each node maps to caller targets (`map_node!`); cause is call statement."""
-function site_changes!(flow::Flow, site::CallSite, holds::HoldCounts)::Counts
+function site_changes!(flow::Flow, site::CallSite, holds::AbstractDict{Tuple{Node.Type, Resource.T}, HoldCount})::Counts
     changes = Counts()
     for ((node, resource), hold) in holds
         add_change!(changes, map_node!(flow, node, site), resource, HoldCount(hold.count, hold.level, site.index, hold.reason))
@@ -106,7 +106,7 @@ Add hold changes at normal return of callee `summary` at `site` to `normal`, and
 record waits again when `defers` and callable still holds caller object (`apply_accesses!`). Gives change at throw:
 callee throw-exit count joined with throw of each record.
 """
-function summary_changes!(flow::Flow, normal::Counts, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Counts
+function summary_changes!(flow::Flow, normal::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{<:Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}}})::Counts
     apply_changes!(normal, site_changes!(flow, site, summary.balance.held))
     thrown = site_changes!(flow, site, summary.balance.thrown)
     for callback in summary.callbacks
@@ -126,7 +126,7 @@ end
 Hold changes of dispatched call `index` with `operands` to one `variant` at normal return and at throw. Call that
 leaves callback record for caller (`deferred`) leaves its changes there too.
 """
-function variant_changes!(flow::Flow, index::Integer, operands::AbstractVector{Operand.Type}, variant::Variant, defers::Bool, callees::Callees)::Tuple{Counts, Counts}
+function variant_changes!(flow::Flow, index::Integer, operands::AbstractVector{Operand.Type}, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, defers::Bool, callees::Callees)::Tuple{Counts, Counts}
     summary, method = summary!(callees, variant), first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     defers && deferred(arguments) && return (Counts(), Counts())
@@ -204,7 +204,7 @@ agreed(first::AbstractDict{Any, Bool}, second::AbstractDict{Any, Bool})::Dict{An
 Join `path` into `paths`: path with equal counts keeps conditions both agree on; past `PATH_LIMIT` paths, all join into
 one. Return whether `paths` changed.
 """
-function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
+function add_path!(paths::AbstractVector{Path}, path::Tuple{AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, AbstractDict{Any, Bool}})::Bool
     counts, conditions = path
     at = findfirst(existing -> first(existing) == counts, paths)
     if isnothing(at)
@@ -223,7 +223,7 @@ function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
 end
 
 """Join `path` into entry of `block`; queue block in `pending` when its entry changes."""
-function flow_into!(entries::AbstractVector{<:AbstractVector{Path}}, pending::BitSet, block::Integer, path::Path)::Nothing
+function flow_into!(entries::AbstractVector{<:AbstractVector{Path}}, pending::AbstractSet{<:Number}, block::Integer, path::Tuple{AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, AbstractDict{Any, Bool}})::Nothing
     Base.require_one_based_indexing(entries)
     add_path!(entries[block], path) && push!(pending, block)
     return nothing
@@ -253,7 +253,7 @@ function path_successors(ir::CC.IRCode, block::Integer, conditions::AbstractDict
 end
 
 """Record in `unguarded` hold of `key` that throw at `index` skips: definite before `possible` before blind, then first throw."""
-function unguard!(unguarded::AbstractDict{Tuple{Origin.Type, Resource.T}, Unguarded}, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount, index::Integer)::Nothing
+function unguard!(unguarded::AbstractDict{Tuple{Origin.Type, Resource.T}, <:NamedTuple{(:hold, :throws), <:Tuple{HoldCount, Number}}}, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount, index::Integer)::Nothing
     old = get(unguarded, key, nothing)
     isnothing(old) || (hold.level, index) < (old.hold.level, old.throws) || return nothing
     unguarded[key] = (hold = hold, throws = index)
@@ -304,6 +304,6 @@ function balance!(flow::Flow, callees::Callees)::Tuple{Counts, Counts, Dict{Tupl
 end
 
 """Hold counts of `counts` on nodes caller can see: fresh origin counts only when it escapes (`escaping`)."""
-function exported_holds(counts::Counts, exported::AbstractSet{Origin.Type})::HoldCounts
+function exported_holds(counts::AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}, exported::AbstractSet{Origin.Type})::HoldCounts
     return HoldCounts((node_of(origin), resource) => hold for ((origin, resource), hold) in counts if !fresh_origin(origin) || origin in exported)
 end

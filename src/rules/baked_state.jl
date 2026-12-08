@@ -28,6 +28,7 @@ Assignment in top-level `for`, `while` or `try` passes. Closure called at once, 
 """
 module BakedState
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("baked-state")
@@ -67,14 +68,14 @@ const TOP_LEVEL = ("toplevel", "module", "block", "if", "elseif", "?", "&&", "||
 const TRANSPARENT = ("@static", "@eval")
 
 """Whether `node` calls macro outside `TRANSPARENT`."""
-opaque_macro(node::SyntaxNode)::Bool = kind_name(node) == "macrocall" && base_macro(node) ∉ TRANSPARENT
+opaque_macro(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool = kind_name(node) == "macrocall" && base_macro(node) ∉ TRANSPARENT
 
 """Whether `node` keeps code at module top level; `let` does so only for assignment marked `global`."""
-top_level(node::SyntaxNode, global_assignment::Bool)::Bool =
+top_level(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, global_assignment::Bool)::Bool =
     kind_name(node) in TOP_LEVEL || (kind_name(node) == "let" && global_assignment) || (kind_name(node) == "macrocall" && !opaque_macro(node))
 
 """Target of outermost assignment whose value `read` computes, when it sets global at module top level; else `nothing`."""
-function baked_target(read::SyntaxNode)::Union{Nothing, SyntaxNode}
+function baked_target(read::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, SyntaxNode}
     assignment, child = nothing, read
     for ancestor in ancestors(read)
         (kind_name(ancestor) in DEFERRED || opaque_macro(ancestor)) && return nothing

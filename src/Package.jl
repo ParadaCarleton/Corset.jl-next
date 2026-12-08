@@ -9,6 +9,7 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
+using JuliaSyntax: JuliaSyntax
 using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
@@ -26,7 +27,7 @@ function package_id(project::ProjectFacts)::Base.PkgId
 end
 
 """Package `id` loaded from `entry`; environment that loads package from other file is config error."""
-function load_module(id::Base.PkgId, entry::String)::Module
+function load_module(id::Base.PkgId, entry::AbstractString)::Module
     located = Base.locate_package(id)
     if isnothing(located) || realpath(located) != realpath(entry)
         where = isnothing(located) ? "cannot load $(id.name)" : "loads $(id.name) from $located"
@@ -56,7 +57,7 @@ end
 Loaded root modules whose file is in `entries`: package `root` for its module file, extensions for theirs. Run of
 other file checks its include closure only.
 """
-function entry_modules(root::Module, project::ProjectFacts, entries::AbstractVector{String})::Vector{Module}
+function entry_modules(root::Module, project::ProjectFacts, entries::AbstractVector{<:AbstractString})::Vector{Module}
     loaded = (Base.get_extension(root, Symbol(extension.name)) for extension in project.extensions if extension.file in entries)
     extensions = Module[mod for mod in loaded if mod isa Module]
     return project.entry in entries ? Module[root; extensions] : extensions
@@ -72,7 +73,7 @@ function included_files(roots::AbstractVector{Module})::Vector{String}
 end
 
 """Files whose text precompile cache at `path` holds: files Julia included, without `include_dependency` files."""
-function cache_sources(path::String)::Vector{String}
+function cache_sources(path::AbstractString)::Vector{String}
     _, (_, sources, _) = Base.parse_cache_header(path)
     return [include.filename for include in sources]
 end
@@ -111,7 +112,7 @@ end
 unqualified(text::AbstractString)::String = strip(lstrip(last(split(text, '.')), ':'), ['(', ')'])
 
 """Function name definition `node` writes, without module qualifier, quote or parentheses: `==` for `Base.:(==)(a, b) = …`."""
-defined_name(file::SyntaxFile, node::SyntaxNode)::String = unqualified(Facts.source(file, Facts.definition_name(node)))
+defined_name(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::String = unqualified(Facts.source(file, Facts.definition_name(node)))
 
 """Line index of one file: function definition nodes by line where they start. File holds line starts."""
 struct Lines
@@ -138,7 +139,7 @@ end
 Whether definition `node` declares at least as many arguments as `method` takes. Macro can add arguments at definition
 line: DynamicPPL `@model f(x)` also defines `f(__model__, __varinfo__, x)`.
 """
-function fits(node::SyntaxNode, method::Method)::Bool
+function fits(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, method::Method)::Bool
     parts = Facts.signature(node)
     isnothing(parts) && return true
     declared = 0
@@ -251,7 +252,7 @@ Package `modules` that `# corset: private` marks, by `marked` code starts of eac
 `module` form (`Base.moduleloc`) or form around it, or marks parent module. Files that private module includes stay
 private so.
 """
-function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{String, <:AbstractSet{<:Integer}})::Base.IdSet{Module}
+function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{<:AbstractString, <:AbstractSet{<:Integer}})::Base.IdSet{Module}
     by_path, direct = Dict(file.path => file for file in files), Base.IdSet{Module}()
     for mod in modules
         location = Base.moduleloc(mod)
@@ -342,7 +343,7 @@ With uuid, `using` inside resolves dependencies of `id`. `nothing` for extension
 root module name, which anonymous module lacks, so `using` resolves from environment top level.
 Result is `nothing` when load succeeds here.
 """
-function reproduce(entry::String, id::Union{Nothing, Base.PkgId})::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
+function reproduce(entry::AbstractString, id::Union{Nothing, Base.PkgId})::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
     container = Module()
     # Module form inherits container uuid, as package module inherits uuid Base sets on `__toplevel__`.
     isnothing(id) || ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), container, convert(NTuple{2, UInt64}, id.uuid))
@@ -367,7 +368,7 @@ end
 `load-error` finding for `error` with `frames`, saying `subject` does not load and `missed` what rules missed.
 Primary span: line of innermost frame in analyzed file; first line of `entry` when none, or when entry is not analyzed.
 """
-function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFrame}, entry::String, files::AbstractVector{SyntaxFile}, subject::String, missed::String)::Finding
+function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFrame}, entry::AbstractString, files::AbstractVector{SyntaxFile}, subject::AbstractString, missed::AbstractString)::Finding
     by_path = Dict(file.path => file for file in files)
     index = findfirst(frame -> haskey(by_path, string(frame.file)), frames)
     file, line = isnothing(index) ? (get(by_path, entry, nothing), 1) : (by_path[string(frames[index].file)], frames[index].line)
@@ -430,7 +431,7 @@ end
 Findings and blind spots of extensions of `mod` in `project`, whose triggers loaded where `spots` holds `nothing`
 (`trigger_spot`). Extension whose triggers did not load gives its spot; extension that throws, `load-error` finding.
 """
-function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::AbstractVector{Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
+function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::AbstractVector{<:Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
     for (extension, spot) in zip(project.extensions, spots)
         (; name, file) = extension
@@ -505,7 +506,7 @@ function module_loaded(mod::Module, sources::Sources, errors::Vector{Finding}, b
 end
 
 """`Loaded` of package `modules` of `sources`: their facts, with method sites in files of `sources` and `included` files."""
-function loaded(sources::Sources, modules::Vector{Module}, included::AbstractVector{String}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+function loaded(sources::Sources, modules::Vector{Module}, included::AbstractVector{<:AbstractString}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
     resolved = Discovery.resolve(sources, included)
     return Loaded(resolved, package_facts(modules, resolved.files), errors, blind_spots, copies)
 end
@@ -620,7 +621,7 @@ end
 Record that lowered `code` of `method` tests `operand` for methods: argument adds its position under callee type
 `key` to `exact` (concrete `key`) or `inexact`, other operand adds its value to `found`. Return whether positions grew.
 """
-function tested!(found::Base.IdSet{Any}, exact::IdDict{<:Type, <:AbstractSet{<:Integer}}, inexact::IdDict{<:Type, <:AbstractSet{<:Integer}}, key::Type, method::Method, code::AbstractVector{Any}, operand::Any)::Bool
+function tested!(found::AbstractSet{Any}, exact::AbstractDict{<:Type, <:AbstractSet{<:Integer}}, inexact::AbstractDict{<:Type, <:AbstractSet{<:Integer}}, key::Type, method::Method, code::AbstractVector{Any}, operand::Any)::Bool
     operand isa Core.SSAValue && (operand = code[operand.id])
     # Local `target = f` stands for argument `f`.
     operand isa Core.SlotNumber && operand.id > method.nargs && (operand = Facts.assigned_once(code, operand))
@@ -639,7 +640,7 @@ end
 Argument positions call of `callee` tests for methods: reflection tests first; package methods their positions in
 `exact` under `Core.Typeof(callee)`, or in `inexact` under supertype of it. Position can repeat.
 """
-function tested_positions(callee::Any, exact::IdDict{<:Type, <:AbstractSet{<:Integer}}, inexact::IdDict{<:Type, <:AbstractSet{<:Integer}})::Vector{Int}
+function tested_positions(callee::Any, exact::AbstractDict{<:Type, <:AbstractSet{<:Integer}}, inexact::AbstractDict{<:Type, <:AbstractSet{<:Integer}})::Vector{Int}
     callee isa REFLECTION && return [1]
     positions = Int[]
     isnothing(callee) && return positions

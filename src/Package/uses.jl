@@ -163,7 +163,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
-function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module})::Nothing
+function push_field_uses!(fixed::AbstractVector{<:Tuple{Union{Number, Symbol}, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{<:Union{Number, Symbol}}}, modules::AbstractSet{Module})::Nothing
     fields = field_uses(type, modules)
     (isnothing(fields) || length(fields) != length(held)) && return nothing
     for (use, reached) in zip(fields, held), origin in reached

@@ -54,7 +54,7 @@ end
 event_key(event::ArrayEvent)::EventKey = EventKey(event.span, event.kind, event.coverage, event.indices, event.callee, event.position, event.operator, event.view, event.order)
 
 """Rebind pair that every unit gives (`nothing` when one gives none); each condition holds only when it does in each."""
-function merged_rebind(pairs::AbstractVector{Union{Nothing, Rebind}})::Union{Nothing, Rebind}
+function merged_rebind(pairs::AbstractVector{<:Union{Nothing, Rebind}})::Union{Nothing, Rebind}
     any(isnothing, pairs) && return nothing
     earlier = unique(pair.earlier for pair in pairs)
     length(earlier) == 1 || return nothing
@@ -154,7 +154,7 @@ end
 (`Effects.effects_facts`). Units without verdict give no arrays, and leave their method unproven for scratch fields,
 as do generated methods and methods without units. Arrays of generated method give one blind spot.
 """
-function lifecycle_facts(package::PackageFacts, records::AbstractVector{Pair{Method, Union{Nothing, UnitEffects}}})::LifecycleFacts
+function lifecycle_facts(package::PackageFacts, records::AbstractVector{<:Pair{Method, <:Union{Nothing, UnitEffects}}})::LifecycleFacts
     found, generated, unverified = IdDict{Method, Dict{ArrayKey, Vector{ArrayLife}}}(), Base.IdSet{Method}(), Base.IdSet{Method}()
     for (method, record) in records
         (isnothing(record) || !record.verdict) && (push!(unverified, method); continue)

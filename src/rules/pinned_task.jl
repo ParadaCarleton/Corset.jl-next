@@ -26,6 +26,7 @@ Fix for `@async` writes `Threads.@spawn` with tier `breaking`: task then runs in
 """
 module PinnedTask
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("pinned-task")
@@ -33,7 +34,7 @@ const NAME = Symbol("pinned-task")
 const MACROS = Dict("@async" => :async, "@task" => :task, "@threads" => :static_schedule)
 
 """Nearest block or file around `node`, where statements run in order; `return x.sticky = false` still runs in it."""
-statement_block(node::SyntaxNode)::SyntaxNode = first(ancestor for ancestor in ancestors(node) if kind_name(ancestor) in ("block", "toplevel"))
+statement_block(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::SyntaxNode = first(ancestor for ancestor in ancestors(node) if kind_name(ancestor) in ("block", "toplevel"))
 
 """Functions that start task passed first; `task.sticky = false` after them leaves task pinned."""
 const STARTS = ("schedule", "yield", "yieldto")
@@ -62,7 +63,7 @@ function unpins(file::SyntaxFile)::Unpins
 end
 
 """Whether task from `node` is assigned to name that same block sets `name.sticky = false` for before any call starts it."""
-function opted_out(file::SyntaxFile, node::SyntaxNode, unpins::Unpins)::Bool
+function opted_out(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, unpins::Unpins)::Bool
     assignment = parent_of(node)
     kind_name(assignment) == "=" && children_of(assignment)[end] === node || return false
     name = identifier_name(children_of(assignment)[1])
@@ -73,13 +74,13 @@ function opted_out(file::SyntaxFile, node::SyntaxNode, unpins::Unpins)::Bool
 end
 
 """Whether `@threads` call `node` passes `:static` schedule."""
-function static_schedule(node::SyntaxNode)::Bool
+function static_schedule(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     parts = children_of(node)
     return length(parts) >= 3 && kind_name(parts[2]) == "quote" && identifier_name(children_of(parts[2])[1]) == "static"
 end
 
 """Finding for sticky task created by `node`, `Task(f)` call or `@task`, written as `name`."""
-task_finding(file::SyntaxFile, node::SyntaxNode, name::String)::Finding = finding(
+task_finding(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, name::AbstractString)::Finding = finding(
     NAME, file, node; kind = :task, confidence = Confidence.definite,
     message = "`$name` creates sticky task; `schedule` pins it and caller to one thread", label = "sticky by default",
     why = "sticky task runs only on scheduling thread; scheduling it also pins calling task",

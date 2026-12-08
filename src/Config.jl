@@ -121,7 +121,7 @@ function preset_level(kind::Kind.T, group::Group.T)::Level.T
 end
 
 """Parsed TOML `file`; syntax error becomes config error."""
-function parse_toml(file::String)::Dict{String, Any}
+function parse_toml(file::AbstractString)::Dict{String, Any}
     try
         return TOML.parsefile(file)
     catch error
@@ -131,7 +131,7 @@ function parse_toml(file::String)::Dict{String, Any}
 end
 
 """Table under `keys` in TOML `file`; empty table when file or key is missing. Key holding other value is config error."""
-function read_table(file::String, keys::Tuple{Vararg{String}})::Table
+function read_table(file::AbstractString, keys::Tuple{Vararg{AbstractString}})::Table
     isfile(file) || return Table()
     data = parse_toml(file)
     for (depth, key) in enumerate(keys)
@@ -161,7 +161,7 @@ overlay(under::Table, over::Table)::Table = Table(;
 Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
 string types, so package that adds one would invalidate callers.
 """
-config_error(text::String, detail::AbstractString)::ConfigError = ConfigError(Base.inferencebarrier(string)(text, detail)::String)
+config_error(text::AbstractString, detail::AbstractString)::ConfigError = ConfigError(Base.inferencebarrier(string)(text, detail)::String)
 
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
 function ban(entry::BanTable)::Ban
@@ -177,7 +177,7 @@ function ban(entry::BanTable)::Ban
 end
 
 """Regex that matches whole binding name `text`; bad regex is config error, unbalanced one included."""
-function name_regex(text::String)::Regex
+function name_regex(text::AbstractString)::Regex
     try
         # Compile alone first: `a)|(b` would close anchoring group and match any name starting with `a`.
         Regex(text)
@@ -192,14 +192,14 @@ end
 bans(table::Table)::Vector{Ban} = map(ban, something(table.banned, BanTable[]))
 
 """Value of enum `T` named `name`; error names config `key` and valid choices."""
-function parse_enum(::Type{T}, name::String, key::String)::T where {T <: Enum}
+function parse_enum(::Type{T}, name::AbstractString, key::AbstractString)::T where {T <: Enum}
     index = findfirst(value -> string(value) == name, instances(T))
     isnothing(index) && throw(ConfigError("$key is $(repr(name)); choose one of $(join(string.(instances(T)), ", "))"))
     return instances(T)[index]
 end
 
 """Kind from `setting`; without setting, `script` outside any project and `application` for nameless project."""
-function project_kind(setting::Union{Nothing, String}, project::Union{Nothing, AbstractDict{String, Any}})::Kind.T
+function project_kind(setting::Union{Nothing, AbstractString}, project::Union{Nothing, AbstractDict{<:AbstractString, Any}})::Kind.T
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
     isnothing(project) && return Kind.script
     haskey(project, "name") || return Kind.application
@@ -207,7 +207,7 @@ function project_kind(setting::Union{Nothing, String}, project::Union{Nothing, A
 end
 
 """Directory of nearest Project.toml at or above `path`; `nothing` when no project encloses it."""
-function project_root(path::String)::Union{Nothing, String}
+function project_root(path::AbstractString)::Union{Nothing, String}
     directory = abspath(isdir(path) ? path : dirname(abspath(path)))
     while !isfile(joinpath(directory, "Project.toml"))
         parent = dirname(directory)
@@ -218,7 +218,7 @@ function project_root(path::String)::Union{Nothing, String}
 end
 
 """Config table of project at `root`: Project.toml table overlaid by LocalPreferences.toml table."""
-project_table(root::String)::Table = overlay(
+project_table(root::AbstractString)::Table = overlay(
     read_table(joinpath(root, "Project.toml"), ("preferences", "Corset")),
     read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)),
 )
@@ -230,7 +230,7 @@ const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
 const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
-function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
+function settings(root::Union{Nothing, AbstractString}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
     project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
     table = isnothing(root) ? Table() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, project) : something(flags.kind)

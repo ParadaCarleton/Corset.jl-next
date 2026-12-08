@@ -22,7 +22,7 @@ function changed_files(id::Base.PkgId)::Union{Nothing, Vector{String}}
     origin = get(Base.pkgorigins, id, nothing)
     (isnothing(origin) || isnothing(origin.cachepath)) && return nothing
     _, (_, sources, _) = Base.parse_cache_header(origin.cachepath)
-    edited(file::String, size::Integer, hash::UInt32)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
+    edited(file::AbstractString, size::Integer, hash::Number)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
     return [source.filename for source in sources if edited(source.filename, source.fsize, source.hash)]
 end
 
@@ -30,7 +30,7 @@ end
 Whether `type` names type or function of `roots` anywhere: parameter, bound where `UnionAll` declares variable,
 `Vararg` element, or value parameter (`Val{Package.Fast}`) by its type.
 """
-function mentions(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
+function mentions(@nospecialize(type::Any), roots::AbstractSet{Module})::Bool
     type isa UnionAll && return mentions(type.var.lb, roots) || mentions(type.var.ub, roots) || mentions(type.body, roots)
     type isa Union && return mentions(type.a, roots) || mentions(type.b, roots)
     type isa Core.TypeofVararg && return isdefined(type, :T) && mentions(type.T, roots)
@@ -45,7 +45,7 @@ Whether every value of `type` names type or function of `roots`: union needs it 
 `Vararg` give none. Signature keeps unbounded `Vararg` only, which matches zero arguments: Julia expands fixed one.
 Copy method whose signature fails this can catch call from outside copy.
 """
-function requires(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
+function requires(@nospecialize(type::Any), roots::AbstractSet{Module})::Bool
     type isa UnionAll && return requires(type.body, roots)
     type isa Union && return requires(type.a, roots) && requires(type.b, roots)
     (type isa Core.TypeofVararg || type isa TypeVar) && return false
@@ -54,7 +54,7 @@ function requires(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
 end
 
 """Methods that session defined at REPL in modules of `roots`, or with signature that names their types or functions."""
-function repl_methods(roots::Base.IdSet{Module})::Vector{Method}
+function repl_methods(roots::AbstractSet{Module})::Vector{Method}
     found = Method[]
     Base.visit(Core.methodtable) do method
         # Module test first: file name string allocates, and table holds every method of session.
@@ -68,7 +68,7 @@ Whether package `root` of `project`, loaded before this run, can differ from its
 since load, load without image (edits cannot show), method defined at REPL, or extension whose triggers loaded
 (`spots` holds `nothing`) that Julia did not activate: it threw, or it is new since load.
 """
-function stale(project::ProjectFacts, root::Module, spots::AbstractVector{Union{Nothing, BlindSpot}})::Bool
+function stale(project::ProjectFacts, root::Module, spots::AbstractVector{<:Union{Nothing, BlindSpot}})::Bool
     extensions = [Base.get_extension(root, Symbol(extension.name)) for (extension, spot) in zip(project.extensions, spots) if isnothing(spot)]
     any(isnothing, extensions) && return true
     modules = Module[root; extensions]
@@ -121,7 +121,7 @@ Form that copy load evaluates for top-level `form` of package entry, in `topleve
 `__toplevel__`: `module`, documented or not, goes into `root` once (`defined`), and its name binds `root` there, as Julia
 binds it. Other forms (`__precompile__()`) run as Julia runs them.
 """
-function entry_form!(form::Any, root::Module, defined::Base.RefValue{Bool}, toplevel::Module)::Any
+function entry_form!(form::Any, root::Module, defined::Ref{Bool}, toplevel::Module)::Any
     documented = Meta.isexpr(form, :macrocall) && length(form.args) == 4 && form.args[1] in DOC_MACROS && Meta.isexpr(form.args[4], :module)
     inner = documented ? documented_module(form, toplevel) : form
     Meta.isexpr(inner, :module) || return form
@@ -135,7 +135,7 @@ Evaluate package `entry` file into stand-in root of `copied`, then run its `__in
 run own `__init__` as they close. Include callbacks see files of other modules only; copy files go to `copied`, since
 Revise would track them as package files. Load end world goes to `copied.ended`, even when load throws.
 """
-function evaluate!(copied::Copy, entry::String)::Nothing
+function evaluate!(copied::Copy, entry::AbstractString)::Nothing
     root, defined, saved = copied.root, Ref(false), copy(Base.include_callbacks)
     function dispatch(mod::Module, path::AbstractString)::Nothing
         if Base.moduleroot(mod) === root
@@ -236,7 +236,7 @@ end
 for `retire!`; abort meanwhile retires them before it unwinds. Copy load waits while copies of other check are live, and
 holds `COPIES` until `retire!` of its copies.
 """
-function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, BlindSpot}})::Loaded
+function copy_load!(sources::Sources, spots::AbstractVector{<:Union{Nothing, BlindSpot}})::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
     copies = Copy[]
@@ -278,7 +278,7 @@ function copies_loaded(sources::Sources, loads::AbstractVector{Copy}, errors::Ve
 end
 
 """Whether `method` belongs to function or type that `roots` define: no call from outside copies reaches it."""
-function owned(method::Method, roots::Base.IdSet{Module})::Bool
+function owned(method::Method, roots::AbstractSet{Module})::Bool
     head = Base.unwrap_unionall(first(tuple_parameters(method.sig)))
     # Constructor `(::Type{T})(…)` belongs to `T`.
     head isa DataType && head.name === Base.typename(Type) && (head = Base.unwrap_unionall(only(head.parameters)))

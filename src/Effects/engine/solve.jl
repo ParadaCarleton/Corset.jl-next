@@ -1,3 +1,4 @@
+using ...Interpreters: Interpreter
 """
 IR of instance before specialization, source statement index of each IR statement, frame debuginfo of library code
 (`library_line`; `nothing` outside it), call outcome of each statement, whether each statement builds thrown value only
@@ -289,7 +290,7 @@ share on corpus, and JSON `effects` time went past 30 min.
 join_limit(run::Run, instance::Core.MethodInstance)::Int = (instance.def::Method).module in run.modules ? JOIN_LIMIT : 1
 
 """Whether statement `flag` carries block `@assume_effects` override."""
-overrides(flag::UInt32)::Bool = CC.decode_statement_effects_override(flag) != CC.EffectsOverride()
+overrides(flag::Number)::Bool = CC.decode_statement_effects_override(flag) != CC.EffectsOverride()
 
 """
 Body of inference `frame` in `run`, whose own code stand-ins `cut`, with `shortcut` (`Body`); callees that grow along
@@ -585,7 +586,7 @@ callee_variants(run::Run, ir::CC.IRCode, instances::AbstractVector{Core.MethodIn
 Code of `variant` with body `body`: IR specialized to its constants, and variants each call reaches. Comprehension
 lives in `kept_outcomes`: `@match` here would box its captures.
 """
-function variant_code(run::Run, variant::Variant, body::Body)::Code
+function variant_code(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, body::Body)::Code
     ir = specialize(body.ir, last(variant))
     outcomes = kept_outcomes(ir, body)
     callees = [Variant[] for _ in outcomes]
@@ -609,7 +610,7 @@ end
 Variants `roots` reach through calls, roots first; gives code to each variant with body. Variant that library cache
 holds takes stored summary (hit): it needs no body, and walk stops there.
 """
-function reach!(run::Run, roots::AbstractVector{Variant})::Vector{Variant}
+function reach!(run::Run, roots::AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}})::Vector{Variant}
     order, seen, pending = Variant[], Set{Variant}(), reverse(roots)
     while !isempty(pending)
         variant = pop!(pending)
@@ -632,7 +633,7 @@ Flow of `variant` with code at fixpoint, from current callee summaries of `run`:
 settle, then one settled round for callee accesses (`Flow`). Also gives its callees, with variants whose summaries
 rounds read. `flush` resolves callback records here; `record` keeps write kinds of each call (`Flow`).
 """
-function variant_flow(run::Run, variant::Variant, flush::Bool, record::Bool)::Tuple{Flow, Callees}
+function variant_flow(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, flush::Bool, record::Bool)::Tuple{Flow, Callees}
     code = run.codes[variant]
     method = first(variant).def::Method
     flow = start_flow(code.ir, code.outcomes, code.message, flush, code.cut, static_sources(method), record, scheduler_method(method), run.work_limit)
@@ -673,7 +674,7 @@ end
 Summary that callers of `variant` past work limit apply: name decides writes (`named_subject`), and `closed_world` keeps
 them and their absence at `possible`. Reads and result stay blind with cause `BUDGET` (`open_summary`).
 """
-function named_summary(run::Run, variant::Variant)::Summary
+function named_summary(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Summary
     method = first(variant).def::Method
     open, subject = open_summary(Int(method.nargs), BUDGET), named_subject(method, run.codes[variant].ir)
     writes = isnothing(subject) ? Accesses() : Accesses((Place.At(Root.Parameter(subject), NO_STEPS), true, EffectKind.memory) => Effect(CODE_DOUBT, 0, ""))
@@ -685,7 +686,7 @@ Summary of `variant` with code, from current callee summaries of `run` (`variant
 rounds read. `flush` resolves callback records here. Flow past budget gives name summary (`named_summary`); variant
 keeps it for whole run, so rerun in call cycle runs no flow (`root_calls!` too).
 """
-function variant_summary!(run::Run, variant::Variant, flush::Bool)::Tuple{Summary, Set{Variant}}
+function variant_summary!(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, flush::Bool)::Tuple{Summary, Set{Variant}}
     method, slot = first(variant).def::Method, run.slots[variant]
     slot.over_budget && return named_summary(run, variant), Set{Variant}()
     flow, callees = variant_flow(run, variant, flush, false)
@@ -700,7 +701,7 @@ Summary of root `variant` for verdicts after solve: no caller resolves its callb
 reruns with each record resolved at call statement where it starts. Root past budget, in solve or in that rerun, gets
 open summary: its name tells nothing about itself.
 """
-function root_summary!(run::Run, variant::Variant)::Summary
+function root_summary!(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Summary
     slot = run.slots[variant]
     summary = held_summary(run.slots, variant)
     slot.over_budget || isempty(summary.callbacks) || (summary = first(variant_summary!(run, variant, true)))
@@ -711,7 +712,7 @@ end
 Call statement facts of root `variant` with code (`engine.md`, Facts), by IR statement: rerun resolves callback records
 at call, as root has no caller, and records write kinds of each call. Root past budget has none: its flow is partial.
 """
-function root_calls!(run::Run, variant::Variant)::Vector{Pair{Int, CallRecord}}
+function root_calls!(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Vector{Pair{Int, CallRecord}}
     slot = run.slots[variant]
     slot.over_budget && return Pair{Int, CallRecord}[]
     flow = first(variant_flow(run, variant, true, true))
@@ -728,7 +729,7 @@ Solve call cycle `members` (`engine.md`, Solve and cache): summaries start empty
 member it read changes, and widens after `WIDEN_AFTER` reruns. Member reads callee summaries and variants of callback
 records it resolves, so readers come from each solve.
 """
-function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
+function solve_cycle!(run::Run, members::AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}})::Nothing
     # Shortcut unit keeps code for call facts; its summary stays empty.
     queue = filter(member -> haskey(run.codes, member) && !run.codes[member].shortcut, members)
     queued, reruns = Set(queue), Dict{Variant, Int}()
@@ -805,7 +806,7 @@ function components(successors::AbstractVector{<:AbstractVector{<:Integer}})::Ve
 end
 
 """Callee positions in `order` of each variant of `order` with code: call graph of solve."""
-function call_graph(run::Run, order::AbstractVector{Variant})::Vector{Vector{Int}}
+function call_graph(run::Run, order::AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}})::Vector{Vector{Int}}
     vertex = Dict(variant => position for (position, variant) in enumerate(order))
     successors = [Int[] for _ in order]
     for (position, variant) in enumerate(order)
@@ -885,7 +886,7 @@ Summaries of `roots` and every variant they reach: call graph components solved 
 no summary. Library cache hit has no code, so it forms component alone and keeps its stored summary. Reach and solve
 times go to `timings` unless `nothing`.
 """
-function solve!(run::Run, roots::AbstractVector{Variant}; workers::Integer = Threads.nthreads(:default), timings::Union{Nothing, Sink} = nothing)::Nothing
+function solve!(run::Run, roots::AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}}; workers::Integer = Threads.nthreads(:default), timings::Union{Nothing, Sink} = nothing)::Nothing
     order = timed(() -> reach!(run, roots), timings, "effects reach")::Vector{Variant}
     # Frames left are of callees no body needs.
     empty!(run.frames)

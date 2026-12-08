@@ -31,6 +31,7 @@ Reads such as `ENV[key]` and `get(ENV, key, default)` pass. Rule sees `ENV` by n
 """
 module ProcessState
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("process-state")
@@ -43,14 +44,14 @@ const ENV_FIX = "pass variables to subprocess with `addenv(cmd, key => value)`; 
 is_env(node::SyntaxNode)::Bool = base_name(node) == "ENV"
 
 """Whether call `node` changes `ENV` through mutating function."""
-function mutates_env(node::SyntaxNode)::Bool
+function mutates_env(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     parts = children_of(node)
     call_head(node) in MUTATORS && length(parts) >= 2 || return false
     return is_env(parts[2]) || (call_head(node) == "get!" && length(parts) >= 3 && is_env(parts[3]))
 end
 
 """Finding at `node` of `kind` with `message`; `cd` and environment writes differ in reason and fix."""
-function state_finding(file::SyntaxFile, node::SyntaxNode, kind::Symbol, message::String)::Finding
+function state_finding(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, kind::Symbol, message::AbstractString)::Finding
     return finding(
         NAME, file, node; kind, confidence = Confidence.definite, message,
         label = kind == :working_directory ? "process-wide working directory" : "process-wide environment",

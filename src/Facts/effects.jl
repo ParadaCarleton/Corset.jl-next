@@ -108,7 +108,7 @@ Base.hash(place::Place.Type, seed::UInt)::UInt = @match place begin
 end
 
 """Hash of `steps` after `seed`, one step at a time."""
-function steps_hash(steps::AbstractVector{Step.Type}, seed::UInt)::UInt
+function steps_hash(steps::AbstractVector{Step.Type}, seed::Number)::UInt
     for step in steps
         seed = hash(step, seed)
     end
@@ -228,7 +228,7 @@ Whether keyword body of `method` declares keyword whose type can hold `AbstractR
 (`reads_argument`): caller passes own RNG by name. With `every`, keyword type must take every RNG (`takes_every_rng`).
 Keyword body methods come from `world`.
 """
-function rng_keyword(method::Method, every::Bool, world::UInt)::Bool
+function rng_keyword(method::Method, every::Bool, world::Number)::Bool
     keywords = length(Base.kwarg_decl(method))
     keywords == 0 && return false
     body = Base.bodyfunction(method)

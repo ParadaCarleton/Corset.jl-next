@@ -126,7 +126,7 @@ end
 Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-function held_summary(slots::AbstractDict{Variant, Slot}, variant::Variant)::Summary
+function held_summary(slots::AbstractDict{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, Slot}, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Summary
     summary = slots[variant].summary
     isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
     return something(summary)
@@ -143,13 +143,13 @@ struct Callees
 end
 
 """Summary of `variant` from `callees`, recorded as read."""
-function summary!(callees::Callees, variant::Variant)::Summary
+function summary!(callees::Callees, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Summary
     push!(callees.read, variant)
     return held_summary(callees.slots, variant)
 end
 
 """Add `origin` with `doubt` to `targets`; chain with less doubt wins (`least`). Return whether `targets` changed."""
-function add!(targets::Targets, origin::Origin.Type, doubt::Doubt)::Bool
+function add!(targets::AbstractDict{Origin.Type, Doubt}, origin::Origin.Type, doubt::Doubt)::Bool
     old = get(targets, origin, nothing)
     new = isnothing(old) ? doubt : least(old, doubt)
     new == old && return false
@@ -167,7 +167,7 @@ function union_targets(parts::Any)::Targets
 end
 
 """Targets of `targets` with each doubt raised to at least `doubt`."""
-raised(targets::Targets, doubt::Doubt)::Targets = Targets(origin => most(flag, doubt) for (origin, flag) in targets)
+raised(targets::AbstractDict{Origin.Type, Doubt}, doubt::Doubt)::Targets = Targets(origin => most(flag, doubt) for (origin, flag) in targets)
 
 """
 Unknown object with chain `doubt`: `code` from open call; none for current task and for outside node of callee. Steps
@@ -186,7 +186,7 @@ end
 Join `source` into `target`, each doubt raised to at least `doubt`; mark `flow` changed when `target` changes. Return
 whether `target` changed.
 """
-function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt = NO_DOUBT)::Bool
+function join!(flow::Flow, target::AbstractDict{Origin.Type, Doubt}, source::AbstractDict{Origin.Type, Doubt}, doubt::Doubt = NO_DOUBT)::Bool
     flow.work += length(source)
     grew = false
     for (origin, flag) in source
@@ -197,7 +197,7 @@ function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt = NO_D
 end
 
 """Targets stored under `key` of `table`, created empty on first use."""
-function slot!(table::AbstractDict{K, Targets}, key::K)::Targets where {K}
+function slot!(table::AbstractDict{K, <:AbstractDict{Origin.Type, Doubt}}, key::K)::Targets where {K}
     return get!(Targets, table, key)
 end
 
@@ -208,7 +208,7 @@ function slot(flow::Flow, origin::Origin.Type, step::Step.Type)::Union{Nothing, 
 end
 
 """Add each origin of `source` with its doubt raised to at least `doubt` to `found`; `nothing` adds none."""
-function add_all!(found::Targets, source::Union{Nothing, Targets}, doubt::Doubt)::Nothing
+function add_all!(found::AbstractDict{Origin.Type, Doubt}, source::Union{Nothing, AbstractDict{Origin.Type, Doubt}}, doubt::Doubt)::Nothing
     isnothing(source) && return nothing
     for (origin, flag) in source
         add!(found, origin, most(flag, doubt))
@@ -382,7 +382,7 @@ end
 Targets of `step` slot over every origin of `objects`. Reuse traces until a dependency changes. Charge work as if heap
 growth cleared all traces, so the work limit keeps its original behavior.
 """
-function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
+function load!(flow::Flow, objects::AbstractDict{Origin.Type, Doubt}, step::Step.Type)::Targets
     flow.stale && (flow.generation += 1; flow.stale = false)
     found = Targets()
     for (origin, doubt) in objects
@@ -431,7 +431,7 @@ end
 Targets of any slot of `objects`: caller objects collapse to `Deep`, doubt kept; allocations give every stored slot, through memory
 backing too. Serves loads whose slot is not constant. Merged callee objects can back themselves, so walk keeps `seen`.
 """
-function load_any(flow::Flow, objects::Targets)::Targets
+function load_any(flow::Flow, objects::AbstractDict{Origin.Type, Doubt})::Targets
     found, reached, pending = Targets(), Targets(), collect(objects)
     while !isempty(pending)
         origin, chain = pop!(pending)
@@ -464,7 +464,7 @@ end
 Record access of `kind` in `table` (writes or reads) on each origin of `objects`. Chain doubt raises effect doubt;
 blind chain gives cause `alias` unless effect is blind already.
 """
-function access!(table::OriginAccesses, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
+function access!(table::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, objects::AbstractDict{Origin.Type, Doubt}, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
     for (origin, doubt) in objects
         reason = level_of(effect.doubt) == Level.blind ? effect.reason : level_of(doubt) == Level.blind ? ALIAS : ""
         found = Effect(most(effect.doubt, doubt), effect.cause, reason)
@@ -483,7 +483,7 @@ Several origins make write on each at least `possible`: run-time values pick one
 of blind and exact member. Known origins all below one caller root keep write below their common place. Write below
 fresh object lands somewhere below it, maybe on fresh object alone: caller objects inside it get `possible` write.
 """
-function alternative_access!(table::OriginAccesses, direct::Targets, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
+function alternative_access!(table::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, direct::AbstractDict{Origin.Type, Doubt}, objects::AbstractDict{Origin.Type, Doubt}, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
     if length(direct) <= 1
         inside = below ? Targets(origin => doubt for (origin, doubt) in objects if !haskey(direct, origin)) : Targets()
         access!(table, isempty(inside) ? objects : direct, below, effect, kind)
@@ -532,7 +532,7 @@ common_steps(one::AbstractVector{Step.Type}, other::AbstractVector{Step.Type})::
 Store `values` into `step` slot of every origin of `objects`; `nothing` step stores into unknown slot. Growth makes
 slot targets `load!` found stale.
 """
-function store!(flow::Flow, objects::Targets, step::Union{Nothing, Step.Type}, values::Targets)::Nothing
+function store!(flow::Flow, objects::AbstractDict{Origin.Type, Doubt}, step::Union{Nothing, Step.Type}, values::AbstractDict{Origin.Type, Doubt})::Nothing
     for (origin, doubt) in objects
         target = isnothing(step) ? slot!(flow.spread, origin) : slot!(get!(Dict{Step.Type, Targets}, flow.heap, origin), step)
         join!(flow, target, values, stored_doubt(origin, doubt)) && invalidate!(flow, (origin, step, false))
@@ -547,7 +547,7 @@ into every object outside caller places.
 stored_doubt(origin::Origin.Type, doubt::Doubt)::Doubt = origin == Origin.Unknown() ? most(doubt, CODE_DOUBT) : doubt
 
 """Store `values` into memory backing of every origin of `objects`; growth makes slot targets `load!` found stale."""
-function store_backing!(flow::Flow, objects::Targets, values::Targets)::Nothing
+function store_backing!(flow::Flow, objects::AbstractDict{Origin.Type, Doubt}, values::AbstractDict{Origin.Type, Doubt})::Nothing
     for (origin, doubt) in objects
         join!(flow, slot!(flow.backing, origin), values, stored_doubt(origin, doubt)) && invalidate!(flow, (origin, nothing, true))
     end
@@ -555,13 +555,13 @@ function store_backing!(flow::Flow, objects::Targets, values::Targets)::Nothing
 end
 
 """Bind `values` to global `binding`."""
-function bind!(flow::Flow, binding::GlobalRef, values::Targets)::Nothing
+function bind!(flow::Flow, binding::GlobalRef, values::AbstractDict{Origin.Type, Doubt})::Nothing
     join!(flow, slot!(flow.bound, binding), values)
     return nothing
 end
 
 """Set targets of statement `index` to include `targets`, raised to `doubt`, when its type can point to object."""
-function assign!(flow::Flow, index::Integer, targets::Targets, doubt::Doubt = NO_DOUBT)::Nothing
+function assign!(flow::Flow, index::Integer, targets::AbstractDict{Origin.Type, Doubt}, doubt::Doubt = NO_DOUBT)::Nothing
     points!(flow, flow.ir.stmts[index][:type]) && join!(flow, flow.values[index], targets, doubt)
     return nothing
 end
@@ -653,7 +653,7 @@ function pass!(flow::Flow, index::Integer, @nospecialize(value::Any))::Nothing
 end
 
 """Add `sources` to derived type sources of statement `index`; mark `flow` changed when they grow."""
-function derive!(flow::Flow, index::Integer, sources::Sources)::Nothing
+function derive!(flow::Flow, index::Integer, sources::Number)::Nothing
     grown = flow.derived[index] | sources
     grown == flow.derived[index] && return nothing
     flow.derived[index], flow.changed = grown, true

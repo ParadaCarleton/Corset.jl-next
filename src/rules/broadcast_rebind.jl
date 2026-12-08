@@ -39,12 +39,13 @@ one plain name (`x = ones(n)`, then `x = f.(x)`), and dot syntax or `@.` on righ
 """
 module BroadcastRebind
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("broadcast-rebind")
 
 """Byte of `=` token between `name` and `value` of assignment: first `=` outside comments (`x #= a = b =# = y`)."""
-function assignment_byte(file::SyntaxFile, name::SyntaxNode, value::SyntaxNode)::Int
+function assignment_byte(file::SyntaxFile, name::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, value::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Int
     gap = (span(file, name).last_byte + 1):(span(file, value).first_byte - 1)
     hidden = comments_in(file, gap)
     found = findfirst(byte -> codeunit(file.text, byte) == UInt8('=') && !any(comment -> byte in comment, hidden), gap)
@@ -65,7 +66,7 @@ end
 Fix that turns assignment of broadcast at `site` into in-place broadcast: `x = f.(x)` → `x .= f.(x)`. `manual` unless
 buffer at `earlier` and broadcast are values of assignments to one plain name, and broadcast is dot syntax.
 """
-function in_place_fix(files::AbstractDict{String, SyntaxFile}, site::Span, earlier::Span)::Fix
+function in_place_fix(files::AbstractDict{<:AbstractString, SyntaxFile}, site::Span, earlier::Span)::Fix
     text = "assign in place with `.=`: broadcast writes into buffer"
     file = get(files, site.file, nothing)
     isnothing(file) && return manual_fix(text)

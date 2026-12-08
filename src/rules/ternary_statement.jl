@@ -31,29 +31,30 @@ Fix is manual when statement shares line with other code, holds comment, or has 
 """
 module TernaryStatement
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("ternary-statement")
 
 """Whether `node` is branch of ternary around it, so outer ternary stands for it."""
-function branch(node::SyntaxNode)::Bool
+function branch(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     parent = parent_of(node)
     return !isnothing(parent) && kind_name(parent) == "?" && children_of(parent)[1] !== node
 end
 
 """Whether ternary `node` and each ternary in its branches keep one branch that is not literal."""
-function rewritable(node::SyntaxNode)::Bool
+function rewritable(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     _, yes, no = children_of(node)
     literal(yes) && literal(no) && return false
     return all(part -> kind_name(part) != "?" || rewritable(part), (yes, no))
 end
 
 """Body text of branch `node` at `indent`: ternary becomes nested `if`; parentheses drop; block gives one line per statement."""
-body(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
+body(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, indent::AbstractString)::String =
     kind_name(node) == "?" ? if_text(branches(file, node, indent), indent) : body_text(file, node, indent)
 
 """Branches of ternary `node` at `indent`: literal branch drops; ternary in `else` branch joins as `elseif`."""
-function branches(file::SyntaxFile, node::SyntaxNode, indent::String)::Vector{Branch}
+function branches(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, indent::AbstractString)::Vector{Branch}
     condition, yes, no = children_of(node)
     inner = indent * "    "
     literal(yes) && return [negated(file, condition, CONDITION) => body(file, no, inner)]
@@ -64,7 +65,7 @@ function branches(file::SyntaxFile, node::SyntaxNode, indent::String)::Vector{Br
 end
 
 """Fix for statement ternary `node`: `safe` rewrite as `if`, or manual when statement shares lines, holds comment or keeps no code."""
-function rewrite_fix(file::SyntaxFile, node::SyntaxNode)::Fix
+function rewrite_fix(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Fix
     indent = statement_indent(file, node)
     (isnothing(indent) || !rewritable(node)) && return manual_fix("rewrite as `if` statement")
     return Fix("rewrite as `if` statement", [Edit(span(file, node), if_text(branches(file, node, indent), indent))], Tier.safe)

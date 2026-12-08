@@ -29,14 +29,14 @@ Code relaunched process runs: same command line, without relaunch, with cache di
 and crash `journal` directory. Process times own load of Corset, which slow cold start can hide in; its task
 seconds (running time of root task) count Julia start too.
 """
-child(cache::Union{Nothing, String}, journal::String)::String =
+child(cache::Union{Nothing, AbstractString}, journal::AbstractString)::String =
     "loading = @timed @eval(using Corset: Corset); exit(Corset.CLI.execute(ARGS, stdout, stderr; launch = false, cache = $(repr(cache)), journal = $(repr(journal)), loading = Corset.Timings.timing(\"load Corset\", loading, something(Corset.Timings.running_seconds(current_task())))))"
 
 """`Base.load_path()` of process that `relaunch` starts in `env`: `LOAD_PATH` expanded."""
-load_path(env::String)::Vector{String} = [joinpath(env, "Project.toml"), Sys.STDLIB]
+load_path(env::AbstractString)::Vector{String} = [joinpath(env, "Project.toml"), Sys.STDLIB]
 
 """Package specs of Manifest entries of project file `project`, with relative paths made absolute; empty without Manifest."""
-function manifest_deps(project::String)::Dict{String, Any}
+function manifest_deps(project::AbstractString)::Dict{String, Any}
     manifest = Base.project_file_manifest_path(project)
     isnothing(manifest) && return Dict{String, Any}()
     data = parse_toml(manifest)
@@ -49,7 +49,7 @@ function manifest_deps(project::String)::Dict{String, Any}
 end
 
 """Spec of test dependency `id`; `source` is its `[sources]` entry in test/Project.toml, read relative to `directory`."""
-function source_spec(id::Base.PkgId, source::Union{Nothing, AbstractDict{String, Any}}, directory::String)::Pkg.PackageSpec
+function source_spec(id::Base.PkgId, source::Union{Nothing, AbstractDict{<:AbstractString, Any}}, directory::AbstractString)::Pkg.PackageSpec
     name, uuid = id.name, id.uuid
     isnothing(source) && return Pkg.PackageSpec(; name, uuid)
     haskey(source, "path") && return Pkg.PackageSpec(; name, uuid, path = abspath(directory, source["path"]::String))
@@ -84,7 +84,7 @@ end
 Add to `paths` each `[sources]` path package of project at `directory`, then theirs in turn: `Pkg.develop` of project
 puts each one in environment Manifest. Package without Project.toml adds no more.
 """
-function sources!(paths::AbstractDict{Base.UUID, String}, directory::String)::Nothing
+function sources!(paths::AbstractDict{Base.UUID, <:AbstractString}, directory::AbstractString)::Nothing
     file = joinpath(directory, "Project.toml")
     isfile(file) || return nothing
     project = parse_toml(file)
@@ -124,7 +124,7 @@ Write into `env` copy of built environment `built`, each Manifest `path` set to 
 drops `[sources]` of Project.toml: Base loading reads Manifest paths only, and `[sources]` would name directory of
 project, which keys analysis cache apart. Path entry of package `paths` lacks is error: cache key covers each one.
 """
-function relocate!(env::String, built::String, paths::AbstractDict{Base.UUID, String})::Nothing
+function relocate!(env::AbstractString, built::AbstractString, paths::AbstractDict{Base.UUID, <:AbstractString})::Nothing
     foreach(name -> cp(joinpath(built, name), joinpath(env, name)), readdir(built))
     project, manifest = parse_toml(joinpath(env, "Project.toml")), parse_toml(joinpath(env, "Manifest.toml"))
     delete!(project, "sources")
@@ -150,14 +150,14 @@ function unpin_tiers()::Vector{Set{Base.UUID}}
 end
 
 """Uuids of Manifest entries `deps` that `free` holds."""
-freed(deps::AbstractDict{String, Any}, free::AbstractSet{Base.UUID})::Set{Base.UUID} =
+freed(deps::AbstractDict{<:AbstractString, Any}, free::AbstractSet{Base.UUID})::Set{Base.UUID} =
     Set{Base.UUID}(uuid for entries in values(deps) for entry in entries for uuid in (Base.UUID(entry["uuid"]),) if uuid in free)
 
 """
 Write Project.toml and Manifest.toml of `env` from target Manifest entries `deps`. Project.toml lists each versioned entry
 outside `free` as direct dependency, so `PRESERVE_DIRECT` keeps its version. Name with two entries stays unlisted.
 """
-function write_env!(env::String, preferences::AbstractDict{String, Any}, deps::AbstractDict{String, Any}, free::AbstractSet{Base.UUID})::Nothing
+function write_env!(env::AbstractString, preferences::AbstractDict{<:AbstractString, Any}, deps::AbstractDict{<:AbstractString, Any}, free::AbstractSet{Base.UUID})::Nothing
     kept = Dict{String, Any}(name => only(entries)["uuid"] for (name, entries) in deps if length(entries) == 1 && haskey(only(entries), "version") && Base.UUID(only(entries)["uuid"]) ∉ free)
     open(io -> TOML.print(io, Dict("preferences" => preferences, "deps" => kept)), joinpath(env, "Project.toml"), "w")
     open(io -> TOML.print(io, Dict("manifest_format" => "2.0", "deps" => deps)), joinpath(env, "Manifest.toml"), "w")
@@ -165,7 +165,7 @@ function write_env!(env::String, preferences::AbstractDict{String, Any}, deps::A
 end
 
 """Versions that Manifest entries `used` give packages of `pinned` in place of pinned version: name, pinned, used; sorted."""
-function moves(pinned::AbstractDict{String, Any}, used::AbstractDict{String, Any})::Vector{Tuple{String, String, String}}
+function moves(pinned::AbstractDict{<:AbstractString, Any}, used::AbstractDict{<:AbstractString, Any})::Vector{Tuple{String, String, String}}
     versions = Dict(entry["uuid"] => entry["version"] for entries in values(used) for entry in entries if haskey(entry, "version"))
     moved = [(name, entry["version"], get(versions, entry["uuid"], entry["version"])) for (name, entries) in pinned for entry in entries if haskey(entry, "version")]
     return sort!(filter(((_, from, to),) -> from != to, moved))
@@ -175,14 +175,14 @@ end
 Pkg preserve level of build attempt that frees `uuids` of target Manifest entries `deps`. Without Manifest nothing is
 pinned: resolver may move version that `develop` picked before test dependencies joined.
 """
-preserve_level(deps::AbstractDict{String, Any}, uuids::AbstractSet{Base.UUID})::Pkg.PreserveLevel =
+preserve_level(deps::AbstractDict{<:AbstractString, Any}, uuids::AbstractSet{Base.UUID})::Pkg.PreserveLevel =
     isempty(deps) ? Pkg.PRESERVE_TIERED : isempty(uuids) ? Pkg.PRESERVE_ALL : Pkg.PRESERVE_DIRECT
 
 """
 Build temporary environment for package of `project` in empty directory `env`; return Manifest versions it moved.
 Each set of `tiers` frees its packages; first set that resolves wins. Set that frees no new Manifest entry is skipped.
 """
-function build!(env::String, project::ProjectFacts, tiers::AbstractVector{<:AbstractSet{Base.UUID}})::Vector{Tuple{String, String, String}}
+function build!(env::AbstractString, project::ProjectFacts, tiers::AbstractVector{<:AbstractSet{Base.UUID}})::Vector{Tuple{String, String, String}}
     root = project.root
     preferences = get(parse_toml(joinpath(root, "Project.toml")), "preferences", Dict{String, Any}())::Dict{String, Any}
     deps = manifest_deps(joinpath(root, "Project.toml"))
@@ -222,7 +222,7 @@ lock of live or other-host process goes stale only after 5 times this.
 const LOCK_STALE_SECONDS = 30
 
 """Run `body` under pidfile lock at `path`. Stale lock clears at once; lock of live run is waited for."""
-function locked(body::Function, path::String)::Nothing
+function locked(body::Function, path::AbstractString)::Nothing
     pidlock = try
         mkpidlock(path; stale_age = LOCK_STALE_SECONDS, wait = false)
     catch error
@@ -239,7 +239,7 @@ function locked(body::Function, path::String)::Nothing
 end
 
 """Name of first Manifest entry of environment `env` whose source no depot holds, or `nothing`."""
-function missing_package(env::String)::Union{Nothing, String}
+function missing_package(env::AbstractString)::Union{Nothing, String}
     for (name, entries) in manifest_deps(joinpath(env, "Project.toml")), entry in entries
         haskey(entry, "git-tree-sha1") || continue
         ispath(Pkg.Operations.find_installed(name, Base.UUID(entry["uuid"]), Base.SHA1(entry["git-tree-sha1"]))) || return name
@@ -254,10 +254,10 @@ const ENVIRONMENT_DAYS = 30
 const USED = "used"
 
 """Remove each entry of environment cache `cache` unused for `ENVIRONMENT_DAYS`, except environment other run holds."""
-function evict_environments!(cache::String)::Nothing
+function evict_environments!(cache::AbstractString)::Nothing
     cutoff = time() - ENVIRONMENT_DAYS * 24 * 60 * 60
     # Environment without stamp counts from build, when directory got its files.
-    unused(env::String)::Bool = isdir(env) && max(mtime(env), mtime(joinpath(env, USED))) < cutoff
+    unused(env::AbstractString)::Bool = isdir(env) && max(mtime(env), mtime(joinpath(env, USED))) < cutoff
     for env in filter(unused, readdir(cache; join = true))
         pidlock = try
             mkpidlock("$env.pid"; stale_age = LOCK_STALE_SECONDS, wait = false)
@@ -276,7 +276,7 @@ function evict_environments!(cache::String)::Nothing
 end
 
 """Build environment for package of `project` in staging directory, then move it to `env`, with notes to `err`."""
-function build_cached!(env::String, project::ProjectFacts, err::IO)::Nothing
+function build_cached!(env::AbstractString, project::ProjectFacts, err::IO)::Nothing
     println(err, "corset: building environment for $(project.name); later runs reuse it")
     # Relaunched process writes to same stream; note must come first.
     flush(err)
@@ -327,19 +327,19 @@ end
 Command `julia` with coverage and allocation tracking off. `Base.julia_cmd()` copies both flags from running process;
 later flag wins, so relaunched process writes no `.cov` or `.mem` files into trees that cache key hashes.
 """
-untracked(julia::Cmd)::Cmd = `$julia --code-coverage=none --track-allocation=none`
+untracked(julia::Base.AbstractCmd)::Cmd = `$julia --code-coverage=none --track-allocation=none`
 
 """
 Command `julia` with heap size hint `hint` in bytes; zero adds none. `Base.julia_cmd()` copies no hint from running
 process, so relaunched process would grow heap past size its user asked for.
 """
-hinted(julia::Cmd, hint::UInt64)::Cmd = iszero(hint) ? julia : `$julia --heap-size-hint=$hint`
+hinted(julia::Cmd, hint::Number)::Cmd = iszero(hint) ? julia : `$julia --heap-size-hint=$hint`
 
 """Most glibc malloc arenas of relaunched process: default gives each thread own arena, which keeps memory it frees."""
 const ARENAS = 2
 
 """Command with glibc malloc arenas capped at `ARENAS`, unless `environment` sets cap (`MALLOC_ARENA_MAX`)."""
-capped(command::Cmd, environment::AbstractDict{String, String})::Cmd =
+capped(command::Cmd, environment::AbstractDict{<:AbstractString, <:AbstractString})::Cmd =
     haskey(environment, "MALLOC_ARENA_MAX") ? command : addenv(command, "MALLOC_ARENA_MAX" => string(ARENAS))
 
 """
@@ -353,14 +353,14 @@ requested_threads()::Union{Nothing, Tuple{Int, Int}} =
 Command `julia` on thread `counts`, or on all cores for `nothing`, as Cargo does. `Base.julia_cmd()` copies no thread
 count, so child would run one thread.
 """
-threaded(julia::Cmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isnothing(counts) ? `$julia --threads=auto` : `$julia --threads=$(counts[1]),$(counts[2])`
+threaded(julia::Base.AbstractCmd, counts::Union{Nothing, Tuple{Integer, Integer}})::Cmd = isnothing(counts) ? `$julia --threads=auto` : `$julia --threads=$(counts[1]),$(counts[2])`
 
 """
 Finished Julia process that ran command line `args` again with cache directory `cache` and crash `journal` directory,
 loading only from `env` and `@stdlib`, under heap size hint of running process, with malloc arenas `capped`. Task metrics are on
 from start, so root task has running time (`Timings.timed`).
 """
-function relaunch(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, journal::String, out::IO, err::IO)::Base.Process
+function relaunch(env::AbstractString, args::AbstractVector{<:AbstractString}, cache::Union{Nothing, AbstractString}, journal::AbstractString, out::IO, err::IO)::Base.Process
     julia = hinted(untracked(Base.julia_cmd()), Base.JLOptions().heap_size_hint)
     command = `$(threaded(julia, requested_threads())) --startup-file=no --task-metrics=yes --project=$env -e $(child(cache, journal)) -- $args`
     return run(pipeline(ignorestatus(addenv(capped(command, ENV), "JULIA_LOAD_PATH" => LOAD_PATH)); stdout = out, stderr = err))
@@ -370,7 +370,7 @@ end
 Julia code that precompiles packages `ids`, workers under heap size hint `hint` in bytes (zero: none); precompile
 error stays for later load to report.
 """
-function precompile_script(ids::AbstractVector{Base.PkgId}, hint::UInt64)::String
+function precompile_script(ids::AbstractVector{Base.PkgId}, hint::Number)::String
     # `show` of `PkgId` does not parse, so spell constructor.
     requested = join(("Base.PkgId(Base.UUID(\"$(id.uuid)\"), $(repr(id.name)))" for id in ids), ", ")
     flags = iszero(hint) ? "``" : "`--heap-size-hint=$hint`"
@@ -383,7 +383,7 @@ triggers. Relaunched process would build them itself, but there Corset dependenc
 driver, which compiles again for seconds. Package precompile error stays for relaunched process to report; other
 failure throws with exit code and signal. Build process and its precompile workers keep heap size hint of running process.
 """
-function build_images(env::String, project::ProjectFacts, err::IO)::Nothing
+function build_images(env::AbstractString, project::ProjectFacts, err::IO)::Nothing
     ids = unique!([package_id(project); Base.PkgId(Base.moduleroot(@__MODULE__)); [trigger for extension in project.extensions for trigger in extension.triggers]])
     hint = Base.JLOptions().heap_size_hint
     command = `$(hinted(untracked(Base.julia_cmd()), hint)) --startup-file=no --project=$env -e $(precompile_script(ids, hint))`
@@ -402,7 +402,7 @@ journal makes that run skip crashed inference. Crash beside other inferences mak
 Prints note per crash to `err`; throws after `limit` crashes. Journal directory stays when note names its crash log.
 Julia exception never reruns.
 """
-function supervise(env::String, args::AbstractVector{String}, cache::Union{Nothing, String}, out::IO, err::IO, limit::Integer)::Base.Process
+function supervise(env::AbstractString, args::AbstractVector{<:AbstractString}, cache::Union{Nothing, AbstractString}, out::IO, err::IO, limit::Integer)::Base.Process
     journal = mktempdir(get_scratch!(Base.moduleroot(@__MODULE__), "crashes"); cleanup = false)
     for crashes in 0:limit
         before = length(records(journal))

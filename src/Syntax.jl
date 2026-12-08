@@ -47,9 +47,9 @@ end
 const NAMED = ("function", "macro", "struct", "abstract", "primitive", "module")
 
 """Names code in `forms` binds: parameters, assignment targets, loop variables, then definition names and struct fields."""
-function binding_sites(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Vector{BindingSite}
+function binding_sites(forms::AbstractDict{Kind, <:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}})::Vector{BindingSite}
     sites = BindingSite[]
-    nodes(kind::String)::Vector{SyntaxNode} = get(forms, JS.Kind(kind), SyntaxNode[])
+    nodes(kind::AbstractString)::Vector{SyntaxNode} = get(forms, JS.Kind(kind), SyntaxNode[])
     site!(node::SyntaxNode, kind::BindingKind.T)::Nothing = (foreach(name -> push!(sites, BindingSite(name, kind)), bound_identifiers(node)); nothing)
     callables = Base.IdSet{SyntaxNode}()
     for definition in nodes("function")
@@ -80,7 +80,7 @@ function binding_sites(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}):
 end
 
 """Label of parse error `diagnostic`; empty range (missing token) widens to byte there, or to last byte at end of file."""
-function error_label(path::String, text::String, diagnostic::JS.Diagnostic)::Label
+function error_label(path::String, text::AbstractString, diagnostic::JS.Diagnostic)::Label
     first_byte = clamp(JS.first_byte(diagnostic), 1, max(ncodeunits(text), 1))
     last_byte = min(max(first_byte, JS.last_byte(diagnostic)), max(ncodeunits(text), 1))
     return Label(Span(path, first_byte, last_byte, Precision.exact), diagnostic.message)
@@ -98,7 +98,7 @@ parse_problems(facts::FactSet)::Vector{Finding} = [
 Record in `found` bytes of grouping parentheses that wrap only one child of `node` and its descendants.
 JuliaSyntax keeps them as `parens` green children of parent and drops them from `SyntaxNode` tree.
 """
-function groups!(found::IdDict{SyntaxNode, <:UnitRange{<:Integer}}, text::String, node::SyntaxNode)::Nothing
+function groups!(found::AbstractDict{<:JS.TreeNode{<:JS.AbstractSyntaxData}, <:AbstractVector{<:Integer}}, text::AbstractString, node::SyntaxNode)::Nothing
     JS.is_leaf(node) && return nothing
     children, index, offset = JS.children(node), 1, JS.first_byte(node)
     for green in JS.children(node.raw)
@@ -118,7 +118,7 @@ function groups!(found::IdDict{SyntaxNode, <:UnitRange{<:Integer}}, text::String
 end
 
 """Bytes of only code inside `parens` node `green` at byte `offset`, through nested parentheses; `nothing` for other contents."""
-function content(text::String, green::JS.GreenNode, offset::Integer)::Union{Nothing, UnitRange{Int}}
+function content(text::AbstractString, green::JS.GreenNode, offset::Integer)::Union{Nothing, UnitRange{Int}}
     parts = Tuple{JS.GreenNode, Int}[]
     for part in JS.children(green)
         JS.is_trivia(part) || push!(parts, (part, offset))
@@ -139,7 +139,7 @@ const DSL_KINDS = (JS.K"braces", JS.K"bracescat")
 Call `visit` on code nodes of `node`, parents first. Skips quoted code outside `\$` interpolation
 and macro arguments that hold `DSL_KINDS`. `quotes` counts open quotes around `node`.
 """
-function walk(visit::Function, node::SyntaxNode, quotes::Integer = 0)::Nothing
+function walk(visit::Function, node::JS.TreeNode{<:JS.AbstractSyntaxData}, quotes::Integer = 0)::Nothing
     quotes == 0 && visit(node)
     JS.is_leaf(node) && return nothing
     kind = JS.kind(node)
@@ -152,6 +152,6 @@ function walk(visit::Function, node::SyntaxNode, quotes::Integer = 0)::Nothing
 end
 
 """Whether `node` or any descendant has kind in `DSL_KINDS`."""
-holds_dsl(node::SyntaxNode)::Bool = JS.kind(node) in DSL_KINDS || (!JS.is_leaf(node) && any(holds_dsl, JS.children(node)))
+holds_dsl(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool = JS.kind(node) in DSL_KINDS || (!JS.is_leaf(node) && any(holds_dsl, JS.children(node)))
 
 end

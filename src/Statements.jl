@@ -2,15 +2,15 @@
 # Part of module `Facts`.
 
 """Whether `node` is `!` call with one argument; root has no parent, so `nothing` is none."""
-negation(node::Union{Nothing, SyntaxNode})::Bool =
+negation(node::Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}})::Bool =
     !isnothing(node) && kind_name(node) == "call" && length(children_of(node)) == 2 && identifier_name(children_of(node)[1]) == "!"
 
 """Whether `node` leaves block: `return`, `continue`, `break`, or call of `throw`, `error` or `rethrow`."""
-exits(node::SyntaxNode)::Bool = kind_name(node) in ("return", "continue", "break") ||
+exits(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool = kind_name(node) in ("return", "continue", "break") ||
     (kind_name(node) == "call" && identifier_name(children_of(node)[1]) in ("throw", "error", "rethrow"))
 
 """Terms of chain `node` of `&&` or `||`, left to right; nested chain of same operator joins."""
-function terms(node::SyntaxNode)::Vector{SyntaxNode}
+function terms(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode}
     found = SyntaxNode[]
     for child in children_of(node)
         if kind_name(child) == kind_name(node)
@@ -23,16 +23,16 @@ function terms(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether `node` is guard: `&&` or `||` chain whose last term exits."""
-exit_guard(node::SyntaxNode)::Bool = kind_name(node) in ("&&", "||") && exits(terms(node)[end])
+exit_guard(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool = kind_name(node) in ("&&", "||") && exits(terms(node)[end])
 
 """Whether `node` is later term of `&&` or `||` chain around it, so outer chain stands for it."""
-function later_term(node::SyntaxNode)::Bool
+function later_term(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     parent = parent_of(node)
     return !isnothing(parent) && kind_name(parent) in ("&&", "||") && children_of(parent)[1] !== node
 end
 
 """Named function whose result is value of `node`; `nothing` for closure, `do` block, loop body or used value."""
-function returning_function(node::SyntaxNode)::Union{Nothing, SyntaxNode}
+function returning_function(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, SyntaxNode}
     parent = parent_of(node)
     isnothing(parent) && return nothing
     kind = kind_name(parent)
@@ -49,7 +49,7 @@ const TIGHTEST = typemax(Int)
 const CONDITION = :?
 
 """Text of `node` without grouping parentheses around it: whole statement only. Generator keeps parentheses it needs."""
-function bare(file::SyntaxFile, node::SyntaxNode)::String
+function bare(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::String
     whole = span(file, node)
     text = file.text[whole.first_byte:thisind(file.text, whole.last_byte)]
     return kind_name(node) == "generator" ? "($text)" : text
@@ -59,7 +59,7 @@ end
 Precedence of `node` as operand, from `Base.operator_precedence`: atom, macro call `@m(x)` and prefix or postfix call
 bind tightest; block, tuple and other unknown kinds bind loosest, so they keep parentheses.
 """
-function precedence(file::SyntaxFile, node::SyntaxNode)::Int
+function precedence(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Int
     kind = kind_name(node)
     kind in ATOMS && return TIGHTEST
     kind == "macrocall" && return get(codeunits(file.text), macro_span(file, node).last_byte + 1, 0x00) == UInt8('(') ? TIGHTEST : 0
@@ -69,15 +69,15 @@ function precedence(file::SyntaxFile, node::SyntaxNode)::Int
 end
 
 """Text of `node` as operand of `operator`; parentheses only when `node` binds looser than `operator`."""
-operand(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String =
+operand(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, operator::Symbol)::String =
     precedence(file, node) >= Base.operator_precedence(operator) ? bare(file, node) : "(" * bare(file, node) * ")"
 
 """Statement lines of branch `node`, joined at `indent`: parenthesized block gives one line per statement."""
-body_text(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
+body_text(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, indent::AbstractString)::String =
     kind_name(node) == "block" ? join((bare(file, child) for child in children_of(node)), "\n" * indent) : bare(file, node)
 
 """Text of `!` applied to `node`, as operand of `operator`: `!` call drops its `!`; atom takes `!`; rest gets parentheses."""
-function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
+function negated(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, operator::Symbol)::String
     negation(node) && return operand(file, children_of(node)[2], operator)
     text = bare(file, node)
     # `!` and leading `=` lex as one operator (`!==(a, b)`); `!(` opens call, so `!(a)[1]` indexes result of `!`.
@@ -85,7 +85,7 @@ function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
 end
 
 """Condition text that holds when every term of `nodes` is false: `!a && !b`; `&&` term turns into `||` of negated terms."""
-function none_text(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String
+function none_text(file::SyntaxFile, nodes::AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}})::String
     single = length(nodes) == 1
     parts = map(nodes) do node
         kind_name(node) == "&&" || return negated(file, node, single ? CONDITION : :&&)
@@ -99,7 +99,7 @@ end
 const Branch = Pair{Union{Nothing, String}, String}
 
 """`if` statement text whose first line starts after `indent`; body lines indent four spaces deeper."""
-function if_text(branches::AbstractVector{Branch}, indent::String)::String
+function if_text(branches::AbstractVector{<:Pair{<:Union{Nothing, AbstractString}, <:AbstractString}}, indent::AbstractString)::String
     lines = String[]
     for (index, (condition, body)) in enumerate(branches)
         head = isnothing(condition) ? "else" : (index == 1 ? "if " : "elseif ") * condition
@@ -109,7 +109,7 @@ function if_text(branches::AbstractVector{Branch}, indent::String)::String
 end
 
 """Indent of statement `node` when it owns its lines and holds no comment; `nothing` otherwise, so rewrite stays manual."""
-function statement_indent(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
+function statement_indent(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
     whole = span(file, node)
     isnothing(owned_lines(file, whole)) && return nothing
     isempty(comments_in(file, whole.first_byte:whole.last_byte)) || return nothing

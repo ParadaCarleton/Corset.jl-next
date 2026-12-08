@@ -42,6 +42,7 @@ Fix is `manual`: rule cannot tell missing assignment from leftover statement.
 """
 module UnusedCall
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("unused-call")
@@ -58,7 +59,7 @@ function statements(files::AbstractVector{SyntaxFile})::Dict{Tuple{String, Int, 
 end
 
 """Function name that call `node` of `file` spells, module prefix dropped; product `2x` calls `*`."""
-spelled_callee(file::SyntaxFile, node::SyntaxNode)::String = kind_name(node) == "juxtapose" ? "*" : last(split(source(file, callee_node(node)), '.'))
+spelled_callee(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::String = kind_name(node) == "juxtapose" ? "*" : last(split(source(file, callee_node(node)), '.'))
 
 """
 Findings for each call statement of package method that has no effect and whose value Julia drops. Call span must

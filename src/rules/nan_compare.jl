@@ -25,6 +25,7 @@ Fix for `==` and `!=` writes `isnan` with tier `likely`: `isnan` throws for valu
 """
 module NanCompare
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("nan-compare")
@@ -52,7 +53,7 @@ const Link = @NamedTuple{node::SyntaxNode, operator::String, operands::Vector{Sy
 chain_operator(node::SyntaxNode)::String = kind_name(node) == "." ? "." * chain_operator(children_of(node)[1]) : something(identifier_name(node), "")
 
 """Operator without broadcast dot: `"=="` for `".=="`."""
-plain(operator::String)::String = chopprefix(operator, ".")
+plain(operator::AbstractString)::String = chopprefix(operator, ".")
 
 """Whether `node` names NaN constant."""
 is_nan(node::SyntaxNode)::Bool = base_name(node) in NANS
@@ -81,11 +82,11 @@ function nan_links(file::SyntaxFile)::Vector{Link}
 end
 
 """Operand compared with NaN: first operand that is not NaN, else first; `nothing` for curried operator."""
-compared(link::Link)::Union{Nothing, SyntaxNode} =
+compared(link::NamedTuple{(:node, :operator, :operands, :chained), <:Tuple{JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, AbstractString, AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, Bool}})::Union{Nothing, SyntaxNode} =
     length(link.operands) == 1 ? nothing : link.operands[is_nan(link.operands[1]) && !is_nan(link.operands[2]) ? 2 : 1]
 
 """Fix for comparison `link`: `isnan` replaces `==` and `!=` outside chains; manual otherwise."""
-function nan_fix(file::SyntaxFile, link::Link)::Fix
+function nan_fix(file::SyntaxFile, link::NamedTuple{(:node, :operator, :operands, :chained), <:Tuple{JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, AbstractString, AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, Bool}})::Fix
     kind, negated, dotted = KINDS[plain(link.operator)], plain(link.operator) in NEGATED, startswith(link.operator, ".")
     other = compared(link)
     # Assignment inside call parentheses reads as keyword argument, even when grouped.

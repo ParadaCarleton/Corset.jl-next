@@ -865,7 +865,7 @@ and product give it when part does and no part is done, so every part sure gives
 done_missing(walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T} = done_missing!(IdDict{Any, Union{Nothing, Confidence.T}}(), walk, type)
 
 """`done_missing` of `type`; `memo` keeps answer per part type, so nested `zip(z, z)` visits each type once."""
-function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
+function done_missing!(memo::AbstractDict{Any, <:Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
     found = if isnothing(parts)

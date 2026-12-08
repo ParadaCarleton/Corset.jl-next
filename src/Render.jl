@@ -12,14 +12,14 @@ using ..Baseline: Baseline
 const HEADER = Dict(Level.deny => "error", Level.warn => "warning")
 
 """Line and code-point column of byte `byte` in source `file` of `report`; `byte` may sit one past end."""
-function line_column(report::Report, file::String, byte::Integer)::Tuple{Int, Int}
+function line_column(report::Report, file::AbstractString, byte::Integer)::Tuple{Int, Int}
     text, starts = report.sources[file], report.starts[file]
     line = searchsortedlast(starts, byte)
     return line, length(text, starts[line], prevind(text, byte)) + 1
 end
 
 """Text of line `line` without its newline."""
-function line_text(text::String, starts::AbstractVector{<:Integer}, line::Integer)::String
+function line_text(text::AbstractString, starts::AbstractVector{<:Integer}, line::Integer)::String
     # Index into `starts` is line number.
     Base.require_one_based_indexing(starts)
     stop = line < lastindex(starts) ? starts[line + 1] - 2 : ncodeunits(text)
@@ -27,16 +27,16 @@ function line_text(text::String, starts::AbstractVector{<:Integer}, line::Intege
 end
 
 """Display width of `text` between byte `first` and byte `stop`, inclusive."""
-width_between(text::String, first::Integer, stop::Integer)::Int = stop < first ? 0 : textwidth(replace(text[first:thisind(text, stop)], '\t' => TAB))
+width_between(text::AbstractString, first::Integer, stop::Integer)::Int = stop < first ? 0 : textwidth(replace(text[first:thisind(text, stop)], '\t' => TAB))
 
 """Tab stop used for source lines; renderer expands tabs so underlines align."""
 const TAB = "    "
 
 """1-based display column of byte `byte` on line that starts at byte `line_start`."""
-column(text::String, line_start::Integer, byte::Integer)::Int = width_between(text, line_start, byte - 1) + 1
+column(text::AbstractString, line_start::Integer, byte::Integer)::Int = width_between(text, line_start, byte - 1) + 1
 
 """Line, column and underline width of `span`; multi-line span underlines to end of first line."""
-function placement(text::String, starts::AbstractVector{<:Integer}, span::Span)::Tuple{Int, Int, Int}
+function placement(text::AbstractString, starts::AbstractVector{<:Integer}, span::Span)::Tuple{Int, Int, Int}
     # Index into `starts` is line number.
     Base.require_one_based_indexing(starts)
     line = searchsortedlast(starts, span.first_byte)
@@ -51,7 +51,7 @@ function placement(text::String, starts::AbstractVector{<:Integer}, span::Span):
 end
 
 """Write source lines that `marked` entries (line, column, width, marker, label) point at, each followed by its markers."""
-function write_lines(io::IO, text::String, starts::AbstractVector{<:Integer}, marked::AbstractVector, gutter::String)::Nothing
+function write_lines(io::IO, text::AbstractString, starts::AbstractVector{<:Integer}, marked::AbstractVector, gutter::AbstractString)::Nothing
     previous = 0
     for line in sort!(unique(first.(marked)))
         if previous > 0 && line - previous == 2
@@ -72,7 +72,7 @@ end
 Path of `file` as text output prints it: relative to package `root` inside it, else absolute with home as `~`, so
 dependency file reads from any folder.
 """
-function shown_path(file::String, root::String)::String
+function shown_path(file::AbstractString, root::AbstractString)::String
     relative = relpath(file, root)
     return first(splitpath(relative)) == ".." ? Base.Filesystem.contractuser(abspath(file)) : relative
 end
