@@ -162,20 +162,41 @@ end
 """Text that names type or module in module, and root modules (`imports`) fix binds first with `using Root: Root`."""
 const Naming = @NamedTuple{text::String, imports::Vector{Module}}
 
-"""Whether `mod` can bind root module `root` with `using Root: Root`: package of `mod` loads it, and name is free."""
-importable(root::Module, mod::Module)::Bool = !isdefined(mod, nameof(root)) && Base.identify_package(mod, string(nameof(root))) == Base.PkgId(root)
+"""
+Packages that code under root module `root` binds by name (`using Name: Name`), from `project`: direct dependencies.
+Extension root also binds its triggers and its package. None without project.
+"""
+function loadable_packages(project::Union{Nothing, ProjectFacts}, root::Module)::Set{Base.PkgId}
+    isnothing(project) && return Set{Base.PkgId}()
+    found = Set{Base.PkgId}(project.deps)
+    for extension in project.extensions
+        extension.name == string(nameof(root)) || continue
+        union!(found, extension.triggers)
+        push!(found, Base.PkgId(project.uuid, project.name))
+    end
+    return found
+end
+
+"""
+Whether `mod` can bind root module `root` with `using Root: Root`: package of `mod` loads it (`loadable`, from
+`loadable_packages`), and name is free.
+"""
+importable(root::Module, mod::Module, loadable::AbstractSet{Base.PkgId})::Bool = Base.PkgId(root) in loadable && !isdefined(mod, nameof(root))
+
+"""Packages that fix can import nowhere: text names type through bindings module sees."""
+const NO_IMPORTS = Set{Base.PkgId}()
 
 """
 Shortest text that names module `target` in `mod`: binding of `mod` (`module_handle`) for `target` or module around
 it, then submodule names down to `target`. Root module without binding gets import when `mod` can load it
-(`importable`). `nothing` when neither reaches `target`.
+(`importable` with `loadable`). `nothing` when neither reaches `target`.
 """
-function module_path(target::Module, mod::Module, handles::AbstractVector{Pair{Symbol, Module}})::Union{Nothing, Naming}
+function module_path(target::Module, mod::Module, handles::AbstractVector{Pair{Symbol, Module}}, loadable::AbstractSet{Base.PkgId})::Union{Nothing, Naming}
     steps, current = String[], target
     handle = module_handle(current, mod, handles)
     while isnothing(handle)
         parent = parentmodule(current)
-        parent === current && return importable(current, mod) ? (text = join([name_text(nameof(current)); reverse(steps)], "."), imports = [current]) : nothing
+        parent === current && return importable(current, mod, loadable) ? (text = join([name_text(nameof(current)); reverse(steps)], "."), imports = [current]) : nothing
         (isdefined(parent, nameof(current)) && getglobal(parent, nameof(current)) === current) || return nothing
         push!(steps, name_text(nameof(current)))
         current = parent
@@ -187,24 +208,24 @@ end
 """
 Text that names type `name` in `mod`, or `nothing`: identifier binding of its module that holds type (Moshi
 `Place.Type` for `var"typeof(Place)"`), reached through binding `mod` sees (`JS.TreeNode` for `JuliaSyntax.TreeNode`)
-or through root module fix imports (`module_path`).
+or through root module fix imports from `loadable` (`module_path`).
 """
-function visible_name(name::Core.TypeName, mod::Module, handles::AbstractVector{Pair{Symbol, Module}})::Union{Nothing, Naming}
+function visible_name(name::Core.TypeName, mod::Module, handles::AbstractVector{Pair{Symbol, Module}}, loadable::AbstractSet{Base.PkgId})::Union{Nothing, Naming}
     holds(owner::Module, alias::Symbol)::Bool = isdefined(owner, alias) && getglobal(owner, alias) === name.wrapper
     aliases = Base.isidentifier(name.name) && holds(name.module, name.name) ? [name.name] : [alias for alias in names(name.module; all = true) if Base.isidentifier(alias) && holds(name.module, alias)]
     isempty(aliases) && return nothing
     index = findfirst(alias -> holds(mod, alias), aliases)
     isnothing(index) || return (text = name_text(aliases[index]), imports = Module[])
-    path = module_path(name.module, mod, handles)
+    path = module_path(name.module, mod, handles, loadable)
     return isnothing(path) ? nothing : (text = "$(path.text).$(name_text(first(aliases)))", imports = path.imports)
 end
 
 """
 Text of `type` as code of `mod` writes it (`Naming`): names `mod` sees stay unqualified. Julia prints other type by
-module path from `Main`; text names it through binding of `mod` instead (`visible_name`), so it resolves in `mod`
-once `mod` binds each module of `imports`.
+module path from `Main`. Text names it through binding of `mod` instead (`visible_name`). Fix can import root modules
+among `loadable` packages; text resolves once `mod` binds each module of `imports`.
 """
-function type_naming(@nospecialize(type::Any), mod::Module)::Naming
+function type_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId})::Naming
     text = sprint(show, type; context = :module => mod)
     hidden = [name for name in type_names!(Core.TypeName[], type) if !(isdefined(mod, name.name) && getglobal(mod, name.name) === name.wrapper)]
     isempty(hidden) && return (; text, imports = Module[])
@@ -217,7 +238,7 @@ function type_naming(@nospecialize(type::Any), mod::Module)::Naming
     end
     replacements, imports = Pair{String, String}[], Module[]
     for name in hidden
-        printed, visible = sprint(Base.show_type_name, name; context = :module => mod), visible_name(name, mod, handles)
+        printed, visible = sprint(Base.show_type_name, name; context = :module => mod), visible_name(name, mod, handles, loadable)
         isnothing(visible) && continue
         union!(imports, visible.imports)
         visible.text == printed || push!(replacements, printed => visible.text)
@@ -229,20 +250,20 @@ function type_naming(@nospecialize(type::Any), mod::Module)::Naming
     return (; text, imports)
 end
 
-"""Text of `type` as code of `mod` writes it (`type_naming`), imports aside."""
-type_text(@nospecialize(type::Any), mod::Module)::String = type_naming(type, mod).text
+"""Text of `type` as code of `mod` writes it (`type_naming`) with no import."""
+type_text(@nospecialize(type::Any), mod::Module)::String = type_naming(type, mod, NO_IMPORTS).text
 
 """
-`type_naming` of `type` in `mod` that stays one type inside annotation or bound: text with `where` gets parentheses,
-since `x::T where S...` splats `S`.
+`type_naming` of `type` in `mod`, with imports from `loadable`, that stays one type inside annotation or bound. Text
+with `where` gets parentheses, since `x::T where S...` splats `S`.
 """
-function enclosed_naming(@nospecialize(type::Any), mod::Module)::Naming
-    naming = type_naming(type, mod)
+function enclosed_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId})::Naming
+    naming = type_naming(type, mod, loadable)
     return occursin(" where ", naming.text) ? (text = "($(naming.text))", imports = naming.imports) : naming
 end
 
-"""Text of `enclosed_naming`, imports aside."""
-enclosed_text(@nospecialize(type::Any), mod::Module)::String = enclosed_naming(type, mod).text
+"""Text of `enclosed_naming` with no import."""
+enclosed_text(@nospecialize(type::Any), mod::Module)::String = enclosed_naming(type, mod, NO_IMPORTS).text
 
 """Problem of `Union` or `Tuple` from problems of `members`: `Vague` beats `Concrete`, which beats none."""
 function worst_problem(members::AbstractVector{<:Union{Nothing, FieldProblem.Type}})::Union{Nothing, FieldProblem.Type}

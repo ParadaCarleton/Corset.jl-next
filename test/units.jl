@@ -1138,7 +1138,9 @@ end
     @test all(f -> property_names(use(f, 1)) == [:value] && isempty(field_names(use(f, 1))), [UseCases.read_value, UseCases.read_through, UseCases.read_guarded, UseCases.read_captured])
     @test all(f -> field_names(use(f, 1)) == [:value] && isempty(property_names(use(f, 1))), [UseCases.read_field, UseCases.read_position, UseCases.read_computed])
     @test all(f -> isnothing(use(f, 1)), [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract])
-    @test field_names(use(UseCases.read_union_position, 1)) == [1] && field_names(use(UseCases.read_union_computed, 1)) == [:value, :size]
+    @test field_names(use(UseCases.read_union_position, 1)) == [1]
+    # `Union` orders members its own way.
+    @test Set(field_names(use(UseCases.read_union_computed, 1))) == Set([:value, :size])
     @test property_names(use(UseCases.empty_figure, 1)) == [:side]
     @test isnothing(use(UseCases.empty_name, 1)) && isnothing(use(UseCases.empty_nested, 1))
     @test isempty(property_names(use(UseCases.stored, 1)))
@@ -1223,6 +1225,10 @@ end
     @test text(Corset.Facts.Place.Type, Corset.Interpreters) == sprint(show, Corset.Facts.Place.Type; context = :module => Corset.Interpreters)
 end
 
+module ShadowedAny
+    const Any = Int
+end
+
 module TakenRoot
     # Name of root module holds other value: fix cannot import it.
     const JuliaSyntax = 1
@@ -1231,14 +1237,30 @@ end
 @testset "type naming imports root module" begin
     syntax, none = Corset.Facts.JS, Dict{Symbol, TypeVar}()
     tree = syntax.TreeNode{<:syntax.AbstractSyntaxData}
+    loadable = Set([Base.PkgId(syntax)])
     # Module that binds `SyntaxNode` alone names `JuliaSyntax` after fix imports it.
-    @test Corset.Facts.type_naming(tree, Corset.Discovery) == (text = "JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports = [syntax])
-    @test Corset.Facts.enclosed_naming(tree, Corset.Discovery).imports == [syntax]
-    @test isempty(Corset.Facts.type_naming(tree, TakenRoot).imports)
+    @test Corset.Facts.type_naming(tree, Corset.Discovery, loadable) == (text = "JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports = [syntax])
+    @test Corset.Facts.enclosed_naming(tree, Corset.Discovery, loadable).imports == [syntax]
+    @test isempty(Corset.Facts.type_naming(tree, TakenRoot, loadable).imports)
+    # Package that does not load `JuliaSyntax` gets no import.
+    @test isempty(Corset.Facts.type_naming(tree, Corset.Discovery, Set{Base.PkgId}()).imports)
+    # Package binds direct dependencies; its extension also binds triggers and package itself.
+    dependency, trigger = Base.PkgId(Base.UUID(2), "Dependency"), Base.PkgId(Base.UUID(3), "Trigger")
+    project = Facts.ProjectFacts("Host", Base.UUID(1), "", "", [dependency], [Facts.Extension("HostExtension", "", [trigger])], Facts.TestDeps.none, Base.PkgId[], nothing)
+    @test Corset.Facts.loadable_packages(project, Module(:Host)) == Set([dependency])
+    @test Corset.Facts.loadable_packages(project, Module(:HostExtension)) == Set([dependency, trigger, Base.PkgId(Base.UUID(1), "Host")])
+    @test isempty(Corset.Facts.loadable_packages(nothing, Module(:Host)))
     resolved = Corset.Facts.imported_names(Meta.parse("JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}"), Dict(:JuliaSyntax => syntax))
     @test something(Corset.Facts.annotation_value(Corset.Discovery, resolved, none)) == tree
     # Names of `NamedTuple` parse as tuple of symbols; unknown element leaves value unknown.
     @test Corset.Facts.annotation_value(Main, :((:a, :b)), none) == Some{Any}((:a, :b))
+    # Base `@NamedTuple` reads; field without type is `Any`; repeated name and `begin` form stay unknown.
+    @test Corset.Facts.annotation_value(Main, :(@NamedTuple{a::Int, b}), none) == Some{Any}(NamedTuple{(:a, :b), Tuple{Int, Any}})
+    @test isnothing(Corset.Facts.annotation_value(Main, :(@NamedTuple{a::Int, a::Int}), none))
+    @test Corset.Facts.annotation_value(Main, Meta.parse("@NamedTuple begin a::Int end"), none) == Some{Any}(NamedTuple{(:a,), Tuple{Int}})
+    @test Corset.Facts.annotation_value(Main, :(Base.@NamedTuple{a::Int}), none) == Some{Any}(NamedTuple{(:a,), Tuple{Int}})
+    # Field without type reads `Any` of module, as macro does.
+    @test Corset.Facts.annotation_value(ShadowedAny, :(@NamedTuple{a}), none) == Some{Any}(NamedTuple{(:a,), Tuple{Int}})
     @test isnothing(Corset.Facts.annotation_value(Main, :((:a, no_such_name)), none))
 end
 

@@ -3,7 +3,7 @@
 """
 Value annotation text `expression` names in `mod` with method type `variables` in scope: name, dotted name, curly type
 with `<:` parameters, `where` with plain or `<:` variables, integer and symbol literals, tuple of them, module value.
-`nothing` for other syntax: rule runs no code of package.
+Base `@NamedTuple{a::T, b}` counts too. `nothing` for other syntax: rule runs no code of package.
 """
 function annotation_value(mod::Module, expression::Any, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
     expression isa Symbol && return haskey(variables, expression) ? Some{Any}(variables[expression]) : global_value(mod, expression)
@@ -21,7 +21,38 @@ function annotation_value(mod::Module, expression::Any, variables::AbstractDict{
         return any(isnothing, values) ? nothing : Some{Any}(Tuple(Any[something(found) for found in values]))
     end
     Meta.isexpr(expression, :where) && return where_value(mod, expression, variables)
+    Meta.isexpr(expression, :macrocall) && return named_tuple_value(mod, expression, variables)
     return nothing
+end
+
+"""
+Value of macro call `expression` when it is Base `@NamedTuple` in `mod`, in braces or `begin` form. Field without type
+has type that `Any` names in `mod`, as macro reads it. `nothing` for other macro and field Corset cannot read.
+"""
+function named_tuple_value(mod::Module, expression::Expr, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
+    # Head is `@NamedTuple` or dotted `Base.@NamedTuple`.
+    macro_value = annotation_value(mod, expression.args[1], variables)
+    (isnothing(macro_value) || something(macro_value) !== getglobal(Base, Symbol("@NamedTuple"))) && return nothing
+    body = expression.args[end]
+    Meta.isexpr(body, (:braces, :block)) || return nothing
+    names, types = Symbol[], Any[]
+    for field in body.args
+        field isa LineNumberNode && continue
+        typed = Meta.isexpr(field, :(::), 2)
+        name = typed ? field.args[1] : field
+        name isa Symbol || return nothing
+        found = annotation_value(mod, typed ? field.args[2] : :Any, variables)
+        isnothing(found) && return nothing
+        push!(names, name)
+        push!(types, something(found))
+    end
+    return try
+        Some{Any}(NamedTuple{Tuple(names), Tuple{types...}})
+    catch error
+        # Julia rejects field type or repeated name: fixed signature unknown.
+        error isa Union{TypeError, ErrorException} || rethrow()
+        nothing
+    end
 end
 
 """`expression` with each name of `roots` replaced by its module: value as if `mod` ran `using Root: Root` for each."""

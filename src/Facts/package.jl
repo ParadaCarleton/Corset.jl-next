@@ -105,10 +105,14 @@ end
 invoked_method(@nospecialize(signature::Type), world::Number)::Method = Base._which(signature; world).method
 
 """Property `name` of `object`, as `x.name` reads it: `property_kept` infers it with constant name."""
-property_read(object::Any, ::Val{name}) where {name} = getproperty(object, name)
+function property_read(object::Any, ::Val{name})::Any where {name}
+    return getproperty(object, name)
+end
 
 """Stored field `name` (or position) of `object`, as `getfield` reads it: package `getproperty` methods do not run."""
-field_read(object::Any, ::Val{name}) where {name} = getfield(object, name)
+function field_read(object::Any, ::Val{name})::Any where {name}
+    return getfield(object, name)
+end
 
 """
 Whether `read` (`property_read` or `field_read`) of `name` cannot throw for values of type `wide` outside `declared`, in

@@ -296,6 +296,8 @@ function findings(facts::FactSet)::Vector{Finding}
     end
     # Fixes of every method come first: blocker of one method needs fixes of others.
     edits, reports, order = IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}(), IdDict{SyntaxNode, Report}(), SyntaxNode[]
+    # Packages each root module binds by name, built once per root.
+    loadable = IdDict{Module, Set{Base.PkgId}}()
     for site in package.methods
         parts = isnothing(site.node) ? nothing : signature(site.node)
         (isnothing(parts) || !owned(site.method, modules) || fast_path(site, package.methods)) && continue
@@ -313,9 +315,11 @@ function findings(facts::FactSet)::Vector{Finding}
                 parameter = listed ? parameters[position + 1] : nothing
                 splat, open_ended = kind_name(argument) == "...", listed && Base.isvarargtype(parameter)
                 whole = annotation_value(site.method.module, Meta.parse(source(site.file, written); raise = false), variables)
-                vararg = !isnothing(whole) && Base.isvarargtype(something(whole))
+                # `nothing` value is unknown annotation: it is no `Vararg`.
+                resolved = isnothing(whole) ? nothing : something(whole)
+                vararg = Base.isvarargtype(resolved)
                 # `Vararg{T, 0}` fills no position of signature: annotation rejects no caller.
-                vararg && isdefined(something(whole), :N) && something(whole).N === 0 && continue
+                vararg && isdefined(resolved, :N) && resolved.N === 0 && continue
                 # `xs::Vararg{T, N}` widens element type `T`; count stays. Alias of `Vararg` has no element span: it passes.
                 vararg && !(kind_name(written) == "curly" && length(children_of(written)) >= 2) && continue
                 annotation = vararg ? children_of(written)[2] : written
@@ -334,7 +338,8 @@ function findings(facts::FactSet)::Vector{Finding}
                 # Abstract parameters alone (`AbstractVector{Real}`) that `invariant-parameter` reports each pass here.
                 alone = wide == opened_parameters(something(declared)) && annotation === written
                 alone && length(invariant_parameters(site.method.module, site.file, written, keys(variables))) == count(abstract_parameter, something(declared).parameters) && continue
-                (wider, imports) = enclosed_naming(wide, site.method.module)
+                home = Base.moduleroot(site.method.module)
+                (wider, imports) = enclosed_naming(wide, site.method.module, get!(() -> loadable_packages(facts.project, home), loadable, home))
                 # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
                 roots = Dict{Symbol, Module}(nameof(root) => root for root in imports)
                 parsed = annotation_value(site.method.module, imported_names(Meta.parse(wider; raise = false), roots), variables)
