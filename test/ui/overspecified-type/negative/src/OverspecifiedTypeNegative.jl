@@ -126,4 +126,7 @@ paired_alias(xs::TwoFloats) = xs
 """No floats: `Vararg{Float64, 0}` fills no position of signature, so annotation rejects no caller."""
 no_floats(xs::Vararg{Float64, 0}) = xs
 
+"""Set bits of integer; `count_ones` takes machine integers alone, so `Number` loses its method and `Int` passes."""
+ones_of(value::Int) = count_ones(value)
+
 end

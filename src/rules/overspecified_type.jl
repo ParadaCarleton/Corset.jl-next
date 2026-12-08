@@ -11,21 +11,29 @@ one value: `Type{Float64}`, `Val{3}`, `typeof(sum)`. `Bool` and enums pass.
 Private method counts: public `f(x) = _f(x)` with `_f(x::Vector)` rejects every other vector.
 Method passes when other method of same function covers its signature: it is fast path beside generic method.
 Fix is `likely` when method as fix widens it and each other method of function, before and after own fix, are disjoint
-or nested.
-Otherwise fix is manual: Julia could find call ambiguous, or drop method with same widened signature.
+or strictly nested. Inner method must take no call that went to outer method.
+Otherwise fix is manual: Julia could find call ambiguous, drop method with same widened signature, or move call.
 Body can read property of argument (`node.parent`), directly or through closure or package callee.
 Each value of fixed type keeps that read: inference finds that read cannot throw.
 `getfield` read needs stored field, so package `getproperty` method does not keep it.
-Fix is widest type of same shape that keeps reads, else same type names with widened parameters (`TreeNode{<:AbstractData}`).
+Fix is widest type of same shape that keeps reads, else widened names with same parameters, else same names with
+widened parameters (`TreeNode{<:AbstractData}`).
 Argument passes when neither keeps reads (`circle.radius` of `circle::Circle`).
 Fix is manual for function or callable object package code tests for methods: passes to `applicable`, `hasmethod`,
 `which` or `methods`, or calls in `try` whose handler can swallow `MethodError`, directly or through package method.
-Widening changes what that code does.
-Argument that body resizes (`push!`, `d[k] = v`) widens too: view or range there throws `MethodError`, as in Base
-`append!(a::AbstractVector, items)`. Argument stored into struct field, or converted (`convert`, result annotation),
+Widening changes what that code does. Direct call in such `try` counts only when it can lack method or find two.
+Argument that `!` function writes (`push!`, `d[k] = v`, `map!` destination) keeps exact parameters: `Vector{Float64}`
+becomes `AbstractVector{Float64}`. Argument stored into struct field, or converted (`convert`, result annotation),
 passes when its widened type does not fit target type: conversion copies it, and `Union` target converts no member.
 Number target converts by value. Uses count through local, `for` loop, closure
 capture, keyword call and package callee whose parameter type can take argument (`PackageFacts.uses`).
+Fix keeps each call of body and of package code it reaches: when call of `IOBuffer(bytes)` loses its method under
+`AbstractVector{<:Number}`, fix tries `AbstractVector{UInt8}`, then `Vector{<:Number}`; argument passes when none fits.
+Call that finds two methods equally specific (ambiguous) loses its method too.
+Package method that other fix widens keeps call it then takes, when it returns type that call had, or caller returns
+its value alone: callers of caller then check wider result. Fix carries edit of that method, so fix applied alone
+keeps each call. Manual fix widens nothing. Fix is manual when Corset cannot infer widened body, or body calls
+`invoke`.
 
 ## Rationale
 Julia compiles method for each concrete argument type, so wider annotation runs as fast.
@@ -48,16 +56,20 @@ Fix stays `likely` when package code tests for methods in closure, keyword body 
 or splatted argument, or by `try` around caller: rule follows positional arguments and calls directly inside `try` only.
 Bound of fix is widest abstract type of same shape: code that needs `Real` for `<` must narrow it.
 Rule reads type of keyword annotation from its text: name that is not constant, or call, leaves it unknown and unreported.
-Rule sees uses of positional arguments only: store of keyword argument into struct field gets fix.
-Fix widens written container and its element type: caller with view, range, static array or narrower element type
-gets run-time error at write.
+Fix widens written container: caller with view, range or static array gets `MethodError` at resize.
+Rule follows calls into package code only: package closure that Base code calls (`map(f, xs)`) keeps no call.
+Call with more matching methods than inference follows counts as kept.
+Caller passes when widened package callee returns wider type that caller passes to code other than `return`: rule
+does not infer caller again with that type.
+Fix that carries edit of code opt-out covers is manual (`OptOuts.guarded`).
 Fix is manual when module cannot name widened type: `baremodule` without `Base`.
+Fix text keeps alias name where aliased type stays. Package alias `X` that widens becomes `AbstractX`, which fix
+defines after `X`.
 Alias of `Vararg` (`const Pair = Vararg{Float64, 2}`) passes: fix has no element type to replace.
 Fix is manual when last annotation names global that is not constant: it can hold `Vararg`.
 """
 module OverspecifiedType
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("overspecified-type")
@@ -107,10 +119,29 @@ end
 const COMBINATION_LIMIT = 10
 
 """
-Whether `edit` of `method` keeps dispatch beside each other method of its function, under every combination of other
-fixes of both (`edits`; method without entry has none): signatures stay disjoint or nested, so no call becomes ambiguous
-and no method replaces other. Other method whose fixes are unknown (`nothing`) fails; `nothing` past `COMBINATION_LIMIT`.
-Other methods come from package `world`.
+Whether calls that declared signature `old_other` took and `inner` now takes went to `old` before: such calls lie in
+`old`, which sits strictly inside `old_other`.
+"""
+function takes_own(inner::Type, old::Type, old_other::Type)::Bool
+    taken = typeintersect(old_other, inner)
+    return taken === Union{} || (taken <: old && nested(old, old_other))
+end
+
+"""
+Whether widened signatures `wide` and `other` of two methods, declared as `old` and `old_other`, keep dispatch.
+They stay disjoint or strictly nested, so no call becomes ambiguous. Inner signature takes no call of other method.
+"""
+function keeps_dispatch(wide::Type, other::Type, old::Type, old_other::Type)::Bool
+    typeintersect(wide, other) === Union{} && return true
+    nested(wide, other) && return takes_own(wide, old, old_other)
+    nested(other, wide) && return takes_own(other, old_other, old)
+    return false
+end
+
+"""
+Whether `edit` of `method` keeps dispatch beside each other method of its function (`keeps_dispatch`), under every
+combination of other fixes of both (`edits`; method without entry has none). Other method whose fixes are unknown
+(`nothing`) fails; `nothing` past `COMBINATION_LIMIT`. Other methods come from package `world`.
 """
 function dispatch_safe(method::Method, edit::ArgumentEdit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, world::UInt)::Union{Nothing, Bool}
     own = ArgumentEdit[other for other in something(edits[method]) if other.positions != edit.positions]
@@ -122,7 +153,7 @@ function dispatch_safe(method::Method, edit::ArgumentEdit, edits::IdDict{Method,
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
         for mine in subsets(own), others in subsets(theirs)
             wide, other = edited(method.sig, ArgumentEdit[edit; mine]), edited(sibling.sig, others)
-            typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+            keeps_dispatch(wide, other, method.sig, sibling.sig) || return false
         end
     end
     return true
@@ -130,9 +161,10 @@ end
 
 """
 Name nodes inside annotation `node` of `file` that resolve in `mod` to type `widened_type` changes; `Type{X}` and `Val{X}`
-parameters skipped, and `Union` head, which names no type of argument.
+parameters skipped, and `Union` head, which names no type of argument. With `heads`, parameters of other curly
+annotation are skipped too: fix that keeps parameters (`AbstractVector{UInt8}`) changes heads alone.
 """
-function specific_parts(mod::Module, file::SyntaxFile, node::SyntaxNode)::Vector{SyntaxNode}
+function specific_parts(mod::Module, file::SyntaxFile, node::SyntaxNode; heads::Bool)::Vector{SyntaxNode}
     type = resolve_type(mod, file, node)
     !isnothing(type) && return widened_type(type) == type ? SyntaxNode[] : [node]
     kind_name(node) == "." && return SyntaxNode[]
@@ -140,9 +172,9 @@ function specific_parts(mod::Module, file::SyntaxFile, node::SyntaxNode)::Vector
     if kind_name(node) == "curly"
         head = resolve_type(mod, file, children[1])
         head in (Type, Val) && return SyntaxNode[]
-        head === Union && (children = children[2:end])
+        children = head === Union ? children[2:end] : heads ? children[1:1] : children
     end
-    return reduce(vcat, (specific_parts(mod, file, child) for child in children); init = SyntaxNode[])
+    return reduce(vcat, (specific_parts(mod, file, child; heads) for child in children); init = SyntaxNode[])
 end
 
 """Whether curly annotation `node` of `file` has head that names no `Vararg` in `mod`: annotation cannot hold `Vararg`."""
@@ -165,15 +197,29 @@ function same_name(@nospecialize(wide::Any), @nospecialize(declared::Any))::Bool
     return wide_body isa DataType && declared_body isa DataType && wide_body.name === declared_body.name
 end
 
-"""Whether `method` belongs to function, type or callable object package code tests for methods (`probed`)."""
-function probed_callee(method::Method, probed::Facts.Probes)::Bool
+"""
+Whether inference of caller of guarded `call` on its declared signature finds one package method for each argument
+type of `call`. Then call never throws `MethodError` of its own, and widening other method cannot change that.
+"""
+function matched_call!(cache::Facts.GapCache, call::Facts.GuardedCall)::Bool
+    body = Facts.body_gaps!(cache, Facts.BodyKey(call.caller, call.caller.sig))
+    isnothing(body) && return false
+    any(gap -> gap.statement == call.statement, body.gaps) && return false
+    return any(callee -> callee.statement == call.statement && callee.full, body.callees)
+end
+
+"""
+Whether `method` belongs to function, type or callable object package code tests for methods (`probed`). Guarded call
+counts unless inference through `cache` finds its method (`matched_call!`).
+"""
+function probed_callee!(cache::Facts.GapCache, method::Method, probed::Facts.Probes)::Bool
     callee = Base.rewrap_unionall(tuple_parameters(method.sig)[1], method.sig)
     # Loops, since closure over type value compiles once per type.
     for tested in probed.values
         tested isa callee && return true
     end
     for call in probed.calls
-        call.callee isa callee && return true
+        call.callee isa callee && !matched_call!(cache, call) && return true
     end
     return false
 end
@@ -181,50 +227,54 @@ end
 """
 What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of keyword, or of position method lacks, is
 `nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
-package code tests functions of `probed` for methods. Dispatch reads package `world`.
+package code tests functions of `probed` for methods. Dispatch reads package `world`; `cache` infers guarded calls.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, probed::Facts.Probes, world::UInt)::Union{Nothing, String}
+function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, probed::Facts.Probes, cache::Facts.GapCache, world::UInt)::Union{Nothing, String}
     isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
     isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"
     safe || return "other methods change: widened method overlaps them"
-    probed_callee(method, probed) && return "checking `applicable` calls and `MethodError` catches: widening changes what they do"
+    probed_callee!(cache, method, probed) && return "checking `applicable` calls and `MethodError` catches: widening changes what they do"
     return nothing
 end
 
 """Uses of argument without need."""
 const NO_USES = Dict{Int, ArgumentUse}()
 
+"""Argument of one method: method and position, 1 for first argument after function. Name differs from `Facts.Place`."""
+const MethodArgument = @NamedTuple{method::Method, position::Int}
+
 """
-Whether argument at `position` over `methods` of one definition with `count` positional arguments goes into struct field
-or conversion its widened type does not fit (`PackageFacts.uses`); number target converts by value, so it fits. Keyword body has more
-arguments than source, at other positions: it passes.
+Whether argument at `places` goes into struct field or conversion its widened type does not fit (`PackageFacts.uses`);
+number target converts by value, so it fits.
 """
-function narrow_store(uses::AbstractDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Bool
-    for method in methods
-        position <= method.nargs - 1 <= count || continue
-        use = get(get(uses, method, NO_USES), position, nothing)
+function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, places::AbstractVector{MethodArgument})::Bool
+    for place in places
+        use = get(get(uses, place.method, NO_USES), place.position, nothing)
         isnothing(use) && continue
-        wide = widened_type(Facts.argument_type(method, position))
+        wide = widened_type(Facts.argument_type(place.method, place.position))
         any(field -> !(wide <: field || field <: Number), use.stored) && return true
     end
     return false
 end
 
-"""Names body reads from argument: properties (`x.name`) and stored fields (`getfield`)."""
-const Reads = @NamedTuple{properties::Vector{Symbol}, fields::Vector{Facts.FieldName}}
+"""
+Names body reads from argument: properties (`x.name`) and stored fields (`getfield`). `written`: body passes it to `!`
+function as container it writes, which can store values of exact element type.
+"""
+const Reads = @NamedTuple{properties::Vector{Symbol}, fields::Vector{Facts.FieldName}, written::Bool}
 
-"""Reads of argument at `position` over `methods` of one definition with `count` positional arguments."""
-function argument_reads(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Reads
-    found = (properties = Symbol[], fields = Facts.FieldName[])
-    for method in methods
-        position <= method.nargs - 1 <= count || continue
-        use = get(get(uses, method, NO_USES), position, nothing)
+"""Reads of argument at `places` (`Reads`)."""
+function argument_reads(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, places::AbstractVector{MethodArgument})::Reads
+    properties, fields, written = Symbol[], Facts.FieldName[], false
+    for place in places
+        use = get(get(uses, place.method, NO_USES), place.position, nothing)
         isnothing(use) && continue
-        union!(found.properties, use.properties)
-        union!(found.fields, use.fields)
+        union!(properties, use.properties)
+        union!(fields, use.fields)
+        written |= use.written
     end
-    return found
+    return (properties = properties, fields = fields, written = written)
 end
 
 """Whether each value of `wide` keeps every name of `read` that body reads, in `world` (`Facts.property_kept`)."""
@@ -240,14 +290,248 @@ function reads_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), re
 end
 
 """
-Widened `declared` that keeps each name body reads (`read`, in `world`): widest type of same shape, else same type
-names with widened parameters, else `declared` itself.
+Widenings of `declared` to try, widest first, that keep each name body reads (`read`, in `world`): widest type of same
+shape, same parameters under widened names (`AbstractVector{UInt8}`), same names with widened parameters. Written
+container keeps exact parameters: `push!(x, 1.5)` fails on `Vector{Int}`.
 """
-function kept_widening(@nospecialize(declared::Any), read::Reads, world::UInt)::Any
-    wide = widened_type(declared)
-    (wide == declared || reads_kept(declared, wide, read, world)) && return wide
-    named = widened_type(declared; keep_name = true)
-    return reads_kept(declared, named, read, world) ? named : declared
+function widenings(@nospecialize(declared::Any), read::Reads, world::UInt)::Vector{Any}
+    tried = read.written ? Any[widened_type(declared; keep_parameters = true)] : Any[widened_type(declared), widened_type(declared; keep_parameters = true), widened_type(declared; keep_name = true)]
+    found = Any[]
+    # Loop: closure over type value compiles once per type.
+    for wide in tried
+        wide == declared || wide in found || !reads_kept(declared, wide, read, world) || push!(found, wide)
+    end
+    return found
+end
+
+"""
+Signature place of annotation in one method: `positions` it fills, and signature `parameter` at first of them (`Vararg`
+keeps its count). Wrapper, keyword body (`#f#1`) and keyword sorter (`Core.kwcall`) of one definition hold it apart.
+"""
+struct Slot
+    method::Method
+    annotation::SyntaxNode
+    positions::UnitRange{Int}
+    parameter::Any
+end
+
+"""Slot of `annotation` in `method` at `positions`."""
+Slot(method::Method, annotation::SyntaxNode, positions::UnitRange{Int})::Slot = Slot(method, annotation, positions, tuple_parameters(method.sig)[first(positions) + 1])
+
+"""Parameter of fixed signature at `slot` for argument type `type`: `Vararg` keeps count of `slot.parameter`."""
+function filled(slot::Slot, @nospecialize(type::Any))::Any
+    parameter = slot.parameter
+    Base.isvarargtype(parameter) || return type
+    return isdefined(parameter, :N) ? Vararg{type, parameter.N} : Vararg{type}
+end
+
+"""Keyword sorter (`Core.kwcall` method) of keyword `wrapper`, from same definition, in `world`; `nothing` without one."""
+function keyword_sorter(wrapper::Method, world::UInt)::Union{Nothing, Method}
+    parameters = tuple_parameters(wrapper.sig)
+    signature = Base.rewrap_unionall(Tuple{typeof(Core.kwcall), NamedTuple, parameters...}, wrapper.sig)
+    for method in matching_methods(signature, world)
+        method.file === wrapper.file && method.line == wrapper.line && length(tuple_parameters(method.sig)) == length(parameters) + 2 && return method
+    end
+    return nothing
+end
+
+"""Fixes of `slots` that widen each annotation to option it holds (`choice` into `options`); annotation past last gives none."""
+function planned_edits(slots::AbstractVector{Slot}, options::IdDict{SyntaxNode, Vector{Any}}, choice::IdDict{SyntaxNode, Int})::Vector{ArgumentEdit}
+    edits = ArgumentEdit[]
+    for slot in slots
+        index = choice[slot.annotation]
+        index <= length(options[slot.annotation]) && push!(edits, ArgumentEdit(slot.positions, filled(slot, options[slot.annotation][index])))
+    end
+    return edits
+end
+
+"""Fixes of no method."""
+const NO_EDITS = ArgumentEdit[]
+
+"""
+Fixes of each package method in one pass of `choose_widenings!` (`edits`), and memo of `widened_extra!` under them
+(`extras`): type by body, `nothing` when Corset cannot infer some body.
+"""
+const Planned = @NamedTuple{edits::IdDict{Method, Vector{ArgumentEdit}}, extras::Dict{Facts.BodyKey, Any}}
+
+"""Answer of walk over bodies: `type`, and whether walk met no body twice (`whole`)."""
+const Walked = @NamedTuple{type::Any, whole::Bool}
+
+"""Walk that meets body Corset cannot infer: answer holds whatever path walk took."""
+const UNINFERRED = Walked((nothing, true))
+
+"""
+Types body `key` can return once `planned` fixes apply, past its inferred result: what widened package method returns
+where body returns its call value alone (`returned`), directly or through package callee. `Union{}` when fixes add
+none; `nothing` when Corset cannot infer some body. Type is union over bodies that returned calls reach, so body walk
+`seen` holds (recursion included) adds nothing again. Answer of walk that met such body can lack types: no memo.
+"""
+function widened_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned, seen::Set{Facts.BodyKey})::Walked
+    haskey(planned.extras, key) && return (type = planned.extras[key], whole = true)
+    key in seen && return (type = Union{}, whole = false)
+    push!(seen, key)
+    walked = body_extra!(cache, key, planned, seen)
+    walked.whole && (planned.extras[key] = walked.type)
+    return walked
+end
+
+"""`widened_extra!` of body `key` that walk `seen` enters first."""
+function body_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned, seen::Set{Facts.BodyKey})::Walked
+    body = Facts.body_gaps!(cache, key)
+    isnothing(body) && return UNINFERRED
+    extra, whole = Union{}, true
+    for gap in body.gaps, method in gap.matched
+        edits = get(planned.edits, method, NO_EDITS)
+        (gap.returned && !isempty(edits)) || continue
+        part = typeintersect(gap.call, edited(method.sig, edits))
+        part === Union{} && continue
+        inner = widened_result!(cache, method, part, planned, seen)
+        isnothing(inner.type) && return UNINFERRED
+        extra, whole = Union{extra, inner.type}, whole && inner.whole
+    end
+    # Callee that lookup covers runs as inferred, past its own extra.
+    for call in body.callees
+        (call.returned && call.full) || continue
+        inner = widened_extra!(cache, call.key, planned, seen)
+        isnothing(inner.type) && return UNINFERRED
+        extra, whole = Union{extra, inner.type}, whole && inner.whole
+    end
+    return (type = extra, whole = whole)
+end
+
+"""
+Type widened `method` returns on argument types `part` once `planned` fixes apply (`widened_extra!`); `nothing` when
+Corset cannot infer it. Intersection that splits into several tuples has no single body.
+"""
+function widened_result!(cache::Facts.GapCache, method::Method, @nospecialize(part::Type), planned::Planned, seen::Set{Facts.BodyKey})::Walked
+    part isa Union && return UNINFERRED
+    key = Facts.BodyKey(method, part)
+    body = Facts.body_gaps!(cache, key)
+    isnothing(body) && return UNINFERRED
+    extra = widened_extra!(cache, key, planned, seen)
+    return isnothing(extra.type) ? UNINFERRED : (type = Union{body.result, extra.type}, whole = extra.whole)
+end
+
+"""
+Whether package methods that `planned` widens cover call of `gap`: after fixes, call finds method; ambiguous call
+stays. Each widened method returns, on its part of call, type that call had (`gap.result`, `widened_result!`): caller
+code after call holds. Caller that returns call value alone passes wider result on to its callers, which check it.
+"""
+function covered!(cache::Facts.GapCache, gap::Facts.CallGap, planned::Planned)::Bool
+    gap.ambiguous && return false
+    any(method -> !isempty(get(planned.edits, method, NO_EDITS)), gap.matched) || return false
+    widened = Type[edited(method.sig, get(planned.edits, method, NO_EDITS)) for method in gap.matched]
+    gap.call <: Union{widened...} || return false
+    gap.returned && return true
+    for (method, signature) in zip(gap.matched, widened)
+        part = typeintersect(gap.call, signature)
+        part === Union{} && continue
+        result = widened_result!(cache, method, part, planned, Set{Facts.BodyKey}()).type
+        (!isnothing(result) && result <: gap.result) || return false
+    end
+    return true
+end
+
+"""Call in body: method that holds it, and its statement."""
+const GapKey = @NamedTuple{method::Method, statement::Int}
+
+"""
+Gaps of method on declared signature (`Facts.call_gaps!`): bodies, argument types of each call without method by
+`GapKey`, statement counts.
+"""
+const Baseline = @NamedTuple{bodies::Dict{Facts.BodyKey, Facts.BodyGaps}, gaps::Dict{GapKey, Vector{Type}}, lengths::IdDict{Method, Int}}
+
+"""`Baseline` of `method`, inferred through `cache`; `nothing` when Corset cannot infer it."""
+function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing, Baseline}
+    bodies = Facts.call_gaps!(cache, method, method.sig, Facts.NO_BODIES)
+    isnothing(bodies) && return nothing
+    gaps, lengths = Dict{GapKey, Vector{Type}}(), IdDict{Method, Int}()
+    for (key, body) in bodies
+        lengths[key.method] = body.length
+        for gap in body.gaps
+            push!(get!(Vector{Type}, gaps, (method = gap.method, statement = gap.statement)), gap.call)
+        end
+    end
+    return (bodies = bodies, gaps = gaps, lengths = lengths)
+end
+
+"""Whether declared body (`before`) lacks method at same call for each argument type of `gap`: fix adds no gap."""
+function old_gap(before::Baseline, gap::Facts.CallGap)::Bool
+    calls = get(before.gaps, (method = gap.method, statement = gap.statement), nothing)
+    return !isnothing(calls) && gap.call <: Union{calls...}
+end
+
+"""
+Whether body of `method` on signature with `edits` finds method for each call that finds one on declared signature, and
+so do package callees it reaches. Package method `planned` widens covers call it then takes (`covered!`); `credits` gets
+each such method. `nothing` when Corset cannot infer body, generated body changes statements, or body calls `invoke`:
+inference does not check its type selector against widened arguments. `baselines` memoizes `baseline!`.
+"""
+function calls_kept!(cache::Facts.GapCache, baselines::IdDict{Method, Union{Nothing, Baseline}}, method::Method, edits::AbstractVector{ArgumentEdit}, planned::Planned, credits::Base.IdSet{Method})::Union{Nothing, Bool}
+    isempty(edits) && return true
+    before = get!(() -> baseline!(cache, method), baselines, method)
+    isnothing(before) && return nothing
+    after = Facts.call_gaps!(cache, method, edited(method.sig, edits), before.bodies)
+    isnothing(after) && return nothing
+    for (key, body) in after
+        (body.invokes || get(before.lengths, key.method, body.length) != body.length) && return nothing
+        for gap in body.gaps
+            old_gap(before, gap) && continue
+            covered!(cache, gap, planned) || return false
+            foreach(callee -> isempty(get(planned.edits, callee, NO_EDITS)) || push!(credits, callee), gap.matched)
+        end
+        # Package callee that lookup covers can return wider value once fixes apply (`widened_extra!`).
+        for call in body.callees
+            (call.full && !call.returned) || continue
+            extra = widened_extra!(cache, call.key, planned, Set{Facts.BodyKey}()).type
+            (!isnothing(extra) && extra <: call.result) || return false
+        end
+    end
+    return true
+end
+
+"""
+Annotation whose fix this rule does not apply: option it keeps (`index`), and `blocker` of manual fix. Manual fix applies
+no edit; `invariant-parameter` fixes abstract parameters alone, with empty `blocker`.
+"""
+const Frozen = IdDict{SyntaxNode, @NamedTuple{index::Int, blocker::String}}
+
+"""Result of `choose_widenings!`."""
+const Choice = @NamedTuple{choice::IdDict{SyntaxNode, Int}, unverified::Base.IdSet{SyntaxNode}, credits::IdDict{Method, Base.IdSet{Method}}}
+
+"""
+Option each annotation keeps (`choice`, index into `options`): first whose fixes keep calls of each method it changes
+(`calls_kept!`), with fixes of other methods in place. Index past last option: annotation passes. `frozen` annotation
+keeps its option and plans no edit. `unverified` holds annotations of method Corset cannot check. `credits` holds,
+by method, package methods whose fixes keep its calls. Annotation that loses call alone moves to next option; when
+none does, each annotation of method moves.
+"""
+function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{Slot}}, order::AbstractVector{Method}, options::IdDict{SyntaxNode, Vector{Any}}, frozen::Frozen)::Choice
+    # Frozen annotation sits past last option while others choose: it plans no edit and never moves.
+    choice = IdDict{SyntaxNode, Int}(annotation => haskey(frozen, annotation) ? length(tried) + 1 : 1 for (annotation, tried) in options)
+    unverified, baselines, before = Base.IdSet{SyntaxNode}(), IdDict{Method, Union{Nothing, Baseline}}(), IdDict{SyntaxNode, Int}()
+    credits = IdDict{Method, Base.IdSet{Method}}()
+    # Each pass moves some annotation to later option, or ends: options run out. Last pass leaves credits of choice.
+    while choice != before
+        before = copy(choice)
+        planned = Planned((IdDict{Method, Vector{ArgumentEdit}}(method => planned_edits(slots[method], options, before) for method in order), Dict{Facts.BodyKey, Any}()))
+        empty!(unverified)
+        empty!(credits)
+        for method in order
+            kept = calls_kept!(cache, baselines, method, planned.edits[method], planned, get!(Base.IdSet{Method}, credits, method))
+            isnothing(kept) && foreach(slot -> push!(unverified, slot.annotation), slots[method])
+            kept === false || continue
+            live = Slot[slot for slot in slots[method] if before[slot.annotation] <= length(options[slot.annotation])]
+            guilty = Slot[slot for slot in live if calls_kept!(cache, baselines, method, planned_edits([slot], options, before), planned, Base.IdSet{Method}()) === false]
+            for slot in (isempty(guilty) ? live : guilty)
+                choice[slot.annotation] = before[slot.annotation] + 1
+            end
+        end
+    end
+    for (annotation, held) in frozen
+        choice[annotation] = held.index
+    end
+    return (choice = choice, unverified = unverified, credits = credits)
 end
 
 """Whether wider method in `sites` covers `site`: `site` is fast path beside generic method of same function."""
@@ -258,71 +542,139 @@ fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
 import_line(root::Module)::String = "using $(nameof(root)): $(nameof(root))"
 
 """
-Finding for overspecified `annotation` of `file`, widened to `wider`, with reported parts `found`; fix inserts
-`imports` (`import_line`) at module top. Fix is manual with `blocker`, what to do first; else `likely`.
+Overspecified annotation of `file`: widened text, its imports, wide aliases it names (`Facts.wide_alias!`), text that
+names no wide alias (`plain`), reported parts, and each method of definition with fix.
 """
-function overspecified_finding(file::SyntaxFile, annotation::SyntaxNode, wider::String, imports::AbstractVector{Module}, found::AbstractVector{SyntaxNode}, blocker::Union{Nothing, String})::Finding
-    text = source(file, annotation)
-    causes = [Label(span(file, part), "names specific type") for part in found if part !== annotation]
-    fix = if !isnothing(blocker)
-        manual_fix("replace with `$wider` after $blocker")
-    elseif isempty(imports)
-        replace_fix(file, annotation, wider, Tier.likely)
-    else
-        # Fixes in same module insert same line at same byte: fix run applies it once.
-        inserted = Edit[something(module_top_insertion(file, span(file, annotation).first_byte, import_line(root))) for root in imports]
-        added = join(("`$(import_line(root))`" for root in imports), ", ")
-        Fix("replace with `$wider` and add $added", [Edit(span(file, annotation), wider); inserted], Tier.likely)
-    end
-    return Finding(
-        NAME, :overspecified, Confidence.definite, "`$text` rejects callers `$wider` accepts", Label(span(file, annotation), "narrower than code needs"),
-        causes, "Julia compiles method for each concrete argument type, so wider annotation runs as fast", fix,
-    )
-end
-
-"""Overspecified annotation of `file`: widened text, its imports, reported parts, and each method of definition with fix."""
 struct Report
     file::SyntaxFile
     wider::String
     imports::Vector{Module}
+    aliases::Vector{Facts.WideAlias}
+    plain::String
     reported::Vector{SyntaxNode}
     # Last annotation Corset cannot resolve: it can hold `Vararg`.
     unknown::Bool
-    sites::Vector{Tuple{Method, Union{Nothing, ArgumentEdit}}}
+    sites::Vector{@NamedTuple{method::Method, edit::Union{Nothing, ArgumentEdit}}}
 end
 
-"""Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
-function findings(facts::FactSet)::Vector{Finding}
-    package = facts.package
-    isnothing(package) && return Finding[]
+"""
+Edits that widen `annotation` as `report` holds: replacement, line that imports each root at module top, then
+definitions of wide aliases.
+"""
+function widening_edits(report::Report, annotation::SyntaxNode)::Vector{Edit}
+    file = report.file
+    # Fixes in same module insert same line at same byte: fix run applies it once.
+    inserted = Edit[something(module_top_insertion(file, span(file, annotation).first_byte, import_line(root))) for root in report.imports]
+    return [Edit(span(file, annotation), report.wider); inserted; [edit for alias in report.aliases for edit in alias.edits]]
+end
+
+"""
+Finding for overspecified `annotation` that `report` holds; fix inserts its imports (`import_line`) at module top. Fix
+is manual with `blocker`, what to do first; else `likely`. Fix carries edits of callee annotations its calls need
+(`carried`, with reports): applied alone, it keeps each call.
+"""
+function overspecified_finding(report::Report, annotation::SyntaxNode, blocker::Union{Nothing, String}, carried::AbstractVector{Pair{SyntaxNode, Report}})::Finding
+    (file, wider, imports) = (report.file, report.wider, report.imports)
+    text = source(file, annotation)
+    causes = [
+        [Label(span(file, part), "names specific type") for part in report.reported if part !== annotation];
+        [Label(span(other.file, callee), "fix widens this callee annotation too") for (callee, other) in carried]
+    ]
+    added = isempty(imports) ? "" : " and add " * join(("`$(import_line(root))`" for root in imports), ", ")
+    defined = join(", define `$(alias.wider)` after `$(alias.name)`" for alias in report.aliases)
+    widened = isempty(carried) ? "" : ", and widen callee annotations calls need"
+    fix = if isnothing(blocker)
+        # Caller and callee in one module add same import: fix holds it once.
+        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); [edit for (callee, other) in carried for edit in widening_edits(other, callee)]]), Tier.likely)
+    else
+        manual_fix("replace with `$(report.plain)` after $blocker")
+    end
+    return Finding(
+        NAME, :overspecified, Confidence.definite, "`$text` rejects callers `$(report.plain)` accepts", Label(span(file, annotation), "narrower than code needs"),
+        causes, "Julia compiles method for each concrete argument type, so wider annotation runs as fast", fix,
+    )
+end
+
+"""Argument of signature: node, position among positional arguments (0 for keyword), and keyword index (0 for positional)."""
+const ArgumentPlace = @NamedTuple{node::SyntaxNode, position::Int, keyword::Int}
+
+"""Places of signature `arguments` (`ArgumentPlace`); keywords of `parameters` count in order."""
+function argument_places(arguments::AbstractVector{SyntaxNode})::Vector{ArgumentPlace}
+    found, position = ArgumentPlace[], 0
+    for argument in arguments
+        if kind_name(argument) == "parameters"
+            append!(found, ArgumentPlace[(node = keyword, position = 0, keyword = index) for (index, keyword) in enumerate(children_of(argument))])
+        else
+            position += 1
+            push!(found, (node = argument, position = position, keyword = 0))
+        end
+    end
+    return found
+end
+
+"""
+Annotation under check in method of `site`: node as `written`, node of type it widens (`annotation`; element type inside
+`Vararg`), `declared` type, and signature `slot` (`nothing`: keyword, or position method lacks). `unknown`: last
+annotation Corset cannot resolve, which can hold `Vararg`.
+"""
+struct Pending
+    site::MethodSite
+    written::SyntaxNode
+    annotation::SyntaxNode
+    declared::Any
+    slot::Union{Nothing, Slot}
+    unknown::Bool
+end
+
+"""Add `slot` to `slots` of its method, once per annotation; `order` keeps methods in order of first slot."""
+function add_slot!(slots::IdDict{Method, Vector{Slot}}, order::Vector{Method}, slot::Slot)::Nothing
+    held = get!(() -> (push!(order, slot.method); Slot[]), slots, slot.method)
+    any(other -> other.annotation === slot.annotation, held) || push!(held, slot)
+    return nothing
+end
+
+"""
+Fix plan of package: annotations under check (`Pending`), widenings each tries (`options`), methods `checked`, and
+signature slots each fix changes (`slots`), by method in `order` of first slot.
+"""
+const Plan = @NamedTuple{pending::Vector{Pending}, options::IdDict{SyntaxNode, Vector{Any}}, checked::Vector{Method}, slots::IdDict{Method, Vector{Slot}}, order::Vector{Method}}
+
+"""`Plan` for argument annotations of `package` methods on package functions; fast paths pass."""
+function fix_plan(package::PackageFacts)::Plan
     modules = Set(package.modules)
     # Default arguments give one definition several methods; each annotation reports once, with uses of all.
-    definitions = IdDict{SyntaxNode, Vector{Method}}()
-    for site in package.methods
+    definitions, bodies = IdDict{SyntaxNode, Vector{Method}}(), IdDict{SyntaxNode, Vector{Method}}()
+    for (found, sites) in ((definitions, package.methods), (bodies, package.keyword_bodies)), site in sites
         # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
         node = site.node
-        isnothing(node) || push!(get!(Vector{Method}, definitions, node), site.method)
+        isnothing(node) || push!(get!(Vector{Method}, found, node), site.method)
     end
-    # Fixes of every method come first: blocker of one method needs fixes of others.
-    edits, reports, order = IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}(), IdDict{SyntaxNode, Report}(), SyntaxNode[]
-    # Packages each root module binds by name, built once per root.
-    loadable = IdDict{Module, Set{Base.PkgId}}()
+    pending, options, checked = Pending[], IdDict{SyntaxNode, Vector{Any}}(), Method[]
+    slots, order = IdDict{Method, Vector{Slot}}(), Method[]
     for site in package.methods
         parts = isnothing(site.node) ? nothing : signature(site.node)
         (isnothing(parts) || !owned(site.method, modules) || fast_path(site, package.methods)) && continue
-        own, variables, typed = ArgumentEdit[], method_variables(site.method.sig), true
-        parameters = tuple_parameters(site.method.sig)
-        positional = count(argument -> kind_name(argument) != "parameters", parts.arguments)
-        position = 0
-        for argument in parts.arguments
-            keyword = kind_name(argument) == "parameters"
-            keyword || (position += 1)
-            (keyword || !narrow_store(package.uses, definitions[site.node], position, positional)) || continue
-            for written in argument_annotations(argument)
+        push!(checked, site.method)
+        node, variables, parameters = something(site.node), method_variables(site.method.sig), tuple_parameters(site.method.sig)
+        places = argument_places(parts.arguments)
+        positional = count(place -> place.keyword == 0, places)
+        keyword_bodies = get(bodies, node, Method[])
+        sorter = isempty(keyword_bodies) ? nothing : keyword_sorter(site.method, package.world)
+        for place in places
+            keyword, position = place.keyword > 0, place.position
+            # Keyword body holds keyword `j` at position `j`, then function, then positional arguments.
+            used = if keyword
+                MethodArgument[(method = body, position = place.keyword) for body in keyword_bodies]
+            else
+                wrappers = MethodArgument[(method = method, position = position) for method in definitions[node] if position <= method.nargs - 1 <= positional]
+                MethodArgument[wrappers; MethodArgument[(method = body, position = position + body.nkw + 1) for body in keyword_bodies]]
+            end
+            narrow_store(package.uses, used) && continue
+            for written in argument_annotations(place.node)
                 # Signature holds exact type; keyword, or position default-argument method lacks, reads annotation text.
                 listed = !keyword && position < length(parameters)
                 parameter = listed ? parameters[position + 1] : nothing
-                splat, open_ended = kind_name(argument) == "...", listed && Base.isvarargtype(parameter)
+                splat, open_ended = kind_name(place.node) == "...", listed && Base.isvarargtype(parameter)
                 whole = annotation_value(site.method.module, Meta.parse(source(site.file, written); raise = false), variables)
                 # `nothing` value is unknown annotation: it is no `Vararg`.
                 resolved = isnothing(whole) ? nothing : something(whole)
@@ -341,46 +693,164 @@ function findings(facts::FactSet)::Vector{Finding}
                 positions = listed && vararg && !open_ended ? (position:(length(parameters) - 1)) : (position:position)
                 declared = listed ? Some{Any}(Base.unwrapva(parameter)) : annotation_value(site.method.module, Meta.parse(source(site.file, annotation); raise = false), variables)
                 (isnothing(declared) || !bound_value(something(declared))) && continue
-                read = keyword ? (properties = Symbol[], fields = Facts.FieldName[]) : argument_reads(package.uses, definitions[site.node], position, positional)
-                wide = kept_widening(something(declared), read, package.world)
-                wide == something(declared) && continue
-                # Abstract parameters alone (`AbstractVector{Real}`) that `invariant-parameter` reports each pass here.
-                alone = wide == opened_parameters(something(declared)) && annotation === written
-                alone && length(invariant_parameters(site.method.module, site.file, written, keys(variables))) == count(abstract_parameter, something(declared).parameters) && continue
-                home = Base.moduleroot(site.method.module)
-                (wider, imports) = enclosed_naming(wide, site.method.module, get!(() -> loadable_packages(facts.project, home), loadable, home))
-                # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
-                roots = Dict{Symbol, Module}(nameof(root) => root for root in imports)
-                parsed = annotation_value(site.method.module, imported_names(Meta.parse(wider; raise = false), roots), variables)
-                # One-line module has no line for import.
-                placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
-                type = unknown_last || !placed || isnothing(parsed) || something(parsed) != wide ? nothing : something(parsed)
-                typed &= !isnothing(type)
-                count_kept = open_ended && isdefined(parameter, :N)
-                edit = !isnothing(type) && listed ? ArgumentEdit(positions, open_ended ? (count_kept ? Vararg{type, parameter.N} : Vararg{type}) : type) : nothing
-                isnothing(edit) || push!(own, edit)
-                # Head of fix that keeps type name changes nothing: it names no part to widen.
-                kept_head = kind_name(annotation) == "curly" && same_name(wide, something(declared)) ? children_of(annotation)[1] : nothing
-                reported = filter(part -> part !== kept_head, specific_parts(site.method.module, site.file, annotation))
-                report = get!(() -> (push!(order, annotation); Report(site.file, wider, imports, reported, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
-                push!(report.sites, (site.method, edit))
+                tried = get!(() -> widenings(something(declared), argument_reads(package.uses, used), package.world), options, annotation)
+                isempty(tried) && continue
+                own = listed ? Slot(site.method, annotation, positions) : nothing
+                push!(pending, Pending(site, written, annotation, something(declared), own, unknown_last))
+                isnothing(own) || add_slot!(slots, order, own)
+                # Fix of annotation changes keyword body and keyword sorter of definition too; slurped keywords stay `Pairs`.
+                for body in keyword_bodies
+                    keyword && !splat && add_slot!(slots, order, Slot(body, annotation, place.keyword:place.keyword))
+                    listed && add_slot!(slots, order, Slot(body, annotation, positions .+ (body.nkw + 1)))
+                end
+                listed && !isnothing(sorter) && add_slot!(slots, order, Slot(something(sorter), annotation, positions .+ 2))
             end
         end
-        edits[site.method] = typed ? own : nothing
     end
-    found = Finding[]
-    for annotation in order
-        report = reports[annotation]
-        text = source(report.file, annotation)
-        blocker = report.unknown ? "checking that `$text` holds no `Vararg`; inside `Vararg`, widen element type and keep count" : nothing
-        # Fix applies to every method of definition: first blocker of any decides.
-        for (method, edit) in report.sites
-            isnothing(blocker) || break
-            blocker = fix_blocker(method, edit, edits, package.probed, package.world)
+    return (pending = pending, options = options, checked = checked, slots = slots, order = order)
+end
+
+"""
+Memos of fix text: packages each root module binds by name (`loadable_packages`), and wide aliases (`Facts.wide_alias!`).
+"""
+const TextMemos = @NamedTuple{loadable::IdDict{Module, Set{Base.PkgId}}, aliases::Facts.WideAliases}
+
+"""
+Report of each annotation that keeps option (`choice`), in `order` of first report, and fixes of each checked method
+(`edits`; `nothing` when rule cannot build them). `invariant-parameter` fixes annotations of `others`.
+"""
+const Reports = @NamedTuple{reports::IdDict{SyntaxNode, Report}, order::Vector{SyntaxNode}, edits::IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}, others::Base.IdSet{SyntaxNode}}
+
+"""
+`Reports` of `plan` under `choice` in package of `facts`, with fix text from `memos`.
+"""
+function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}, memos::TextMemos)::Reports
+    # Fixes of every method come first: blocker of one method needs fixes of others.
+    edits, untyped = IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}(method => ArgumentEdit[] for method in plan.checked), Base.IdSet{Method}()
+    reports, order, others = IdDict{SyntaxNode, Report}(), SyntaxNode[], Base.IdSet{SyntaxNode}()
+    for item in plan.pending
+        (site, annotation, written, declared, slot) = (item.site, item.annotation, item.written, item.declared, item.slot)
+        index = choice[annotation]
+        index <= length(plan.options[annotation]) || continue
+        wide, variables = plan.options[annotation][index], method_variables(site.method.sig)
+        # Abstract parameters alone (`AbstractVector{Real}`) that `invariant-parameter` reports each pass here.
+        alone = wide == opened_parameters(declared) && annotation === written
+        if alone && length(invariant_parameters(site.method.module, site.file, written, keys(variables))) == count(abstract_parameter, declared.parameters)
+            push!(others, annotation)
+            continue
         end
-        push!(found, overspecified_finding(report.file, annotation, report.wider, report.imports, report.reported, blocker))
+        mod, home = site.method.module, Base.moduleroot(site.method.module)
+        naming = enclosed_naming(wide, mod, get!(() -> loadable_packages(facts.project, home), memos.loadable, home))
+        # Alias names stand for parts of text; manual fix names no wide alias, since it defines none.
+        named = Facts.aliased_naming(naming, wide, mod, Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation; planned = true), variables)
+        plain = Facts.aliased_naming(naming, wide, mod, Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation; planned = false), variables).text
+        (wider, imports) = (named.text, named.imports)
+        # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
+        fits = Facts.names_type(mod, wider, wide, named.aliases, imports, variables)
+        # One-line module has no line for import.
+        placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
+        type = item.unknown || !placed || !fits ? nothing : wide
+        isnothing(type) && push!(untyped, site.method)
+        edit = isnothing(type) || isnothing(slot) ? nothing : ArgumentEdit(slot.positions, filled(slot, type))
+        isnothing(edit) || push!(something(edits[site.method]), edit)
+        # Head of fix that keeps type name changes nothing: it names no part to widen.
+        kept_head = kind_name(annotation) == "curly" && same_name(wide, declared) ? children_of(annotation)[1] : nothing
+        heads = wide != widened_type(declared) && wide == widened_type(declared; keep_parameters = true)
+        reported = filter(part -> part !== kept_head, specific_parts(site.method.module, site.file, annotation; heads))
+        report = get!(() -> (push!(order, annotation); Report(site.file, wider, imports, named.aliases, plain, reported, item.unknown, @NamedTuple{method::Method, edit::Union{Nothing, ArgumentEdit}}[])), reports, annotation)
+        push!(report.sites, (method = site.method, edit = edit))
     end
-    return found
+    for method in untyped
+        edits[method] = nothing
+    end
+    return (reports = reports, order = order, edits = edits, others = others)
+end
+
+"""
+Blocker of each annotation `built` reports whose fix is manual: `frozen` one keeps its own; else `Vararg` doubt,
+`unverified` widened body, then first `fix_blocker` of its methods in `package`.
+"""
+function report_blockers(built::Reports, unverified::Base.IdSet{SyntaxNode}, frozen::Frozen, package::PackageFacts, cache::Facts.GapCache)::IdDict{SyntaxNode, String}
+    blockers = IdDict{SyntaxNode, String}()
+    for annotation in built.order
+        report = built.reports[annotation]
+        text = source(report.file, annotation)
+        blocker = haskey(frozen, annotation) ? frozen[annotation].blocker :
+            report.unknown ? "checking that `$text` holds no `Vararg`; inside `Vararg`, widen element type and keep count" :
+            annotation in unverified ? "checking calls of widened body: Corset cannot check each one" : nothing
+        # Fix applies to every method of definition: first blocker of any decides.
+        for site in report.sites
+            isnothing(blocker) || break
+            blocker = fix_blocker(site.method, site.edit, built.edits, package.probed, cache, package.world)
+        end
+        isnothing(blocker) || (blockers[annotation] = blocker)
+    end
+    return blockers
+end
+
+"""
+Choice of widenings in `package` with `frozen` fixes (`Choice`), `Reports` built from it, and blocker of each manual
+fix.
+"""
+function fix_round(facts::FactSet, package::PackageFacts, plan::Plan, cache::Facts.GapCache, frozen::Frozen, memos::TextMemos)::@NamedTuple{chosen::Choice, built::Reports, blockers::IdDict{SyntaxNode, String}}
+    chosen = choose_widenings!(cache, plan.slots, plan.order, plan.options, frozen)
+    built = fix_reports(facts, plan, chosen.choice, memos)
+    return (chosen = chosen, built = built, blockers = report_blockers(built, chosen.unverified, frozen, package, cache))
+end
+
+"""
+Callee annotations whose fixes each annotation of `plan` needs, directly or through other callee (`chosen.credits`):
+annotation with slot in credited method that plans edit. `frozen` annotations plan none.
+"""
+function needed_fixes(plan::Plan, chosen::Choice, frozen::Frozen)::IdDict{SyntaxNode, Vector{SyntaxNode}}
+    direct = IdDict{SyntaxNode, Base.IdSet{SyntaxNode}}()
+    for method in plan.order, slot in plan.slots[method], callee in get(chosen.credits, method, Base.IdSet{Method}()), other in plan.slots[callee]
+        planned = !haskey(frozen, other.annotation) && chosen.choice[other.annotation] <= length(plan.options[other.annotation])
+        planned && other.annotation !== slot.annotation && push!(get!(Base.IdSet{SyntaxNode}, direct, slot.annotation), other.annotation)
+    end
+    needed = IdDict{SyntaxNode, Vector{SyntaxNode}}()
+    for annotation in keys(direct)
+        reached, pending = Base.IdSet{SyntaxNode}(), collect(direct[annotation])
+        while !isempty(pending)
+            other = pop!(pending)
+            (other === annotation || other in reached) && continue
+            push!(reached, other)
+            append!(pending, get(direct, other, Base.IdSet{SyntaxNode}()))
+        end
+        needed[annotation] = collect(reached)
+    end
+    return needed
+end
+
+"""
+Callees whose fixes fix of `annotation` carries (`needed`), with `reports`, by file and byte. Identity sets hold them in
+address order; sort gives same output each run.
+"""
+function carried_fixes(annotation::SyntaxNode, needed::IdDict{SyntaxNode, Vector{SyntaxNode}}, reports::IdDict{SyntaxNode, Report})::Vector{Pair{SyntaxNode, Report}}
+    carried = Pair{SyntaxNode, Report}[callee => reports[callee] for callee in get(needed, annotation, SyntaxNode[])]
+    return sort!(carried; by = pair -> (pair.second.file.path, span(pair.second.file, pair.first).first_byte))
+end
+
+"""Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
+function findings(facts::FactSet)::Vector{Finding}
+    package = facts.package
+    isnothing(package) && return Finding[]
+    plan = fix_plan(package)
+    cache, frozen = Facts.GapCache(package.world, package.modules), Frozen()
+    memos = TextMemos((IdDict{Module, Set{Base.PkgId}}(), Facts.WideAliases()))
+    outcome = fix_round(facts, package, plan, cache, frozen, memos)
+    # Fix this rule does not apply keeps no call: choose again until no new one turns up.
+    while !all(annotation -> haskey(frozen, annotation), [collect(keys(outcome.blockers)); collect(outcome.built.others)])
+        for (annotation, blocker) in outcome.blockers
+            haskey(frozen, annotation) || (frozen[annotation] = (index = outcome.chosen.choice[annotation], blocker = blocker))
+        end
+        for annotation in outcome.built.others
+            haskey(frozen, annotation) || (frozen[annotation] = (index = outcome.chosen.choice[annotation], blocker = ""))
+        end
+        outcome = fix_round(facts, package, plan, cache, frozen, memos)
+    end
+    reports, needed = outcome.built.reports, needed_fixes(plan, outcome.chosen, frozen)
+    return Finding[overspecified_finding(reports[annotation], annotation, get(outcome.blockers, annotation, nothing), carried_fixes(annotation, needed, reports)) for annotation in outcome.built.order]
 end
 
 const ENTRY = RuleEntry(NAME, Group.composability, [15], Stage.package, findings)
