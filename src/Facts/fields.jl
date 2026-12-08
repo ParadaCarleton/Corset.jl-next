@@ -93,6 +93,31 @@ function opened_parameters(@nospecialize(type::Any))::Any
     return foldr(UnionAll, variables; init = type.name.wrapper{parameters...})
 end
 
+"""Whether parametric type `head` matches its parameters exactly: not `Tuple`, `Type` or `Val`."""
+function invariant_head(@nospecialize(head::Type))::Bool
+    head isa UnionAll && head !== Type && head !== Val || return false
+    body = Base.unwrap_unionall(head)
+    return body isa DataType && !(body <: Tuple)
+end
+
+"""
+Parameter nodes of argument `annotation` of `file` that name abstract type (`abstract_parameter`) of invariant type in
+`mod`: `Real` of `Vector{Real}`. Rule `invariant-parameter` reports each. Parameter written as name alone counts, and
+`where` variables of `bound` pass.
+"""
+function invariant_parameters(mod::Module, file::SyntaxFile, annotation::SyntaxNode, bound::AbstractSet{Symbol})::Vector{SyntaxNode}
+    kind_name(annotation) == "curly" || return SyntaxNode[]
+    head = resolve_type(mod, file, children_of(annotation)[1])
+    (isnothing(head) || !invariant_head(head)) && return SyntaxNode[]
+    found = SyntaxNode[]
+    for parameter in children_of(annotation)[2:end]
+        kind_name(parameter) == "Identifier" && Symbol(identifier_name(parameter)) in bound && continue
+        resolved = resolve_type(mod, file, parameter)
+        isnothing(resolved) || !abstract_parameter(resolved) || push!(found, parameter)
+    end
+    return found
+end
+
 """
 `type` inside bounds its type name declares for parameters. Julia accepts `Owned{<:AbstractSet}` for
 `struct Owned{S <: AbstractSet{String}}`, but only `Owned{<:AbstractSet{String}}` has values.

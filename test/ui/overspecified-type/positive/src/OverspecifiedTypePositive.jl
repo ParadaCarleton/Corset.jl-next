@@ -29,6 +29,11 @@ rows(grid::Matrix{<:Real}) = size(grid, 1)
 """Largest of values; fix opens abstract parameter too, so `invariant-parameter` has nothing left to fix."""
 largest(values::Vector{Real}) = maximum(values)
 
+"""Vector of exactly `Real` through alias: `invariant-parameter` reads no alias, so this rule reports it."""
+const ExactReals = AbstractVector{Real}
+"""First of values."""
+first_real(values::ExactReals) = first(values)
+
 """Sum of absolute values."""
 absolute(values::Base.Vector{Float64}) = sum(abs, values)
 
