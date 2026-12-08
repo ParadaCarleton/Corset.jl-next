@@ -27,6 +27,14 @@ present(value::Union{Nothing, Number}) = value !== nothing
 """Row count of grid."""
 rows(grid::AbstractMatrix{<:Real}) = size(grid, 1)
 
+"""Largest of values; fix opens abstract parameter too, so `invariant-parameter` has nothing left to fix."""
+largest(values::AbstractVector{<:Real}) = maximum(values)
+
+"""Vector of exactly `Real` through alias: `invariant-parameter` reads no alias, so this rule reports it."""
+const ExactReals = AbstractVector{Real}
+"""First of values."""
+first_real(values::AbstractVector{<:Real}) = first(values)
+
 """Sum of absolute values."""
 absolute(values::AbstractVector{<:Number}) = sum(abs, values)
 
@@ -146,7 +154,7 @@ aliased(values::FloatValues, factor::Float64) = factor
 aliased(values::AbstractVector{Float64}, factor::Int) = factor
 
 """Shapes values; fixed signature keeps literals, `where` and method variables."""
-shaped(cell::Ref{<:Number}, mode::Tuple{Val{:fast}, AbstractMatrix{<:Number}}, pair::Tuple{Number, T}, table::(AbstractDict{<:Number, Ref{U} where U<:Integer})) where {T} = pair
+shaped(cell::Ref{<:Number}, mode::Tuple{Val{:fast}, AbstractMatrix{<:Number}}, pair::Tuple{Number, T}, table::AbstractDict{<:Number, <:Ref{U} where U<:Integer}) where {T} = pair
 
 """Picks first; both methods widen to `Tuple{Number, Val{2}}`, so fixes are manual."""
 picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
@@ -195,16 +203,38 @@ end
 """First item; `where` inside annotation widens too."""
 first_of(items::(Union{AbstractSet{T}, AbstractVector{T}} where T)) = first(items)
 
-"""Shape with concrete subtype; method on subtype widens to `Shape`, but body reads `radius`, so fix is manual."""
-abstract type Shape end
-"""Circle of radius."""
-struct Circle <: Shape
-    radius::Float64
+"""Module that binds `Date` alone: fix names `Dates.AbstractTime` and adds `using Dates: Dates`."""
+module Dated
+using Dates: Dates
+using Dates: Date
+"""Day itself."""
+day_of(day::Dates.AbstractTime) = day
 end
-"""Circumference of circle."""
-circumference(circle::Circle) = 2pi * circle.radius
-"""Radius of circle, read by field position: wider type need not have field 1, so fix is manual."""
-radius(circle::Circle) = getfield(circle, 1)
+
+"""Dates whose first statement is private: import goes above its marker, so marker still covers struct."""
+module Marked
+using Dates: Dates
+# corset: private
+"""Day holder."""
+struct Holder
+    day::Int
+end
+using Dates: Date
+"""Empty holder for day."""
+holder_of(day::Dates.AbstractTime) = Holder(0)
+end
+
+"""Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
+pair_sum(pair::NamedTuple{(:a, :b), <:Tuple{Number, Number}}) = pair.a + pair.b
+
+"""Mark with labeled subtype; `Mark` lacks field `value` that body reads, so fix keeps `Labeled` and widens parameter."""
+abstract type Mark end
+"""Labeled value."""
+struct Labeled{T} <: Mark
+    value::T
+end
+"""Value of label."""
+label_value(labeled::Labeled{<:Number}) = labeled.value
 
 """Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
 tabled(pairs::Pair{<:AbstractString}...) = Dict(pairs)

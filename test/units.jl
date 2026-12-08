@@ -1296,6 +1296,8 @@ end
     # Widening nests new variables inside old ones; reorder prints each as `<:Bound`.
     @test text(Dict{String, <:Tuple{Int, Vector{UInt8}}}) == "AbstractDict{<:AbstractString, <:Tuple{Number, AbstractVector{<:Number}}}"
     @test text(Pair{String}) == "Pair{<:AbstractString}"
+    # `where` inside braces needs no parentheses.
+    @test text(Dict{Float64, Ref{U} where {U <: Integer}}) == "AbstractDict{<:Number, <:Ref{U} where U<:Integer}"
     # `where` text gets parentheses: `Union` body and bound that names other variable keep variable order.
     @test text(Union{Vector{T}, Set{T}} where {T}) == "(Union{AbstractSet{T}, AbstractVector{T}} where T)"
     @test text((Tuple{T, Vector{S}} where {S <: Vector{T}}) where {T}) == "(Tuple{T, AbstractVector{S}} where {T, S<:AbstractVector{T}})"

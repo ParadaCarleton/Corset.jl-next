@@ -159,6 +159,12 @@ function owned(method::Method, modules::AbstractSet{Module})::Bool
     return callee isa DataType && callee.name.module in modules
 end
 
+"""Whether `wide` keeps type name of `declared` (`Labeled{<:Number}` for `Labeled{Float64}`): fix changes parameters alone."""
+function same_name(@nospecialize(wide::Any), @nospecialize(declared::Any))::Bool
+    wide_body, declared_body = Base.unwrap_unionall(wide), Base.unwrap_unionall(declared)
+    return wide_body isa DataType && declared_body isa DataType && wide_body.name === declared_body.name
+end
+
 """Whether `method` belongs to function, type or callable object of `probed`, which package code tests for methods."""
 function probed_callee(method::Method, probed::AbstractSet)::Bool
     callee = Base.rewrap_unionall(tuple_parameters(method.sig)[1], method.sig)
@@ -350,7 +356,9 @@ function findings(facts::FactSet)::Vector{Finding}
                 count_kept = open_ended && isdefined(parameter, :N)
                 edit = !isnothing(type) && listed ? ArgumentEdit(positions, open_ended ? (count_kept ? Vararg{type, parameter.N} : Vararg{type}) : type) : nothing
                 isnothing(edit) || push!(own, edit)
-                reported = specific_parts(site.method.module, site.file, annotation)
+                # Head of fix that keeps type name changes nothing: it names no part to widen.
+                kept_head = kind_name(annotation) == "curly" && same_name(wide, something(declared)) ? children_of(annotation)[1] : nothing
+                reported = filter(part -> part !== kept_head, specific_parts(site.method.module, site.file, annotation))
                 report = get!(() -> (push!(order, annotation); Report(site.file, wider, imports, reported, unknown_last, Tuple{Method, Union{Nothing, ArgumentEdit}}[])), reports, annotation)
                 push!(report.sites, (site.method, edit))
             end

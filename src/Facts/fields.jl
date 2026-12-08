@@ -255,11 +255,11 @@ type_text(@nospecialize(type::Any), mod::Module)::String = type_naming(type, mod
 
 """
 `type_naming` of `type` in `mod`, with imports from `loadable`, that stays one type inside annotation or bound. Text
-with `where` gets parentheses, since `x::T where S...` splats `S`.
+with outer `where` gets parentheses, since `x::T where S...` splats `S`; `where` inside braces stays bare.
 """
 function enclosed_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId})::Naming
     naming = type_naming(type, mod, loadable)
-    return occursin(" where ", naming.text) ? (text = "($(naming.text))", imports = naming.imports) : naming
+    return Meta.isexpr(Meta.parse(naming.text; raise = false), :where) ? (text = "($(naming.text))", imports = naming.imports) : naming
 end
 
 """Text of `enclosed_naming` with no import."""
