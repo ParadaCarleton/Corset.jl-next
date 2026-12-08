@@ -109,14 +109,14 @@ struct PackageFacts
 end
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
-function matching_methods(@nospecialize(signature::Type), world::Number)::Vector{Method}
+function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{Method}
     matches = Base._methods_by_ftype(signature, -1, world)
     matches isa Vector || error("method lookup of $signature in world $world failed")
     return Method[(match::Core.MethodMatch).method for match in matches]
 end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
-invoked_method(@nospecialize(signature::Type), world::Number)::Method = Base._which(signature; world).method
+invoked_method(@nospecialize(signature::Type), world::UInt)::Method = Base._which(signature; world).method
 
 """Property `name` of `object`, as `x.name` reads it: `property_kept` infers it with constant name."""
 function property_read(object::Any, ::Val{name})::Any where {name}
