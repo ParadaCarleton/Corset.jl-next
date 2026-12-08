@@ -4,13 +4,13 @@
 const IncludeSite = @NamedTuple{file::SyntaxFile, call::SyntaxNode}
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
-function include_target(file::SyntaxFile, call::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
+function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
     parts = path_parts(file, children_of(call)[end])
     return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
 end
 
 """Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, Vector{String}}
+function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{String}}
     pieces = children_of(node)
     kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
     kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])

@@ -54,8 +54,8 @@ metrics_note(task::Task)::Union{Nothing, String} =
 Stream that stage lines go to; `times` adds `--timings` line as each stage ends. One concrete type for every stream,
 so stage functions compile once.
 """
-struct Sink{I <: IO}
-    io::I
+struct Sink
+    io::IO
     times::Bool
 end
 
