@@ -25,7 +25,6 @@ Rule reads parameters written as names at outer level of annotation; `Dict{Strin
 """
 module InvariantParameter
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("invariant-parameter")
@@ -41,7 +40,7 @@ function type_variables(sig::Type)::Set{Symbol}
 end
 
 """Findings for abstract parameters of invariant types in argument annotations of `site`, keyed on parameter node in `seen`."""
-function site_findings!(site::MethodSite, seen::AbstractSet{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}})::Vector{Finding}
+function site_findings!(site::MethodSite, seen::Base.IdSet{SyntaxNode})::Vector{Finding}
     parts = isnothing(site.node) ? nothing : signature(site.node)
     isnothing(parts) && return Finding[]
     file, mod, bound = site.file, site.method.module, type_variables(site.method.sig)
