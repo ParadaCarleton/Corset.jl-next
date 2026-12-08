@@ -31,7 +31,6 @@ Rule accepts `isa` test on caught variable, `rethrow`, `throw` and `error` as na
 """
 module BroadCatch
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("broad-catch")
@@ -39,7 +38,7 @@ const NAME = Symbol("broad-catch")
 const PASSING = Set(["rethrow", "throw", "error"])
 
 """Whether handler `block` passes error on, or tests type of caught variable `variable` (`nothing`: no variable)."""
-function narrows(block::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, variable::Union{Nothing, AbstractString})::Bool
+function narrows(block::SyntaxNode, variable::Union{Nothing, String})::Bool
     return any(descendants(block)) do node
         call_head(node) in PASSING ||
             (call_head(node) == "isa" && !isnothing(variable) && identifier_name(children_of(node)[1]) == variable)

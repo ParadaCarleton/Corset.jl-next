@@ -26,7 +26,6 @@ Finding is `definite` inside `@threads`, `@spawn` and `@async`, and `possible` e
 """
 module ThreadidBuffer
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("threadid-buffer")
@@ -36,7 +35,7 @@ const PATTERN = IndexedPattern(@pattern ~or({buffer}[threadid()], {buffer}[Threa
 const THREADED = Set(["@threads", "@spawn", "@async"])
 
 """Whether `node` sits inside threaded macro call (`@threads`, `Threads.@threads`, `@spawn`)."""
-function threaded(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
+function threaded(node::SyntaxNode)::Bool
     return any(ancestor -> base_macro(ancestor) in THREADED, ancestors(node))
 end
 
