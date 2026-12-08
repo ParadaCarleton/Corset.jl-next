@@ -984,6 +984,7 @@ line_deletion(file::SyntaxFile, lines::UnitRange{<:Integer})::Edit =
 manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
 
 include("Facts/weak.jl")
+include("Facts/private.jl")
 include("Statements.jl")
 
 end

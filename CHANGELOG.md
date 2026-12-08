@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New comment `# corset: private` on its own line marks the next struct, function or module as private: only package code uses it. A comment above `module` covers everything inside. A `private` comment after code is an opt-out error.
 - New switch for the effects engine: config key `effects = true` or flag `--effects` turns it on, and `--no-effects` turns it off. The engine is off by default for now: it runs for hours on large packages, about half of it in garbage collection. With the engine off, rules of the `effects` and `lifecycle` stages report nothing, and Corset warns when your config sets one of them by name.
 - `corset baseline` keeps the entries of rules that the run does not check.
 - The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.

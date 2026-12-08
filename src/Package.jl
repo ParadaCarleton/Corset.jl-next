@@ -236,12 +236,47 @@ function named_structs(modules::AbstractVector{Module}, name::Symbol)::Vector{Ty
     return found
 end
 
+"""`module` form of `file` named `name` whose keyword stands on line `line`, or `nothing`."""
+function module_form(file::SyntaxFile, line::Integer, name::Symbol)::Union{Nothing, SyntaxNode}
+    for node in Facts.forms(file, "module")
+        searchsortedlast(file.starts, first(Facts.trimmed_bytes(file.text, node))) == line || continue
+        Facts.source(file, Facts.children_of(node)[1]) == string(name) && return node
+    end
+    return nothing
+end
+
+"""
+Package `modules` that `# corset: private` marks, by `marked` code starts of each file of `files`: marker covers own
+`module` form (`Base.moduleloc`) or form around it, or marks parent module. Files that private module includes stay
+private so.
+"""
+function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{String, <:AbstractSet{<:Integer}})::Base.IdSet{Module}
+    by_path, direct = Dict(file.path => file for file in files), Base.IdSet{Module}()
+    for mod in modules
+        location = Base.moduleloc(mod)
+        file = get(by_path, string(location.file), nothing)
+        isnothing(file) && continue
+        form = module_form(file, location.line, nameof(mod))
+        isnothing(form) || !Facts.marked_private(file, form, get(marked, file.path, Set{Int}())) || push!(direct, mod)
+    end
+    package = Base.IdSet{Module}(modules)
+    private = Base.IdSet{Module}()
+    for mod in modules
+        current = mod
+        while current in package && !(current in direct) && parentmodule(current) !== current
+            current = parentmodule(current)
+        end
+        current in direct && push!(private, mod)
+    end
+    return private
+end
+
 """
 Sites of structs that constructor method `sites` tie to `struct` forms in `files`.
 Default constructors start on first field line, or on struct line for struct without fields; inner constructors start
 in body. So constructor of same name that starts between line start of form and its end builds its type.
 Macro that builds struct (`@concrete struct`) gives constructors its own file; then sole struct of that name in
-package `modules` ties.
+package `modules` ties. Struct is private when marker covers its form or its module is private (`private_modules`).
 """
 function struct_sites(sites::AbstractVector{MethodSite}, files::AbstractVector{SyntaxFile}, modules::AbstractVector{Module})::Vector{StructSite}
     built = Dict{String, Vector{Tuple{Int, Core.TypeName}}}()
@@ -249,23 +284,29 @@ function struct_sites(sites::AbstractVector{MethodSite}, files::AbstractVector{S
         name = constructed(site.method)
         isnothing(name) || push!(get!(built, site.span.file, Tuple{Int, Core.TypeName}[]), (site.span.first_byte, name))
     end
+    # Files without marker stay out, so package without marker skips module lookup.
+    marked = Dict(file.path => starts for file in files for starts in (Facts.private_starts(file),) if !isempty(starts))
+    hidden = isempty(marked) ? Base.IdSet{Module}() : private_modules(modules, files, marked)
+    unmarked = Set{Int}()
+    site_of(type::Type, file::SyntaxFile, node::SyntaxNode)::StructSite =
+        StructSite(type, file, node, Facts.marked_private(file, node, get(marked, file.path, unmarked)) || parentmodule(type) in hidden)
     # Untied form keeps its slot, so sites stay in file order: stand-in order decides which signatures fit `LIMIT`.
-    found, untied = Union{Nothing, StructSite}[], Tuple{Int, SyntaxFile, SyntaxNode, Symbol}[]
+    found, untied = Union{Nothing, StructSite}[], @NamedTuple{slot::Int, file::SyntaxFile, node::SyntaxNode, name::Symbol}[]
     for file in files
         starts, constructors = file.starts, get(built, file.path, Tuple{Int, Core.TypeName}[])
         for node in Facts.forms(file, "struct")
             bytes = Facts.trimmed_bytes(file.text, node)
             lines, name = starts[searchsortedlast(starts, first(bytes))]:last(bytes), Symbol(Facts.source(file, Facts.definition_name(node)))
             index = findfirst(((byte, type),) -> byte in lines && type.name === name, constructors)
-            push!(found, isnothing(index) ? nothing : StructSite(last(constructors[index]).wrapper, file, node))
-            isnothing(index) && push!(untied, (length(found), file, node, name))
+            push!(found, isnothing(index) ? nothing : site_of(last(constructors[index]).wrapper, file, node))
+            isnothing(index) && push!(untied, (; slot = length(found), file, node, name))
         end
     end
     # Identity set: hash `Set` compiles `hash` and `setindex!` once per struct type.
     tied = Base.IdSet{Any}(site.type for site in found if !isnothing(site))
-    for (slot, file, node, name) in untied
-        named = filter(type -> !(type in tied), named_structs(modules, name))
-        length(named) == 1 && (found[slot] = StructSite(only(named), file, node))
+    for form in untied
+        named = filter(type -> !(type in tied), named_structs(modules, form.name))
+        length(named) == 1 && (found[form.slot] = site_of(only(named), form.file, form.node))
     end
     return StructSite[site for site in found if !isnothing(site)]
 end

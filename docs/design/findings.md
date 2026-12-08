@@ -55,7 +55,11 @@ Clippy model: each group and each rule has level `allow`, `warn` or `deny`; rule
 
 Modeled on Rust lint attributes. `# corset: allow <rule>, <rule> -- <reason>`; reason is required. After code, comment covers that line. On own line, it covers next statement: function, struct, block or expression. `# corset: allow-file <rule> -- <reason>` before first code covers file, like Rust inner attribute `#![allow]`.
 
-Malformed comment, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses nothing are errors; they always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
+These comments are errors: malformed comment, unknown rule, late `allow-file`, `private` after code, old `# lint:` form, and opt-out that suppresses nothing. Errors always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
+
+### Private marker
+
+`# corset: private` on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above `module` covers every definition inside, in files module includes too. Fact: `StructSite.private`.
 
 ### Parse errors
 
