@@ -107,7 +107,7 @@ warning[concrete-field]: field `rate` of `Sample` has concrete type `Float64`
    |     ^^^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `rate::R2`, `var"1count"::F`   [breaking]
+   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `1count` of `Sample` has concrete type `Int`
@@ -117,7 +117,7 @@ warning[concrete-field]: field `1count` of `Sample` has concrete type `Int`
    |     ^^^^^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `rate::R2`, `var"1count"::F`   [breaking]
+   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `pair` of `Entry` has concrete type `Pair{Int, String}`
@@ -138,5 +138,15 @@ warning[concrete-field]: field `kind` of `Entry` has concrete type `DataType`
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
    = fix: add type parameters `P <: Pair{<:Number, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
+   = docs: corset explain concrete-field
+
+warning[concrete-field]: field `ticks` of `Counter` has concrete type `Int`
+  --> src/ConcreteFieldPositive.jl:57:13
+   |
+57 |     @atomic ticks::Int
+   |             ^^^^^ stores only this type
+   |
+   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
+   = fix: add type parameter `T <: Number` to `Counter` and declare `ticks::T`   [breaking]
    = docs: corset explain concrete-field
 

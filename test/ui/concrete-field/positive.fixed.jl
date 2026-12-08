@@ -53,4 +53,9 @@ struct Entry{P <: Pair{<:Number, <:AbstractString}, K <: Type}
     kind::K
 end
 
+"""Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
+mutable struct Counter{T <: Number}
+    @atomic ticks::T
+end
+
 end

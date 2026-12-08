@@ -52,4 +52,9 @@ struct Entry
     kind::DataType
 end
 
+"""Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
+mutable struct Counter
+    @atomic ticks::Int
+end
+
 end

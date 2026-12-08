@@ -1,14 +1,19 @@
 # Field analysis of `package` stage: `FieldIssue` of each package struct field, built once per run.
 
+"""Whether struct body `statement` is `@atomic` field declaration: macro writes no constructor."""
+atomic_field(statement::SyntaxNode)::Bool = kind_name(statement) == "macrocall" && leaf_value(children_of(statement)[1]) == "@atomic"
+
 """
-Field name nodes of struct definition `definition`, `const` fields included; inner constructors skipped. `named` gives
-name of node, `nothing` for node that names no field: identifier name by default, so `var"name"` field drops.
+Field name nodes of struct definition `definition`, `const` and `@atomic` fields included; inner constructors skipped.
+`named` gives name of node, `nothing` for node that names no field: identifier name by default, so `var"name"` field
+drops.
 """
 function struct_fields(definition::JS.TreeNode{<:JS.AbstractSyntaxData}, named::Function = identifier_name)::Vector{SyntaxNode}
     names = SyntaxNode[]
     for field in children_of(children_of(definition)[end])
-        # `const` field of mutable struct wraps its declaration.
+        # `const` and `@atomic` field of mutable struct wrap its declaration.
         field = kind_name(field) == "const" ? children_of(field)[1] : field
+        field = atomic_field(field) ? children_of(field)[end] : field
         node = kind_name(field) == "=" ? children_of(field)[1] : field
         node = kind_name(node) == "::" ? children_of(node)[1] : node
         isnothing(named(node)) || push!(names, node)
@@ -33,10 +38,10 @@ function ordered_variables(type::Type)::Any
 end
 
 """
-Most generic type of same shape as `type`: each concrete type becomes topmost abstract supertype below `Any`, and each
-changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`). Leaf type (concrete,
-supertype `Any` alone), type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`), `Bool`, `Enum` and type variable stay.
-`Tuple` parameters widen in place.
+Most generic type of same shape as `type`. Each concrete type becomes topmost abstract supertype below `Any`.
+Changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`).
+Leaf type (concrete, supertype `Any` alone) stays, and so does type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`).
+`Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
 With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
 Parameter stays inside bound its type declares (`declared_bounds`).
 """
@@ -311,7 +316,7 @@ type parameter breaks its `new` call.
 """
 function inner_constructor(definition::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     for statement in children_of(children_of(definition)[end])
-        kind_name(statement) in ("function", "macrocall") && return true
+        kind_name(statement) in ("function", "macrocall") && !atomic_field(statement) && return true
         kind_name(statement) == "=" || continue
         head = children_of(statement)[1]
         while kind_name(head) in ("where", "::") && !isempty(children_of(head))
