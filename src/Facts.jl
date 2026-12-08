@@ -943,7 +943,9 @@ line_start(file::SyntaxFile, byte::Integer)::Int = something(findprev(==(UInt8('
 
 """
 Insertion of `line` on new line above first statement of module code in `file` that holds `byte`, with its indent;
-top-level statement when no `module` form holds `byte`. `nothing` when that statement does not start its line.
+top-level statement when no `module` form holds `byte`. Line goes above own-line Corset comments that cover that
+statement (`# corset: private`), below `allow-file`. `nothing` when statement does not start its line, or `allow-file`
+follows other Corset comment.
 """
 function module_top_insertion(file::SyntaxFile, byte::Integer, line::AbstractString)::Union{Nothing, Edit}
     holders = filter(node -> span(file, node).first_byte <= byte <= span(file, node).last_byte, forms(file, "module"))
@@ -953,7 +955,16 @@ function module_top_insertion(file::SyntaxFile, byte::Integer, line::AbstractStr
     indent = file.text[start:prevind(file.text, anchor.first_byte)]
     # One-line `module M; …; end` has no line to insert above inside module.
     isempty(strip(indent)) || return nothing
-    return Edit(Span(file.path, start, start - 1, Precision.exact), "$indent$line\n")
+    text(comment::UnitRange{Int})::String = String(codeunits(file.text)[comment])
+    covering = [
+        comment for comment in comments_in(file, 1:(anchor.first_byte - 1))
+            if occursin(ADDRESSED, text(comment)) && own_line(file, comment) && next_code(file, last(comment) + 1, anchor.first_byte) == anchor.first_byte
+    ]
+    first_statement = findfirst(comment -> !occursin(FILE_WIDE, text(comment)), covering)
+    isnothing(first_statement) && return Edit(Span(file.path, start, start - 1, Precision.exact), "$indent$line\n")
+    any(comment -> occursin(FILE_WIDE, text(comment)), covering[first_statement:end]) && return nothing
+    above = line_start(file, first(covering[first_statement]))
+    return Edit(Span(file.path, above, above - 1, Precision.exact), "$indent$line\n")
 end
 
 """

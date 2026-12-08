@@ -1236,6 +1236,19 @@ end
     @test isnothing(Corset.Facts.annotation_value(Main, :((:a, no_such_name)), none))
 end
 
+@testset "module top insertion goes above Corset comments" begin
+    function inserted(text::String)::Union{Nothing, String}
+        file = Corset.Syntax.parse_file("insertion.jl", text, Role.package)
+        edit = Corset.Facts.module_top_insertion(file, 1, "using A: A")
+        return isnothing(edit) ? nothing : Corset.Fixes.apply_edits(file.text, [edit])
+    end
+    file_wide = "# corset: allow-file one-letter -- short names\n"
+    @test inserted(file_wide * "# corset: private\nstruct S end\n") == file_wide * "using A: A\n# corset: private\nstruct S end\n"
+    # `allow-file` after other Corset comment leaves no line for import.
+    @test isnothing(inserted("# corset: private\n" * file_wide * "struct S end\n"))
+    @test inserted("# Header.\nf() = 1\n") == "# Header.\nusing A: A\nf() = 1\n"
+end
+
 @testset "property kept" begin
     kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.property_read, declared, wide, name, Base.get_world_counter())
     field_kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.field_read, declared, wide, name, Base.get_world_counter())

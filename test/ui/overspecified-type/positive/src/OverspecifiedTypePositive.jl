@@ -204,6 +204,18 @@ using Dates: Date
 day_of(day::Date) = day
 end
 
+"""Dates whose first statement is private: import goes above its marker, so marker still covers struct."""
+module Marked
+# corset: private
+"""Day holder."""
+struct Holder
+    day::Int
+end
+using Dates: Date
+"""Empty holder for day."""
+holder_of(day::Date) = Holder(0)
+end
+
 """Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
 pair_sum(pair::@NamedTuple{a::Int, b::Int}) = pair.a + pair.b
 

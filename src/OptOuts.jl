@@ -21,9 +21,6 @@ const NAME = Symbol("opt-out")
 """Level source problems name; problems always have level `deny`."""
 const SOURCE = "opt-out check, always on"
 
-"""Comment that addresses Corset; rest of it must follow `GRAMMAR`."""
-const ADDRESSED = r"^#\s*corset:"
-
 """
 Old opt-out form: `# lint: <rule>` covered own line, `<rule>-file` whole file, `<rule>-begin` … `<rule>-end` lines
 between. Corset reads no such comment, so its finding still reports.
@@ -101,7 +98,8 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
         file, bytes, :legacy, "old `# lint:` opt-out form", "Corset reads no `# lint:` comment, so finding it names still reports",
         LEGACY_FIX[something(legacy[:form], "line")],
     )
-    occursin(ADDRESSED, text) || return nothing
+    # Rest of comment that addresses Corset must follow `GRAMMAR`.
+    occursin(Facts.ADDRESSED, text) || return nothing
     # Same placement test as `Facts.private_starts`, so accepted marker always marks.
     occursin(Facts.PRIVATE, text) && return Facts.own_line(file, bytes) ? nothing : problem(
             file, bytes, :late_private, "`private` after code", "`private` marks next statement, so it needs own line",

@@ -3,6 +3,12 @@
 """Comment that marks next statement private: package code alone uses struct, function or module there."""
 const PRIVATE = r"^#\s*corset:\s*private\s*$"
 
+"""Comment that addresses Corset: own-line form covers next statement, `allow-file` form covers file."""
+const ADDRESSED = r"^#\s*corset:"
+
+"""Corset comment that covers whole file: no code may come before it."""
+const FILE_WIDE = r"^#\s*corset:\s*allow-file\b"
+
 """Comment of `file` that holds byte `index`, or `nothing`."""
 function comment_at(file::SyntaxFile, index::Integer)::Union{Nothing, UnitRange{Int}}
     slot = searchsortedlast(file.comments, index:index; by = first)
