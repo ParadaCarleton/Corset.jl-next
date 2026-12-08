@@ -78,7 +78,7 @@ end
             mod = Module(:Chain)
             Base.include_string(mod, "function chained(items::Vector{Int})\nlayer0 = Int\n$chain\nreturn Vector{layer$count}(items)\nend\n")
             bodies = Corset.Package.lowered_bodies(Corset.Package.module_methods([mod]))
-            return () -> Corset.Package.argument_uses(bodies, Set([mod]), Base.get_world_counter())
+            return () -> Corset.Package.argument_uses(bodies, Set([mod]))
         end
         foreach(run -> run(), uses)
         @test (@allocated last(uses)()) / (@allocated first(uses)()) < 8

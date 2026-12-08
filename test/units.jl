@@ -1091,7 +1091,7 @@ module UseCases
     read_value(entry::Entry) = entry.value
     read_untyped(entry) = entry.value
     read_through(entry::Entry) = read_untyped(entry)
-    # Callee parameter `Entry` has `value`: dispatch guards read.
+    # Callee read counts: widened caller would pass values that callee rejects.
     read_guarded(entry::Entry) = read_value(entry)
     read_captured(entry::Entry, keys::Vector{Int}) = map(key -> entry.value, keys)
     # Closure field has type of captured argument: `String` reaches no `Figure` method, in nested closure too.
@@ -1108,10 +1108,16 @@ module UseCases
     read_missing(entry::Entry) = getfield(entry, 2)
     read_tuple(pair::Tuple{Int, Int}) = getfield(pair, 1)
     read_abstract(shape::Shape, name::Symbol) = getfield(shape, name)
+    # Package `getproperty` gives every property; `getfield` still needs stored field.
+    abstract type Virtual end
+    Base.getproperty(::Virtual, ::Symbol) = 0
+    struct Solid <: Virtual
+        size::Int
+    end
 end
 
 @testset "argument uses" begin
-    uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]), Base.get_world_counter())
+    uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]))
     use(f::Function, position::Integer) = get(get(uses, only(Base.methods(f)), Dict{Int, Facts.ArgumentUse}()), position, nothing)
     stored(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.stored
     entry, boxed = Any[Union{Int, Set{Int}}], Any[Set{Int}]
@@ -1125,8 +1131,10 @@ end
     @test all(f -> isnothing(use(f, 1)), blind) && isnothing(use(UseCases.by_argument, 2)) && isnothing(use(UseCases.converted, 2))
     @test all(f -> isnothing(use(f, 1)), [UseCases.built, UseCases.wrapped, UseCases.shaped, UseCases.pushed])
     property_names(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.properties
-    @test all(f -> property_names(use(f, 1)) == [:value], [UseCases.read_value, UseCases.read_through, UseCases.read_captured, UseCases.read_field, UseCases.read_position, UseCases.read_computed])
-    @test all(f -> isnothing(use(f, 1)), [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract, UseCases.read_guarded])
+    field_names(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.fields
+    @test all(f -> property_names(use(f, 1)) == [:value] && isempty(field_names(use(f, 1))), [UseCases.read_value, UseCases.read_through, UseCases.read_guarded, UseCases.read_captured])
+    @test all(f -> field_names(use(f, 1)) == [:value] && isempty(property_names(use(f, 1))), [UseCases.read_field, UseCases.read_position, UseCases.read_computed])
+    @test all(f -> isnothing(use(f, 1)), [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract])
     @test property_names(use(UseCases.empty_figure, 1)) == [:side]
     @test isnothing(use(UseCases.empty_name, 1)) && isnothing(use(UseCases.empty_nested, 1))
     @test isempty(property_names(use(UseCases.stored, 1)))
@@ -1229,7 +1237,9 @@ end
 end
 
 @testset "property kept" begin
-    kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(declared, wide, name, Base.get_world_counter())
+    kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.property_read, declared, wide, name, Base.get_world_counter())
+    field_kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(Corset.Facts.field_read, declared, wide, name, Base.get_world_counter())
+    @test kept(UseCases.Solid, UseCases.Virtual, :size) && !field_kept(UseCases.Solid, UseCases.Virtual, :size) && field_kept(Union{}, UseCases.Solid, :size)
     @test kept(Union{}, UseCases.Entry, :value) && !kept(Union{}, UseCases.Entry, :other)
     @test kept(Union{}, DataType, :name) && !kept(DataType, Type, :name)
     # Member inside declared type passes: code reads its values already.

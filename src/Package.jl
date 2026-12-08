@@ -696,10 +696,10 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     for site in keyword_bodies
         site.method in sited && error("keyword body $(site.method) has site of its own")
     end
-    structs, world = struct_sites(sites, files, modules), Base.get_world_counter()
+    structs = struct_sites(sites, files, modules)
     return PackageFacts(
-        world, modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs), probed(filter(body -> first(body) in sited, bodies)),
-        argument_uses(bodies, Set(modules), world),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs), probed(filter(body -> first(body) in sited, bodies)),
+        argument_uses(bodies, Set(modules)),
     )
 end
 

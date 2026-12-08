@@ -103,6 +103,18 @@ end
 circumference(circle::Circle) = 2pi * circle.radius
 """Radius of circle, read by field position."""
 radius(circle::Circle) = getfield(circle, 1)
+"""Radius through callee: `radius` rejects other shapes."""
+circle_radius(circle::Circle) = radius(circle)
+
+"""Plane figure whose properties read as zero; field read still needs stored field."""
+abstract type Plane end
+Base.getproperty(::Plane, ::Symbol) = 0.0
+"""Square of side."""
+struct Square <: Plane
+    side::Float64
+end
+"""Side of square, read as stored field."""
+side(square::Square) = getfield(square, :side)
 
 """Name of type; `Type` lacks field `name`, so `DataType` passes."""
 type_name(type::DataType) = type.name

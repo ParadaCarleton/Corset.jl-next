@@ -13,10 +13,11 @@ Method passes when other method of same function covers its signature: it is fas
 Fix is `likely` when method as fix widens it and each other method of function, before and after own fix, are disjoint
 or nested.
 Otherwise fix is manual: Julia could find call ambiguous, or drop method with same widened signature.
-Body that reads property of argument (`node.parent`), directly or through closure or package callee whose parameter
-type can lack it, bounds fix: each value of fixed type has property (inference finds that read cannot throw). Fix is
-widest type of same shape that keeps it, else same type names with widened parameters (`TreeNode{<:AbstractData}`);
-argument passes when neither keeps it (`circle.radius` of `circle::Circle`).
+Body can read property of argument (`node.parent`), directly or through closure or package callee.
+Each value of fixed type keeps that read: inference finds that read cannot throw.
+`getfield` read needs stored field, so package `getproperty` method does not keep it.
+Fix is widest type of same shape that keeps reads, else same type names with widened parameters (`TreeNode{<:AbstractData}`).
+Argument passes when neither keeps reads (`circle.radius` of `circle::Circle`).
 Fix is manual for function or callable object package code tests for methods: passes to `applicable`, `hasmethod`,
 `which` or `methods`, or calls in `try` whose handler can swallow `MethodError`, directly or through package method.
 Widening changes what that code does.
@@ -201,30 +202,39 @@ function narrow_store(uses::AbstractDict{Method, <:AbstractDict{<:Integer, Argum
     return false
 end
 
-"""Properties body reads from argument at `position` over `methods` of one definition with `count` positional arguments."""
-function read_properties(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Vector{Symbol}
-    found = Symbol[]
+"""Names body reads from argument: properties (`x.name`) and stored fields (`getfield`)."""
+const Reads = @NamedTuple{properties::Vector{Symbol}, fields::Vector{Symbol}}
+
+"""Reads of argument at `position` over `methods` of one definition with `count` positional arguments."""
+function argument_reads(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Reads
+    found = (properties = Symbol[], fields = Symbol[])
     for method in methods
         position <= method.nargs - 1 <= count || continue
         use = get(get(uses, method, NO_USES), position, nothing)
-        isnothing(use) || union!(found, use.properties)
+        isnothing(use) && continue
+        union!(found.properties, use.properties)
+        union!(found.fields, use.fields)
     end
     return found
 end
 
-"""Whether each value of `wide` has every property of `read` that body reads, in `world` (`Facts.property_kept`)."""
-function reads_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), read::AbstractVector{Symbol}, world::UInt)::Bool
-    for name in read
-        Facts.property_kept(declared, wide, name, world) || return false
+"""Whether each value of `wide` keeps every name of `read` that body reads, in `world` (`Facts.property_kept`)."""
+function reads_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), read::Reads, world::UInt)::Bool
+    # Loops: closure over type value compiles once per type.
+    for name in read.properties
+        Facts.property_kept(Facts.property_read, declared, wide, name, world) || return false
+    end
+    for name in read.fields
+        Facts.property_kept(Facts.field_read, declared, wide, name, world) || return false
     end
     return true
 end
 
 """
-Widened `declared` that keeps each property body reads (`read`, in `world`): widest type of same shape, else same type
+Widened `declared` that keeps each name body reads (`read`, in `world`): widest type of same shape, else same type
 names with widened parameters, else `declared` itself.
 """
-function kept_widening(@nospecialize(declared::Any), read::AbstractVector{Symbol}, world::UInt)::Any
+function kept_widening(@nospecialize(declared::Any), read::Reads, world::UInt)::Any
     wide = widened_type(declared)
     (wide == declared || reads_kept(declared, wide, read, world)) && return wide
     named = widened_type(declared; keep_name = true)
@@ -318,7 +328,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 positions = listed && vararg && !open_ended ? (position:(length(parameters) - 1)) : (position:position)
                 declared = listed ? Some{Any}(Base.unwrapva(parameter)) : annotation_value(site.method.module, Meta.parse(source(site.file, annotation); raise = false), variables)
                 (isnothing(declared) || !bound_value(something(declared))) && continue
-                read = keyword ? Symbol[] : read_properties(package.uses, definitions[site.node], position, positional)
+                read = keyword ? (properties = Symbol[], fields = Symbol[]) : argument_reads(package.uses, definitions[site.node], position, positional)
                 wide = kept_widening(something(declared), read, package.world)
                 wide == something(declared) && continue
                 # Abstract parameter alone (`AbstractVector{Real}`): `invariant-parameter` reports it.
