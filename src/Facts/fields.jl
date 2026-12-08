@@ -43,16 +43,18 @@ Changed or abstract parameter of invariant type becomes `<:` parameter (`abstrac
 Leaf type (concrete, supertype `Any` alone) stays, and so does type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`).
 `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
 With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
-Parameter stays inside bound its type declares (`declared_bounds`).
+With `keep_parameters`, only names widen and parameters stay exact, as written container needs:
+`Vector{UInt8}` becomes `AbstractVector{UInt8}`. Parameter stays inside bound its type declares (`declared_bounds`).
 """
-function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
-    Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T), type.N} : Vararg{widened_type(type.T)}
+function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_parameters::Bool = false)::Any
+    Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T; keep_parameters), type.N} : Vararg{widened_type(type.T; keep_parameters)}
     if type isa UnionAll
-        variable = TypeVar(type.var.name, type.var.lb, widened_type(type.var.ub))
-        wider = declared_bounds(UnionAll(variable, widened_type(type{variable}; keep_name)))
+        upper = keep_parameters ? type.var.ub : widened_type(type.var.ub)
+        variable = TypeVar(type.var.name, type.var.lb, upper)
+        wider = declared_bounds(UnionAll(variable, widened_type(type{variable}; keep_name, keep_parameters)))
         return wider == type ? type : wider isa UnionAll ? ordered_variables(wider) : wider
     end
-    type isa Union && return Union{widened_type(type.a; keep_name), widened_type(type.b; keep_name)}
+    type isa Union && return Union{widened_type(type.a; keep_name, keep_parameters), widened_type(type.b; keep_name, keep_parameters)}
     # Type with one value (`Type{Float64}`, `Val{3}`, `typeof(sum)`) is value: no wider type holds it.
     (type isa DataType && type.name !== Type.body.name && !Base.issingletontype(type)) || return type
     # `Bool` marks flag and enum names fixed set of values: neither needs generic type.
@@ -64,6 +66,7 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
     end
     # Supertype with variable of its own (`DataType <: Type{T}`): only its name stays.
     !Base.has_free_typevars(type) && Base.has_free_typevars(top) && return top.name.wrapper
+    keep_parameters && return top
     variables = TypeVar[]
     parameters = map(top.parameters) do parameter
         wider = widened_type(parameter)

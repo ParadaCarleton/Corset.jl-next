@@ -5,7 +5,7 @@ const Origin = Union{Int, Symbol}
 const Uses = Dict{Origin, ArgumentUse}
 
 """Use without need: start of join (`record!`)."""
-const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[])
+const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[], false)
 
 """Type of each field of one closure type, by name: type of value its capture site holds (`capture_types`)."""
 const Captures = Dict{Symbol, Type}
@@ -196,8 +196,10 @@ end
 function record!(uses::Uses, key::Origin, use::ArgumentUse)::Bool
     old = get(uses, key, NO_USE)
     stored, properties, fields = union(old.stored, use.stored), union(old.properties, use.properties), union(old.fields, use.fields)
-    length(stored) == length(old.stored) && length(properties) == length(old.properties) && length(fields) == length(old.fields) && return false
-    uses[key] = ArgumentUse(stored, properties, fields)
+    written = old.written || use.written
+    grown = length(stored) > length(old.stored) || length(properties) > length(old.properties) || length(fields) > length(old.fields) || written > old.written
+    grown || return false
+    uses[key] = ArgumentUse(stored, properties, fields, written)
     return true
 end
 
@@ -209,7 +211,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
     wrapper = Base.unwrap_unionall(type)
     wrapper isa DataType || return nothing
     (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
-    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], FieldName[]) for field in fieldtypes(wrapper)]
+    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], FieldName[], false) for field in fieldtypes(wrapper)]
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
@@ -264,6 +266,21 @@ function read_fields(@nospecialize(callee::Any), name::Union{Nothing, Some{Any}}
 end
 
 """
+Operand positions that call of `!` function writes, by `types`: callable, stream, RNG and bits operands write nothing
+(`rand!(rng, d, xs)`). Run ends at first array, dict or set; other operand can be functor (`map!(f, dest, xs)`).
+Effects engine has its own rules (`Effects.written_position`).
+"""
+function written_operands(types::AbstractVector{Type})::Vector{Int}
+    found = Int[]
+    for (position, type) in pairs(types)
+        (type <: Union{Base.Callable, IO, AbstractRNG} || isbitstype(type)) && continue
+        push!(found, position)
+        type <: Union{AbstractArray, AbstractDict, AbstractSet} && break
+    end
+    return found
+end
+
+"""
 Steps of `method` with lowered `code`, `locals` and closure fields `captured` for `argument_uses`: fixed uses of
 operand origins, and links from origin to entry `key` of other methods. `targets!` gives package methods callee value
 can run.
@@ -279,14 +296,20 @@ function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, c
         # Property read (`x.name`) needs type that has property: wider type need not.
         if (callee === getproperty || callee === getfield) && length(operands) >= 2
             read = read_fields(callee, constant_value(code, locals, operands[2]), types[1])
-            use = callee === getfield ? ArgumentUse(Any[], Symbol[], read) : ArgumentUse(Any[], Symbol[read...], FieldName[])
+            use = callee === getfield ? ArgumentUse(Any[], Symbol[], read, false) : ArgumentUse(Any[], Symbol[read...], FieldName[], false)
             isempty(read) || foreach(origin -> push!(fixed, (origin, use)), held[1])
         end
         # Result annotation lowers to `convert` to constant type: argument there must fit, as in field store.
         target = callee === convert && length(operands) == 2 ? constant_value(code, locals, operands[1]) : nothing
         if !isnothing(target) && something(target) isa Type
             for origin in held[2]
-                push!(fixed, (origin, ArgumentUse(Any[something(target)], Symbol[], FieldName[])))
+                push!(fixed, (origin, ArgumentUse(Any[something(target)], Symbol[], FieldName[], false)))
+            end
+        end
+        # `!` function writes container operand: its parameters must stay exact (`push!(v, 1.5)`).
+        if callee isa Function && endswith(String(nameof(callee)), "!")
+            for position in written_operands(types), origin in held[position]
+                push!(fixed, (origin, ArgumentUse(Any[], Symbol[], FieldName[], true)))
             end
         end
         constant = constant_value(code, locals, head)

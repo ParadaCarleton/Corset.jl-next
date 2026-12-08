@@ -1030,6 +1030,10 @@ module UseCases
     struct Wrapped{V}
         items::V
     end
+    # Functor that holds array: `!` call can write it.
+    struct Scale
+        factors::Vector{Float64}
+    end
     struct Boxed{T}
         values::Set{Int}
         tag::T
@@ -1082,11 +1086,18 @@ module UseCases
     malformed(values::Set{Int}) = Vector{Int, Int}(values)
     self_assigned(values::Set{Int}) = (local callback; callback = callback; callback(values))
     self_applied(values::Set{Int}) = (local T; T = Vector{T}; T(values))
-    # Other expressions need nothing: copy, parameter-typed field, resize.
+    # Other expressions need nothing: copy, parameter-typed field.
     built(values::Set{Int}) = Entry(Set(values))
     wrapped(items::Vector{Int}) = Wrapped(items)
     shaped(items::Vector{Int}) = Shape(items)
+    # `!` call writes its first argument: directly, by `x[k] = v`, through package `!` callee; second argument stays.
     pushed(items::Vector{Int}) = (push!(items, 1); nothing)
+    assigned(table::Dict{Symbol, Int}) = (table[:a] = 1; table)
+    pushed_through(items::Vector{Int}) = pushed(items)
+    appended(items::Vector{Int}, more::Vector{Int}) = append!(items, more)
+    # `map!` writes destination after function; functor before it can be destination too, so both count.
+    painted(dest::Vector{Float64}) = map!(_ -> 0.5, dest, 1:1)
+    scaled(scale::Scale, dest::Vector{Float64}, source::Vector{Float64}) = map!(scale, dest, source)
     # Property reads: direct, through package callee, through closure capture, by `getfield`.
     read_value(entry::Entry) = entry.value
     read_untyped(entry) = entry.value
@@ -1132,7 +1143,16 @@ end
     @test isnothing(use(UseCases.overloaded, 1)) && isnothing(use(UseCases.by_name, 1))
     blind = [UseCases.by_module, UseCases.splatted, UseCases.into_vararg, UseCases.by_keyword, UseCases.nested, UseCases.each_closure, UseCases.malformed, UseCases.self_assigned, UseCases.self_applied]
     @test all(f -> isnothing(use(f, 1)), blind) && isnothing(use(UseCases.by_argument, 2)) && isnothing(use(UseCases.converted, 2))
-    @test all(f -> isnothing(use(f, 1)), [UseCases.built, UseCases.wrapped, UseCases.shaped, UseCases.pushed])
+    @test all(f -> isnothing(use(f, 1)), [UseCases.built, UseCases.wrapped, UseCases.shaped])
+    written(found::Union{Nothing, Facts.ArgumentUse})::Bool = !isnothing(found) && found.written
+    @test all(f -> written(use(f, 1)), [UseCases.pushed, UseCases.assigned, UseCases.pushed_through, UseCases.appended])
+    @test isempty(stored(use(UseCases.pushed, 1)))
+    @test isnothing(use(UseCases.appended, 2))
+    @test written(use(UseCases.painted, 1))
+    @test written(use(UseCases.scaled, 1))
+    @test written(use(UseCases.scaled, 2))
+    @test isnothing(use(UseCases.scaled, 3))
+    @test !written(use(UseCases.read_value, 1))
     property_names(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.properties
     field_names(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.fields
     @test all(f -> property_names(use(f, 1)) == [:value] && isempty(field_names(use(f, 1))), [UseCases.read_value, UseCases.read_through, UseCases.read_guarded, UseCases.read_captured])
@@ -1203,6 +1223,49 @@ end
     wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_name = true)
     @test wide(Vector{Float64}) == Vector{<:Number} && wide(Union{Nothing, Vector{Int}}) == Union{Nothing, Vector{<:Number}}
     @test wide(Vector{<:Integer}) == Vector{<:Integer} && wide(Float64) === Float64
+end
+
+@testset "widened type keeps parameters of written container" begin
+    wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_parameters = true)
+    @test wide(Vector{Float64}) == AbstractVector{Float64} && wide(Dict{Symbol, Vector{Int}}) == AbstractDict{Symbol, Vector{Int}}
+    @test wide(Union{Nothing, Vector{UInt8}}) == Union{Nothing, AbstractVector{UInt8}} && wide(Float64) === Number
+end
+
+module GapCases
+    reader(bytes::Vector{UInt8}) = readline(IOBuffer(bytes))
+    buffered(bytes) = IOBuffer(bytes)
+    wrapped(bytes::Vector{UInt8}) = buffered(bytes)
+    splatted(parts::Tuple{Vector{UInt8}}) = IOBuffer(parts...)
+    forward(count::Int) = invoke(identity, Tuple{Int}, count)
+end
+
+@testset "call gaps of widened body" begin
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} = [gap for body in values(something(Corset.Facts.call_gaps!(cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES))) for gap in body.gaps]
+    @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader), Vector{UInt8}}))
+    # Body infers on signature wider than its own: `IOBuffer` has no method for every number vector.
+    found = gaps(GapCases.reader, Tuple{typeof(GapCases.reader), AbstractVector{<:Number}})
+    @test only(found).call == Tuple{Type{IOBuffer}, AbstractVector{<:Number}}
+    @test only(found).method === only(Base.methods(GapCases.reader))
+    @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader), AbstractVector{UInt8}}))
+    # Gap in package callee body counts, at callee method.
+    @test only(gaps(GapCases.wrapped, Tuple{typeof(GapCases.wrapped), AbstractVector{<:Number}})).method === only(Base.methods(GapCases.buffered))
+    # `reader` passes `IOBuffer` value to `readline`; `buffered` returns it alone.
+    @test !only(found).returned
+    @test only(gaps(GapCases.wrapped, Tuple{typeof(GapCases.wrapped), AbstractVector{<:Number}})).returned
+    # Call of untyped package callee: lookup covers it, and `wrapped` returns its value alone.
+    wrapped_body = something(Corset.Facts.body_gaps!(cache, Corset.Facts.BodyKey(only(Base.methods(GapCases.wrapped)), Tuple{typeof(GapCases.wrapped), AbstractVector{<:Number}})))
+    @test only(wrapped_body.callees).full
+    @test only(wrapped_body.callees).returned
+    @test Corset.Facts.returned_values(Any[Expr(:call, :f), Core.ReturnNode(Core.SSAValue(1))]) == [true, false]
+    @test Corset.Facts.returned_values(Any[Expr(:call, :f), Expr(:call, :g, Core.SSAValue(1)), Core.ReturnNode(Core.SSAValue(1))]) == [false, false, false]
+    # `invoke` selects method by type it names, which inference does not check against widened argument.
+    forward = Corset.Facts.body_gaps!(cache, Corset.Facts.BodyKey(only(Base.methods(GapCases.forward)), Tuple{typeof(GapCases.forward), Number}))
+    @test something(forward).invokes
+    @test !something(Corset.Facts.body_gaps!(cache, Corset.Facts.BodyKey(only(Base.methods(GapCases.reader)), Tuple{typeof(GapCases.reader), Vector{UInt8}}))).invokes
+    # Splat call unwraps to its method lookup.
+    @test isempty(gaps(GapCases.splatted, Tuple{typeof(GapCases.splatted), Tuple{Vector{UInt8}}}))
+    @test only(gaps(GapCases.splatted, Tuple{typeof(GapCases.splatted), Tuple{AbstractVector{<:Number}}})).call == Tuple{Type{IOBuffer}, AbstractVector{<:Number}}
 end
 
 @testset "widened type opens abstract parameters" begin

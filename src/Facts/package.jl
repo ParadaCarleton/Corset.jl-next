@@ -50,7 +50,10 @@ const FieldName = Union{Symbol, Int}
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
 field, or converts it (`convert`, result annotation), to type in `stored`; or reads property of argument named in
 `properties` (`x.name`), or reads field of `fields` (`getfield(x, :name)`). Concrete type names field at position
-(`getfield(x, 1)`); other type keeps position. Computed name names every field of each concrete member. Use is direct, through closure that captures argument, or through argument of package callee.
+(`getfield(x, 1)`); other type keeps position. Computed name names every field of each concrete member. `written`:
+body passes argument to `!` function as container it writes (`push!`, `setindex!`, `map!` destination), so its
+container parameters must stay exact.
+Use is direct, through closure that captures argument, or through argument of package callee.
 Closure field has type of value its capture site holds.
 Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
@@ -59,6 +62,7 @@ struct ArgumentUse
     stored::Vector{Any}
     properties::Vector{Symbol}
     fields::Vector{FieldName}
+    written::Bool
 end
 
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
