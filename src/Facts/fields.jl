@@ -37,13 +37,14 @@ Most generic type of same shape as `type`: each concrete type becomes topmost ab
 changed parameter of invariant type becomes `<:` parameter. Leaf type (concrete, supertype `Any` alone), type with one
 value (`Type{X}`, `Val{3}`, `typeof(sum)`), `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
 With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
+Parameter stays inside bound its type declares (`declared_bounds`).
 """
 function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
     Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T), type.N} : Vararg{widened_type(type.T)}
     if type isa UnionAll
         variable = TypeVar(type.var.name, type.var.lb, widened_type(type.var.ub))
-        wider = UnionAll(variable, widened_type(type{variable}; keep_name))
-        return wider == type ? type : ordered_variables(wider)
+        wider = declared_bounds(UnionAll(variable, widened_type(type{variable}; keep_name)))
+        return wider == type ? type : wider isa UnionAll ? ordered_variables(wider) : wider
     end
     type isa Union && return Union{widened_type(type.a; keep_name), widened_type(type.b; keep_name)}
     # Type with one value (`Type{Float64}`, `Val{3}`, `typeof(sum)`) is value: no wider type holds it.
@@ -67,7 +68,16 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false)::Any
         return last(variables)
     end
     top === type && isempty(variables) && return type
-    return foldr(UnionAll, variables; init = isempty(parameters) ? top : top.name.wrapper{parameters...})
+    return declared_bounds(foldr(UnionAll, variables; init = isempty(parameters) ? top : top.name.wrapper{parameters...}))
+end
+
+"""
+`type` inside bounds its type name declares for parameters. Julia accepts `Owned{<:AbstractSet}` for
+`struct Owned{S <: AbstractSet{String}}`, but only `Owned{<:AbstractSet{String}}` has values.
+"""
+function declared_bounds(@nospecialize(type::Any))::Any
+    body = Base.unwrap_unionall(type)
+    return body isa DataType ? typeintersect(type, body.name.wrapper) : type
 end
 
 """Type names (`Core.TypeName`) inside `type` into `found`: parameters, `Union` members and bounds too."""

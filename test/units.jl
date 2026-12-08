@@ -1166,6 +1166,25 @@ end
     @test Corset.Facts.widened_type(ValueParameter.Tagged{NaN}) === ValueParameter.Tagged{NaN}
 end
 
+module BoundedParameter
+    # Parameter bound narrower than widened type: `AbstractSet{<:AbstractString}` holds no `Owned` parameter.
+    struct Owned{S <: AbstractSet{String}}
+        files::S
+    end
+    struct Linked{T, V <: AbstractVector{T}}
+        first::T
+        rest::V
+    end
+end
+
+@testset "widened type stays inside declared bounds" begin
+    (; Owned, Linked) = BoundedParameter
+    @test Corset.Facts.widened_type(Owned) === Owned && Corset.Facts.widened_type(Owned{Set{String}}) == Owned
+    @test Corset.Facts.widened_type(Vector{Owned{Set{String}}}; keep_name = true) == Vector{<:Owned}
+    # Bound that names other parameter keeps link between them.
+    @test Corset.Facts.widened_type(Linked{Int, Vector{Int}}) == (Linked{T, <:AbstractVector{T}} where {T <: Number})
+end
+
 @testset "widened type keeps type names" begin
     wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_name = true)
     @test wide(Vector{Float64}) == Vector{<:Number} && wide(Union{Nothing, Vector{Int}}) == Union{Nothing, Vector{<:Number}}
