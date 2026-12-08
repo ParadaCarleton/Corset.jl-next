@@ -1298,6 +1298,30 @@ end
     @test !only(found).ambiguous
 end
 
+module ReturnChains
+    source(bytes::Vector{UInt8}) = bytes
+    relay(bytes) = source(bytes)
+    chained(bytes) = relay(bytes)
+    ping(bytes, count) = count <= 0 ? source(bytes) : pong(bytes, count - 1)
+    pong(bytes, count) = ping(bytes, count)
+end
+
+@testset "return chain walk memoizes bodies outside cycles" begin
+    rule = Corset.Rules.OverspecifiedType
+    cache, wide = Corset.Facts.GapCache(Base.get_world_counter(), [ReturnChains]), AbstractVector{<:Number}
+    edits = IdDict{Method, Vector{rule.ArgumentEdit}}(only(Base.methods(ReturnChains.source)) => [rule.ArgumentEdit(1:1, wide)])
+    planned = rule.Planned((edits, Dict{Corset.Facts.BodyKey, Any}()))
+    key(f::Function, types::Type...) = Corset.Facts.BodyKey(only(Base.methods(f)), Tuple{typeof(f), types...})
+    walk(f::Function, types::Type...) = rule.widened_extra!(cache, key(f, types...), planned, Set{Corset.Facts.BodyKey}())
+    # `chained` returns `relay` value alone, which returns value of widened `source` alone.
+    @test walk(ReturnChains.chained, wide) == (type = wide, whole = true)
+    @test planned.extras[key(ReturnChains.relay, wide)] == wide
+    # Each cycle body meets other one: neither answer goes to memo, and walk from either finds `source` type.
+    @test walk(ReturnChains.ping, wide, Int).type == wide
+    @test !haskey(planned.extras, key(ReturnChains.pong, wide, Int))
+    @test walk(ReturnChains.pong, wide, Int).type == wide
+end
+
 @testset "widened type opens abstract parameters" begin
     @test Corset.Facts.widened_type(Vector{Real}) == AbstractVector{<:Real} && Corset.Facts.widened_type(Vector{Real}; keep_name = true) == Vector{<:Real}
     # `Any` holds mixed values on purpose; `Tuple` is covariant.
