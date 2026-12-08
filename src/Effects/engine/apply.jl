@@ -101,7 +101,7 @@ function parameter_derived(flow::Flow, method::Method, operands::AbstractVector{
 end
 
 """Union of targets of callee `nodes` at `site`, each raised to its node doubt (`caller_doubt!`)."""
-function map_nodes!(flow::Flow, nodes::Nodes, site::CallSite)::Targets
+function map_nodes!(flow::Flow, nodes::AbstractDict{Node.Type, Doubt}, site::CallSite)::Targets
     found = Targets()
     for (node, doubt) in nodes
         mapped = map_node!(flow, node, site)
@@ -139,7 +139,7 @@ stores and result now. Accesses go into `writes` and `reads`, or into callback r
 caller object (`deferred`). Vararg tuple becomes allocation at `index`. Settled round (`Flow`) skips stores: they
 change nothing there. `task`: callee is body of new task at `index` (`spawn!`), so result goes into task.
 """
-function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, summary::Summary, variant::Variant, operands::AbstractVector{Operand.Type}, defers::Bool, callees::Callees, task::Bool)::Nothing
+function apply!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, summary::Summary, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, operands::AbstractVector{Operand.Type}, defers::Bool, callees::Callees, task::Bool)::Nothing
     method = first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     site = CallSite(arguments, parameter_derived(flow, method, operands), index, summary)
@@ -172,7 +172,7 @@ record resolved makes it, since most calls have none. Only settled round (`Flow`
 first. Every round resolves records, so variants of records count as read (`summary!`). `scheduled`: task state access
 of callee is scheduler access of caller (`scheduler_access`).
 """
-function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::Union{Nothing, AbstractSet{Deferred}}, scheduled::Bool)::Nothing
+function apply_accesses!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::Union{Nothing, AbstractSet{<:Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}}}}, scheduled::Bool)::Nothing
     flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
     for callback in summary.callbacks
         record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
@@ -192,7 +192,7 @@ that maps to one of several caller objects gives `possible` write on each (`alte
 gives audited state for task state (`scheduler_access`). Default RNG read of callee that draws before reseed is draw
 of call (`draw!`).
 """
-function map_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, scheduled::Bool)::Nothing
+function map_accesses!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, site::CallSite, summary::Summary, scheduled::Bool)::Nothing
     caller_kind(kind::EffectKind.T)::EffectKind.T = scheduled && kind == EffectKind.task_local ? EffectKind.audited : kind
     for ((place, below, kind), effect) in summary.writes
         direct, objects = access_objects!(flow, site, place, below, caller_kind(kind))
@@ -242,7 +242,7 @@ Resolve callback `record` at call statement `index`: callable is fresh here, so 
 targets. Record in `seen` adds nothing: recursion through callable repeats same accesses on same targets. Instance
 that kept record took `closed_world` of variant already (`apply!`). Record keeps targets only, so no derived sources.
 """
-function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, record::Deferred, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
+function resolve!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, record::Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}}, defers::Bool, callees::Callees, seen::AbstractSet{<:Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}}})::Nothing
     record in seen && return nothing
     push!(seen, record)
     variant, arguments = record
@@ -258,7 +258,7 @@ function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, ind
 end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""
-function defer!(flow::Flow, index::Integer, record::Deferred)::Nothing
+function defer!(flow::Flow, index::Integer, record::Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}})::Nothing
     push!(get!(Vector{Deferred}, flow.callbacks, index), (first(record), map(copy, last(record))))
     return nothing
 end
@@ -267,7 +267,7 @@ end
 Whether call with callee parameter `arguments` (callable first) leaves accesses to caller: callable holds object below
 caller parameter, and no argument holds fresh object. Caller merges fresh objects of instance into one (`map_node!`).
 """
-function deferred(arguments::AbstractVector{Targets})::Bool
+function deferred(arguments::AbstractVector{<:AbstractDict{Origin.Type, Doubt}})::Bool
     any(parameter_origin, keys(first(arguments))) || return false
     return !any(targets -> any(fresh_origin, keys(targets)), arguments)
 end

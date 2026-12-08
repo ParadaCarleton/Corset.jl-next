@@ -1,3 +1,4 @@
+# corset: private
 """Machine-readable reports: Corset JSON and SARIF 2.1.0. Columns count code points; byte offsets are exact."""
 module Output
 
@@ -98,7 +99,7 @@ stale_result(key::Baseline.Key)::Dict{String, Any} = record(
 )
 
 """SARIF 2.1.0 log of `report`, produced by Corset `version`."""
-function sarif_report(report::Report, version::String)::Dict{String, Any}
+function sarif_report(report::Report, version::AbstractString)::Dict{String, Any}
     groups = Dict(string(entry.name) => string(entry.group) for entry in REGISTRY)
     names = sort!(unique([[string(diagnostic.finding.rule) for diagnostic in report.diagnostics]; isempty(report.stale) ? String[] : ["baseline"]]))
     rules = [record("id" => name, "properties" => record("group" => get(groups, name, "correctness"))) for name in names]

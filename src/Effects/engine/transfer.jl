@@ -120,7 +120,7 @@ function started(ir::CC.IRCode, index::Integer, outcome::Outcome.Type)::Union{No
 end
 
 """Add effects of `scratch` to `table`; `only_definite` skips effects with doubt."""
-function merge_accesses!(table::OriginAccesses, scratch::OriginAccesses, only_definite::Bool)::Nothing
+function merge_accesses!(table::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, scratch::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, only_definite::Bool)::Nothing
     for (key, effect) in scratch
         only_definite && level_of(effect.doubt) != Level.none && continue
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
@@ -132,7 +132,7 @@ end
 Kinds of `writes` of call statement `index` with `outcome`, at any certainty, and of holds its callees from `callees`
 leave at normal exit: lock gives synchronization, file gives IO.
 """
-function call_kinds(outcome::Outcome.Type, writes::OriginAccesses, callees::Callees, index::Integer)::Set{EffectKind.T}
+function call_kinds(outcome::Outcome.Type, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, callees::Callees, index::Integer)::Set{EffectKind.T}
     kinds = Set{EffectKind.T}(kind for (_, _, kind) in keys(writes))
     dispatched = @match outcome begin
         Outcome.Dispatch(_, _) => true
@@ -200,7 +200,7 @@ Base contract. With `typed`, store or copy into argument whose `eltype` points t
 converts stored value (`Vector{UInt8}`). C arguments are untyped pointers. Access to argument reaches its memory
 backing too (`with_backing!`), as callee access does. Writes go into `writes`.
 """
-function table!(flow::Flow, writes::OriginAccesses, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, typed::Bool)::Nothing
+function table!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, typed::Bool)::Nothing
     Base.require_one_based_indexing(arguments)
     targets(position::Integer)::Targets = union_targets(operand_targets!(flow, arguments[at]) for at in role(effects, position, length(arguments)))
     holders(position::Integer)::Targets = union_targets(operand_targets!(flow, arguments[at]) for at in role(effects, position, length(arguments)) if !typed || holds_objects!(flow, operand_type(flow.ir, arguments[at])))
@@ -230,7 +230,7 @@ Transfer call by Base contract `effects` on `arguments` (`engine.md`, Calls, ste
 that writes where contract reads: `possible` write. Argument types decide breach, so write takes their dispatch doubt.
 Contract holds for methods loaded now, so verdict is closed-world. Writes go into `writes`.
 """
-function contract!(flow::Flow, writes::OriginAccesses, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, breached::AbstractVector{<:Integer})::Nothing
+function contract!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, breached::AbstractVector{<:Integer})::Nothing
     Base.require_one_based_indexing(arguments)
     flow.closed_world = true
     table!(flow, writes, index, effects, arguments, true)
@@ -250,7 +250,7 @@ Member that never returns ends caller outside catching `try` and task body: acce
 whenever call returns.
 Accesses go into `writes` and `reads`. `task`: call runs body of new task (`apply!`).
 """
-function dispatch!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees, defers::Bool, task::Bool)::Nothing
+function dispatch!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees, defers::Bool, task::Bool)::Nothing
     variants = callees.variants[index]
     if length(variants) == 1
         variant = only(variants)
@@ -298,7 +298,7 @@ task-local storage. New task takes scope of caller, so scoped reads stay.
 const TASK_STATE = (EffectKind.default_rng, EffectKind.task_local)
 
 """Record task build of statement `index` in `writes`: build advances caller RNG to seed new task (`jl_rng_split`)."""
-split_rng!(writes::OriginAccesses, index::Integer)::Nothing = (access!(writes, unknown(NO_DOUBT), false, definite(index), EffectKind.default_rng); nothing)
+split_rng!(writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer)::Nothing = (access!(writes, unknown(NO_DOUBT), false, definite(index), EffectKind.default_rng); nothing)
 
 """Slot of `Task` that holds result of its body: `fetch` loads it."""
 const TASK_RESULT = Step.Field(:result)
@@ -310,7 +310,7 @@ Transfer call statement `index` that starts new task running body variants of `c
 its RNG from it; other reads of task state drop. Derivation advances caller RNG (`split_rng!`). Result: new task,
 which holds body result (`TASK_RESULT`). Callable holds caller objects, so no callback record waits for caller.
 """
-function spawn!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees)::Nothing
+function spawn!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees)::Nothing
     body_writes, body_reads = OriginAccesses(), OriginAccesses()
     dispatch!(flow, body_writes, body_reads, index, operands, callees, false, true)
     draws = any(variant -> summary!(callees, variant).rng.draws, callees.variants[index])
@@ -328,7 +328,7 @@ member runs. Members that never return count when none returns. Member whose `va
 by type: other instance of its method that makes access covers it.
 Blind access counts as absent beside exact one: blind spot of one member leaves write of other `possible`.
 """
-function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, methods::AbstractVector{Method}, vacant::AbstractVector{<:AbstractSet{Origin.Type}}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
+function join_accesses!(table::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, members::AbstractVector{<:AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}}, methods::AbstractVector{Method}, vacant::AbstractVector{<:AbstractSet{Origin.Type}}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
     counted = any(returns) ? returns : fill(true, length(members))
     for key in union(keys.(members)...)
         present = [member[key] for member in members if haskey(member, key)]
@@ -336,9 +336,9 @@ function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAcc
         found = isempty(exact) ? present : exact
         first_worst = reduce((first, second) -> level_of(second.doubt) > level_of(first.doubt) ? second : first, found)
         doubt = reduce(most, (effect.doubt for effect in found))
-        makes(member::OriginAccesses)::Bool = haskey(member, key) && (isempty(exact) || level_of(member[key].doubt) != Level.blind)
+        makes(member::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect})::Bool = haskey(member, key) && (isempty(exact) || level_of(member[key].doubt) != Level.blind)
         made = Base.IdSet{Method}(method for (member, method) in zip(members, methods) if makes(member))
-        covered(member::OriginAccesses, method::Method, lacks::AbstractSet{Origin.Type})::Bool = makes(member) || (first(key) in lacks && method in made)
+        covered(member::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, method::Method, lacks::AbstractSet{Origin.Type})::Bool = makes(member) || (first(key) in lacks && method in made)
         all(covered(member, method, lacks) for (member, method, lacks, count) in zip(members, methods, vacant, counted) if count) || (doubt = most(doubt, partial))
         effect = Effect(doubt, first_worst.cause, first_worst.reason)
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
@@ -347,7 +347,7 @@ function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAcc
 end
 
 """Transfer builtin call (`engine.md`, Calls, step 1); writes go into `writes`."""
-function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecialize(builtin::Any), operands::AbstractVector{Operand.Type})::Nothing
+function builtin!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, @nospecialize(builtin::Any), operands::AbstractVector{Operand.Type})::Nothing
     Base.require_one_based_indexing(operands)
     targets(position::Integer)::Targets = operand_targets!(flow, operands[position])
     if builtin === Core.getfield
@@ -437,7 +437,7 @@ Transfer write of slot of `objects` with `shape` and call `operands`: record wri
 `old` holds slot content before write; `store` puts targets into slot of declared type `slot`. Slot of type that
 points to no object holds no targets. `modify` operator call stays open. Writes of `kind` go into `writes`.
 """
-function write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type}, objects::Targets, old::Targets, store::Function, @nospecialize(slot::Any), kind::EffectKind.T)::Nothing
+function write!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type}, objects::AbstractDict{Origin.Type, Doubt}, old::AbstractDict{Origin.Type, Doubt}, store::Function, @nospecialize(slot::Any), kind::EffectKind.T)::Nothing
     Base.require_one_based_indexing(operands)
     alternative_access!(writes, objects, objects, false, definite(index), kind)
     shape.returns in (Returns.stored, Returns.object) || (access!(flow.reads, objects, false, definite(index), kind); draw!(flow, index, kind))
@@ -466,7 +466,7 @@ end
 """
 Transfer write of global binding `operands` name, into `writes`; binding that is not constant writes unknown object.
 """
-function global_write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
+function global_write!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
     found = module_global(flow, operands)
     if isnothing(found)
         write!(flow, writes, index, shape, operands, unknown(CODE_DOUBT), unknown(CODE_DOUBT), values -> store!(flow, unknown(CODE_DOUBT), nothing, values), Any, EffectKind.memory)
@@ -479,14 +479,14 @@ function global_write!(flow::Flow, writes::OriginAccesses, index::Integer, shape
 end
 
 """Result of statement `index` is fresh immutable object holding `fields` (`Pair`, named tuple)."""
-function pack!(flow::Flow, index::Integer, fields::Pair{<:Step.Type, Targets}...)::Nothing
+function pack!(flow::Flow, index::Integer, fields::Pair{<:Step.Type, <:AbstractDict{Origin.Type, Doubt}}...)::Nothing
     allocate!(flow, index)
     foreach(((step, targets),) -> store!(flow, flow.values[index], step, targets), fields)
     return nothing
 end
 
 """Transfer write of memory element or pointer target, into `writes`: first operand holds memory or pointer."""
-function element_write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
+function element_write!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
     Base.require_one_based_indexing(operands)
     objects = operand_targets!(flow, operands[1])
     slot = element_type(operand_type(flow.ir, operands[1]))
@@ -534,7 +534,7 @@ function load_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Som
 end
 
 """Store `values` into constant `field` of `object` (`Some`; `nothing` when not constant: unknown slot)."""
-function store_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Some{Any}}, values::Targets)::Nothing
+function store_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Some{Any}}, values::AbstractDict{Origin.Type, Doubt})::Nothing
     objects = operand_targets!(flow, object)
     step = isnothing(field) ? nothing : field_step(operand_type(flow.ir, object), something(field))
     if !isnothing(step) && backing_field(operand_type(flow.ir, object), something(field))
@@ -548,7 +548,7 @@ end
 """
 Transfer intrinsic call: pointer writes into `writes`, and reads; other intrinsics pass pointer operands to result.
 """
-function intrinsic!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecialize(intrinsic::Any), operands::AbstractVector{Operand.Type})::Nothing
+function intrinsic!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, @nospecialize(intrinsic::Any), operands::AbstractVector{Operand.Type})::Nothing
     Base.require_one_based_indexing(operands)
     intrinsics = Core.Intrinsics
     if haskey(ELEMENT_WRITES, intrinsic)
@@ -571,7 +571,7 @@ end
 """
 Write into `writes` and read with `doubt` below every origin of `objects` that open call at statement `index` reaches.
 """
-function open_effects!(flow::Flow, writes::OriginAccesses, index::Integer, objects::Targets, doubt::Doubt)::Nothing
+function open_effects!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, objects::Targets, doubt::Doubt)::Nothing
     effect, reached = Effect(doubt, index, ""), beneath(flow, objects)
     access!(writes, reached, true, effect, EffectKind.memory)
     access!(flow.reads, reached, true, effect, EffectKind.memory)
@@ -598,7 +598,7 @@ Transfer open call (`engine.md`, Calls, step 7) with `code` `doubt`: write into 
 result may point into operands, one direction, and to unknown object. `TaskLocalRNG` holds no object, so operand that
 is or holds one (`holds_task_rng_type`) lets call draw from default RNG of current task.
 """
-function open!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, doubt::Doubt)::Nothing
+function open!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, operands::AbstractVector{Operand.Type}, doubt::Doubt)::Nothing
     objects = union_targets(operand_targets!(flow, operand) for operand in operands)
     open_effects!(flow, writes, index, objects, doubt)
     if any(@nospecialize(operand) -> holds_task_rng_type(operand_type(flow.ir, operand), 3), operands)
@@ -616,7 +616,7 @@ doubt. Whatever method runs, IO function (`IO_FUNCTIONS`) writes each `IO` strea
 random function (`RNG_DRAWS`) draws from its `AbstractRNG` first argument. `TaskLocalRNG` holds no state: draw from it
 changes default RNG state of current task, on `unknown`.
 """
-function open_call!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type})::Nothing
+function open_call!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, operands::AbstractVector{Operand.Type})::Nothing
     Base.require_one_based_indexing(operands)
     open!(flow, writes, index, operands, open_doubt(flow, operands))
     callee = operand_constant(flow.ir, operands[1])
@@ -664,7 +664,7 @@ Sources of open type of value with `targets`: parameter of each caller place, so
 `INHERENT` for global or fresh object merge. Fresh object has concrete type: its contents decide. Value whose objects
 give no source takes its `derived` sources: type value and computed number hold no object.
 """
-function type_sources(flow::Flow, targets::Targets, derived::Sources)::Sources
+function type_sources(flow::Flow, targets::Targets, derived::Number)::Sources
     count(fresh_origin, keys(targets)) > 1 && return INHERENT
     sources = Sources(0)
     for (origin, doubt) in beneath(flow, targets)
@@ -707,7 +707,7 @@ Every origin `objects` reach through any slot; caller objects collapse to `Deep`
 Origins of `objects` keep their doubt: write below callee `Deep` place changes them. Origins in their slots are blind:
 callee may leave them unchanged.
 """
-function deep(flow::Flow, objects::Targets)::Targets
+function deep(flow::Flow, objects::AbstractDict{Origin.Type, Doubt})::Targets
     found, seen, pending = Targets(), Set{Origin.Type}(keys(objects)), collect(keys(objects))
     foreach(((origin, doubt),) -> add!(found, collapsed(origin), doubt), objects)
     while !isempty(pending)

@@ -27,13 +27,14 @@ area(sides) = norm(sides)
 """
 module ImplicitImport
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("implicit-import")
 
 """`using` statement of `file` that holds `target`, and its module path node that holds it."""
 function statement_path(file::SyntaxFile, target::Span)::Tuple{SyntaxNode, SyntaxNode}
-    holds(node::SyntaxNode) = span(file, node).first_byte <= target.first_byte <= span(file, node).last_byte
+    holds(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}) = span(file, node).first_byte <= target.first_byte <= span(file, node).last_byte
     statement = only(filter(holds, forms(file, "using")))
     return statement, only(filter(holds, children_of(statement)))
 end

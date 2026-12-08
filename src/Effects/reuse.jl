@@ -39,7 +39,7 @@ or `open` member, give `open`; else `blind` member gives `blind`. Type variable 
 pass_kind(@nospecialize(type::Any))::Pass.T = pass_kind!(IdDict{Any, Pass.T}(), type)
 
 """`pass_kind` of `type`; `memo` keeps kinds of types this traversal met: bound that parameters share answers once."""
-function pass_kind!(memo::IdDict{Any, Pass.T}, @nospecialize(type::Any))::Pass.T
+function pass_kind!(memo::AbstractDict{Any, Pass.T}, @nospecialize(type::Any))::Pass.T
     haskey(memo, type) && return memo[type]
     kinds = Set{Pass.T}()
     for member in Base.uniontypes(type)
@@ -60,7 +60,7 @@ abstract type is `open`. Struct family (`Bag{T} where T`) takes kinds of paramet
 field (`inner::T`: iteration can pass to field) and `blind` inside field type (`items::Vector{T}`); `blind` bound gives
 `blind`. Restart of one kind is deliberate. Recursion ends: bound names only types defined before its family.
 """
-function member_kind!(memo::IdDict{Any, Pass.T}, type::Type)::Pass.T
+function member_kind!(memo::AbstractDict{Any, Pass.T}, type::Type)::Pass.T
     body = Base.unwrap_unionall(type)
     stateful_iterator(body) && return Pass.stateful
     (type <: MULTI_PASS || type <: Type || isconcretetype(type)) && return Pass.multi

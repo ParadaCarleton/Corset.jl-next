@@ -32,6 +32,7 @@ exempt: Base concatenates array of arrays in one allocation, and lazy form conca
 """
 module TemporaryArray
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("temporary-array")
@@ -66,7 +67,7 @@ function single_reduction(array::ArrayLife)::Union{Nothing, ArrayEvent}
 end
 
 """Names of keyword arguments of syntax `call`; splatted keywords give their source text."""
-function keyword_names(file::SyntaxFile, call::SyntaxNode)::Vector{String}
+function keyword_names(file::SyntaxFile, call::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{String}
     names = String[]
     for argument in call_arguments(call)
         parts = kind_name(argument) == "parameters" ? children_of(argument) : kind_name(argument) in ("=", "kw") ? [argument] : SyntaxNode[]
@@ -76,18 +77,18 @@ function keyword_names(file::SyntaxFile, call::SyntaxNode)::Vector{String}
 end
 
 """Whether `node` is only argument of `call`, without keyword arguments."""
-only_argument(call::SyntaxNode, node::SyntaxNode)::Bool = (arguments = call_arguments(call); length(arguments) == 1 && only(arguments) === node)
+only_argument(call::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool = (arguments = call_arguments(call); length(arguments) == 1 && only(arguments) === node)
 
 """
 Replacement text for array `node` that reduction call takes as argument; `nothing` when no form fits. `mapping`: node
 is first argument of reduction that also takes function and source, so `f.(x)` becomes `f, x`.
 """
-function lazy_text(file::SyntaxFile, node::SyntaxNode, mapping::Bool)::Union{Nothing, String}
+function lazy_text(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, mapping::Bool)::Union{Nothing, String}
     kind = kind_name(node)
     # Generator outside sole-argument position needs its parentheses.
     parent = parent_of(node)
     sole = !isnothing(parent) && only_argument(something(parent), node)
-    generator(inner::SyntaxNode)::String = sole ? source(file, inner) : "(" * source(file, inner) * ")"
+    generator(inner::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::String = sole ? source(file, inner) : "(" * source(file, inner) * ")"
     kind == "comprehension" && return generator(only(children_of(node)))
     if kind == "call" && call_head(node) == "collect" && length(call_arguments(node)) == 1
         inner = only(call_arguments(node))
@@ -99,7 +100,7 @@ function lazy_text(file::SyntaxFile, node::SyntaxNode, mapping::Bool)::Union{Not
 end
 
 """Reduction call node of `read` and its file; `nothing` when span of `read` is no such node."""
-function reduction_call(files::AbstractDict{String, SyntaxFile}, read::ArrayEvent)::Union{Nothing, Tuple{SyntaxFile, SyntaxNode}}
+function reduction_call(files::AbstractDict{<:AbstractString, SyntaxFile}, read::ArrayEvent)::Union{Nothing, Tuple{SyntaxFile, SyntaxNode}}
     file = get(files, read.span.file, nothing)
     isnothing(file) && return nothing
     calls = [node for node in forms(file, "call") if span(file, node) == read.span && call_head(node) == string(something(read.callee))]
@@ -110,7 +111,7 @@ end
 File and argument node of reduction `call` at operand position of `read`: array at `site`. Exact `site` must be that
 node; line `site` (comprehension) needs node that can build array. `nothing` when no node fits.
 """
-function array_target(file::SyntaxFile, call::SyntaxNode, read::ArrayEvent, site::Span)::Union{Nothing, Tuple{SyntaxFile, SyntaxNode}}
+function array_target(file::SyntaxFile, call::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, read::ArrayEvent, site::Span)::Union{Nothing, Tuple{SyntaxFile, SyntaxNode}}
     isnothing(read.position) && return nothing
     # Keyword arguments can precede positional ones; operand position counts positional ones only.
     arguments = [argument for argument in call_arguments(call) if !(kind_name(argument) in ("=", "kw", "parameters"))]
@@ -125,7 +126,7 @@ end
 Fix that passes generator, iterator, or function and source to reduction `read` in place of array argument `target`
 (`array_target`). `manual` when array has no argument node, or node has no lazy form.
 """
-function lazy_fix(target::Union{Nothing, Tuple{SyntaxFile, SyntaxNode}}, read::ArrayEvent)::Fix
+function lazy_fix(target::Union{Nothing, Tuple{SyntaxFile, JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}}, read::ArrayEvent)::Fix
     reduction = something(read.callee)
     # Array runs every element call; lazy `any` skips calls after first `true`, and their effects.
     reduction in SHORT_CIRCUITS && return manual_fix("pass function and source (`$reduction(f, x)`) when element function has no effects: `$reduction` stops at first decisive element")

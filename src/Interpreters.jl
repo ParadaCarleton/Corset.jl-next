@@ -1,3 +1,4 @@
+# corset: private
 """
 Corset type inference: native inference rules over own code cache. Native cache holds what package images and earlier
 calls in session inferred, and inference result depends on cache: cached callee escapes recursion limit.
@@ -73,7 +74,7 @@ struct Interpreter <: CC.AbstractInterpreter
 end
 
 """Corset inference at `world` with native parameters."""
-Interpreter(world::UInt)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+Interpreter(world::Number)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
 
 CC.InferenceParams(interpreter::Interpreter)::CC.InferenceParams = interpreter.inference
 CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpreter.optimization
@@ -84,7 +85,7 @@ CC.cache_owner(interpreter::Interpreter)::CodeCache = interpreter.cache
 CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(interpreter.cache, CC.WorldRange(interpreter.world))
 
 """Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
-cached_code(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
+cached_code(instance::Core.MethodInstance, world::Number)::Union{Nothing, Core.CodeInstance} =
     get(CC.WorldView(CACHE(), CC.WorldRange(world)), instance, nothing)
 
 end

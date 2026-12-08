@@ -1,3 +1,4 @@
+# corset: private
 """
 `effects` stage (`effects.md`): engine verdicts (`Summaries`) give method writes, reads and result aliases; name tier
 gives per-unit records and other method facts.

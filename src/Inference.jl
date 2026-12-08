@@ -1,3 +1,4 @@
+# corset: private
 """
 `inference` stage: infer package methods on stand-in signatures (`Signatures`); map typed statements to source spans.
 
@@ -160,7 +161,7 @@ function untyped_argument(node::SyntaxNode)::Bool
 end
 
 """Argument nodes of signature `parts`: positional ones, then each keyword of keyword group."""
-argument_nodes(parts::@NamedTuple{call::SyntaxNode, arguments::Vector{SyntaxNode}, typed::Bool})::Vector{SyntaxNode} = [
+argument_nodes(parts::NamedTuple{(:call, :arguments, :typed), <:Tuple{JS.TreeNode{<:JS.AbstractSyntaxData}, AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}, Bool}})::Vector{SyntaxNode} = [
     argument for node in parts.arguments for argument in (kind_name(node) == "parameters" ? children_of(node) : [node])
 ]
 
@@ -172,7 +173,7 @@ function explicit_any(site::MethodSite, name::Symbol)::Bool
 end
 
 """Whether positional argument `node` of signature of `site` declares argument `name` as `::Any`."""
-function annotated_any(site::MethodSite, node::SyntaxNode, name::String)::Bool
+function annotated_any(site::MethodSite, node::JS.TreeNode{<:JS.AbstractSyntaxData}, name::AbstractString)::Bool
     kind = kind_name(node)
     kind in ("=", "kw", "...") && return annotated_any(site, children_of(node)[1], name)
     kind == "::" && length(children_of(node)) == 2 || return false
@@ -264,10 +265,10 @@ end
 Whether `node` spells call to `name` with `arguments` positional arguments; callee lowering inserts passes. Product
 `2x` spells call to `*`.
 """
-spells(file::SyntaxFile, node::SyntaxNode, name::Symbol, arguments::Integer)::Bool = name in LOWERED || spells_call(file, node, name, arguments)
+spells(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, name::Symbol, arguments::Integer)::Bool = name in LOWERED || spells_call(file, node, name, arguments)
 
 """Whether `node` spells call to `name` with `arguments` positional arguments in source, lowered callee too."""
-function spells_call(file::SyntaxFile, node::SyntaxNode, name::Symbol, arguments::Integer)::Bool
+function spells_call(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, name::Symbol, arguments::Integer)::Bool
     kind_name(node) == "juxtapose" && return name === :* && length(children_of(node)) == arguments
     kind_name(node) == "call" || return false
     positional = count(part -> kind_name(part) != "parameters", call_arguments(node))
@@ -293,7 +294,7 @@ end
 Node of each statement of `code` in `file`: lone node `mapped` gives statement, kept when node spells statement's call
 (`spells`) and calls of one callee map in evaluation order; `nothing` elsewhere.
 """
-function statement_nodes(code::Core.CodeInfo, mapped::AbstractVector{<:AbstractVector{SyntaxNode}}, file::SyntaxFile)::Vector{Union{Nothing, SyntaxNode}}
+function statement_nodes(code::Core.CodeInfo, mapped::AbstractVector{<:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}}, file::SyntaxFile)::Vector{Union{Nothing, SyntaxNode}}
     nodes = Union{Nothing, SyntaxNode}[nothing for _ in code.code]
     ends = Dict{Symbol, Int}()
     for (index, (statement, found)) in enumerate(zip(code.code, mapped))
@@ -465,7 +466,7 @@ Text that replaces weak value `node` of `origin` with it converted by `conversio
 cannot apply: no node or converter, weak value other than float number, product `2.0x`, or macro that rewrites code
 (`@.` would dot conversion).
 """
-function converted_text(file::SyntaxFile, node::Union{Nothing, SyntaxNode}, origin::Widening.Origin, conversion::Union{Nothing, Pair{String, String}})::Union{Nothing, String}
+function converted_text(file::SyntaxFile, node::Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}}, origin::Widening.Origin, conversion::Union{Nothing, Pair{<:AbstractString, <:AbstractString}})::Union{Nothing, String}
     (isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)) && return nothing
     kind_name(parent_of(node)) == "juxtapose" && return nothing
     all(ancestor -> kind_name(ancestor) != "macrocall" || base_macro(ancestor) in PLAIN_MACROS, ancestors(node)) || return nothing
@@ -479,7 +480,7 @@ container_text(array::Type)::String = array <: Vector ? "Vector" : array <: Matr
 const FILL_LITERALS = ("Integer", "Float", "Float32", "Bool", "Char", "HexInt", "BinInt", "OctInt")
 
 """Source text of first type parameter of `node` (`T` of `Vector{T}`); `nothing` for other syntax."""
-function type_parameter(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
+function type_parameter(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
     kind_name(node) == "curly" || return nothing
     parts = children_of(node)
     return length(parts) >= 2 ? source(file, parts[2]) : nothing
@@ -491,7 +492,7 @@ Text that builds array of construction `node` with `similar(template, T, dims)`,
 when code assigns template name or call has other form: no dimensions, `fill` value other than literal or name, or type
 without parameter syntax. Keyword call lowers to `kwcall`, which is no construction.
 """
-function rebuilt(typed::TypedCode, instance::Core.MethodInstance, construction::HardArrays.Construction, node::Union{Nothing, SyntaxNode}, template::String)::Union{Nothing, String}
+function rebuilt(typed::TypedCode, instance::Core.MethodInstance, construction::HardArrays.Construction, node::Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}}, template::AbstractString)::Union{Nothing, String}
     (isnothing(node) || !Base.isidentifier(template) || Symbol(template) in assigned_names(typed.code)) && return nothing
     file, callee, parts = typed.site.file, construction.callee, call_arguments(node)
     texts = [source(file, part) for part in parts]
@@ -547,7 +548,7 @@ end
 `iterate` calls on `Iterators.Stateful` in `typed` code of `instance`; `nodes` are its statement nodes. Call needs node
 that spells `iterate`: `for` loop lowers to `iterate` too, and its node is loop.
 """
-function stateful_iterates(typed::TypedCode, instance::Core.MethodInstance, nodes::AbstractVector{Union{Nothing, SyntaxNode}})::Vector{StatefulIterate}
+function stateful_iterates(typed::TypedCode, instance::Core.MethodInstance, nodes::AbstractVector{<:Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}}})::Vector{StatefulIterate}
     found, file, parameters = StatefulIterate[], typed.site.file, CC.sptypes_from_meth_instance(instance)
     for (statement, node) in zip(typed.code.code, nodes)
         call = statement_call(statement)
@@ -635,7 +636,7 @@ end
 Calls in typed `code` of `instance` with concrete argument types that dispatch to one method, which lies in analyzed
 files (`by_path`) or takes stand-in: statement index, signature, and whether method lies in analyzed files.
 """
-function single_calls(code::Core.CodeInfo, instance::Core.MethodInstance, by_path::AbstractDict{String, SyntaxFile})::Vector{SingleCall}
+function single_calls(code::Core.CodeInfo, instance::Core.MethodInstance, by_path::AbstractDict{<:AbstractString, SyntaxFile})::Vector{SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
     found = SingleCall[]
     for (index, statement) in enumerate(code.code)
@@ -758,7 +759,7 @@ Package shape that method store key hashes (`architecture.md`, Method store): te
 signature names no package type (piracy), and id of each method on callee of other module or on any callee (`foreign_callee`).
 Walk sees no edge to them: call in Base code can reach them. Files count by store path below project `root` (`stored_path`).
 """
-function shape(package::PackageFacts, root::String)::Vector{String}
+function shape(package::PackageFacts, root::AbstractString)::Vector{String}
     modules, named, parts = Set(package.modules), IdDict{Any, Bool}(), String[]
     for site in Iterators.flatten((package.methods, package.keyword_bodies))
         if !names_package!(named, site.method.sig, modules)

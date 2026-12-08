@@ -18,7 +18,7 @@ using ..CLI: CLI
 Whether Julia options change optimized code of files under `root`: coverage mode `coverage` or allocation mode `malloc`
 (0 off, 1 user code, 2 all code, 3 code under `tracked` path). Path test is prefix test, as Julia's.
 """
-tracking(coverage::Integer, malloc::Integer, tracked::String, root::String)::Bool =
+tracking(coverage::Integer, malloc::Integer, tracked::AbstractString, root::AbstractString)::Bool =
     any(mode -> mode in (1, 2) || (mode == 3 && (startswith(root, tracked) || startswith(tracked, root))), (coverage, malloc))
 
 """Path that coverage and allocation mode 3 track in this process; empty when none. Julia keeps option text for process life."""
@@ -37,13 +37,13 @@ session_cache()::String = get_scratch!(Base.moduleroot(@__MODULE__), "session-an
 Name prefix of crash journal directories of in-process runs on real `path`; source revision (`revision`) ends name.
 Journal outlives session, so run after Julia abort skips crash; edit makes new revision, which infers again.
 """
-journal_prefix(path::String)::String = "session-$(bytes2hex(sha256(path))[1:16])-"
+journal_prefix(path::AbstractString)::String = "session-$(bytes2hex(sha256(path))[1:16])-"
 
 """
 Note on crash of earlier session that unfinished `crash` records of journal `directory` show, as `Launch.supervise`
 prints: crash of lone inference skips it; crash beside other inferences runs each alone.
 """
-function crash_note(crash::AbstractVector{Record}, directory::String)::String
+function crash_note(crash::AbstractVector{Record}, directory::AbstractString)::String
     what = last(crash).alone ? "crashed inferring $(last(crash).label); check skips it (blind spot)" : "crashed during $(length(crash)) inferences at once; check runs each alone"
     return "corset: earlier session $what. Delete $directory to retry. Report: $(log_file(directory))"
 end
@@ -58,7 +58,7 @@ session loaded before edits, or changed at REPL prompt, loads as copy of its cur
 Crash journal outlives session: after Julia abort in inference, later checks skip crashed method until edit to analyzed
 file. Check keeps own cache (`session_cache`).
 """
-function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothing, String} = session_cache(), timings::Bool = false)::Report
+function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothing, AbstractString} = session_cache(), timings::Bool = false)::Report
     real = realpath(path)
     tracking(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log, tracked_path(), real) &&
         error("coverage or allocation tracking changes code of $real; run `corset check` in shell")

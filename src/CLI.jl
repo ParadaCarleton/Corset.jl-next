@@ -1,3 +1,4 @@
+# corset: private
 """
 Command line: `corset check | fix | baseline | explain`.
 
@@ -148,7 +149,7 @@ function argument_settings()::ArgParseSettings
 end
 
 """Enum value of `T` named by option `name` in `options`; `nothing` when option is absent."""
-(enum_option(::Type{T}, options::AbstractDict{String, Any}, name::String)::Union{Nothing, T}) where {T <: Enum} =
+(enum_option(::Type{T}, options::AbstractDict{<:AbstractString, Any}, name::AbstractString)::Union{Nothing, T}) where {T <: Enum} =
     isnothing(get(options, name, nothing)) ? nothing : only(filter(value -> string(value) == options[name], collect(instances(T))))
 
 """Docstring text of module `mod`, read from docsystem metadata; every rule module has one (test enforces)."""
@@ -158,7 +159,7 @@ function module_doc(mod::Module)::String
 end
 
 """Write documentation of rule `name` to `out`."""
-function explain(out::IO, name::String)::Int
+function explain(out::IO, name::AbstractString)::Int
     haskey(BUILTIN_DOCS, name) && (println(out, BUILTIN_DOCS[name]); return EXIT_PASS)
     index = findfirst(entry -> string(entry.name) == name, Rules.REGISTRY)
     isnothing(index) && throw(UsageError("no rule named $(repr(name))"))
@@ -170,7 +171,7 @@ function explain(out::IO, name::String)::Int
 end
 
 """Write `report` to `out` in `format`. Rendering targets buffer, so precompiled code serves every stream type."""
-function write_report(out::IO, report::Report, format::String)::Nothing
+function write_report(out::IO, report::Report, format::AbstractString)::Nothing
     buffer = IOBuffer()
     if format == "text"
         render_all(buffer, report)
@@ -189,7 +190,7 @@ end
 Arguments of `check` that runs after `fix` with `args`: command name changes, and `--tier` drops, since `check` rejects it.
 Command name comes before path, and no option value is `fix`.
 """
-function recheck_arguments(args::AbstractVector{String})::Vector{String}
+function recheck_arguments(args::AbstractVector{<:AbstractString})::Vector{String}
     checked = replace!(append!(String[], args), "fix" => "check"; count = 1)
     at = findfirst(==("--tier"), checked)
     isnothing(at) || deleteat!(checked, at:(at + 1))
@@ -217,7 +218,7 @@ end
 warnings(report::Report)::Vector{String} = String[something(warning) for warning in (off_warning(report.settings), budget_warning(report)) if !isnothing(warning)]
 
 """Effects switch of parsed `options`: `--effects` on, `--no-effects` off, neither leaves config to decide. Both throw."""
-function effects_option(options::AbstractDict{String, Any})::Union{Nothing, Bool}
+function effects_option(options::AbstractDict{<:AbstractString, Any})::Union{Nothing, Bool}
     on, off = options["effects"]::Bool, options["no-effects"]::Bool
     on && off && throw(UsageError("give one of --effects and --no-effects"))
     return on ? true : off ? false : nothing
@@ -227,7 +228,7 @@ end
 Throw `UsageError` when report file `output` cannot take report of `analyzed`: directory, missing parent directory, or
 analyzed source, also through link.
 """
-function check_output(output::String, analyzed::Analysis)::Nothing
+function check_output(output::AbstractString, analyzed::Analysis)::Nothing
     isdir(output) && throw(UsageError("--output $output is directory"))
     isdir(dirname(abspath(output))) || throw(UsageError("--output $output: no such directory"))
     # `samefile` compares device and inode, so symbolic and hard links match too.
@@ -239,7 +240,7 @@ end
 Finish `command` on `analyzed` under `settings`: write baseline, or write report in `format` to file `output`
 (`nothing`: to `out`). Return exit code.
 """
-function finish(command::String, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
+function finish(command::AbstractString, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::AbstractString, output::Union{Nothing, AbstractString})::Int
     if command == "baseline"
         warning = off_warning(settings)
         isnothing(warning) || println(err, warning)
@@ -261,7 +262,7 @@ end
 Exit code of `command` on path `path` with parsed `options`, level `flags` and command line `args`, as `execute` runs
 it; `cache` is `nothing` when off. Stage times go to `timings` unless `nothing`.
 """
-function run_command(command::String, path::String, options::AbstractDict{String, Any}, flags::Flags, args::AbstractVector{String}, launch::Bool, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, @nospecialize(out::IO), @nospecialize(err::IO))::Int
+function run_command(command::AbstractString, path::String, options::AbstractDict{<:AbstractString, Any}, flags::Flags, args::AbstractVector{<:AbstractString}, launch::Bool, cache::Union{Nothing, AbstractString}, journal::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink}, @nospecialize(out::IO), @nospecialize(err::IO))::Int
     output = get(options, "output", nothing)::Union{Nothing, String}
     target = launch ? Engine.load_target(path, flags) : nothing
     if !isnothing(target)
@@ -296,7 +297,7 @@ end
 Install Claude Code skill into configuration directory of environment `env` (`Skill`), and print outcome. Pkg runs
 same install on each new version; command covers version already in depot. Kept, missing or read-only target fails.
 """
-function install_skill(out::IO, err::IO, env::AbstractDict{String, String})::Int
+function install_skill(out::IO, err::IO, env::AbstractDict{<:AbstractString, <:AbstractString})::Int
     config = Skill.config_directory(env)
     outcome = Skill.install_skill(Skill.SOURCE, config)
     done = outcome in (Skill.installed, Skill.current)
@@ -313,7 +314,7 @@ unless cache holds analysis for that process; native abort reruns it (`Launch.su
 environment must load package from its root: relaunched process and tests. Relaunched process gets crash `journal`,
 and `loading` time of Corset, which `--timings` prints first.
 """
-function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecialize(err::IO); launch::Bool, cache::Union{Nothing, String}, journal::Union{Nothing, String} = nothing, loading::Union{Nothing, Timing} = nothing)::Int
+function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecialize(err::IO); launch::Bool, cache::Union{Nothing, AbstractString}, journal::Union{Nothing, AbstractString} = nothing, loading::Union{Nothing, Timing} = nothing)::Int
     try
         levels, deny_warnings, rest = level_flags(args)
         parsed = parse_args(rest, argument_settings())

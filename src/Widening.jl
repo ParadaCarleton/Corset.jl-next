@@ -1,3 +1,4 @@
+# corset: private
 """
 `inference` stage scan for weak values that widen input types (`type-disruption`, `intermediate-widening`).
 
@@ -77,7 +78,7 @@ end
 swapped(@nospecialize(type::Any))::Any = swapped!(IdDict{TypeVar, TypeVar}(), type)
 
 """`swapped` of `type`; `variables` maps each type variable to one with swapped bounds."""
-function swapped!(variables::IdDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
+function swapped!(variables::AbstractDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
     type === FloatStandIn && return Float64
     type isa TypeVar && return get(variables, type, type)
     if type isa Union
@@ -351,7 +352,7 @@ end
 Typed code of `instance` with each of `swaps` applied to copy of lowered code; `nothing` when inference gives none.
 Adds compiler edges of inference to `edges`.
 """
-function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{Swap})::Union{Nothing, Core.CodeInfo}
+function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{<:NamedTuple{(:index, :position, :value), <:Tuple{Number, Number, Any}}})::Union{Nothing, Core.CodeInfo}
     interpreter = Interpreter(Base.get_world_counter())
     source = CC.retrieve_code_info(instance, CC.get_inference_world(interpreter))
     isnothing(source) && return nothing
@@ -551,7 +552,7 @@ end
 Push ids of SSA values and slots that `argument` of typed code reads to `values` and `slots`; whether it reads static
 parameter in `lengths`. Assignment reads its value only.
 """
-function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::BitSet)::Bool
+function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::AbstractSet{<:Number})::Bool
     argument isa Core.SSAValue && (push!(values, argument.id); return false)
     argument isa Core.SlotNumber && (push!(slots, argument.id); return false)
     argument isa Expr || return false

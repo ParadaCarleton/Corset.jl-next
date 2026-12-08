@@ -1,3 +1,4 @@
+# corset: private
 """
 Package code precompile workload runs package stages, rules and `inference` stage on: arithmetic, loops, indexing,
 reductions, broadcasting, matrices, structs, iterator and array interfaces, and function arguments.

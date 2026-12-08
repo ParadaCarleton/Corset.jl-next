@@ -170,7 +170,7 @@ const BLAS_EFFECTS = merge(BLAS_LAPACK_EFFECTS, BLAS_HAND_EFFECTS)
 Whether shared library `library` is BLAS library: libblastrampoline, which LinearAlgebra calls, or OpenBLAS behind it.
 Name may carry version and platform suffix (`libblastrampoline.so.5`, `libblastrampoline-5.dll`).
 """
-blas_library(library::String)::Bool = occursin(r"^lib(blastrampoline|openblas64_)([.-]\d+)*(\.(so|dylib|dll)(\.\d+)*)?$", basename(library))
+blas_library(library::AbstractString)::Bool = occursin(r"^lib(blastrampoline|openblas64_)([.-]\d+)*(\.(so|dylib|dll)(\.\d+)*)?$", basename(library))
 
 """
 Documented behavior of Base function (`engine.md`, Calls, step 6): `effects` on arguments; `callback` when function
@@ -335,7 +335,7 @@ Instances of methods call with argument `types` can reach in `world`, as native 
 (`specialized`); `nothing` past `limit` methods. Union arguments that native inference splits give instance per
 member combination, so library cache closure keys (native edges) name them.
 """
-function dispatch(types::AbstractVector{Any}, world::UInt, limit::Integer)::Union{Nothing, Vector{Core.MethodInstance}}
+function dispatch(types::AbstractVector{Any}, world::Number, limit::Integer)::Union{Nothing, Vector{Core.MethodInstance}}
     matches = Base._methods_by_ftype(Tuple{types...}, limit, world)
     matches isa Vector || return nothing
     # CC takes `Vector{Any}`; `convert` returns `types` itself when it is one.
@@ -354,7 +354,7 @@ can be nested constant expression (`cglobal((:name, library))`), so operand type
 than `tuple` with `Rest` operands stays unresolved. Call of `FunctionStandIn` is open dispatch: it stands for any
 function. `threading_run(fun, static)` of `@threads` runs `fun(thread)` in tasks (`spawn_call`).
 """
-function resolve(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::UInt, limit::Integer)::Outcome.Type
+function resolve(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::Number, limit::Integer)::Outcome.Type
     Base.require_one_based_indexing(operands)
     callee = @match first(operands) begin
         Operand.Value(value) => constant(ir, value)
@@ -472,7 +472,7 @@ Resolution of `_apply_iterate` call: callee and spread `arguments` become operan
 per position until first `Rest`; tuple or array of unknown length gives `Rest`, `Dims` (`NTuple{N, Int} where N`)
 included. Other collections run `iterate` methods, so call stays unresolved.
 """
-function spread_call(ir::CC.IRCode, arguments::AbstractVector{Operand.Type}, world::UInt, limit::Integer)::Outcome.Type
+function spread_call(ir::CC.IRCode, arguments::AbstractVector{Operand.Type}, world::Number, limit::Integer)::Outcome.Type
     Base.require_one_based_indexing(arguments)
     operands = Operand.Type[first(arguments)]
     for argument in arguments[2:end]
@@ -496,7 +496,7 @@ end
 Resolution of `Core.invoke(f, T, args...)`: method `T` selects, specialized to argument types. Selector that is not
 constant (`Tuple{typeof(x)}`) can select any method of `f`: contract of `f` covers them all, else call is unresolved.
 """
-function invoke_call(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::UInt)::Outcome.Type
+function invoke_call(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::Number)::Outcome.Type
     Base.require_one_based_indexing(operands)
     called = Operand.Type[operands[2]; operands[4:end]]
     types = Any[operand_type(ir, operand) for operand in called]
@@ -555,7 +555,7 @@ Resolution of call that starts task running callable first of `operands` (`engin
 instances of body call on argument `types`, callable first. Body takes no operand past callable that `types` lack.
 `nothing` when dispatch leaves body open or finds no method, or callable is stand-in: caller resolves call as before.
 """
-function spawn_call(operands::AbstractVector{Operand.Type}, types::AbstractVector{Any}, world::UInt, limit::Integer)::Union{Nothing, Outcome.Type}
+function spawn_call(operands::AbstractVector{Operand.Type}, types::AbstractVector{Any}, world::Number, limit::Integer)::Union{Nothing, Outcome.Type}
     Base.require_one_based_indexing(operands)
     (any(is_rest, operands) || first(types) === FunctionStandIn) && return nothing
     instances = dispatch(types, world, limit)
@@ -614,7 +614,7 @@ end
 Resolution of statement `index` of `ir`: call or foreign call outcome; `nothing` for other statements. Build of task
 in `started` (`started_tasks`) runs its body (`spawn_call`). IR before inlining holds no `:invoke` statement.
 """
-function statement_outcome(ir::CC.IRCode, index::Integer, world::UInt, limit::Integer, started::BitSet)::Union{Nothing, Outcome.Type}
+function statement_outcome(ir::CC.IRCode, index::Integer, world::Number, limit::Integer, started::AbstractSet{<:Number})::Union{Nothing, Outcome.Type}
     statement = ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :foreigncall && return foreign_outcome(statement)

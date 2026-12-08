@@ -11,7 +11,7 @@ end
 Accesses of `table` on places caller can see, strongest effect per place and kind. Memory access takes kind of
 audited `method` or of its path in instance with IR `ir` (`place_kind`).
 """
-function exported_effects(ir::CC.IRCode, method::Method, table::OriginAccesses)::Accesses
+function exported_effects(ir::CC.IRCode, method::Method, table::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect})::Accesses
     found = Accesses()
     for ((origin, below, kind), effect) in table
         place = access_place(origin)
@@ -30,7 +30,7 @@ node_of(origin::Origin.Type)::Node.Type = @match origin begin
 end
 
 """Nodes of `targets`."""
-nodes_of(targets::Targets)::Nodes = Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
+nodes_of(targets::AbstractDict{Origin.Type, Doubt})::Nodes = Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
 
 """
 Fresh objects caller can reach after call: from result, from stores into caller objects and globals, and from slots of
@@ -110,7 +110,7 @@ stores of exported objects, result, release balance (`balance!`) and default RNG
 `site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
 reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
+function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::NamedTuple{(:through, :direct), <:Tuple{AbstractVector{Method}, Number}})::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
     rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)

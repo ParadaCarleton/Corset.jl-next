@@ -35,6 +35,7 @@ Block with `@label` after exit passes, since `@goto` can reach it.
 """
 module Unreachable
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = :unreachable
@@ -62,7 +63,7 @@ function pure(node::SyntaxNode)::Bool
 end
 
 """Conditions of `if` chain at `node`: `if` condition, then each `elseif` condition."""
-function chain_conditions(node::SyntaxNode)::Vector{SyntaxNode}
+function chain_conditions(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{SyntaxNode}
     links = [node]
     while length(children_of(links[end])) == 3 && kind_name(children_of(links[end])[3]) == "elseif"
         push!(links, children_of(links[end])[3])
@@ -71,7 +72,7 @@ function chain_conditions(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Findings for conditions equal to earlier condition of same chain, with only pure conditions from earlier one on."""
-function repeated_conditions(file::SyntaxFile, node::SyntaxNode)::Vector{Finding}
+function repeated_conditions(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{Finding}
     found, seen = Finding[], Dict{String, SyntaxNode}()
     for condition in chain_conditions(node)
         # Impure condition may change state that later conditions read.
@@ -96,7 +97,7 @@ end
 Exit that `statement` makes in `block`, or `nothing`. Top-level code and module body run each statement apart,
 so only throwing calls leave them.
 """
-function exit_name(block::SyntaxNode, statement::SyntaxNode)::Union{Nothing, String}
+function exit_name(block::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, String}
     apart = kind_name(block) == "toplevel" || kind_name(parent_of(block)) == "module"
     kind_name(statement) in JUMPS && return apart ? nothing : kind_name(statement)
     head = call_head(statement)
@@ -107,7 +108,7 @@ end
 Finding for first statement after exit in `block`; `nothing` when none, or when `@label` follows exit.
 `labels` holds sorted first bytes of `@label` calls.
 """
-function after_exit(file::SyntaxFile, block::SyntaxNode, labels::AbstractVector{<:Integer})::Union{Nothing, Finding}
+function after_exit(file::SyntaxFile, block::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, labels::AbstractVector{<:Integer})::Union{Nothing, Finding}
     statements = children_of(block)
     index = findfirst(statement -> !isnothing(exit_name(block, statement)), statements)
     (isnothing(index) || index == length(statements)) && return nothing

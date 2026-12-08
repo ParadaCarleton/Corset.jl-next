@@ -42,6 +42,7 @@ names array (top-level method of any analyzed file for global array), or `try` a
 """
 module PushLoop
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("push-loop")
@@ -53,7 +54,7 @@ const EXITS = ("return", "break", "continue")
 const SCOPES = ("function", "->", "do", "let", "macro")
 
 """Names that `where` clauses of signature `node` bind: `T` of `where T`, `where {T <: Real, S}`."""
-function where_names(node::SyntaxNode)::Vector{String}
+function where_names(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{String}
     kind_name(node) in ("where", "::") || return String[]
     found = where_names(children_of(node)[1])
     kind_name(node) == "where" || return found
@@ -65,13 +66,13 @@ function where_names(node::SyntaxNode)::Vector{String}
 end
 
 """Whether Base binds `name` to type."""
-base_type(name::String)::Bool = (symbol = Symbol(name); isdefined(Base, symbol) && !Base.isdeprecated(Base, symbol) && getglobal(Base, symbol) isa Type)
+base_type(name::AbstractString)::Bool = (symbol = Symbol(name); isdefined(Base, symbol) && !Base.isdeprecated(Base, symbol) && getglobal(Base, symbol) isa Type)
 
 """
 Whether `node` names type: curly type, `where` parameter of enclosing method, type `defined` in analyzed files, or Base
 type whose name is not in `bound`.
 """
-function type_name(node::SyntaxNode, defined::AbstractSet{String}, bound::AbstractSet{String})::Bool
+function type_name(node::SyntaxNode, defined::AbstractSet{<:AbstractString}, bound::AbstractSet{<:AbstractString})::Bool
     kind_name(node) == "curly" && return true
     name = identifier_name(node)
     isnothing(name) && return false
@@ -84,7 +85,7 @@ end
 Element type text of empty array `node`: `T[]` and `Vector{T}()` give `T`; `[]` and `Vector()` give `Any`. `nothing`
 for other value.
 """
-function element_text(file::SyntaxFile, node::SyntaxNode, defined::AbstractSet{String}, bound::AbstractSet{String})::Union{Nothing, String}
+function element_text(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, defined::AbstractSet{<:AbstractString}, bound::AbstractSet{<:AbstractString})::Union{Nothing, String}
     kind, children = kind_name(node), children_of(node)
     kind == "vect" && isempty(children) && return "Any"
     kind == "ref" && length(children) == 1 && type_name(children[1], defined, bound) && return source(file, children[1])
@@ -104,7 +105,7 @@ function target_name(node::SyntaxNode)::Union{Nothing, SyntaxNode}
 end
 
 """Push statement `node` and filter condition: `push!(out, v)`, `if c; push!(out, v); end` or `c && push!(out, v)`."""
-function pushed(node::SyntaxNode)::Union{Nothing, Tuple{SyntaxNode, Union{Nothing, SyntaxNode}}}
+function pushed(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, Tuple{SyntaxNode, Union{Nothing, SyntaxNode}}}
     kind, children = kind_name(node), children_of(node)
     call_head(node) == "push!" && return (node, nothing)
     kind == "&&" && length(children) == 2 && call_head(children[2]) == "push!" && return (children[2], children[1])
@@ -134,10 +135,10 @@ end
 root_name(node::SyntaxNode)::Union{Nothing, String} = kind_name(node) == "." ? root_name(children_of(node)[1]) : identifier_name(node)
 
 """Base name that `node` names (`base_name`) when `bound` lacks its leftmost name: package can define own `Base`."""
-trusted_name(node::SyntaxNode, bound::AbstractSet{String})::Union{Nothing, String} = root_name(node) in bound ? nothing : base_name(node)
+trusted_name(node::SyntaxNode, bound::AbstractSet{<:AbstractString})::Union{Nothing, String} = root_name(node) in bound ? nothing : base_name(node)
 
 """Identifier names in `nodes` and their descendants."""
-names_in(nodes::AbstractVector{SyntaxNode})::Set{String} = Set(identifier_name(leaf) for node in nodes for leaf in descendants(node) if !isnothing(identifier_name(leaf)))
+names_in(nodes::AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}})::Set{String} = Set(identifier_name(leaf) for node in nodes for leaf in descendants(node) if !isnothing(identifier_name(leaf)))
 
 """
 First byte of each binding of each name in `file`, sorted: parameters and assignments once, updates (`x += 1`) twice,
@@ -158,16 +159,16 @@ function binding_positions(file::SyntaxFile)::Dict{String, Vector{Int}}
 end
 
 """Bindings of `name` inside `root`, from `binding_positions`."""
-function binding_count(file::SyntaxFile, positions::AbstractDict{String, <:AbstractVector{<:Integer}}, root::SyntaxNode, name::String)::Int
+function binding_count(file::SyntaxFile, positions::AbstractDict{<:AbstractString, <:AbstractVector{<:Integer}}, root::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, name::AbstractString)::Int
     found, whole = get(positions, name, Int[]), span(file, root)
     return max(0, searchsortedlast(found, whole.last_byte) - searchsortedfirst(found, whole.first_byte) + 1)
 end
 
 """Outermost scope around `node` whose locals closure can capture; `nothing` at top level, where names are globals."""
-scope_root(node::SyntaxNode)::Union{Nothing, SyntaxNode} = (scopes = filter(ancestor -> kind_name(ancestor) in SCOPES, ancestors(node)); isempty(scopes) ? nothing : last(scopes))
+scope_root(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, SyntaxNode} = (scopes = filter(ancestor -> kind_name(ancestor) in SCOPES, ancestors(node)); isempty(scopes) ? nothing : last(scopes))
 
 """Captured `names` that scope `root` binds twice: comprehension closure boxes them. Closure never boxes global."""
-boxed(file::SyntaxFile, positions::AbstractDict{String, <:AbstractVector{<:Integer}}, root::Union{Nothing, SyntaxNode}, names::AbstractSet{String})::Vector{String} =
+boxed(file::SyntaxFile, positions::AbstractDict{<:AbstractString, <:AbstractVector{<:Integer}}, root::Union{Nothing, JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, names::AbstractSet{<:AbstractString})::Vector{String} =
     isnothing(root) ? String[] : sort!([name for name in names if binding_count(file, positions, root, name) > 1])
 
 """Kinds of code that can run after it is defined: closure and generator bodies."""
@@ -190,7 +191,7 @@ function deferred_names(file::SyntaxFile)::Deferred
 end
 
 """Whether deferred code in scope `root` outside `loop` names `target`; code around loop runs loop and is no reader."""
-function read_elsewhere(index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::String)::Bool
+function read_elsewhere(index::AbstractDict{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, <:AbstractDict{<:AbstractString, <:AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}}}, root::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, target::AbstractString)::Bool
     around = ancestors(loop)
     return any(reader -> !any(ancestor -> ancestor === reader, around), get(get(index, root, Dict{String, Vector{SyntaxNode}}()), target, SyntaxNode[]))
 end
@@ -206,11 +207,11 @@ function declared_globals(file::SyntaxFile)::IdDict{SyntaxNode, Set{String}}
 end
 
 """Whether `target` names global in scope `root` of loop: loop at top level, or `global` declaration in scope names it."""
-global_target(globals::IdDict{SyntaxNode, <:AbstractSet{String}}, root::Union{Nothing, SyntaxNode}, target::String)::Bool =
+global_target(globals::AbstractDict{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, <:AbstractSet{<:AbstractString}}, root::Union{Nothing, JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, target::AbstractString)::Bool =
     isnothing(root) || target in get(globals, root, Set{String}())
 
 """Whether `try` between `loop` and its scope `root` can catch throw inside loop."""
-function guarded(loop::SyntaxNode, root::SyntaxNode)::Bool
+function guarded(loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, root::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     around = ancestors(loop)
     inside = something(findfirst(ancestor -> ancestor === root, around)) - 1
     return any(ancestor -> kind_name(ancestor) == "try", @view(around[1:inside]))
@@ -240,7 +241,7 @@ const RANGES = ("UnitRange", "StepRange")
 const BITS = ("Bool", "Char", "Int", "Int8", "Int16", "Int32", "Int64", "Int128", "UInt", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128", "Float16", "Float32", "Float64")
 
 """Annotation of parameter `name` in signature `parts` of method; `nothing` when none binds `name` with type."""
-function parameter_annotation(parts::NamedTuple, name::String)::Union{Nothing, SyntaxNode}
+function parameter_annotation(parts::NamedTuple, name::AbstractString)::Union{Nothing, SyntaxNode}
     for argument in parts.arguments, parameter in (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
         node = kind_name(parameter) in ("=", "kw") ? children_of(parameter)[1] : parameter
         kind_name(node) == "::" && length(children_of(node)) == 2 && identifier_name(children_of(node)[1]) == name && return children_of(node)[2]
@@ -258,7 +259,7 @@ const TYPE_NAMES = (ONE_BASED..., BITS..., PER_VALUE..., "Base")
 Whether one of `names` is parameter of method around `loop` with `PER_VALUE` annotation. Method compiles once for all
 such values; comprehension closure capturing one compiles once per value.
 """
-function captures_per_value(loop::SyntaxNode, names::AbstractSet{String}, bound::AbstractSet{String})::Bool
+function captures_per_value(loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, names::AbstractSet{<:AbstractString}, bound::AbstractSet{<:AbstractString})::Bool
     for ancestor in ancestors(loop)
         parts = kind_name(ancestor) == "function" ? signature(ancestor) : nothing
         isnothing(parts) && continue
@@ -272,7 +273,7 @@ function captures_per_value(loop::SyntaxNode, names::AbstractSet{String}, bound:
 end
 
 """Annotation of parameter `node` of method around `loop`, when method never rebinds it; else `nothing`."""
-function stable_annotation(file::SyntaxFile, positions::AbstractDict{String, <:AbstractVector{<:Integer}}, loop::SyntaxNode, node::SyntaxNode)::Union{Nothing, SyntaxNode}
+function stable_annotation(file::SyntaxFile, positions::AbstractDict{<:AbstractString, <:AbstractVector{<:Integer}}, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, node::SyntaxNode)::Union{Nothing, SyntaxNode}
     name = identifier_name(node)
     method = findfirst(ancestor -> kind_name(ancestor) == "function", ancestors(loop))
     (isnothing(name) || isnothing(method)) && return nothing
@@ -283,16 +284,16 @@ function stable_annotation(file::SyntaxFile, positions::AbstractDict{String, <:A
 end
 
 """Head name of `annotation` (`trusted_name`): `Vector` for `Vector{Int}`."""
-annotation_head(annotation::SyntaxNode, bound::AbstractSet{String})::Union{Nothing, String} = trusted_name(kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound)
+annotation_head(annotation::SyntaxNode, bound::AbstractSet{<:AbstractString})::Union{Nothing, String} = trusted_name(kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound)
 
 """Whether `annotation` names `BITS` type without parameters (`trusted_name`): `MutableInteger{Int}` is not."""
-bits_type(annotation::SyntaxNode, bound::AbstractSet{String})::Bool = kind_name(annotation) != "curly" && trusted_name(annotation, bound) in BITS
+bits_type(annotation::SyntaxNode, bound::AbstractSet{<:AbstractString})::Bool = kind_name(annotation) != "curly" && trusted_name(annotation, bound) in BITS
 
 """
 Whether `node` is number or character literal of bits type, or parameter typed `BITS` that method around `loop` never
 rebinds. Integer literal past `Int128` parses as mutable `BigInt`.
 """
-function bits_value(file::SyntaxFile, index::FileIndex, loop::SyntaxNode, node::SyntaxNode)::Bool
+function bits_value(file::SyntaxFile, index::FileIndex, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, node::SyntaxNode)::Bool
     kind_name(node) == "char" && return true
     kind_name(node) in Facts.LITERAL_LEAVES && return isbits(node.val)
     annotation = stable_annotation(file, index.positions, loop, node)
@@ -300,7 +301,7 @@ function bits_value(file::SyntaxFile, index::FileIndex, loop::SyntaxNode, node::
 end
 
 """`ONE_BASED` head that tells how loop `source` iterates: `UnitRange` for range literal, or head of `stable_annotation`."""
-function source_head(file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode)::Union{Nothing, String}
+function source_head(file::SyntaxFile, index::FileIndex, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, source::SyntaxNode)::Union{Nothing, String}
     call_head(source) == ":" && return "UnitRange"
     annotation = stable_annotation(file, index.positions, loop, source)
     head = isnothing(annotation) ? nothing : annotation_head(annotation, index.bound)
@@ -311,7 +312,7 @@ end
 Whether no code can change length of loop `source`: `FIXED` parameter, range parameter over `BITS` types, or range
 literal whose bounds are each `bits_value`. Range over `BigInt` or mutable `Integer` changes length when bound changes.
 """
-function fixed_length(file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode)::Bool
+function fixed_length(file::SyntaxFile, index::FileIndex, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, source::SyntaxNode)::Bool
     call_head(source) == ":" && return all(limit -> bits_value(file, index, loop, limit), call_arguments(source))
     annotation = stable_annotation(file, index.positions, loop, source)
     isnothing(annotation) && return false
@@ -327,7 +328,7 @@ replaced code, closure names `target` (comprehension runs before assignment, so 
 can see partial `target`, or closure boxes captured local. Global `target` (`global_target`) gets manual fix: code
 can read global by computed name, as `getglobal(@__MODULE__, Symbol("out"))` does, which no name index sees.
 """
-function comprehension_fix(file::SyntaxFile, index::FileIndex, target::String, empty::SyntaxNode, loop::SyntaxNode, text::String, filtered::Bool, source_node::SyntaxNode, captured::AbstractSet{String})::Fix
+function comprehension_fix(file::SyntaxFile, index::FileIndex, target::AbstractString, empty::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, text::String, filtered::Bool, source_node::SyntaxNode, captured::AbstractSet{<:AbstractString})::Fix
     replaced = Span(file.path, span(file, empty).first_byte, span(file, loop).last_byte, Precision.exact)
     isempty(comments_in(file, replaced.first_byte:replaced.last_byte)) || return manual_fix("replace loop with `$text`; keep its comments by hand")
     root = scope_root(loop)
@@ -342,7 +343,7 @@ function comprehension_fix(file::SyntaxFile, index::FileIndex, target::String, e
 end
 
 """Finding for `loop` when `assignment` before it assigns empty array that loop fills; `index` of `file`."""
-function push_finding(file::SyntaxFile, index::FileIndex, assignment::SyntaxNode, loop::SyntaxNode, defined::AbstractSet{String})::Union{Nothing, Finding}
+function push_finding(file::SyntaxFile, index::FileIndex, assignment::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, loop::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, defined::AbstractSet{<:AbstractString})::Union{Nothing, Finding}
     kind_name(assignment) == "=" || return nothing
     target, empty = target_name(children_of(assignment)[1]), children_of(assignment)[2]
     isnothing(target) && return nothing

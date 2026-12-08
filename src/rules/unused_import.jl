@@ -29,24 +29,25 @@ bare `using` that brings no used name. Removed import can break code outside pac
 """
 module UnusedImport
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("unused-import")
 
 """`:` node of `using X: a` or `import X: a`, always only child; `nothing` for `import A, B.C`."""
-function colon_of(statement::SyntaxNode)::Union{Nothing, SyntaxNode}
+function colon_of(statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, SyntaxNode}
     head = first(children_of(statement))
     return kind_name(head) == ":" ? head : nothing
 end
 
 """Module path nodes of `statement` that each bind name: those after `:` in `using X: a`, else every path."""
-function bound_paths(statement::SyntaxNode)::Vector{SyntaxNode}
+function bound_paths(statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{SyntaxNode}
     colon = colon_of(statement)
     return collect(isnothing(colon) ? children_of(statement) : children_of(colon)[2:end])
 end
 
 """Name module path node `path` binds, `@` included for macro."""
-function bound_name(file::SyntaxFile, path::SyntaxNode)::Symbol
+function bound_name(file::SyntaxFile, path::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Symbol
     leaf = last(children_of(path))
     return Symbol(kind_name(leaf) == "MacroName" ? "@" : "", source(file, leaf))
 end
@@ -55,7 +56,7 @@ end
 Whether `path` of `statement` binds package module statement loads: `import X`, `import X as Y`, `using X: X`.
 Such import may exist only to load package, as `import MKL` switches BLAS backend.
 """
-function binds_package(file::SyntaxFile, statement::SyntaxNode, path::SyntaxNode)::Bool
+function binds_package(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, path::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     colon = colon_of(statement)
     loaded = isnothing(colon) ? path : first(children_of(colon))
     kind_name(loaded) == "as" && (loaded = first(children_of(loaded)))
@@ -65,7 +66,7 @@ function binds_package(file::SyntaxFile, statement::SyntaxNode, path::SyntaxNode
 end
 
 """Packages `statement` of `file` loads, by first name of module path: `X` for `using X.Inner: a`; relative path loads none."""
-function loaded_packages(file::SyntaxFile, statement::SyntaxNode)::Vector{String}
+function loaded_packages(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{String}
     colon = colon_of(statement)
     paths, found = isnothing(colon) ? children_of(statement) : children_of(colon)[1:1], String[]
     for path in paths
@@ -76,14 +77,14 @@ function loaded_packages(file::SyntaxFile, statement::SyntaxNode)::Vector{String
 end
 
 """Manual fix that removes import, unless loading `packages` has intended effect."""
-load_fix(packages::AbstractVector{String})::Fix = manual_fix("remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect")
+load_fix(packages::AbstractVector{<:AbstractString})::Fix = manual_fix("remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect")
 
 """
 Fix removing `unused` paths of `statement`: rewrite with kept paths, or delete lines of statement with none kept.
 Manual when unused path binds package, or when deleted statement is only import of file role that loads package in
 `sole`: load effects may be intended.
 """
-function removal_fix(file::SyntaxFile, statement::SyntaxNode, unused::AbstractVector{SyntaxNode}, sole::AbstractSet{Tuple{Role.T, String}})::Fix
+function removal_fix(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, unused::AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, sole::AbstractSet{<:Tuple{Role.T, AbstractString}})::Fix
     loads = [source(file, path) for path in unused if binds_package(file, statement, path)]
     isempty(loads) || return load_fix(loads)
     kept = [path for path in bound_paths(statement) if !any(node -> node === path, unused)]
@@ -103,7 +104,7 @@ end
 Finding for `imported` statement of `file` with names its module never uses; `nothing` when all are used. `sole` holds
 packages only one import of file role loads.
 """
-function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{Tuple{Role.T, String}})::Union{Nothing, Finding}
+function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{<:Tuple{Role.T, AbstractString}})::Union{Nothing, Finding}
     statement = only(node for kind in ("using", "import") for node in forms(file, kind) if span(file, node) == imported.statement)
     used = Set(first.(imported.uses))
     # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.

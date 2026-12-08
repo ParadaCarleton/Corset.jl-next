@@ -561,7 +561,7 @@ function exclusive(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVecto
     domtree, tree = CC.construct_domtree(ir.cfg.blocks), broadcast_tree(walk, index)
     before(user::Integer)::Bool = block_of(user) == body ? user < index : CC.dominates(domtree, block_of(user), body)
     # Kept: view (`:derived`), escape but return, or join into `φC` node.
-    function kept(user::Integer, found::Union{Symbol, Classified})::Bool
+    function kept(user::Integer, found::Union{Symbol, AbstractVector{<:Tuple{ArrayEventKind.T, Coverage.T, AbstractVector{<:Number}}}})::Bool
         found isa Symbol && return found === :derived
         returned = ir.stmts[user][:stmt] isa Core.ReturnNode
         return any(((kind, _, _),) -> kind == ArrayEventKind.joined || (kind == ArrayEventKind.escape && !returned), found)

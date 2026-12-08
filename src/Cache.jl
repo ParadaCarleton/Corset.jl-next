@@ -1,3 +1,4 @@
+# corset: private
 """
 Disk cache of analyses: one entry per analysis key, which hashes every analysis input, so changed input misses and run
 analyzes again. Key names files relative to project root and environments (`anchors`), and entry stores paths below
@@ -32,7 +33,7 @@ directory()::String = get_scratch!(Base.moduleroot(@__MODULE__), "analyses")
 Files under `root`, sorted. Names that start with dot stay out, with everything below them; so does directory `cache`,
 whose entries would change key they are stored under.
 """
-function tree_files(root::String, cache::String)::Vector{String}
+function tree_files(root::AbstractString, cache::AbstractString)::Vector{String}
     files = String[]
     # Link can name cache (macOS `/var` is `/private/var`), so directory matches it by file identity, never by path.
     # Each match stats cache again: other check can create it during walk. Empty `cache` names none.
@@ -52,7 +53,7 @@ code. Every other computed include in producer throws, as key could not follow i
 const CHECKED_LOADS = ("Package.jl" => :(Base.include(container, entry)),)
 
 """Literal paths of `include` calls in parsed `expression` of `name` (path below `src`), outside quoted code."""
-function included_paths(expression::Any, name::String)::Vector{String}
+function included_paths(expression::Any, name::AbstractString)::Vector{String}
     expression isa Expr || return String[]
     expression.head in (:quote, :inert) && return String[]
     expression.head === :call && expression.args[1] in (:include, :(Base.include)) || return mapreduce(argument -> included_paths(argument, name), vcat, expression.args; init = String[])
@@ -68,7 +69,7 @@ each check calls it several times.
 const INCLUDES = Base.Lockable(Dict{Tuple{String, String}, Vector{String}}())
 
 """Files of `source` that `entries` load: each entry and every file it includes, transitively, sorted. Missing file throws."""
-function producer_files(source::String, entries::Tuple{Vararg{String}})::Vector{String}
+function producer_files(source::AbstractString, entries::Tuple{Vararg{AbstractString}})::Vector{String}
     pending, found = normpath.(joinpath.(source, collect(entries))), Set{String}()
     while !isempty(pending)
         file = pop!(pending)
@@ -83,7 +84,7 @@ function producer_files(source::String, entries::Tuple{Vararg{String}})::Vector{
 end
 
 """Digest of each `producer_files` file of `source` and `entries` by path below `source` and content."""
-function producer_digest(source::String, entries::Tuple{Vararg{String}})::String
+function producer_digest(source::AbstractString, entries::Tuple{Vararg{AbstractString}})::String
     context = SHA.SHA256_CTX()
     for file in producer_files(source, entries)
         update_part!(context, relpath(file, source))
@@ -99,7 +100,7 @@ producer_digest()::String = producer_digest(joinpath(corset_root(), "src"), PROD
 Directories of `path` entries in Manifest of project file `environment`, made absolute. Reads Manifest format 1 too:
 any environment can sit on load path, and old format must not break run.
 """
-function path_entries(environment::String)::Vector{String}
+function path_entries(environment::AbstractString)::Vector{String}
     manifest = Base.project_file_manifest_path(environment)
     isnothing(manifest) && return String[]
     deps = Base.get_deps(TOML.parsefile(manifest))
@@ -122,7 +123,7 @@ end
 const ROOT_LABEL = "@root"
 
 """Whether `file` holds text `path`."""
-names_path(file::String, path::String)::Bool = isfile(file) && !isnothing(findfirst(codeunits(path), read(file)))
+names_path(file::AbstractString, path::AbstractString)::Bool = isfile(file) && !isnothing(findfirst(codeunits(path), read(file)))
 
 """
 `Naming` of key: real project `root` as `@root`, then each file of each project environment of `load_path`
@@ -130,7 +131,7 @@ names_path(file::String, path::String)::Bool = isfile(file) && !isnothing(findfi
 Manifest names it: code that names own root can act on it, so its copy needs own key; root then labels itself. Entry
 relocates root alone, so other files near environment keep real path.
 """
-function naming(root::Union{Nothing, String}, load_path::AbstractVector{String}, files::AbstractVector{String})::Naming
+function naming(root::Union{Nothing, AbstractString}, load_path::AbstractVector{<:AbstractString}, files::AbstractVector{<:AbstractString})::Naming
     environments = filter(isfile, load_path)
     manifests = Set{String}(real_path(manifest) for manifest in Base.project_file_manifest_path.(environments) if !isnothing(manifest))
     real = isnothing(root) ? nothing : realpath(root)
@@ -149,7 +150,7 @@ function relocated_root(naming::Naming)::Union{Nothing, String}
 end
 
 """Name of real `path` in key: relative to first of `anchors` that holds it, else `path` itself (`unanchored` inverts)."""
-function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::String
+function anchored(path::String, anchors::AbstractVector{<:Pair{<:AbstractString, <:AbstractString}})::String
     for (directory, label) in anchors
         path == directory && return label
         prefix = joinpath(directory, "")
@@ -159,7 +160,7 @@ function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::
 end
 
 """Real path of `name` that `anchored` gave with `anchors`: label and rest become directory and rest."""
-function unanchored(name::String, anchors::AbstractVector{Pair{String, String}})::String
+function unanchored(name::String, anchors::AbstractVector{<:Pair{<:AbstractString, <:AbstractString}})::String
     for (directory, label) in anchors
         name == label && return directory
         prefix = label * "/"
@@ -173,7 +174,7 @@ Content digest of `file` for key; `"absent"` when missing. Manifest of `naming` 
 real and `anchored`: environment that develops copy of project then hashes as one that develops original. Corset entry
 stays out: Corset source and producer digest cover its code, and its tree hash or depot path changes on each upgrade.
 """
-function content_digest(file::String, naming::Naming)::String
+function content_digest(file::AbstractString, naming::Naming)::String
     isfile(file) || return "absent"
     file in naming.manifests || return bytes2hex(sha256(read(file)))
     manifest = TOML.parsefile(file)
@@ -187,7 +188,7 @@ function content_digest(file::String, naming::Naming)::String
 end
 
 """Add `text` to `context` with its length first, so neighboring parts cannot run together."""
-function update_part!(context::SHA.SHA256_CTX, text::String)::Nothing
+function update_part!(context::SHA.SHA_CTX, text::AbstractString)::Nothing
     SHA.update!(context, codeunits(string(sizeof(text), ':')))
     SHA.update!(context, codeunits(text))
     return nothing
@@ -199,7 +200,7 @@ version, cache flags, `path`, `flags` and each environment of `load_path`, paths
 `corset_sources`, each project environment with its Manifest and preferences, and every file of project root `root` and of
 Manifest `path` entries, `cache` directory left out.
 """
-function inputs(path::String, flags::String, root::Union{Nothing, String}, files::AbstractVector{String}, load_path::AbstractVector{String}, cache::String)::Tuple{Vector{String}, Vector{String}, Naming}
+function inputs(path::String, flags::AbstractString, root::Union{Nothing, AbstractString}, files::AbstractVector{<:AbstractString}, load_path::AbstractVector{<:AbstractString}, cache::AbstractString)::Tuple{Vector{String}, Vector{String}, Naming}
     parts, listed, trees = environment_inputs(load_path)
     found = found_files([files; listed; corset_sources(cache)], [trees; something(root, String[])], cache)
     named = naming(root, load_path, found)
@@ -211,10 +212,10 @@ end
 Julia files of Corset `src`, which hold all code Corset loads. Coverage file that test process writes beside them as it
 exits (`Cache.jl.4242.cov`) stays out, so it changes no key.
 """
-corset_sources(cache::String)::Vector{String} = filter(endswith(".jl"), tree_files(joinpath(corset_root(), "src"), cache))
+corset_sources(cache::AbstractString)::Vector{String} = filter(endswith(".jl"), tree_files(joinpath(corset_root(), "src"), cache))
 
 """Project file `environment`, its Manifest and its preference files."""
-function environment_files(environment::String)::Vector{String}
+function environment_files(environment::AbstractString)::Vector{String}
     preferences = joinpath.(dirname(environment), ["LocalPreferences.toml", "JuliaLocalPreferences.toml"])
     return [environment; something(Base.project_file_manifest_path(environment), String[]); preferences]
 end
@@ -224,7 +225,7 @@ Environment parts of key: each environment of `load_path`. Files: Corset project
 with its Manifest and preferences. Trees: Manifest `path` entries but Corset root, which can hold depot and outputs beside
 code that Corset loads.
 """
-function environment_inputs(load_path::AbstractVector{String})::Tuple{Vector{String}, Vector{String}, Vector{String}}
+function environment_inputs(load_path::AbstractVector{<:AbstractString})::Tuple{Vector{String}, Vector{String}, Vector{String}}
     corset = corset_root()
     parts, listed, trees = String[], [joinpath(corset, "Project.toml")], String[]
     for environment in load_path
@@ -239,7 +240,7 @@ function environment_inputs(load_path::AbstractVector{String})::Tuple{Vector{Str
 end
 
 """`listed` files and every file of `trees`, `cache` directory left out, by real path and sorted."""
-function found_files(listed::AbstractVector{String}, trees::AbstractVector{String}, cache::String)::Vector{String}
+function found_files(listed::AbstractVector{<:AbstractString}, trees::AbstractVector{<:AbstractString}, cache::AbstractString)::Vector{String}
     # Stale `path` entry names directory that is gone; it adds no file.
     found = [listed; (tree_files(tree, cache) for tree in unique(trees) if isdir(tree))...]
     # Processes that reach file through other links must agree, so files count by real path.
@@ -253,7 +254,7 @@ Key line of method store of checked `path`: Julia version, cache flags, `path`, 
 Environments count by load path position (`naming`): relaunch copies environment to new temporary directory each run.
 Paths below `root` count relative to it (`ROOT_LABEL`), so copy of project shares key; store entries check code of each method.
 """
-function method_key(path::String, root::String, files::AbstractVector{String}, shape::AbstractVector{String}, load_path::AbstractVector{String}, cache::String)::String
+function method_key(path::String, root::AbstractString, files::AbstractVector{<:AbstractString}, shape::AbstractVector{<:AbstractString}, load_path::AbstractVector{<:AbstractString}, cache::AbstractString)::String
     parts, listed, trees = environment_inputs(load_path)
     root = realpath(root)
     kept = [filter(tree -> !(ispath(tree) && realpath(tree) == root), trees); joinpath.(root, ["src", "ext", "deps"])]
@@ -271,7 +272,7 @@ end
 SHA-256 of `parts`, then of name and content of each of `files` in order of name: name `anchored` to anchors of
 `naming`, content `content_digest`. Missing file counts too: file that appears changes digest.
 """
-function digest(parts::AbstractVector{String}, files::AbstractVector{String}, naming::Naming)::String
+function digest(parts::AbstractVector{<:AbstractString}, files::AbstractVector{<:AbstractString}, naming::Naming)::String
     context = SHA.SHA256_CTX()
     foreach(part -> update_part!(context, part), parts)
     # Order by name: copies at other paths sort their files apart from files that keep real path.
@@ -283,13 +284,13 @@ function digest(parts::AbstractVector{String}, files::AbstractVector{String}, na
 end
 
 """`digest` of `parts`, and of `files` by real path and bytes."""
-digest(parts::AbstractVector{String}, files::AbstractVector{String})::String = digest(parts, files, Naming(Pair{String, String}[], Set{String}()))
+digest(parts::AbstractVector{<:AbstractString}, files::AbstractVector{<:AbstractString})::String = digest(parts, files, Naming(Pair{String, String}[], Set{String}()))
 
 """
 Key of analysis, digest of `inputs`, and real project root that entry stores as `ROOT_MARK` (`relocated_root`;
 `nothing`: entry keeps paths, key names root).
 """
-function key(path::String, flags::String, root::Union{Nothing, String}, files::AbstractVector{String}, load_path::AbstractVector{String}, cache::String)::Tuple{String, Union{Nothing, String}}
+function key(path::String, flags::AbstractString, root::Union{Nothing, AbstractString}, files::AbstractVector{<:AbstractString}, load_path::AbstractVector{<:AbstractString}, cache::AbstractString)::Tuple{String, Union{Nothing, String}}
     parts, found, named = inputs(path, flags, root, files, load_path, cache)
     return digest(parts, found, named), relocated_root(named)
 end
@@ -300,7 +301,7 @@ Content text of package `id` at `root` for library entry key: name, UUID, then `
 Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
 by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
 """
-function package_content(id::Base.PkgId, root::String, depots::AbstractVector{String})::String
+function package_content(id::Base.PkgId, root::AbstractString, depots::AbstractVector{<:AbstractString})::String
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
     store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
     # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
@@ -310,7 +311,7 @@ function package_content(id::Base.PkgId, root::String, depots::AbstractVector{St
 end
 
 """Relative `path` with `/` between parts on every platform."""
-portable_path(path::String)::String = join(splitpath(path), '/')
+portable_path(path::AbstractString)::String = join(splitpath(path), '/')
 
 """
 Text that library entry holds in place of depot that holds package file (`portable_file`). File name is `Symbol`, which
@@ -322,7 +323,7 @@ const DEPOT_MARK = "<corset depot>"
 `file` for library entry: file below `packages` directory of one of `depots` becomes `DEPOT_MARK/packages/` and its
 path there (`portable_path`), so summary built on other machine names file of local depot. Other file stays.
 """
-function portable_file(file::String, depots::AbstractVector{String})::String
+function portable_file(file::String, depots::AbstractVector{<:AbstractString})::String
     for depot in depots
         packages = joinpath(depot, "packages")
         startswith(file, joinpath(packages, "")) && return "$DEPOT_MARK/packages/" * portable_path(relpath(file, packages))
@@ -349,7 +350,7 @@ it depends on. Corset gives texts of its dependencies only: partition key holds 
 parent and triggers. `nothing` for module without package root on disk, such as `Main`. `texts` caches answers by root
 module.
 """
-function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{String}}}, mod::Module, depots::AbstractVector{String})::Union{Nothing, Vector{String}}
+function owner_texts!(texts::AbstractDict{Module, <:Union{Nothing, AbstractVector{<:AbstractString}}}, mod::Module, depots::AbstractVector{<:AbstractString})::Union{Nothing, Vector{String}}
     root = Base.moduleroot(mod)
     (root === Base || root === Core || root === Base.Compiler) && return String[]
     haskey(texts, root) && return texts[root]
@@ -386,7 +387,7 @@ function precompiled(id::Base.PkgId)::Bool
 end
 
 """Packages in `deps` of project file at package `root`; `nothing` without project file."""
-function dependency_ids(root::String)::Union{Nothing, Vector{Base.PkgId}}
+function dependency_ids(root::AbstractString)::Union{Nothing, Vector{Base.PkgId}}
     project = findfirst(isfile, joinpath.(root, Base.project_names))
     isnothing(project) && return nothing
     deps = get(TOML.parsefile(joinpath(root, Base.project_names[project])), "deps", Dict{String, Any}())::Dict{String, Any}
@@ -394,14 +395,14 @@ function dependency_ids(root::String)::Union{Nothing, Vector{Base.PkgId}}
 end
 
 """Library directory of cache `directory`: one library file per partition (`partition_key`)."""
-library_directory(directory::String)::String = joinpath(directory, "library")
+library_directory(directory::AbstractString)::String = joinpath(directory, "library")
 
 """
 Partition key of library file: Julia version `julia`, platform `machine` (`Sys.MACHINE`: inference folds `Sys.iswindows`
 and word size), cache flags and Corset code that makes summaries (`producer_digest`). Entry keys hold all else. Corset
 preferences stay out: they hold checked project's config.
 """
-partition_key(julia::String, machine::String)::String = digest([julia, machine, repr(Base.CacheFlags()), producer_digest()], String[])
+partition_key(julia::AbstractString, machine::AbstractString)::String = digest([julia, machine, repr(Base.CacheFlags()), producer_digest()], String[])
 
 """Partition key of library file of this process (`partition_key`)."""
 library_partition()::String = partition_key(string(VERSION), Sys.MACHINE)
@@ -423,7 +424,7 @@ const LIBRARY_FILES = 4
 const LIBRARY_BYTES = 128 * 2^20
 
 """Entries of library file of `partition` in library `directory`; none when file is missing or has other key."""
-read_library(directory::String, partition::String)::Dict{String, Stamped} = something(lookup(Dict{String, Stamped}, directory, partition, partition; root = nothing), Dict{String, Stamped}())
+read_library(directory::AbstractString, partition::AbstractString)::Dict{String, Stamped} = something(lookup(Dict{String, Stamped}, directory, partition, partition; root = nothing), Dict{String, Stamped}())
 
 """Artifact of shipped library summaries: library directory with one library file, which `Artifacts.toml` of Corset binds."""
 const SHIPPED = "library_summaries"
@@ -432,7 +433,7 @@ const SHIPPED = "library_summaries"
 Entries of library file of `partition` in `SHIPPED` artifact that `artifacts` file binds for this platform. Without
 binding or file of `partition`, none: Corset code changed since build. Bound artifact that is not installed throws.
 """
-function shipped_library(artifacts::String, partition::String)::Dict{String, Stamped}
+function shipped_library(artifacts::AbstractString, partition::AbstractString)::Dict{String, Stamped}
     hash = isfile(artifacts) ? artifact_hash(SHIPPED, artifacts) : nothing
     isnothing(hash) && return Dict{String, Stamped}()
     artifact_exists(hash) || error("library summaries $(bytes2hex(hash.bytes)) that $artifacts binds are not installed; run `Pkg.instantiate()`")
@@ -450,7 +451,7 @@ entries and `hits` take time now. Then entries go newest first while their bytes
 entries writes no entries: it marks file as used. Directory keeps newest `LIBRARY_FILES` files; staging files of other
 processes stay. Concurrent writer can lose entries of other, but file changes in one step.
 """
-function keep_library!(directory::String, partition::String, found::AbstractDict{String, Stamped}, hits::AbstractSet{String}, limit::Integer)::Nothing
+function keep_library!(directory::AbstractString, partition::AbstractString, found::AbstractDict{<:AbstractString, Stamped}, hits::AbstractSet{<:AbstractString}, limit::Integer)::Nothing
     file = entry(directory, partition)
     if isempty(found)
         isfile(file) || return nothing
@@ -475,10 +476,10 @@ function keep_library!(directory::String, partition::String, found::AbstractDict
 end
 
 """Entry file of `name` in cache `directory`: checked path or analysis key."""
-entry(directory::String, name::String)::String = joinpath(directory, bytes2hex(sha256(name))[1:32])
+entry(directory::AbstractString, name::AbstractString)::String = joinpath(directory, bytes2hex(sha256(name))[1:32])
 
 """Whether cache `directory` holds no entry of `name`."""
-cold(directory::String, name::String)::Bool = !isfile(entry(directory, name))
+cold(directory::AbstractString, name::AbstractString)::Bool = !isfile(entry(directory, name))
 
 """Text that entry holds in place of project root."""
 const ROOT_MARK = "\0corset root\0"
@@ -504,7 +505,7 @@ struct Owned{S <: AbstractSet{String}}
 end
 
 """Whether `owned` holds `file`: analyzed file, or file below project root."""
-owns(owned::Owned, file::String)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
+owns(owned::Owned, file::AbstractString)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
 
 """
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
@@ -516,7 +517,7 @@ names ranks for lowering counters (`stable_name`); read maps rank to name of thi
 keep entries assume. `stable` also drops counter of anonymous type variable names: digest bytes only. Read resolves
 module of package id in `roots` first (`Roots`).
 """
-mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
+mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}, O <: Union{Nothing, Owned}} <: AbstractSerializer
     io::I
     counter::Int
     table::IdDict{Any, Any}
@@ -526,7 +527,7 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     from::P
     to::String
     frame::Union{Nothing, Frame}
-    owned::Union{Nothing, Owned}
+    owned::O
     stable::Bool
     roots::Dict{Base.PkgId, Module}
 end
@@ -547,7 +548,7 @@ struct OutsideFrame <: Exception end
 const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
-CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
+CacheSerializer(io::IO, from::Union{AbstractPattern, AbstractString}, to::String)::Relocating =
     CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false, Roots())
 
 """
@@ -611,7 +612,7 @@ NameRanks()::NameRanks = NameRanks(0, Dict{Symbol, Symbol}(), Dict{Symbol, Symbo
 its `stable_text`, `#`, and that text; new names take ranks in counter order. Given rank never changes, so memoized keys
 stay valid.
 """
-function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
+function ranked_names(mod::Module, ranks::NameRanks, world::Number)::NameRanks
     found, loaded, counts = copy(ranks.names), copy(ranks.loaded), copy(ranks.counts)
     fresh = [name for name in names(mod; all = true, imported = true) if !haskey(found, name) && stable_text(name) != String(name)]
     for name in sort!(fresh; by = counters)
@@ -624,7 +625,7 @@ function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
 end
 
 """Ranks of `mod` in `table`, ranked again (`ranked_names`) when world moved since: new binding moves it."""
-function reranked!(table::IdDict{Module, NameRanks}, mod::Module)::NameRanks
+function reranked!(table::AbstractDict{Module, NameRanks}, mod::Module)::NameRanks
     ranks, world = get(NameRanks, table, mod), Base.get_world_counter()
     return ranks.world < world ? (table[mod] = ranked_names(mod, ranks, world)) : ranks
 end
@@ -843,7 +844,7 @@ Serialization.deserialize_string(serializer::Relocating, length::Int)::String =
 Project `root` as whole path in text: at start or after space, quote or bracket, and before separator, space, quote,
 bracket, colon or end. Sibling `root2` and path `/x/root` stay.
 """
-function root_pattern(root::String)::Regex
+function root_pattern(root::AbstractString)::Regex
     # Backslash before character other than ASCII letter or digit makes it literal in PCRE.
     literal = replace(root, r"[^A-Za-z0-9]" => s"\\\0")
     return Regex("(?<![^\\s\"'`(\\[{<])" * literal * "(?=\$|[/\\s\"'`)\\]}>:,;])")
@@ -853,7 +854,7 @@ end
 Value of type `T` stored as entry of `name` under `key` in cache `directory`, paths below project `root` restored from
 `ROOT_MARK` (`nothing`: none). `nothing` when entry is missing or has other key; hit makes entry new (`prune!`).
 """
-function lookup(::Type{T}, directory::String, name::String, key::String; root::Union{Nothing, String})::Union{Nothing, T} where {T}
+function lookup(::Type{T}, directory::AbstractString, name::AbstractString, key::AbstractString; root::Union{Nothing, AbstractString})::Union{Nothing, T} where {T}
     # Other process can prune entry at any time: missing file is miss, and hit touches open file, never path.
     handle = try
         Base.Filesystem.open(entry(directory, name), Base.Filesystem.JL_O_RDONLY)
@@ -871,7 +872,7 @@ function lookup(::Type{T}, directory::String, name::String, key::String; root::U
 end
 
 """Value in entry `bytes` when their key line is `key`, paths below `root` relocated as `lookup` does; else `nothing`."""
-function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root::Union{Nothing, String})::Union{Nothing, T} where {T}
+function entry_value(::Type{T}, bytes::AbstractVector{<:Number}, key::AbstractString, root::Union{Nothing, AbstractString})::Union{Nothing, T} where {T}
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing
@@ -882,7 +883,7 @@ end
 Store `value` under `key` as entry of `name` in cache `directory`, paths below project `root` as `ROOT_MARK` (`nothing`:
 none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entry file changes in one step.
 """
-function store!(directory::String, name::String, key::String, value::T; root::Union{Nothing, String})::Nothing where {T}
+function store!(directory::AbstractString, name::AbstractString, key::AbstractString, value::T; root::Union{Nothing, AbstractString})::Nothing where {T}
     buffer = IOBuffer()
     serializer = isnothing(root) ? CacheSerializer(buffer, nothing, nothing, Roots()) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
     Serialization.writeheader(serializer)
@@ -905,7 +906,7 @@ const ENTRY_BYTES = 512 * 2^20
 Delete oldest entry files of cache `directory` past `limit` bytes; newest entry always stays. Staging files and library
 directory stay. Lookup hit makes entry new, so entries in use stay.
 """
-function prune!(directory::String, limit::Integer)::Nothing
+function prune!(directory::AbstractString, limit::Integer)::Nothing
     # One `stat` per entry; entry that other process prunes meanwhile stats as no file (zeros) and drops out.
     found = [(path, stat(path)) for path in readdir(directory; join = true) if length(basename(path)) == 32 && all(isxdigit, basename(path))]
     total = 0

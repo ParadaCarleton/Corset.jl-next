@@ -1,3 +1,4 @@
+# corset: private
 """
 Opt-out comments, modeled on Rust lint attributes:
 
@@ -48,7 +49,7 @@ struct OptOut
 end
 
 """Problem finding at comment `bytes` of `file`."""
-problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
+problem(file::SyntaxFile, bytes::AbstractVector{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
     NAME, kind, Confidence.definite, message, Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
     Label[], why, Facts.manual_fix(fix),
 )
@@ -75,10 +76,10 @@ function Layout(file::SyntaxFile)::Layout
 end
 
 """Whether bytes `range` hold code."""
-holds_code(layout::Layout, range::UnitRange{<:Integer})::Bool = any(view(layout.code, range))
+holds_code(layout::Layout, range::AbstractVector{<:Integer})::Bool = any(view(layout.code, range))
 
 """Bytes of line holding byte `index`, newline excluded."""
-function line_bytes(text::String, index::Integer)::UnitRange{Int}
+function line_bytes(text::AbstractString, index::Integer)::UnitRange{Int}
     start = something(findprev(==(UInt8('\n')), codeunits(text), index), 0) + 1
     stop = something(findnext(==(UInt8('\n')), codeunits(text), index), ncodeunits(text) + 1) - 1
     return start:stop

@@ -49,7 +49,7 @@ end
 Fix that swaps filled-array call at `site` for FillArrays.jl type, and imports type above module code when module
 `mod` lacks it. `manual` when `site` is no call node of `files`, or when `mod` binds type name to other value.
 """
-function lazy_fix(files::AbstractDict{String, SyntaxFile}, site::Span, mod::Module)::Fix
+function lazy_fix(files::AbstractDict{<:AbstractString, SyntaxFile}, site::Span, mod::Module)::Fix
     manual = manual_fix("use FillArrays.jl `Zeros`, `Ones`, `Fill`, `Trues` or `Falses`, and add FillArrays.jl to package dependencies")
     file = get(files, site.file, nothing)
     calls = isnothing(file) ? SyntaxNode[] : [node for node in forms(file, "call") if span(file, node) == site && haskey(LAZY, call_head(node))]

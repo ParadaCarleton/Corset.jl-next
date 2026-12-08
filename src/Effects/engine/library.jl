@@ -14,7 +14,7 @@ function package_instance!(run::Run, instance::Core.MethodInstance)::Bool
 end
 
 """Whether `variant` is package code by itself (`package_instance!`), or constant of variant is package module."""
-package_variant!(run::Run, variant::Variant)::Bool = package_instance!(run, first(variant)) || any(constant -> last(constant) in run.modules, last(variant))
+package_variant!(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Bool = package_instance!(run, first(variant)) || any(constant -> last(constant) in run.modules, last(variant))
 
 """Whether `list` holds `item` itself (`===`)."""
 function identical_in(@nospecialize(item::Any), list::AbstractVector{Any})::Bool
@@ -230,7 +230,7 @@ Pop component of `node` from `stack` (`walk_components!`). Each member gets key:
 keys of components members reach; `nothing` when one of them has none, or when `state` rejects member. Members share
 helper callees their closure read.
 """
-function finish_component!(run::Run, state::Closure, texts::IdDict{Any, <:Union{Nothing, Tuple{String, AbstractVector{Any}}}}, stack::AbstractVector{Any}, open::Base.IdSet{Any}, @nospecialize(node::Any))::Nothing
+function finish_component!(run::Run, state::Closure, texts::AbstractDict{Any, <:Union{Nothing, Tuple{AbstractString, AbstractVector{Any}}}}, stack::AbstractVector{Any}, open::AbstractSet{Any}, @nospecialize(node::Any))::Nothing
     members = Any[]
     while isempty(members) || last(members) !== node
         member = pop!(stack)
@@ -317,7 +317,7 @@ Entry key of summary of `variant` (`Library`): closure key of its instance (`clo
 canonical text (`structure_text!`), and owner texts of module constants (`owners!`). `nothing` without closure key, or
 with module constant of package or without owner.
 """
-function variant_key!(run::Run, state::Closure, variant::Variant)::Union{Nothing, String}
+function variant_key!(run::Run, state::Closure, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Union{Nothing, String}
     closure = closure_key!(run, state, first(variant))
     isnothing(closure) && return nothing
     modules, constants = Module[], String[]
@@ -331,7 +331,7 @@ function variant_key!(run::Run, state::Closure, variant::Variant)::Union{Nothing
 end
 
 """Entry key of `kind` (`parameters` or `cut`) of `instance` (`Library`): its closure key; `nothing` without one."""
-function instance_entry_key!(run::Run, state::Closure, kind::String, instance::Core.MethodInstance)::Union{Nothing, String}
+function instance_entry_key!(run::Run, state::Closure, kind::AbstractString, instance::Core.MethodInstance)::Union{Nothing, String}
     closure = closure_key!(run, state, instance)
     return isnothing(closure) ? nothing : Cache.digest([kind, something(closure)], String[])
 end
@@ -340,7 +340,7 @@ end
 Value of type `T` that library cache holds under entry `key`, which `instance` reads; `nothing` when cache holds none, or
 when throw helper verdict entry keeps no longer holds (`helper!`). Hit joins `run.cache.hits`.
 """
-function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, String}, instance::Core.MethodInstance)::Union{Nothing, T} where {T}
+function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, AbstractString}, instance::Core.MethodInstance)::Union{Nothing, T} where {T}
     stamped = isnothing(key) ? nothing : get(run.cache.library.entries, key, nothing)
     isnothing(stamped) && return nothing
     entry = deserialized(LibraryEntry, IOBuffer(stamped.bytes), nothing, run.cache.roots)
@@ -371,7 +371,7 @@ end
 listed!(run::Run, instance::Core.MethodInstance)::Bool = !isempty(run.cache.library) && !package_instance!(run, instance) && instance_key!(run, instance) in run.cache.library.instances
 
 """Stored summary of library cache for `variant` (`stored_value!`)."""
-stored_summary!(run::Run, variant::Variant)::Union{Nothing, Summary} = listed!(run, first(variant)) ? stored_value!(run, Summary, variant_key!(run, run.cache.closure, variant), first(variant)) : nothing
+stored_summary!(run::Run, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Union{Nothing, Summary} = listed!(run, first(variant)) ? stored_value!(run, Summary, variant_key!(run, run.cache.closure, variant), first(variant)) : nothing
 
 """Variant parameters of library cache for `instance` (`stored_value!`)."""
 stored_parameters!(run::Run, instance::Core.MethodInstance)::Union{Nothing, Set{Int}} = listed!(run, instance) ? stored_value!(run, Set{Int}, instance_entry_key!(run, run.cache.closure, "parameters", instance), instance) : nothing
@@ -398,7 +398,7 @@ function alias_text()::String
 end
 
 """Whether every instance in `instances` lies in `targets` or is Core method of alias function (`aliased`)."""
-function all_in(instances::AbstractVector{Core.MethodInstance}, targets::Base.IdSet{Core.MethodInstance})::Bool
+function all_in(instances::AbstractVector{Core.MethodInstance}, targets::AbstractSet{Core.MethodInstance})::Bool
     for instance in instances
         instance in targets || aliased(instance) || return false
     end
@@ -406,7 +406,7 @@ function all_in(instances::AbstractVector{Core.MethodInstance}, targets::Base.Id
 end
 
 """Whether call `outcome` reaches `targets` only: dispatch to them, or no dispatch. Call without method counts out."""
-function outcome_contained(outcome::Outcome.Type, targets::Base.IdSet{Core.MethodInstance})::Bool
+function outcome_contained(outcome::Outcome.Type, targets::AbstractSet{Core.MethodInstance})::Bool
     return @match outcome begin
         Outcome.Dispatch(instances, _) || Outcome.Spawn(instances, _) => all_in(instances, targets)
         Outcome.Dead() => false
@@ -439,7 +439,7 @@ Whether library cache cannot share `variant` of solved `run` by itself (`unshare
 `checked`), or variant without code (hit, shortcut, blind spot) without closure key in `state`. Core method of alias
 function counts as shared (`aliased`).
 """
-function unshared!(run::Run, state::Closure, checked::IdDict{Core.MethodInstance, Bool}, variant::Variant)::Bool
+function unshared!(run::Run, state::Closure, checked::AbstractDict{Core.MethodInstance, Bool}, variant::Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}})::Bool
     package_variant!(run, variant) && return true
     instance = first(variant)
     aliased(instance) && return false
@@ -471,7 +471,7 @@ end
 Add `value` of `instance` under entry `key` to library cache `entries`, with throw helper verdicts its closure read in
 `state`. Missing key, or key cache holds already, adds nothing.
 """
-function add_entry!(entries::Library, run::Run, state::Closure, key::Union{Nothing, String}, instance::Core.MethodInstance, value::Union{Summary, Set{Int}, Bool})::Nothing
+function add_entry!(entries::Library, run::Run, state::Closure, key::Union{Nothing, AbstractString}, instance::Core.MethodInstance, value::Union{Summary, Set{Int}, Bool})::Nothing
     (isnothing(key) || haskey(run.cache.library.entries, something(key))) && return nothing
     helpers = Pair{Any, Bool}[callee => first(run.helpers[callee]) for callee in state.helpers[instance_node(run, instance)]]
     listing = instance_key!(run, instance)

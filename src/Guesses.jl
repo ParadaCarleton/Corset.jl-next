@@ -1,3 +1,4 @@
+# corset: private
 """
 Type guesses for missing annotations (`annotation` fix), from types inference sees: argument types at package call
 sites, literal default values, and result types. Each observed type widens to its family: numbers to `Real` (`Integer`
@@ -6,6 +7,7 @@ families, and stays only when its type holds every observed type.
 """
 module Guesses
 
+using JuliaSyntax: JuliaSyntax
 using ..Facts: Facts, PackageFacts, AnnotationGuess, Edit, Tier, MethodSite, SyntaxFile, SyntaxNode, Span
 using ..Facts: children_of, kind_name, identifier_name, source, signature
 using ..StandIns: StandIns
@@ -91,7 +93,7 @@ end
 members(type::Any)::Vector{Any} = type isa Union ? [members(type.a); members(type.b)] : Any[type]
 
 """Type `text` names in `scope`; `nothing` when text does not evaluate to type there."""
-function named_type(text::String, scope::Module)::Union{Nothing, Type}
+function named_type(text::AbstractString, scope::Module)::Union{Nothing, Type}
     named = try
         Core.eval(scope, Meta.parse(text))
     catch error
@@ -135,7 +137,7 @@ function argument_name(node::SyntaxNode)::Union{Nothing, SyntaxNode}
 end
 
 """Type of literal default value of argument `node` in `file` (`x = 1` gives `Int`, `x = nothing` gives `Nothing`); else `nothing`."""
-function default_type(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type}
+function default_type(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, Type}
     kind_name(node) in ("=", "kw") || return nothing
     value = Meta.parse(source(file, children_of(node)[2]); raise = false)
     value === :nothing && return Nothing
@@ -158,7 +160,7 @@ const EvidenceTexts = IdDict{Tuple{Any, Module}, String}
 Evidence for message: first three distinct `types` as `scope` prints them, stand-ins as models. Text of each model comes
 from `known`, else prints once into it; printing stops at third text. Printing type searches loaded modules for alias.
 """
-function evidence!(known::EvidenceTexts, types::AbstractVector, scope::Module)::Vector{String}
+function evidence!(known::AbstractDict{<:Tuple{Any, Module}, <:AbstractString}, types::AbstractVector, scope::Module)::Vector{String}
     texts, printed = String[], Base.IdSet{Any}()
     for type in types
         model = StandIns.model_type(type)
@@ -191,7 +193,7 @@ omitted default value) share evidence. Result guess is `likely` when own inferen
 keyword argument (inference sees default only), every method `covered` and none in `incomplete` (skipped or failed
 signature, or code that tests type). Else `breaking`.
 """
-function annotation_guesses(package::PackageFacts, observed::IdDict{Method, <:AbstractVector{Tuple{Type, Type}}}, incomplete::AbstractSet{Method})::Vector{AnnotationGuess}
+function annotation_guesses(package::PackageFacts, observed::AbstractDict{Method, <:AbstractVector{<:Tuple{Type, Type}}}, incomplete::AbstractSet{Method})::Vector{AnnotationGuess}
     definitions, order = IdDict{SyntaxNode, Vector{MethodSite}}(), SyntaxNode[]
     for site in package.methods
         # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.

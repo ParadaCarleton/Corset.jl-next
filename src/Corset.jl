@@ -60,7 +60,7 @@ Run command line on `SAMPLE` in empty `directory`: every format, then fix, basel
 for sample analysis, as relaunching process does before relaunch. Last, check with crash journal and load time, as
 relaunched process does.
 """
-function workload(directory::String)::Nothing
+function workload(directory::AbstractString)::Nothing
     # Own Project.toml makes `directory` project root, so baseline cannot land in project above it.
     write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nkind = \"library\"\n")
     script = joinpath(directory, "sample.jl")

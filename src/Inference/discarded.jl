@@ -26,7 +26,7 @@ inner call ends first. Counts must agree, so unreached statements, which inferen
 Second result holds statements mapping cannot place: counts disagree (`finally` body lowers twice), or callee has no
 name (`getfield(Base, :abs)(x)`) on line with free candidate. TypedSyntax.jl maps no statement whose value code drops.
 """
-function discarded_nodes(file::SyntaxFile, code::Core.CodeInfo, nodes::AbstractVector{Union{Nothing, SyntaxNode}}, lines::AbstractVector{<:Integer}, candidates::AbstractDict{<:Integer, <:AbstractVector{SyntaxNode}})::Tuple{Dict{Int, SyntaxNode}, BitSet}
+function discarded_nodes(file::SyntaxFile, code::Core.CodeInfo, nodes::AbstractVector{Union{Nothing, SyntaxNode}}, lines::AbstractVector{<:Integer}, candidates::AbstractDict{<:Integer, <:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}})::Tuple{Dict{Int, SyntaxNode}, BitSet}
     Base.require_one_based_indexing(nodes, lines)
     found, unmapped = Dict{Int, SyntaxNode}(), BitSet()
     isempty(candidates) && return found, unmapped

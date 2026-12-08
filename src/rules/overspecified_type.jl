@@ -50,6 +50,7 @@ Fix is manual when widened annotation holds call or interpolation: rule cannot b
 """
 module OverspecifiedType
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("overspecified-type")
@@ -300,7 +301,7 @@ Whether argument at `position` over `methods` of one definition with `count` pos
 or conversion its widened type does not fit (`PackageFacts.uses`); number target converts by value, so it fits. Keyword body has more
 arguments than source, at other positions: it passes.
 """
-function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Bool
+function narrow_store(uses::AbstractDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Bool
     for method in methods
         position <= method.nargs - 1 <= count || continue
         use = get(get(uses, method, NO_USES), position, nothing)

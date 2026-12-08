@@ -1,3 +1,4 @@
+# corset: private
 """
 `inference` stage scan for type tests whose narrowing `&&` or `||` value drops (`lost-narrowing`).
 
@@ -7,6 +8,7 @@ also carries what each stored condition proves. Read where scan proves narrower 
 """
 module Narrowing
 
+using JuliaSyntax: JuliaSyntax
 using ..Facts: SyntaxFile, SyntaxNode, kind_name, children_of, parent_of, source, span, discarded, owned_lines, comments_in, line_start, negation, exits, terms
 using ..Widening: resolved, statement_call, code_argextype
 
@@ -51,7 +53,7 @@ function meet(left::Outcome, right::Outcome)::Outcome
 end
 
 """State where two paths join; variable that holds condition on one path only proves nothing."""
-function meet(left::State, right::State)::State
+function meet(left::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}}, right::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}})::State
     stored = Dict{Int, Tuple{Outcome, Outcome}}()
     for (slot, (yes, no)) in left.stored
         haskey(right.stored, slot) && (stored[slot] = (meet(yes, right.stored[slot][1]), meet(no, right.stored[slot][2])))
@@ -63,7 +65,7 @@ end
 Whether outcomes `left` and `right` prove same facts. Loop compares fields: `==` on tuple of abstract types reads `==`
 methods that packages add, which then invalidate scan.
 """
-function same(left::Outcome, right::Outcome)::Bool
+function same(left::Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, right::Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}})::Bool
     (isnothing(left) || isnothing(right)) && return isnothing(left) && isnothing(right)
     length(left) == length(right) || return false
     for (slot, (type, test)) in left
@@ -73,7 +75,7 @@ function same(left::Outcome, right::Outcome)::Bool
 end
 
 """Whether scan states `left` and `right` prove same facts."""
-function same(left::State, right::State)::Bool
+function same(left::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}}, right::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}})::Bool
     (same(left.proven, right.proven) && length(left.stored) == length(right.stored)) || return false
     for (slot, (yes, no)) in left.stored
         (haskey(right.stored, slot) && same(yes, right.stored[slot][1]) && same(no, right.stored[slot][2])) || return false
@@ -82,13 +84,13 @@ function same(left::State, right::State)::Bool
 end
 
 """`proven` with `slot` narrowed to `type` by test at statement `test`."""
-narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
+narrowed(proven::AbstractDict{<:Number, <:Tuple{Type, Number}}, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
 
 """`proven` and facts of `outcome` together; `nothing` when outcome never happens."""
-combined(proven::Proven, outcome::Outcome)::Outcome = isnothing(outcome) ? nothing : merge(proven, outcome)
+combined(proven::AbstractDict{<:Number, <:Tuple{Type, Number}}, outcome::Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}})::Outcome = isnothing(outcome) ? nothing : merge(proven, outcome)
 
 """`outcome` without facts about `slot`, which assignment replaces."""
-forget(outcome::Outcome, slot::Integer)::Outcome = isnothing(outcome) ? nothing : delete!(copy(outcome), slot)
+forget(outcome::Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, slot::Integer)::Outcome = isnothing(outcome) ? nothing : delete!(copy(outcome), slot)
 
 """Type of variable `slot` before statement: type assignment earlier in block gives, else type at start of block."""
 function slot_type(table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type}, slot::Integer)::Type
@@ -130,7 +132,7 @@ end
 What `condition` proves when true and when false, as of statement `index`: type test, its negation, or variable that
 holds condition. Test statement is `condition` itself when it is call expression.
 """
-function outcomes(code::Core.CodeInfo, condition::Any, index::Integer, state::State, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::Tuple{Outcome, Outcome}
+function outcomes(code::Core.CodeInfo, condition::Any, index::Integer, state::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}}, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::Tuple{Outcome, Outcome}
     unchanged = (state.proven, state.proven)
     if condition isa Core.SSAValue
         index, condition = condition.id, code.code[condition.id]
@@ -169,7 +171,7 @@ end
 Run of block `block` from `state`: state at start of each successor. Pushes reads that lose narrowing to `losses`.
 Call that never returns ends block.
 """
-function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::State)::Vector{Pair{Int, State}}
+function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::NamedTuple{(:proven, :stored), <:Tuple{AbstractDict{<:Number, <:Tuple{Type, Number}}, AbstractDict{<:Number, <:Tuple{Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}, Union{Nothing, AbstractDict{<:Number, <:Tuple{Type, Number}}}}}}})::Vector{Pair{Int, State}}
     table = something(flow.tables[block])
     proven, stored, assigned = copy(state.proven), copy(state.stored), Dict{Int, Type}()
     for index in flow.graph.blocks[block].stmts
@@ -253,7 +255,7 @@ struct Guard
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
-guard_text(file::SyntaxFile, term::SyntaxNode, exit::String)::String =
+guard_text(file::SyntaxFile, term::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, exit::AbstractString)::String =
     negation(term) ? "$(source(file, children_of(term)[2])) && $exit" : "$(source(file, term)) || $exit"
 
 """

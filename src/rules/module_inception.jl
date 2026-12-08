@@ -29,15 +29,16 @@ Rule compares modules in one file. Module in file that parent module `include`s 
 """
 module ModuleInception
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("module-inception")
 
 """Name of module definition `node`; `nothing` when name is not plain identifier."""
-module_name(node::SyntaxNode)::Union{Nothing, String} = identifier_name(children_of(node)[1])
+module_name(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, String} = identifier_name(children_of(node)[1])
 
 """Nearest module that encloses `node`; `nothing` at top level."""
-function parent_module(node::SyntaxNode)::Union{Nothing, SyntaxNode}
+function parent_module(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, SyntaxNode}
     parent = parent_of(node)
     while !isnothing(parent) && kind_name(parent) != "module"
         parent = parent_of(parent)

@@ -14,7 +14,6 @@ using ...Inference: Inference, TypedCode, Units, Journal, start_record, finish_r
 using ...StandIns: StandIns, FunctionStandIn, model_type
 using ...Cache: Cache, serialized, deserialized
 using ...Timings: Sink, spawn, timed
-using ...Interpreters: Interpreter
 
 const CC = Core.Compiler
 

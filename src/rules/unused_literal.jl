@@ -30,6 +30,7 @@ Fix turns string into comment; it deletes other literals at `likely`, since comm
 """
 module UnusedLiteral
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("unused-literal")
@@ -39,7 +40,7 @@ const DEFINITIONS = ("function", "macro", "struct", "abstract", "primitive", "mo
 const BLANK = (UInt8(' '), UInt8('\t'), UInt8('\r'), UInt8('\n'))
 
 """Whether statement `node` defines what docstring documents, through macros such as `@inline`."""
-function defines(node::SyntaxNode)::Bool
+function defines(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
     while kind_name(node) == "macrocall"
         node = children_of(node)[end]
     end
@@ -48,10 +49,10 @@ function defines(node::SyntaxNode)::Bool
 end
 
 """Whether `node` sits inside macro call, which may give literal meaning."""
-in_macro(node::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
+in_macro(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool = any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
 
 """Fix for detached docstring with `gap` bytes before definition: join when gap is blank, else manual."""
-function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
+function join_fix(file::SyntaxFile, gap::AbstractVector{<:Integer})::Fix
     notes, bytes = comments_in(file, gap), codeunits(file.text)
     any(byte -> bytes[byte] == UInt8(';') && !any(note -> byte in note, notes), gap) &&
         return manual_fix("replace `;` with line break, so definition starts on line below docstring")
@@ -62,7 +63,7 @@ function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
 end
 
 """Finding for string `node` where docstring attaches, when blank line, comment or `;` splits it from definition `next`."""
-function detached(file::SyntaxFile, node::SyntaxNode, next::SyntaxNode)::Union{Nothing, Finding}
+function detached(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, next::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Union{Nothing, Finding}
     (kind_name(node) == "string" && defines(next) && takes_docstring(file, next)) || return nothing
     return finding(
         NAME, file, node; kind = :detached_docstring, confidence = Confidence.definite,
@@ -77,7 +78,7 @@ end
 Fix for literal statement `node` alone on its lines: string turns into comment, which keeps its note; other literal goes.
 Manual when line holds other code, or when comment above may describe deleted literal.
 """
-function drop_fix(file::SyntaxFile, node::SyntaxNode)::Fix
+function drop_fix(file::SyntaxFile, node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Fix
     bytes, bounds = codeunits(file.text), span(file, node)
     start = something(findprev(==(UInt8('\n')), bytes, bounds.first_byte - 1), 0) + 1
     stop = something(findnext(==(UInt8('\n')), bytes, bounds.last_byte + 1), length(bytes))

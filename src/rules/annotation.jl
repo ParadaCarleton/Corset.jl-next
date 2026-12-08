@@ -32,6 +32,7 @@ package get no guess.
 """
 module Annotation
 
+using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = :annotation
@@ -47,7 +48,7 @@ function untyped(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether `definition` sits inside function body, so it is closure."""
-is_local(definition::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
+is_local(definition::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool = any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
 
 """Fix when guess (`AnnotationGuess`) covers none of `causes`: reader knows intended types."""
 const MANUAL = "annotate with intended abstract types; `::Any` accepts anything on purpose"

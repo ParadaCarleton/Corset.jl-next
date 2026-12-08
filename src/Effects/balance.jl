@@ -205,7 +205,7 @@ end
 Whether IR `operand` of `walk` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
 `reach`), or caller place at or above resource place, or above place of resource value (`locks` reaches `locks[1]`).
 """
-function reaches(walk::Walk, @nospecialize(operand::Any), resource::Resource, reach::Reaches)::Bool
+function reaches(walk::Walk, @nospecialize(operand::Any), resource::Tuple{Union{Number, Place.Type}, EffectKind.T}, reach::Reaches)::Bool
     identity = first(resource)
     identity isa Int && resource_root(walk, operand) in value_reach!(reach, walk, identity).holders && return true
     targets = identity isa Int ? walk.values[identity].places : Set{Place.Type}([identity])
@@ -274,7 +274,7 @@ call (`trusted_call`) hands on only what operands that run code reach (`runs_cod
 holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
 and global resource: package code reaches global without operand.
 """
-function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool}, reach::Reaches)::Vector{Resource}
+function handed(walk::Walk, index::Integer, counts::AbstractDict{<:Tuple{Union{Number, Place.Type}, EffectKind.T}, Hold}, trusted::AbstractDict{<:Integer, Bool}, reach::Reaches)::Vector{Resource}
     isempty(counts) && return Resource[]
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return Resource[]
@@ -287,7 +287,7 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
             runs = !isempty(operands)
         end
     end
-    function escaped(resource::Resource)::Bool
+    function escaped(resource::Tuple{Union{Number, Place.Type}, EffectKind.T})::Bool
         identity = first(resource)
         identity isa Int || return !isnothing(root_global(identity))
         return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, walk, identity).escapes)
@@ -301,7 +301,7 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
 end
 
 """Make count of `resource` in `counts` unknown, if path holds it. Code it calls can only release, so bound stays."""
-function forget!(counts::Counts, resource::Resource)::Nothing
+function forget!(counts::AbstractDict{<:Tuple{Union{Number, Place.Type}, EffectKind.T}, Hold}, resource::Tuple{Union{Number, Place.Type}, EffectKind.T})::Nothing
     hold = get(counts, resource, nothing)
     isnothing(hold) || (counts[resource] = Hold(nothing, hold.most, hold.acquire))
     return nothing
@@ -312,7 +312,7 @@ Apply `change` of statement `index` to `counts`: exact sum, unknown step gives u
 release of free resource throws and leaves it free, so bound 0 frees resource. Release of resource path does not
 hold may release any hold of its kind, so those counts become unknown.
 """
-function apply_change!(counts::Counts, change::HoldChange, index::Integer)::Nothing
+function apply_change!(counts::AbstractDict{<:Tuple{Union{Number, Place.Type}, EffectKind.T}, Hold}, change::HoldChange, index::Integer)::Nothing
     (; resource, step) = change
     old = get(counts, resource, nothing)
     if isnothing(old) && something(step, 0) < 0
@@ -334,7 +334,7 @@ end
 Join of hold counts `first` and `second`: equal exact counts stay, else unknown; earlier acquire stays. Bound is
 larger bound of both, unless it passes bound of unknown side: count that grows round loop gets none.
 """
-function join_counts(first::Counts, second::Counts)::Counts
+function join_counts(first::AbstractDict{<:Tuple{Union{Number, Place.Type}, EffectKind.T}, Hold}, second::AbstractDict{<:Tuple{Union{Number, Place.Type}, EffectKind.T}, Hold})::Counts
     found = Counts()
     for resource in union(keys(first), keys(second))
         left, right = get(first, resource, nothing), get(second, resource, nothing)

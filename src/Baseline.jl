@@ -1,3 +1,4 @@
+# corset: private
 """
 Baseline: known findings that never fail run, stored in `corset-baseline.toml` at project root.
 
@@ -16,7 +17,7 @@ using ..Config: ConfigError
 Plain data table of `pairs` (JSON, TOML). Each value goes in with key typed `String`: `Dict{String, Any}(pairs...)` stores
 through key `convert`, which methods of loaded packages can invalidate.
 """
-record(pairs::Pair{String}...)::Dict{String, Any} = (table = Dict{String, Any}(); foreach(pair -> table[pair.first] = pair.second, pairs); table)
+record(pairs::Pair{<:AbstractString}...)::Dict{String, Any} = (table = Dict{String, Any}(); foreach(pair -> table[pair.first] = pair.second, pairs); table)
 
 """Baseline file name at project root."""
 const FILE = "corset-baseline.toml"
@@ -36,7 +37,7 @@ end
 const FIELDS = Set(["rule", "file", "definition", "snippet", "count"])
 
 """Key and count of one `[[finding]]` table; wrong field set or field type throws."""
-function entry(table::AbstractDict{String, Any})::Pair{Key, Int}
+function entry(table::AbstractDict{<:AbstractString, Any})::Pair{Key, Int}
     Set(keys(table)) == FIELDS || throw(ArgumentError("entry needs exactly fields $(join(sort!(collect(FIELDS)), ", "))"))
     return Key(table["rule"]::String, table["file"]::String, table["definition"]::String, table["snippet"]::String) => table["count"]::Int
 end
@@ -60,20 +61,20 @@ function definition_name(definitions::Definitions, byte::Integer)::String
 end
 
 """Key of `finding` in file of `definitions`, with path relative to `root`."""
-function key(definitions::Definitions, root::String, finding::Finding)::Key
+function key(definitions::Definitions, root::AbstractString, finding::Finding)::Key
     span, file = finding.primary.span, definitions.file
     snippet = join(split(String(codeunits(file.text)[(span.first_byte):(span.last_byte)])), " ")
     return Key(string(finding.rule), relpath(file.path, root), definition_name(definitions, span.first_byte), bytes2hex(sha1(snippet))[1:16])
 end
 
 """Key of each of `findings` in `facts`, with paths relative to `root`."""
-function finding_keys(facts::FactSet, root::String, findings::AbstractVector{Finding})::Vector{Key}
+function finding_keys(facts::FactSet, root::AbstractString, findings::AbstractVector{Finding})::Vector{Key}
     definitions = Dict(file.path => Definitions(file) for file in facts.files)
     return [key(definitions[finding.primary.span.file], root, finding) for finding in findings]
 end
 
 """Count per key in baseline file at `root`; empty when file is missing. Malformed file is config error."""
-function read_baseline(root::String)::Dict{Key, Int}
+function read_baseline(root::AbstractString)::Dict{Key, Int}
     path = joinpath(root, FILE)
     isfile(path) || return Dict{Key, Int}()
     counts = Dict{Key, Int}()
@@ -90,7 +91,7 @@ function read_baseline(root::String)::Dict{Key, Int}
 end
 
 """Write baseline file at `root` holding `keys`, one entry per distinct key with its count."""
-function write_baseline(root::String, keys::AbstractVector{Key})::Nothing
+function write_baseline(root::AbstractString, keys::AbstractVector{Key})::Nothing
     counts = Dict{Key, Int}()
     foreach(key -> counts[key] = get(counts, key, 0) + 1, keys)
     tables = [

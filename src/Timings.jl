@@ -1,3 +1,4 @@
+# corset: private
 """
 Stage lines of one run: each top-level stage prints its start, so long run shows progress. `--timings` adds line as
 each stage ends: wall, task, compile and garbage collection seconds and allocated bytes per stage. Task seconds are
@@ -54,8 +55,8 @@ metrics_note(task::Task)::Union{Nothing, String} =
 Stream that stage lines go to; `times` adds `--timings` line as each stage ends. One concrete type for every stream,
 so stage functions compile once.
 """
-struct Sink
-    io::IO
+struct Sink{I <: IO}
+    io::I
     times::Bool
 end
 

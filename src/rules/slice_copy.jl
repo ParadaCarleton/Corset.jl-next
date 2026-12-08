@@ -45,7 +45,7 @@ end
 Fix that wraps slice at `site` in `@view(…)`: `likely`. `manual` when `site` is no indexing node of `files`: statement
 span stands in for slice that inference cannot place.
 """
-function view_fix(files::AbstractDict{String, SyntaxFile}, site::Span)::Fix
+function view_fix(files::AbstractDict{<:AbstractString, SyntaxFile}, site::Span)::Fix
     text = "wrap slice in `@view(…)`: view reads same elements without copy"
     file = get(files, site.file, nothing)
     (!isnothing(file) && any(node -> span(file, node) == site, forms(file, "ref"))) || return manual_fix(text)

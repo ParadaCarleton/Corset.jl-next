@@ -1,3 +1,4 @@
+# corset: private
 """
 `external` stage: run external checks on loaded package; keep their output as facts.
 
@@ -65,7 +66,7 @@ const EXPLICIT_ON = "#! explicit-imports: on"
 marker_state(on::Bool, source::AbstractString)::Bool = strip(source) == EXPLICIT_OFF ? false : strip(source) == EXPLICIT_ON || on
 
 """Source line of each line ExplicitImports.jl numbers in `text`, in order (`marker_state`)."""
-kept_lines(text::String)::Vector{Int} = findall(accumulate(marker_state, eachline(IOBuffer(text)); init = true))
+kept_lines(text::AbstractString)::Vector{Int} = findall(accumulate(marker_state, eachline(IOBuffer(text)); init = true))
 
 """
 Analyzed files by path, and source line of each line ExplicitImports.jl numbers (`kept_lines`) for each file that holds
@@ -88,7 +89,7 @@ Span of `name` at ExplicitImports.jl `location` (`path:line:column`; column coun
 Macro call location points after `@`, and `var"@name"` at `@`; string macro `@r_str` written `r"…"` gets span of
 prefix `r`. `nothing` outside analyzed files; location away from name throws.
 """
-function location_span(location::String, name::String, files::ImportFiles)::Union{Nothing, Span}
+function location_span(location::AbstractString, name::AbstractString, files::ImportFiles)::Union{Nothing, Span}
     path, line, column = rsplit(location, ':'; limit = 3)
     file = get(files.files, path, nothing)
     isnothing(file) && return nothing
@@ -133,7 +134,7 @@ const Analyses = Dict{String, ExplicitImports.FileAnalysis}
 Accesses of package with module file `entry` to names other modules neither export nor declare `public`, in analyzed
 `files`. Module that ExplicitImports.jl cannot analyze fully (dynamic `include`, module macro writes) gives no import rows.
 """
-function internal_accesses!(analyses::Analyses, package::PackageFacts, entry::String, files::ImportFiles)::Vector{InternalAccess}
+function internal_accesses!(analyses::AbstractDict{<:AbstractString, ExplicitImports.FileAnalysis}, package::PackageFacts, entry::AbstractString, files::ImportFiles)::Vector{InternalAccess}
     root = first(package.modules)
     # Extension reaching parent package is access to own package.
     own = Set{Module}(package.modules)
@@ -206,7 +207,7 @@ function global_uses(analysis::ExplicitImports.FileAnalysis)::Uses
 end
 
 """Spans of global uses of `names` in module at `path`; `nothing` marks use outside analyzed `files`."""
-located(uses::Uses, path::AbstractVector{Symbol}, names::AbstractVector{Symbol}, files::ImportFiles)::Vector{Tuple{Symbol, Union{Nothing, Span}}} =
+located(uses::AbstractDict{<:Tuple{AbstractVector{Symbol}, Symbol}, <:AbstractVector{<:AbstractString}}, path::AbstractVector{Symbol}, names::AbstractVector{Symbol}, files::ImportFiles)::Vector{Tuple{Symbol, Union{Nothing, Span}}} =
     [(name, location_span(location, string(name), files)) for name in names for location in get(uses, (path, name), String[])]
 
 """Source order of use: file, then first byte."""
@@ -217,14 +218,14 @@ Names modules of package with module file `entry` reach through bare `using`, on
 order: ExplicitImports.jl names them and locates statement, `uses` gives first use of each. Names of `Base`, `Core` and
 package pass. Statement outside analyzed `files`, and module ExplicitImports.jl cannot analyze fully, give no entry.
 """
-function bare_usings!(analyses::Analyses, package::PackageFacts, entry::String, files::ImportFiles, uses::Uses)::Vector{BareUsing}
+function bare_usings!(analyses::AbstractDict{<:AbstractString, ExplicitImports.FileAnalysis}, package::PackageFacts, entry::AbstractString, files::ImportFiles, uses::AbstractDict{<:Tuple{AbstractVector{Symbol}, Symbol}, <:AbstractVector{<:AbstractString}})::Vector{BareUsing}
     # Barrier, as in `internal_accesses!`.
     imports = Base.inferencebarrier(ExplicitImports.explicit_imports)(first(package.modules), entry; file_analysis = analyses)
     return bare_usings_in(imports, analyses[entry], files, uses)
 end
 
 """`bare_usings!` of `imports`, ExplicitImports.jl rows of explicit imports by module of package `analysis`."""
-function bare_usings_in(imports::AbstractVector{<:Pair{Module}}, analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::Uses)::Vector{BareUsing}
+function bare_usings_in(imports::AbstractVector{<:Pair{Module}}, analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::AbstractDict{<:Tuple{AbstractVector{Symbol}, Symbol}, <:AbstractVector{<:AbstractString}})::Vector{BareUsing}
     found = BareUsing[]
     for (mod, rows) in imports
         isnothing(rows) && continue
@@ -251,7 +252,7 @@ Explicit import statements (`using X: a`, `import X: a`, `import X`) in analyzed
 names it binds in its module, in source order. Statement with `as`, statement or use outside `files`, and module
 ExplicitImports.jl cannot analyze fully give no entry.
 """
-function explicit_imports(analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::Uses)::Vector{ExplicitImport}
+function explicit_imports(analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::AbstractDict{<:Tuple{AbstractVector{Symbol}, Symbol}, <:AbstractVector{<:AbstractString}})::Vector{ExplicitImport}
     by_path, statements = files.files, Dict{Span, Tuple{Vector{Symbol}, Vector{Symbol}}}()
     for row in analysis.per_usage_info
         row.import_type in (:import_RHS, :blanket_using) && row.module_path in analysis.untainted_modules || continue
@@ -289,7 +290,7 @@ end
 Span of first `include` call in analyzed `files`, path order, that loads file `target`; branch Julia skips counts, as
 ExplicitImports.jl parses it. `nothing` when none does.
 """
-function include_site(target::String, files::ImportFiles)::Union{Nothing, Span}
+function include_site(target::AbstractString, files::ImportFiles)::Union{Nothing, Span}
     for path in sort!(collect(keys(files.files))), call in forms(files.files[path], "call")
         call_head(call) == "include" && include_target(files.files[path], call) == target && return span(files.files[path], call)
     end
@@ -332,7 +333,7 @@ function external_facts(package::PackageFacts, entry::String, files::AbstractVec
 end
 
 """Internal accesses, bare `using` statements and explicit imports of `external_facts`."""
-function import_facts(package::PackageFacts, entry::String, files::ImportFiles)::Tuple{Vector{InternalAccess}, Vector{BareUsing}, Vector{ExplicitImport}}
+function import_facts(package::PackageFacts, entry::AbstractString, files::ImportFiles)::Tuple{Vector{InternalAccess}, Vector{BareUsing}, Vector{ExplicitImport}}
     # Barrier, as in `internal_accesses!`.
     analyses = Analyses(entry => Base.inferencebarrier(ExplicitImports.get_names_used)(entry)::ExplicitImports.FileAnalysis)
     uses = global_uses(analyses[entry])
