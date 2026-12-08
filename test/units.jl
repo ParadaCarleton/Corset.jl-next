@@ -1281,8 +1281,13 @@ end
     text(type::Type, mod::Module)::String = Corset.Facts.type_text(type, mod)
     rule = Corset.Rules.OverspecifiedType
     # Alias of imported module (`JuliaSyntax as JS`), Moshi type through `Type` binding, EnumX type, constant module alias.
-    @test text(Corset.Facts.JS.TreeNode{<:Corset.Facts.JS.AbstractSyntaxData}, Corset.Facts) == "JS.TreeNode{<:JS.AbstractSyntaxData}"
-    @test text(Vector{Corset.Facts.Place.Type}, rule) == "Vector{Place.Type}" && text(Confidence.T, rule) == "Confidence.T"
+    tree = Corset.Facts.JS.TreeNode{<:Corset.Facts.JS.AbstractSyntaxData}
+    # Facts binds module under own name and as `JS`: own name wins.
+    @test text(Vector{tree}, Corset.Facts) == "Vector{JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}"
+    # Rule module names syntax types through `JS` that Facts exports: rule files import Facts only.
+    @test text(tree, rule) == "JS.TreeNode{<:JS.AbstractSyntaxData}"
+    @test text(Vector{Corset.Facts.Place.Type}, rule) == "Vector{Place.Type}"
+    @test text(Confidence.T, rule) == "Confidence.T"
     @test text(Core.Compiler.AbstractInterpreter, Corset.Interpreters) == "CC.AbstractInterpreter"
     # Module that sees no binding on path to type keeps text Julia prints.
     @test text(Corset.Facts.Place.Type, Corset.Interpreters) == sprint(show, Corset.Facts.Place.Type; context = :module => Corset.Interpreters)
@@ -1290,6 +1295,10 @@ end
 
 module ShadowedAny
     const Any = Int
+end
+
+module SyntaxOnly
+    using Corset.Facts: SyntaxNode
 end
 
 module TakenRoot
@@ -1302,11 +1311,11 @@ end
     tree = syntax.TreeNode{<:syntax.AbstractSyntaxData}
     loadable = Set([Base.PkgId(syntax)])
     # Module that binds `SyntaxNode` alone names `JuliaSyntax` after fix imports it.
-    @test Corset.Facts.type_naming(tree, Corset.Discovery, loadable) == (text = "JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports = [syntax])
-    @test Corset.Facts.enclosed_naming(tree, Corset.Discovery, loadable).imports == [syntax]
+    @test Corset.Facts.type_naming(tree, SyntaxOnly, loadable) == (text = "JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports = [syntax])
+    @test Corset.Facts.enclosed_naming(tree, SyntaxOnly, loadable).imports == [syntax]
     @test isempty(Corset.Facts.type_naming(tree, TakenRoot, loadable).imports)
     # Package that does not load `JuliaSyntax` gets no import.
-    @test isempty(Corset.Facts.type_naming(tree, Corset.Discovery, Set{Base.PkgId}()).imports)
+    @test isempty(Corset.Facts.type_naming(tree, SyntaxOnly, Set{Base.PkgId}()).imports)
     # Package binds direct dependencies; its extension also binds triggers and package itself.
     dependency, trigger = Base.PkgId(Base.UUID(2), "Dependency"), Base.PkgId(Base.UUID(3), "Trigger")
     project = Facts.ProjectFacts("Host", Base.UUID(1), "", "", [dependency], [Facts.Extension("HostExtension", "", [trigger])], Facts.TestDeps.none, Base.PkgId[], nothing)
