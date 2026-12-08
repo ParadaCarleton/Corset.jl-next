@@ -36,7 +36,6 @@ Write through local assigned twice, or call with stand-in operand, gives `possib
 """
 module ImpureLambda
 
-using JuliaSyntax: JuliaSyntax
 using ...Facts
 
 const NAME = Symbol("impure-lambda")
@@ -54,13 +53,13 @@ const QUERIES = Set(
 )
 
 """Whether `node` is anonymous function: `x -> body`, `do` block, or `function (x) body end`."""
-function anonymous(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Bool
+function anonymous(node::SyntaxNode)::Bool
     kind = kind_name(node)
     return kind in ("->", "do") || (kind == "function" && kind_name(children_of(node)[1]) in ("tuple", "tuple-p"))
 end
 
 """Anonymous function arguments of call `node`, keyword values (`by = item -> -item`) and `do` block included."""
-function lambdas(node::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData})::Vector{SyntaxNode}
+function lambdas(node::SyntaxNode)::Vector{SyntaxNode}
     found = SyntaxNode[]
     for argument in call_arguments(node), part in (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
         value = kind_name(part) in ("=", "kw") ? last(children_of(part)) : part
