@@ -26,9 +26,14 @@ jobs:
           if [ "$status" -ne 0 ]; then
             python3 - <<'PYTHON'
           import pathlib
-          text = pathlib.Path("tests.log").read_text(errors="replace")[-20000:]
-          text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error title=Julia prerelease test output::{text}")
+          lines = pathlib.Path("tests.log").read_text(errors="replace").splitlines()
+          matches = [i for i, line in enumerate(lines) if any(word in line.lower() for word in ("error", "failed", "exception", "signal", "stacktrace"))]
+          for i in matches[:15]:
+              text = "\n".join(lines[max(0, i - 2):i + 18])[:3500]
+              text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Julia prerelease test output::{text}")
+          if not matches:
+              print("::error::Test failed without a recognizable error in tests.log")
           PYTHON
           fi
           exit "$status"
