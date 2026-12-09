@@ -229,7 +229,13 @@ function infer(method::Method, signature::Type)::Union{Nothing, Output}
     # Barrier: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
     frame = Base.inferencebarrier(CC.typeinf_frame)(Interpreter(Base.get_world_counter()), specialized, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) && return nothing
-    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
+    # Julia 1.14 bundles each block’s variable table with its slot aliases.
+    tables = @static if hasfield(CC.InferenceState, :bb_states)
+        Union{Nothing, Vector{CC.VarState}}[isnothing(state) ? nothing : state.vartable for state in frame.bb_states]
+    else
+        frame.bb_vartables
+    end
+    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, tables), frame)
 end
 
 """

@@ -15,9 +15,14 @@ function frame_ir(frame::CC.InferenceState, interpreter::Interpreter, kept::Abst
     stream.def = frame.linfo
     source.debuginfo = Core.DebugInfo(stream, count)
     # Conversion edits control flow and statement info in place and empties unreachable set; `slot2reg` truncates slot types.
+    block_states = @static if hasfield(CC.InferenceState, :bb_states)
+        frame.bb_states
+    else
+        frame.bb_vartables
+    end
     optimization = CC.OptimizationState(
         frame.linfo, source, nothing, copy(frame.stmt_info), frame.mod, frame.sptypes, copy(frame.slottypes),
-        CC.InliningState(frame, interpreter), deepcopy(frame.cfg), copy(frame.unreachable), frame.bb_vartables, frame.insert_coverage,
+        CC.InliningState(frame, interpreter), deepcopy(frame.cfg), copy(frame.unreachable), block_states, frame.insert_coverage,
     )
     renamed = CC.run_passes_ipo_safe(source, optimization, "CC: SLOT2REG")
     # Compaction turns each use of constant result into literal (`Compiler` `ssair/ir.jl`), so uses come first.

@@ -19,6 +19,20 @@ using Corset.Inference: start_record, records, crashed, suspects, unfinished, op
 
 const CASE = joinpath(@__DIR__, "inference", "InferenceCases")
 
+# Keep the narrowing flow in sync with the compiler's per-block entry states.
+flow_fixture(x::Union{Nothing, Int}) = isnothing(x) ? 0 : x + 1
+@testset "inference block tables" begin
+    output = something(infer(only(methods(flow_fixture)), Tuple{typeof(flow_fixture), Union{Nothing, Int}}))
+    frame = output.frame
+    expected = @static if hasfield(Core.Compiler.InferenceState, :bb_states)
+        [isnothing(state) ? nothing : state.vartable for state in frame.bb_states]
+    else
+        frame.bb_vartables
+    end
+    @test output.flow.tables == expected
+    @test length(output.flow.tables) == length(frame.cfg.blocks)
+end
+
 # Qualified callees: module chain gives name; field read and computed name give none.
 peeled(xs::Vector{Int}) = Base.Iterators.peel(xs)
 const HOLDER = Ref(sin)
