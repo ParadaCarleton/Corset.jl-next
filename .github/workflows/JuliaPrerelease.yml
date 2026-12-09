@@ -1,6 +1,8 @@
 # Run manually while 1.14 is in prerelease: compiler internals can change between betas.
 name: Julia prerelease compatibility
 on:
+  push:
+    branches: ["arena/fced49e6-corset-jl-next"]
   workflow_dispatch:
 jobs:
   test:
@@ -19,6 +21,16 @@ jobs:
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v2
+      # TypedSyntax is the Cthulhu subpackage that contains the 1.14 fix.
+      # Keep both manifests aligned: Pkg.test merges the root and test environments.
+      - name: Use development TypedSyntax on Julia 1.14
+        if: matrix.version == '1.14.0-beta2'
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: "0"
+        run: |
+          for project in . test; do
+            julia --project="$project" -e 'using Pkg; Pkg.add(PackageSpec(url="https://github.com/JuliaDebug/Cthulhu.jl", subdir="TypedSyntax", rev="86a0988da2f1d0751d90dc1d968e29eed81f445d"))'
+          done
       - uses: julia-actions/julia-buildpkg@v1
       - name: Run tests
         run: |
