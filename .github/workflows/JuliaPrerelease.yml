@@ -1,8 +1,6 @@
 # Run manually while 1.14 is in prerelease: compiler internals can change between betas.
 name: Julia prerelease compatibility
 on:
-  push:
-    branches: ["arena/fced49e6-corset-jl-next"]
   workflow_dispatch:
 jobs:
   test:
