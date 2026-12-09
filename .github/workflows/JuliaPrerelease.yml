@@ -17,4 +17,18 @@ jobs:
           version: "1.14.0-beta2"
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
-      - run: julia --color=yes --project=. -e 'using Pkg; Pkg.test(; julia_args = `--check-bounds=yes`)'
+      - name: Run tests
+        run: |
+          set +e
+          julia --color=no --project=. -e 'using Pkg; Pkg.test(; julia_args = `--check-bounds=yes`)' > tests.log 2>&1
+          status=$?
+          cat tests.log
+          if [ "$status" -ne 0 ]; then
+            python3 - <<'PYTHON'
+          import pathlib
+          text = pathlib.Path("tests.log").read_text(errors="replace")[-20000:]
+          text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Julia prerelease test output::{text}")
+          PYTHON
+          fi
+          exit "$status"
