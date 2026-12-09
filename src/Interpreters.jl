@@ -38,7 +38,25 @@ function valid_code(codes::AbstractVector{Core.CodeInstance}, worlds::CC.WorldRa
     return isnothing(index) ? nothing : codes[index]
 end
 
-function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, default::Any)::Any
+# Julia 1.14 removed WorldView; retain a private view over Corset's sharded cache.
+@static if isdefined(CC, :WorldView)
+    const CacheView = CC.WorldView{CodeCache}
+    cache_view(cache::CodeCache, worlds::CC.WorldRange) = CC.WorldView(cache, worlds)
+else
+    struct CacheView
+        cache::CodeCache
+        worlds::CC.WorldRange
+    end
+    cache_view(cache::CodeCache, worlds::CC.WorldRange) = CacheView(cache, worlds)
+end
+
+const LocalInferenceCache = @static if isdefined(CC, :InferenceCache)
+    CC.InferenceCache
+else
+    Vector{CC.InferenceResult}
+end
+
+function Base.get(view::CacheView, instance::Core.MethodInstance, default::Any)::Any
     part = shard(view.cache, instance)
     code = @lock part begin
         codes = get(part[], instance, nothing)
@@ -46,13 +64,13 @@ function Base.get(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance, 
     end
     return isnothing(code) ? default : code
 end
-Base.haskey(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
-function Base.getindex(view::CC.WorldView{CodeCache}, instance::Core.MethodInstance)::Core.CodeInstance
+Base.haskey(view::CacheView, instance::Core.MethodInstance)::Bool = !isnothing(get(view, instance, nothing))
+function Base.getindex(view::CacheView, instance::Core.MethodInstance)::Core.CodeInstance
     code = get(view, instance, nothing)
     isnothing(code) && throw(KeyError(instance))
     return code
 end
-function Base.setindex!(view::CC.WorldView{CodeCache}, code::Core.CodeInstance, instance::Core.MethodInstance)::CC.WorldView{CodeCache}
+function Base.setindex!(view::CacheView, code::Core.CodeInstance, instance::Core.MethodInstance)::CacheView
     code.owner === view.cache || throw(ArgumentError("code instance of other owner than Corset code cache"))
     part = shard(view.cache, instance)
     @lock part pushfirst!(get!(Vector{Core.CodeInstance}, part[], instance), code)
@@ -67,24 +85,27 @@ struct Interpreter <: CC.AbstractInterpreter
     world::UInt
     cache::CodeCache
     methods::CC.CachedMethodTable{CC.InternalMethodTable}
-    results::Vector{CC.InferenceResult}
+    results::LocalInferenceCache
     inference::CC.InferenceParams
     optimization::CC.OptimizationParams
 end
 
 """Corset inference at `world` with native parameters."""
-Interpreter(world::UInt)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), CC.InferenceResult[], CC.InferenceParams(), CC.OptimizationParams())
+Interpreter(world::UInt)::Interpreter = Interpreter(world, CACHE(), CC.CachedMethodTable(CC.InternalMethodTable(world)), LocalInferenceCache(), CC.InferenceParams(), CC.OptimizationParams())
 
 CC.InferenceParams(interpreter::Interpreter)::CC.InferenceParams = interpreter.inference
 CC.OptimizationParams(interpreter::Interpreter)::CC.OptimizationParams = interpreter.optimization
 CC.get_inference_world(interpreter::Interpreter)::UInt = interpreter.world
-CC.get_inference_cache(interpreter::Interpreter)::Vector{CC.InferenceResult} = interpreter.results
+CC.get_inference_cache(interpreter::Interpreter)::LocalInferenceCache = interpreter.results
 CC.method_table(interpreter::Interpreter)::CC.CachedMethodTable{CC.InternalMethodTable} = interpreter.methods
 CC.cache_owner(interpreter::Interpreter)::CodeCache = interpreter.cache
-CC.code_cache(interpreter::Interpreter)::CC.WorldView{CodeCache} = CC.WorldView(interpreter.cache, CC.WorldRange(interpreter.world))
+CC.code_cache(interpreter::Interpreter)::CacheView = cache_view(interpreter.cache, CC.WorldRange(interpreter.world))
+@static if isdefined(CC, :InferenceCache)
+    CC.code_cache(interpreter::Interpreter, worlds::CC.WorldRange)::CacheView = cache_view(interpreter.cache, worlds)
+end
 
 """Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
 cached_code(instance::Core.MethodInstance, world::UInt)::Union{Nothing, Core.CodeInstance} =
-    get(CC.WorldView(CACHE(), CC.WorldRange(world)), instance, nothing)
+    get(cache_view(CACHE(), CC.WorldRange(world)), instance, nothing)
 
 end

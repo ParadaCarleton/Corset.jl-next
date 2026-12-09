@@ -46,7 +46,12 @@ function instance_node(run::Run, instance::Core.MethodInstance)::Any
     code = CC.get(CC.code_cache(run.interpreter), instance, nothing)
     code isa Core.CodeInstance && return code
     # Native cache has owner `nothing`; view reads it without native interpreter.
-    native = CC.get(CC.WorldView(CC.InternalCodeCache(nothing), run.world), instance, nothing)
+    native_cache = @static if isdefined(CC, :WorldView)
+        CC.WorldView(CC.InternalCodeCache(nothing), run.world)
+    else
+        CC.InternalCodeCache(nothing, run.world)
+    end
+    native = CC.get(native_cache, instance, nothing)
     native isa Core.CodeInstance && return native
     return haskey(run.cache.edges, instance) ? instance : nothing
 end
