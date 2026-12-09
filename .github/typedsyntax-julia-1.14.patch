@@ -1,0 +1,21 @@
+diff --git a/TypedSyntax/src/node.jl b/TypedSyntax/src/node.jl
+--- a/TypedSyntax/src/node.jl
++++ b/TypedSyntax/src/node.jl
+@@ -441,7 +441,7 @@ function getline(lt::Core.DebugInfo, i::Int)
+         line < 0 && return 0 # broken or disabled debug info?
+         line == 0 && return 0 # no line number update (though maybe inlining changed)
+         ltnext = lt.linetable
+-        if ltnext === nothing
++        if !(ltnext isa Core.DebugInfo)
+             return line
+         end
+         i = line
+@@ -458,7 +458,7 @@ function getnextline(lt::Core.DebugInfo, i::Int, Δline)
+             continue
+         end
+         ltnext = lt.linetable
+-        if ltnext === nothing
++        if !(ltnext isa Core.DebugInfo)
+             break
+         end
+         i = line
