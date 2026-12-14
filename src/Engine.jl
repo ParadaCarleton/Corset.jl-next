@@ -170,10 +170,15 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
     function scope(span::Span)::Union{Nothing, Facts.ModuleScope}
         (span.first_byte <= span.last_byte && haskey(files, span.file)) || return nothing
         file = files[span.file]
-        any(Facts.forms(file, "module")) do form
+        crosses_module = any(Facts.forms(file, "module")) do form
             body = Facts.span(file, form)
             return span.first_byte <= body.first_byte <= span.last_byte || span.first_byte <= body.last_byte <= span.last_byte
-        end && return nothing
+        end
+        crosses_module && return nothing
+        for kind in ("macrocall", "quote"), form in Facts.forms(file, kind)
+            body = Facts.span(file, form)
+            body.first_byte <= span.last_byte && span.first_byte <= body.last_byte && return nothing
+        end
         return Facts.module_scope(includes, modules, file, span.first_byte)
     end
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.

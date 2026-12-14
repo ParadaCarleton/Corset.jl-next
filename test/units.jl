@@ -149,6 +149,14 @@ end
         added = Diagnostic(sample_finding(edited.first_byte:edited.first_byte; fix = Fix("use alias", [Edit(edited, "const saved = IntBox\n")], Tier.safe)), Level.deny, "test")
         @test first(engine.import_follow_ups(boundary_facts, [widen, added], settings)) === widen
     end
+    # Evaluation in another module can make an edit use its imports.
+    evaluated_code = replace(nested_code, "g(x::Any)" => "using ..Inner: Inner\n@eval Inner g(x::Any)")
+    evaluated = Corset.Syntax.parse_file("f.jl", evaluated_code, Role.package)
+    evaluated_bytes = something(findlast("Any", evaluated_code))
+    evaluated_span = Span(evaluated.path, first(evaluated_bytes), last(evaluated_bytes), Precision.exact)
+    evaluated_facts = Facts.FactSet([evaluated], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nested_facts.external)
+    added = Diagnostic(sample_finding(evaluated_bytes; fix = Fix("use alias", [Edit(evaluated_span, "IntBox")], Tier.safe)), Level.deny, "test")
+    @test first(engine.import_follow_ups(evaluated_facts, [widen, added], settings)) === widen
     # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
     loaders = [Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (("one.jl", "using Solo: a\nf(x::a) = x\n"), ("two.jl", "using Solo: b\ng(x::b) = x\n"))]
     function loader_case(file::Facts.SyntaxFile, name::String)::Tuple{Facts.ExplicitImport, Diagnostic}
