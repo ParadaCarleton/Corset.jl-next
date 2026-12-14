@@ -4,7 +4,8 @@
 atomic_field(statement::SyntaxNode)::Bool = kind_name(statement) == "macrocall" && leaf_value(children_of(statement)[1]) == "@atomic"
 
 """
-Field name nodes of struct definition `definition`, `const` and `@atomic` fields included; inner constructors skipped.
+Field name nodes of struct definition `definition`, `const`, `@atomic` and `@concrete` (`x <: T`) fields included; inner
+constructors skipped.
 `named` gives name of node, `nothing` for node that names no field: identifier name by default, so `var"name"` field
 drops.
 """
@@ -15,7 +16,7 @@ function struct_fields(definition::JS.TreeNode{<:JS.AbstractSyntaxData}, named::
         field = kind_name(field) == "const" ? children_of(field)[1] : field
         field = atomic_field(field) ? children_of(field)[end] : field
         node = kind_name(field) == "=" ? children_of(field)[1] : field
-        node = kind_name(node) == "::" ? children_of(node)[1] : node
+        node = kind_name(node) in ("::", "<:") ? children_of(node)[1] : node
         isnothing(named(node)) || push!(names, node)
     end
     return names
