@@ -465,6 +465,12 @@ module LateAlias
     const Closed = Crate{Leaf}
     export Open
     const Open = Crate{<:Leaf}
+    """Alias of `Crate` in other module under same name."""
+    module Inner
+        import ..Crate as OuterCrate
+        import ..Leaf
+        const Crate = OuterCrate{Leaf}
+    end
 end
 
 @testset "alias repair prints package aliases in full" begin
@@ -482,6 +488,7 @@ end
     # Opened `Closed` printed as `Open` would read `Open` before its definition loads.
     @test Facts.enclosed_text(LateAlias.Crate{<:LateAlias.Leaf}, LateAlias) == "Open"
     @test Facts.unaliased_text(LateAlias.Crate{<:LateAlias.Leaf}, LateAlias, Facts.package_alias_names([LateAlias])) == "Crate{<:Leaf}"
+    @test :Crate in Facts.package_alias_names([LateAlias.Inner])
 end
 
 @testset "aliases that need two methods of one signature block growth" begin

@@ -475,17 +475,12 @@ function reads_alias(@nospecialize(expression::Any), aliases::AbstractSet{Symbol
     return any(argument -> reads_alias(argument, aliases), expression.args)
 end
 
-"""
-Names of type aliases that package `modules` define: constant bound to type of other name. Imported names stay out.
-"""
+"""Names of type aliases that package `modules` define (`type_alias`). Imported names stay out."""
 function package_alias_names(modules::AbstractVector{Module})::Set{Symbol}
     found = Set{Symbol}()
     for mod in modules, name in names(mod; all = true)
-        (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
-        bound = getglobal(mod, name)
-        bound isa Type || continue
-        body = Base.unwrap_unionall(bound)
-        (body isa DataType && body.name.name === name) || push!(found, name)
+        # Deprecation check comes first: `getglobal` of deprecated binding throws under `--depwarn=error`.
+        !Base.isdeprecated(mod, name) && type_alias(mod, name) && push!(found, name)
     end
     return found
 end
