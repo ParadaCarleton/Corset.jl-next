@@ -6,23 +6,27 @@ Array stand-in for any element keeps element open (`ArrayStandIn{<:Any, 1}`): no
 """
 module StandIns
 
+# corset: allow concrete-field -- stand-in wraps exactly its model type: `FloatStandIn` must stay concrete
 """Float stand-in; promotes like `Float32`: absorbs integers and irrationals, loses to `Float64`."""
 struct FloatStandIn <: AbstractFloat
     model::Float32
     FloatStandIn(model::Float32)::FloatStandIn = new(model) # corset: allow overspecified-type -- stand-in wraps exactly its model type
 end
 
+# corset: allow concrete-field -- stand-in wraps exactly its model type: `IntStandIn` must stay concrete
 """Integer stand-in; promotes like `Int32`: absorbs `Bool`, `Int8` and `Int16`, loses to `Int`."""
 struct IntStandIn <: Signed
     model::Int32
     IntStandIn(model::Int32)::IntStandIn = new(model) # corset: allow overspecified-type -- stand-in wraps exactly its model type
 end
 
+# corset: allow concrete-field -- stand-in wraps exactly its model type: `ArrayStandIn{T, N}` must stay concrete
 """Array stand-in for `AbstractArray` bound; `similar` and broadcast keep it, as for caller array type."""
 struct ArrayStandIn{T, N} <: AbstractArray{T, N}
     data::Array{T, N}
 end
 
+# corset: allow concrete-field -- stand-in wraps exactly its model type: `DenseStandIn{T, N}` must stay concrete
 """Array stand-in for `DenseArray` and `StridedArray` bounds: `ArrayStandIn` interface plus memory layout."""
 struct DenseStandIn{T, N} <: DenseArray{T, N}
     data::Array{T, N}
