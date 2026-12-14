@@ -36,6 +36,10 @@ module GrowthCases
         Leaf::Vector{Leaf}
     end
 
+    struct EscapedBase
+        var"Base"::Vector{Leaf}
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -241,6 +245,9 @@ end
     shadowing = growth_fix(GrowthCases.Shadowing, "    Leaf::Vector{Leaf}").fix
     @test isempty(shadowing.edits)
     @test endswith(shadowing.text, "then add constructor that converts arguments to old field types")
+    escaped_base = growth_fix(GrowthCases.EscapedBase, "    var\"Base\"::Vector{Leaf}").fix
+    @test escaped_base.tier == Tier.manual
+    @test isempty(escaped_base.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin

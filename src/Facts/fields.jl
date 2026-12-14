@@ -461,8 +461,8 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
     isnothing(declarations) && return nothing
     owner = source(site.file, definition_name(site.node))
     # Argument takes field name, so it must not shadow name that constructor reads.
-    arguments = Set{String}(declaration.name for declaration in declarations)
-    used = Set{String}(["Base", owner])
+    arguments = fieldnames(site.type)
+    used = Set{Symbol}([:Base, nameof(site.type)])
     for declaration in declarations
         isnothing(declaration.type) || union!(used, type_identifiers(Meta.parse(declaration.type; raise = false)))
     end
@@ -473,10 +473,10 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
 end
 
 """Symbol names in parsed type `expression`, dotted paths and their parts included."""
-function type_identifiers(expression::Any)::Vector{String}
-    expression isa Symbol && return [String(expression)]
-    expression isa Expr || return String[]
-    found = String[]
+function type_identifiers(expression::Any)::Vector{Symbol}
+    expression isa Symbol && return [expression]
+    expression isa Expr || return Symbol[]
+    found = Symbol[]
     for argument in expression.args
         append!(found, type_identifiers(argument))
     end
