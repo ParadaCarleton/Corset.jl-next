@@ -660,13 +660,17 @@ function lowered_bodies(methods::AbstractVector{Method})::Vector{Tuple{Method, V
     return Tuple{Method, Vector{Any}, Type}[(method, Base.uncompressed_ast(method).code, callee_type(method)) for method in methods if isdefined(method, :source)]
 end
 
+"""Body that `probed` reads: method, lowered `code`, callee type, its calls (`lowered_calls`) and `guarded` statements."""
+const ProbedBody = @NamedTuple{method::Method, code::AbstractVector{Any}, callee_type::Type, lowered::Vector{Tuple{Int, Any, Any, Vector{Any}}}, guarded::Set{Int}}
+
 """
 Find method tests of functions, types and callable objects in lowered `bodies` (`Facts.Probes`).
 Tests include reflection (`REFLECTION`) and calls inside `try` blocks with handlers for `MethodError`.
 Follow tests through package method arguments. Store guarded calls to known callees in `calls`.
 """
 function probed(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}})::Facts.Probes
-    calls = [(method = method, code = code, callee_type = key, lowered = lowered_calls(code), guarded = guarded_statements(code)) for (method, code, key) in bodies]
+    # Declared element type keeps `tested!` on one specialization: element type of values would follow each package.
+    calls = ProbedBody[(method = method, code = code, callee_type = key, lowered = lowered_calls(code), guarded = guarded_statements(code)) for (method, code, key) in bodies]
     guarded_calls = Facts.GuardedCall[
         (caller = body.method, statement = index, callee = callee) for body in calls
             for (index, callee, _, _) in body.lowered if index in body.guarded && !isnothing(callee)
