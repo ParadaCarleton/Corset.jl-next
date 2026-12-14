@@ -269,10 +269,15 @@ end
     type_node(text) = Facts.children_of(only(filter(node -> Facts.source(file, node) == text, Facts.forms(file, "::"))))[2]
     # `Vector` converts grown vector into old type, so name stays; `Wrapper` has no such method, so it opens.
     variables, world = Dict{Symbol, TypeVar}(), Base.get_world_counter()
-    @test Facts.converts_grown(GrowthCases, file, type_node("y::Vector{Leaf}"), variables, grown, world)
-    @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), variables, grown, world)
-    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_tuple::Tuple{Wrapper{Leaf}}"), variables, grown, world)
-    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_array::Vector{Wrapper{Leaf}}"), variables, grown, world)
+    @test Facts.converts_grown(GrowthCases, file, type_node("y::Vector{Leaf}"), variables, grown, Tuple{}, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), variables, grown, Tuple{}, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_tuple::Tuple{Wrapper{Leaf}}"), variables, grown, Tuple{}, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_array::Vector{Wrapper{Leaf}}"), variables, grown, Tuple{}, world)
+    generic = Corset.Syntax.parse_file("f.jl", "wrap(leaf, item::Ref{T})::Wrapper{Tuple{Leaf, T}} where T = Wrapper((leaf, item[]))", Role.package)
+    returned = only(node for node in Facts.forms(generic, "::") if length(Facts.children_of(node)) == 2 && Facts.kind_name(first(Facts.children_of(node))) == "call")
+    declared = Tuple{Any, Ref{T}} where {T}
+    variables = Facts.signature_variables(declared)
+    @test !Facts.converts_grown(GrowthCases, generic, last(Facts.children_of(returned)), variables, grown, declared, world)
 end
 
 @testset "growth repair respects macro and quotation boundaries" begin
