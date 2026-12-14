@@ -170,7 +170,8 @@ end
 effect_statement(@nospecialize(statement::Any))::Bool = (value = Widening.assigned(statement); value isa Expr && value.head in (:call, :foreigncall, :invoke))
 
 """Indexes of call statements typed `code` never reaches: inference wraps unreached statement in `Core.Const`."""
-dead_calls(code::Core.CodeInfo)::Vector{Int} = [index for (index, statement) in enumerate(code.code) if statement isa Core.Const && effect_statement(statement.val)]
+# Typed comprehension: element type of untyped one comes from `enumerate` state that infers `Any`, which packages invalidate.
+dead_calls(code::Core.CodeInfo)::Vector{Int} = Int[index for (index, statement) in enumerate(code.code) if statement isa Core.Const && effect_statement(statement.val)]
 
 """
 Stand-in cuts of `typed` code of `method` on `signature` (`effects.md`, Stand-in cuts): dead call statements that
