@@ -40,12 +40,27 @@ function ordered_variables(type::Type)::Any
 end
 
 """
-Most generic type of same shape as `type`. Each concrete type becomes topmost abstract supertype below `Any`.
+Abstract type that concrete `type` widens to: topmost supertype below `Any`, except numbers. Integer widens to
+`Integer`, which indexes and counts. Other real number widens to `Real`, which orders and holds autodiff numbers
+(ForwardDiff `Dual <: Real`). `Number` would let float reach index and count.
+"""
+function widening_family(type::DataType)::Type
+    type <: Integer && return Integer
+    type <: Real && return Real
+    top = type
+    while supertype(top) !== Any
+        top = supertype(top)
+    end
+    return top
+end
+
+"""
+Most generic type of same shape as `type`. Each concrete type becomes its family (`widening_family`).
 Changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`). Parameter with type
 variable at covariant place stays exact (`covariant_variable`).
 Leaf type (concrete, supertype `Any` alone) stays, and so does type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`).
 `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
-With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
+With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Real}`.
 With `keep_parameters`, only names widen and parameters stay exact, as written container needs:
 `Vector{UInt8}` becomes `AbstractVector{UInt8}`. Parameter stays inside bound its type declares (`declared_bounds`).
 """
@@ -67,10 +82,7 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_pa
     # `Bool` marks flag and enum names fixed set of values: neither needs generic type.
     (type === Bool || type <: Enum) && return type
     type <: Tuple && return Tuple{Any[widened_type(parameter) for parameter in type.parameters]...}
-    top = type
-    keep_name || isabstracttype(type) || while supertype(top) !== Any
-        top = supertype(top)
-    end
+    top = keep_name || isabstracttype(type) ? type : widening_family(type)
     # Supertype with variable of its own (`DataType <: Type{T}`): only its name stays.
     !Base.has_free_typevars(type) && Base.has_free_typevars(top) && return top.name.wrapper
     keep_parameters && return top

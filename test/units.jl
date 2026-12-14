@@ -1918,7 +1918,7 @@ end
     @test Corset.Facts.widened_type(Owned) === Owned && Corset.Facts.widened_type(Owned{Set{String}}) == Owned
     @test Corset.Facts.widened_type(Vector{Owned{Set{String}}}; keep_name = true) == Vector{<:Owned}
     # Bound that names other parameter keeps link between them.
-    @test Corset.Facts.widened_type(Linked{Int, Vector{Int}}) == (Linked{T, <:AbstractVector{T}} where {T <: Number})
+    @test Corset.Facts.widened_type(Linked{Int, Vector{Int}}) == (Linked{T, <:AbstractVector{T}} where {T <: Integer})
 end
 
 @testset "widened type keeps parameter with type variable at covariant place" begin
@@ -1945,14 +1945,21 @@ end
 
 @testset "widened type keeps type names" begin
     wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_name = true)
-    @test wide(Vector{Float64}) == Vector{<:Number} && wide(Union{Nothing, Vector{Int}}) == Union{Nothing, Vector{<:Number}}
+    @test wide(Vector{Float64}) == Vector{<:Real} && wide(Union{Nothing, Vector{Int}}) == Union{Nothing, Vector{<:Integer}}
     @test wide(Vector{<:Integer}) == Vector{<:Integer} && wide(Float64) === Float64
 end
 
 @testset "widened type keeps parameters of written container" begin
     wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_parameters = true)
     @test wide(Vector{Float64}) == AbstractVector{Float64} && wide(Dict{Symbol, Vector{Int}}) == AbstractDict{Symbol, Vector{Int}}
-    @test wide(Union{Nothing, Vector{UInt8}}) == Union{Nothing, AbstractVector{UInt8}} && wide(Float64) === Number
+    @test wide(Union{Nothing, Vector{UInt8}}) == Union{Nothing, AbstractVector{UInt8}} && wide(Float64) === Real
+end
+
+@testset "number widens to family that keeps its operations" begin
+    wide(type::Type)::Any = Corset.Facts.widened_type(type)
+    # Integer indexes and counts; `Real` orders and holds autodiff numbers.
+    @test wide(Int) === Integer && wide(UInt8) === Integer && wide(Float32) === Real && wide(Rational{Int}) === Real
+    @test wide(ComplexF64) === Number && wide(String) === AbstractString && wide(Union{Int32, Float64}) == Real
 end
 
 module GapCases
@@ -2136,9 +2143,9 @@ end
     wide(name::Symbol)::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(memo, AliasCases, name)
     tally = something(wide(:Tally))
     @test tally.wider === :AbstractTally
-    @test tally.type == AbstractDict{Symbol, <:Number}
+    @test tally.type == AbstractDict{Symbol, <:Integer}
     # Definition goes on new lines after alias: blank line, docstring, `const`, blank line before next code.
-    @test only(tally.edits).replacement == "\n\n\"\"\"Wide form of `Tally` for argument annotations.\"\"\"\nconst AbstractTally = AbstractDict{Symbol, <:Number}\n"
+    @test only(tally.edits).replacement == "\n\n\"\"\"Wide form of `Tally` for argument annotations.\"\"\"\nconst AbstractTally = AbstractDict{Symbol, <:Integer}\n"
     # `Tallies` definition names `Tally`, so its wide alias names `AbstractTally` and carries its definition too.
     tallies = something(wide(:Tallies))
     @test occursin("const AbstractTallies = AbstractVector{<:AbstractTally}", first(tallies.edits).replacement)
@@ -2182,12 +2189,12 @@ end
         return Corset.Facts.aliased_naming(Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS), type, AliasCases, available, none).text
     end
     # Widened element takes wide alias; kept element keeps alias name.
-    @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
+    @test named(AbstractVector{<:AbstractDict{Symbol, <:Integer}}, true) == "AbstractVector{<:AbstractTally}"
     @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
-    @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
+    @test named(AbstractVector{<:AbstractDict{Symbol, <:Integer}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Integer}}"
     # Method type variable of same name shadows wide alias.
     shadowed = Dict(:AbstractTally => TypeVar(:AbstractTally))
-    wider = AbstractVector{<:AbstractDict{Symbol, <:Number}}
+    wider = AbstractVector{<:AbstractDict{Symbol, <:Integer}}
     original = Corset.Facts.type_naming(wider, AliasCases, Corset.Facts.NO_IMPORTS)
     @test Corset.Facts.aliased_naming(original, wider, AliasCases, names, shadowed).text == original.text
     # Alias of other module takes alias that module defines for wider type of same family.
@@ -2274,10 +2281,10 @@ end
 @testset "widened type prints as one type" begin
     text(type::Type)::String = Corset.Facts.enclosed_text(Corset.Facts.widened_type(type), @__MODULE__)
     # Widening nests new variables inside old ones; reorder prints each as `<:Bound`.
-    @test text(Dict{String, <:Tuple{Int, Vector{UInt8}}}) == "AbstractDict{<:AbstractString, <:Tuple{Number, AbstractVector{<:Number}}}"
+    @test text(Dict{String, <:Tuple{Int, Vector{UInt8}}}) == "AbstractDict{<:AbstractString, <:Tuple{Integer, AbstractVector{<:Integer}}}"
     @test text(Pair{String}) == "Pair{<:AbstractString}"
     # `where` inside braces needs no parentheses.
-    @test text(Dict{Float64, Ref{U} where {U <: Integer}}) == "AbstractDict{<:Number, <:Ref{U} where U<:Integer}"
+    @test text(Dict{Float64, Ref{U} where {U <: Integer}}) == "AbstractDict{<:Real, <:Ref{U} where U<:Integer}"
     # `where` text gets parentheses: `Union` body and bound that names other variable keep variable order.
     @test text(Union{Vector{T}, Set{T}} where {T}) == "(Union{AbstractSet{T}, AbstractVector{T}} where T)"
     @test text((Tuple{T, Vector{S}} where {S <: Vector{T}}) where {T}) == "(Tuple{T, AbstractVector{S}} where {T, S<:AbstractVector{T}})"
@@ -2300,7 +2307,7 @@ end
     @test length(found) == 2
     # Both findings carry one fix, so second rule's edits never wait for another `corset fix` run.
     fixed = Corset.Fixes.apply_edits(text, Corset.Fixes.applicable_edits(found, Tier.breaking))
-    @test occursin("struct Mixed{R <: Number, C}\n        rate::R\n        callback::C\n    end", fixed)
+    @test occursin("struct Mixed{R <: Real, C}\n        rate::R\n        callback::C\n    end", fixed)
 end
 
 module WorldCases

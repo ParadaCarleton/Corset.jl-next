@@ -82,7 +82,7 @@ note = "Abstract or missing field type reports; type parameter and `Any` written
 [[rule]]
 name = "concrete-field"
 footguns = [119]
-note = "Every concrete field type reports, no list. Concrete type with no wider type of same shape passes (`Symbol`, `Some{Symbol}`); `Bool` and enums pass. Fix `breaking`, one per struct: type parameter, or ConcreteStructs.jl `@concrete` with `field <: bound` when package depends on it. Bound widens to topmost abstract supertype below `Any`. Fix is manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`). Call that relied on conversion (`Model(Any[])`) fails; caller passes declared type."
+note = "Every concrete field type reports, no list. Concrete type with no wider type of same shape passes (`Symbol`, `Some{Symbol}`); `Bool` and enums pass. Fix `breaking`, one per struct: type parameter, or ConcreteStructs.jl `@concrete` with `field <: bound` when package depends on it. Bound widens to topmost abstract supertype below `Any`, except numbers: integer to `Integer`, other real number to `Real`. Fix is manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`). Call that relied on conversion (`Model(Any[])`) fails; caller passes declared type."
 
 [[rule]]
 name = "ad-hoc-union"
