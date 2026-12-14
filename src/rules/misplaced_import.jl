@@ -43,7 +43,7 @@ Statement must own its lines, and that first statement must start its line; trai
 function move_fix(file::SyntaxFile, statement::Span, target::SyntaxFile, use::Span)::Fix
     destination = basename(target.path)
     lines = owned_lines(file, statement)
-    inserted = isnothing(lines) ? nothing : module_top_insertion(target, use.first_byte, rstrip(file.text[statement.first_byte:last(lines)]))
+    inserted = isnothing(lines) ? nothing : module_top_insertion(target, use.first_byte, rstrip(file.text[statement.first_byte:prevind(file.text, last(lines) + 1)]))
     isnothing(inserted) && return manual_fix("move import to own line at top of `$destination`")
     return Fix("move to top of `$destination`", [line_deletion(file, something(lines)), inserted], Tier.likely)
 end

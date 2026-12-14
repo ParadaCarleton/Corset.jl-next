@@ -100,6 +100,14 @@ end
     facts = Facts.FactSet([waived], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, external)
     contributor = Diagnostic(sample_finding(waived_use; fix = Fix("widen", [Edit(waived_span, "Number")], Tier.safe)), Level.deny, "test")
     @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
+    commented = Corset.Syntax.parse_file("f.jl", "using .Boxes: IntBox # café\n", Role.package)
+    commented_span = Facts.span(commented, only(Facts.forms(commented, "using")))
+    target_code = "g(x::IntBox) = x\n"
+    target = Corset.Syntax.parse_file("g.jl", target_code, Role.package)
+    target_use = something(findfirst("IntBox", target_code))
+    opening = Span(target.path, first(target_use), last(target_use), Precision.exact)
+    move = Corset.Rules.MisplacedImport.move_fix(commented, commented_span, target, opening)
+    @test move.tier == Tier.likely && occursin("# café\n", only(edit.replacement for edit in move.edits if edit.span.file == target.path))
 end
 
 @testset "bare using outside analyzed files gives no statement" begin
