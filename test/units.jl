@@ -194,7 +194,7 @@ end
     # Opt-out of rule of unit drops unit: waived holder keeps declared types, and its constructor converts.
     kept = unit(edit(40, 39, "<:"); rules = [:field])
     held = Fix("t", [edit(1, 0, "@concrete ")], Tier.breaking, [kept, unit(edit(50, 49, "<:"))])
-    optouts(rule::Symbol) = Dict("f.jl" => [Corset.OptOuts.OptOut([rule], 35:36, 38:45)])
+    optouts(rule::Symbol) = Dict("f.jl" => [Facts.OptOut([rule], 35:36, 38:45)])
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:field)).fix).repairs == [unit(edit(50, 49, "<:"))]
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:other)).fix).repairs == held.repairs
     # Both field findings carry one struct fix. Either field rule can waive code in its main edits.
@@ -485,6 +485,25 @@ end
     growth = Facts.struct_growth(sites, NO_WRITES, [GrowthCases])
     @test isempty(growth.grown)
     @test issetequal(keys(growth.blocked), [Base.unwrap_unionall(type).name for type in (GrowthCases.Sprout, GrowthCases.Pot)])
+end
+
+@testset "opt-out of field rule keeps struct and its holders out of growth" begin
+    sprout, pot = (Base.unwrap_unionall(type).name for type in (GrowthCases.Sprout, GrowthCases.Pot))
+    function grown_with(comment::String, trailing::String)::Facts.Growth
+        text = "module GrowthCases\n$(comment)struct Sprout\n    name::String$trailing\nend\nstruct Pot\n    sprout::Sprout\nend\nend\n"
+        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+        sites = [Facts.StructSite(type, file, node) for (type, node) in zip((GrowthCases.Sprout, GrowthCases.Pot), Facts.forms(file, "struct"))]
+        return Facts.struct_growth(sites, NO_WRITES, Module[])
+    end
+    @test issetequal(grown_with("", "").grown, [sprout, pot])
+    for (comment, trailing) in (("# corset: allow concrete-field -- kept\n", ""), ("", "  # corset: allow vague-field -- kept"))
+        growth = grown_with(comment, trailing)
+        @test isempty(growth.grown)
+        @test growth.blocked[sprout] == "opt-out covers code fix edits, so apply it by hand"
+        # `Sprout` keeps its type, so `Pot` field that names it passes.
+        @test [issue.field for issue in growth.issues] == [:name]
+    end
+    @test issetequal(grown_with("# corset: allow one-letter -- other rule\n", "").grown, [sprout, pot])
 end
 
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
@@ -1474,7 +1493,7 @@ end
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [something(diagnostic.finding.fix).text for diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy]
-    @test legacy == [Corset.OptOuts.LEGACY_FIX[form] for form in ("line", "file", "begin")]
+    @test legacy == [Facts.LEGACY_OPT_OUT_FIX[form] for form in ("line", "file", "begin")]
     @test all(diagnostic.level == Level.deny for diagnostic in report.diagnostics)
     @test occursin("= note: deny from opt-out check, always on", sprint(io -> Corset.Render.render_all(io, report)))
     file = Corset.Syntax.parse_file("end.jl", "x = 1\n# corset: allow one-letter -- nothing follows\n", Role.package)
@@ -1501,7 +1520,7 @@ f() = 1
     @test [something(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
     @test isempty(guard_problems)
     # Replacement can cross into opted-out code from an earlier line.
-    scope = Dict("guard.jl" => [Corset.OptOuts.OptOut([:sample], 1:1, callee)])
+    scope = Dict("guard.jl" => [Facts.OptOut([:sample], 1:1, callee)])
     crossing_edits = [Edit(at((first(callee) - 1):first(callee)), "Integer")]
     crossing = widened(caller, view(crossing_edits, :))
     @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual

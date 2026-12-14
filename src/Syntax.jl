@@ -4,7 +4,7 @@ module Syntax
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ..Facts: SyntaxFile, Role, FactSet, Finding, Label, Span, Precision, Confidence, BindingKind, BindingSite
 using ..Facts: manual_fix, trimmed, trimmed_bytes, children_of, kind_name, parent_of, identifier_name, definition_name, struct_fields
-using ..Facts: signature, callee_node, line_starts
+using ..Facts: signature, callee_node, line_starts, opt_out_reads
 
 """Rule name parse errors report under; outside registry, like opt-out problems."""
 const PARSE_ERROR = Symbol("parse-error")
@@ -13,7 +13,8 @@ const PARSE_ERROR = Symbol("parse-error")
 const PARSE_SOURCE = "parse check, always on"
 
 """
-Parse `text` of file `path` with `role` into lossless tree with kind index, comment ranges and parse errors.
+Parse `text` of file `path` with `role` into lossless tree with kind index, comment ranges, opt-out reads and parse
+errors.
 Parser recovers from errors: tree holds error nodes there, and rules still run.
 """
 function parse_file(path::String, text::String, role::Role.T)::SyntaxFile
@@ -28,7 +29,7 @@ function parse_file(path::String, text::String, role::Role.T)::SyntaxFile
     comments = [Int(first(token.range)):Int(last(token.range)) for token in JS.tokenize(text) if JS.kind(token) == JS.K"Comment"]
     groups = IdDict{SyntaxNode, UnitRange{Int}}()
     groups!(groups, text, tree)
-    return SyntaxFile(path, text, line_starts(text), role, tree, forms, leaves, comments, groups, errors, binding_sites(forms))
+    return SyntaxFile(path, text, line_starts(text), role, tree, forms, leaves, comments, groups, errors, binding_sites(forms), opt_out_reads(text, comments, forms, leaves))
 end
 
 """

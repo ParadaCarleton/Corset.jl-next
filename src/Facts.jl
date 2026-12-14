@@ -138,6 +138,9 @@ struct BindingSite
     kind::BindingKind.T
 end
 
+# Opt-out comments as parse reads them: `SyntaxFile` field type.
+include("Facts/opt_outs.jl")
+
 """
 Parsed source file (`syntax` stage facts): role, lossless tree, comment byte ranges, and code nodes indexed by kind.
 `starts` holds byte where each line starts (`line_starts`), computed once at parse, so line lookups scan no text.
@@ -146,6 +149,7 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
 `groups` maps node to bytes of grouping parentheses that wrap only it (`Syntax.groups`).
 `parse_errors` label each JuliaSyntax parse error; tree holds recovered code there.
 `bindings` lists names code binds, in kind order (`Syntax.binding_sites`).
+`opt_outs` reads each comment that addresses Corset, in order: opt-out, or problem (`opt_out_reads`).
 """
 struct SyntaxFile
     path::String
@@ -159,6 +163,7 @@ struct SyntaxFile
     groups::IdDict{SyntaxNode, UnitRange{Int}}
     parse_errors::Vector{Label}
     bindings::Vector{BindingSite}
+    opt_outs::Vector{Union{OptOut, CommentProblem}}
 end
 
 """
@@ -529,7 +534,10 @@ forms(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.forms, Kind
 leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
 
 """Every node of `file`: forms, then leaves."""
-all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
+all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = indexed_nodes(file.forms, file.leaves)
+
+"""Nodes of kind index `forms` and `leaves` (`SyntaxFile`), forms first."""
+indexed_nodes(forms::AbstractDict{Kind, Vector{SyntaxNode}}, leaves::AbstractDict{Kind, Vector{SyntaxNode}})::Vector{SyntaxNode} = [node for index in (forms, leaves) for nodes in values(index) for node in nodes]
 
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
 function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}

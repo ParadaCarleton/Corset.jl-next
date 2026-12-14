@@ -121,13 +121,31 @@ function written_fields(files::AbstractVector{SyntaxFile})::FieldWrites
 end
 
 """
+Structs of `structs` whose code opt-out of field rule covers in part (`SyntaxFile.opt_outs`), with reason as clause
+after fix text. Opt-out keeps struct as source writes it, so struct never grows. Opt-out check rejects comment
+that names unknown rule; growth reads it all the same, so struct fix turns manual and run fails on comment.
+"""
+function opted_out(structs::AbstractVector{StructSite})::IdDict{Core.TypeName, String}
+    found = IdDict{Core.TypeName, String}()
+    for site in structs
+        bytes = JS.first_byte(site.node):JS.last_byte(site.node)
+        for read in site.file.opt_outs
+            read isa OptOut || continue
+            (!isdisjoint(read.rules, FIELD_RULES) && !isdisjoint(read.scope, bytes)) || continue
+            found[Base.unwrap_unionall(site.type).name] = "opt-out covers code fix edits, so apply it by hand"
+        end
+    end
+    return found
+end
+
+"""
 `Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
-(`manual_reason`) or aliases of package `modules` block it (`alias_conflicts`). Field that names grown struct then
+(`manual_reason`), opt-out keeps struct (`opted_out`) or aliases of package `modules` block it (`alias_conflicts`). Field that names grown struct then
 turns abstract, so its struct grows too, until no struct joins. `written`: field writes after construction
 (`written_fields`).
 """
 function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites, modules::AbstractVector{Module})::Growth
-    grown, blocked = Base.IdSet{Core.TypeName}(), IdDict{Core.TypeName, String}()
+    grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
     converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct or blocks one; block starts growth again from fewer structs, so rounds stop by struct count
     # squared.
