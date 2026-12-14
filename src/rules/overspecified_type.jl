@@ -341,12 +341,15 @@ function keyword_sorter(wrapper::Method, world::UInt)::Union{Nothing, Method}
     return nothing
 end
 
-"""Fixes of `slots` that widen each annotation to option it holds (`choice` into `options`); annotation past last gives none."""
-function planned_edits(slots::AbstractVector{Slot}, options::IdDict{SyntaxNode, Vector{Any}}, choice::IdDict{SyntaxNode, Int})::Vector{ArgumentEdit}
+"""
+Fixes of `slots` that widen each annotation to option it holds (`choice` into `options`); annotation past last gives none.
+Option opens parameters that name `grown` structs, as fix text does (`Facts.opened_grown`).
+"""
+function planned_edits(slots::AbstractVector{Slot}, options::IdDict{SyntaxNode, Vector{Any}}, choice::IdDict{SyntaxNode, Int}, grown::Base.IdSet{Core.TypeName})::Vector{ArgumentEdit}
     edits = ArgumentEdit[]
     for slot in slots
         index = choice[slot.annotation]
-        index <= length(options[slot.annotation]) && push!(edits, ArgumentEdit(slot.positions, filled(slot, options[slot.annotation][index])))
+        index <= length(options[slot.annotation]) && push!(edits, ArgumentEdit(slot.positions, filled(slot, Facts.opened_grown(options[slot.annotation][index], grown))))
     end
     return edits
 end
@@ -357,8 +360,15 @@ const NO_EDITS = ArgumentEdit[]
 """
 `edits` holds fixes for each package method in one pass of `choose_widenings!`.
 `extras` memoizes `widened_extra!` by body. `nothing` means inference could not check a body.
+`grown` holds structs that struct fix grows in same pass (`repaired`).
 """
-const Planned = @NamedTuple{edits::IdDict{Method, Vector{ArgumentEdit}}, extras::Dict{Facts.BodyKey, Any}}
+const Planned = @NamedTuple{edits::IdDict{Method, Vector{ArgumentEdit}}, extras::Dict{Facts.BodyKey, Any}, grown::Base.IdSet{Core.TypeName}}
+
+"""
+Signature of `method` once struct fix repairs it: invariant parameters that name `grown` structs open
+(`Facts.opened_grown`). Widening and its baseline start there, so pass 2 sees same declared types.
+"""
+repaired(method::Method, grown::Base.IdSet{Core.TypeName})::Type = Facts.opened_grown(method.sig, grown)
 
 """Answer of walk over bodies: `type`, and whether walk met no body twice (`whole`)."""
 const Walked = @NamedTuple{type::Any, whole::Bool}
@@ -388,7 +398,7 @@ function body_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned
     for gap in body.gaps, method in gap.matched
         edits = get(planned.edits, method, NO_EDITS)
         (gap.returned && !isempty(edits)) || continue
-        signature = edited(method.sig, edits)
+        signature = edited(repaired(method, planned.grown), edits)
         part = typeintersect(gap.call, signature)
         part === Union{} && continue
         inner = widened_result!(cache, method, part, signature, planned, seen)
@@ -426,7 +436,7 @@ code after call holds. Caller that returns call value alone passes wider result 
 function covered!(cache::Facts.GapCache, gap::Facts.CallGap, planned::Planned)::Bool
     gap.ambiguous && return false
     any(method -> !isempty(get(planned.edits, method, NO_EDITS)), gap.matched) || return false
-    widened = Type[edited(method.sig, get(planned.edits, method, NO_EDITS)) for method in gap.matched]
+    widened = Type[edited(repaired(method, planned.grown), get(planned.edits, method, NO_EDITS)) for method in gap.matched]
     gap.call <: Union{widened...} || return false
     gap.returned && return true
     for (method, signature) in zip(gap.matched, widened)
@@ -447,9 +457,9 @@ Gaps of method on declared signature (`Facts.call_gaps!`): bodies, argument type
 """
 const Baseline = @NamedTuple{bodies::Dict{Facts.BodyKey, Facts.BodyGaps}, gaps::Dict{GapKey, Vector{Type}}, lengths::IdDict{Method, Int}}
 
-"""`Baseline` of `method`, inferred through `cache`; `nothing` when Corset cannot infer it."""
-function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing, Baseline}
-    bodies = Facts.call_gaps!(cache, method, method.sig, Facts.NO_BODIES)
+"""`Baseline` of `method` once struct fix of `grown` repairs it (`repaired`), inferred through `cache`; `nothing` when Corset cannot infer it."""
+function baseline!(cache::Facts.GapCache, method::Method, grown::Base.IdSet{Core.TypeName})::Union{Nothing, Baseline}
+    bodies = Facts.call_gaps!(cache, method, repaired(method, grown), Facts.NO_BODIES)
     isnothing(bodies) && return nothing
     gaps, lengths = Dict{GapKey, Vector{Type}}(), IdDict{Method, Int}()
     for (key, body) in bodies
@@ -461,10 +471,15 @@ function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing, Baseli
     return (bodies = bodies, gaps = gaps, lengths = lengths)
 end
 
-"""Whether declared body (`before`) lacks method at same call for each argument type of `gap`: fix adds no gap."""
+"""
+Whether declared body (`before`) lacks method at same call: fix adds no gap. Gap holds each argument type of `gap`, or
+widened gap holds gap of declared types, since declared arguments run code they ran before (`convert(Int, ::Vector)`
+of splat that inference cannot split stays gap as `convert(Int, ::AbstractVector)`).
+"""
 function old_gap(before::Baseline, gap::Facts.CallGap)::Bool
     calls = get(before.gaps, (method = gap.method, statement = gap.statement), nothing)
-    return !isnothing(calls) && gap.call <: Union{calls...}
+    isnothing(calls) && return false
+    return gap.call <: Union{calls...} || any(call -> call <: gap.call, calls)
 end
 
 """
@@ -474,9 +489,9 @@ Return `nothing` for failed inference, changed generated statements, or `invoke`
 """
 function calls_kept!(cache::Facts.GapCache, baselines::IdDict{Method, Union{Nothing, Baseline}}, method::Method, edits::AbstractVector{ArgumentEdit}, planned::Planned, credits::Base.IdSet{Method})::Union{Nothing, Bool}
     isempty(edits) && return true
-    before = get!(() -> baseline!(cache, method), baselines, method)
+    before = get!(() -> baseline!(cache, method, planned.grown), baselines, method)
     isnothing(before) && return nothing
-    after = Facts.call_gaps!(cache, method, edited(method.sig, edits), before.bodies)
+    after = Facts.call_gaps!(cache, method, edited(repaired(method, planned.grown), edits), before.bodies)
     isnothing(after) && return nothing
     for (key, body) in after
         (body.invokes || get(before.lengths, key.method, body.length) != body.length) && return nothing
@@ -510,7 +525,7 @@ An index past the last option makes the annotation pass. A `frozen` annotation k
 `unverified` holds annotations of methods Corset cannot check. `credits` holds methods whose fixes preserve calls for each method.
 Advance the options for annotations that lose calls alone. Advance all annotations of the method if none loses calls alone.
 """
-function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{Slot}}, order::AbstractVector{Method}, options::IdDict{SyntaxNode, Vector{Any}}, frozen::Frozen)::Choice
+function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{Slot}}, order::AbstractVector{Method}, options::IdDict{SyntaxNode, Vector{Any}}, frozen::Frozen, grown::Base.IdSet{Core.TypeName})::Choice
     # Frozen annotation sits past last option while others choose: it plans no edit and never moves.
     choice = IdDict{SyntaxNode, Int}(annotation => haskey(frozen, annotation) ? length(tried) + 1 : 1 for (annotation, tried) in options)
     unverified, baselines, previous = Base.IdSet{SyntaxNode}(), IdDict{Method, Union{Nothing, Baseline}}(), IdDict{SyntaxNode, Int}()
@@ -519,7 +534,7 @@ function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{S
     # Each pass binds own `before`: closures of pass capture it unboxed.
     while choice != previous
         before = copy(choice)
-        planned = Planned((IdDict{Method, Vector{ArgumentEdit}}(method => planned_edits(slots[method], options, before) for method in order), Dict{Facts.BodyKey, Any}()))
+        planned = Planned((IdDict{Method, Vector{ArgumentEdit}}(method => planned_edits(slots[method], options, before, grown) for method in order), Dict{Facts.BodyKey, Any}(), grown))
         empty!(unverified)
         empty!(credits)
         for method in order
@@ -527,7 +542,7 @@ function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{S
             isnothing(kept) && foreach(slot -> push!(unverified, slot.annotation), slots[method])
             kept === false || continue
             live = Slot[slot for slot in slots[method] if before[slot.annotation] <= length(options[slot.annotation])]
-            guilty = Slot[slot for slot in live if calls_kept!(cache, baselines, method, planned_edits([slot], options, before), planned, Base.IdSet{Method}()) === false]
+            guilty = Slot[slot for slot in live if calls_kept!(cache, baselines, method, planned_edits([slot], options, before, grown), planned, Base.IdSet{Method}()) === false]
             for slot in (isempty(guilty) ? live : guilty)
                 choice[slot.annotation] = before[slot.annotation] + 1
             end
@@ -762,7 +777,7 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
         placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
         type = item.unknown || !placed || !fits ? nothing : wide
         isnothing(type) && push!(untyped, site.method)
-        edit = isnothing(type) || isnothing(slot) ? nothing : ArgumentEdit(slot.positions, filled(slot, type))
+        edit = isnothing(type) || isnothing(slot) ? nothing : ArgumentEdit(slot.positions, filled(slot, shown))
         isnothing(edit) || push!(something(edits[site.method]), edit)
         # Head of fix that keeps type name changes nothing: it names no part to widen.
         kept_head = kind_name(annotation) == "curly" && same_name(wide, declared) ? children_of(annotation)[1] : nothing
@@ -804,7 +819,7 @@ Choice of widenings in `package` with `frozen` fixes (`Choice`), `Reports` built
 fix.
 """
 function fix_round(facts::FactSet, package::PackageFacts, plan::Plan, cache::Facts.GapCache, frozen::Frozen, memos::TextMemos)::@NamedTuple{chosen::Choice, built::Reports, blockers::IdDict{SyntaxNode, String}}
-    chosen = choose_widenings!(cache, plan.slots, plan.order, plan.options, frozen)
+    chosen = choose_widenings!(cache, plan.slots, plan.order, plan.options, frozen, package.growth.grown)
     built = fix_reports(facts, plan, chosen.choice, memos)
     return (chosen = chosen, built = built, blockers = report_blockers(built, chosen.unverified, frozen, package, cache))
 end

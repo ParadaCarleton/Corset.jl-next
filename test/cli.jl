@@ -157,6 +157,50 @@ end
     end
 end
 
+@testset "fix of grown struct and argument it stores reaches fixed point in one pass" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do root
+        uuid = Base.UUID(rand(UInt128))
+        write(joinpath(root, "Project.toml"), "name = \"GrowSample\"\nuuid = \"$uuid\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+        mkpath(joinpath(root, "src"))
+        source = joinpath(root, "src", "GrowSample.jl")
+        write(
+            source, """
+            \"\"\"Records with call lists.\"\"\"
+            module GrowSample
+            \"\"\"Call summary.\"\"\"
+            struct Summary
+                count::Int
+            end
+            \"\"\"Calls keyed by statement.\"\"\"
+            const Calls = Vector{Pair{Int, Summary}}
+            \"\"\"Record with calls and size.\"\"\"
+            struct Verdict
+                calls::Calls
+                size::Int
+            end
+            \"\"\"`record` with calls `calls`.\"\"\"
+            with_calls(record::Verdict, calls::Calls)::Verdict = Verdict((name === :calls ? calls : getfield(record, name) for name in fieldnames(Verdict))...)
+            \"\"\"Record of `calls` with size one.\"\"\"
+            direct(calls::Calls)::Verdict = Verdict(calls, 1)
+            end
+            """,
+        )
+        push!(LOAD_PATH, root)
+        try
+            # Growth widens `Verdict.calls` in same pass: argument it stores widens to new bound, and splat that
+            # inference cannot split keeps gaps of grown signature.
+            code, _, err = corset("fix", root, "--tier", "breaking")
+            @test code == Corset.CLI.EXIT_RECHECK && occursin("corset: applied ", err)
+            fixed = read(source, String)
+            @test occursin("direct(calls::AbstractVector{<:Pair{<:Number, <:Summary}})", fixed)
+            @test occursin("with_calls(record::Verdict, calls::AbstractVector{<:Pair{<:Number, <:Summary}})", fixed)
+            @test occursin("applied 0 edits", corset("fix", root, "--tier", "breaking")[3])
+        finally
+            pop!(LOAD_PATH)
+        end
+    end
+end
+
 @testset "cli fix, baseline, explain" begin
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         write(joinpath(directory, "Project.toml"), "[deps]\n")

@@ -2009,7 +2009,7 @@ end
     rule = Corset.Rules.OverspecifiedType
     cache, wide = Corset.Facts.GapCache(Base.get_world_counter(), [ReturnChains]), AbstractVector{<:Number}
     edits = IdDict{Method, Vector{rule.ArgumentEdit}}(only(Base.methods(ReturnChains.source)) => [rule.ArgumentEdit(1:1, wide)])
-    planned = rule.Planned((edits, Dict{Corset.Facts.BodyKey, Any}()))
+    planned = rule.Planned((edits, Dict{Corset.Facts.BodyKey, Any}(), Base.IdSet{Core.TypeName}()))
     key(f::Function, types::Type...) = Corset.Facts.BodyKey(only(Base.methods(f)), Tuple{typeof(f), types...})
     walk(f::Function, types::Type...) = rule.widened_extra!(cache, key(f, types...), planned, Set{Corset.Facts.BodyKey}())
     # `chained` returns `relay` value alone, which returns value of widened `source` alone.
