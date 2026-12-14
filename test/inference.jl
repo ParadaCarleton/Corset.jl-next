@@ -984,7 +984,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         outputs = [something(infer(only(methods(f)), Tuple{typeof(f), Bool})) for f in kinds]
         @test [typeof(output.returned) for output in outputs] == [DataType, UnionAll, Union, Core.TypeofBottom]
         @test allequal(typeof, outputs)
-        @test isconcretetype(Corset.Inference.JobOutput)
+        with, without = (Corset.Inference.JobOutput(first(outputs), Corset.Inference.CallVerdict[], Any[], endless, Any[]) for endless in (Confidence.possible, nothing))
+        @test typeof(with) === typeof(without)
+        @test isconcretetype(typeof(with))
     end
     @testset "nested library tuple" begin
         # `argextype` asserted on nested library tuple of `cglobal` (FFTW corpus run).

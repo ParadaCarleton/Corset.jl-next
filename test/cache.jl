@@ -372,7 +372,7 @@ Core.eval(
     @testset "shipped library" begin
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             artifacts, partition = joinpath(scratch, "Artifacts.toml"), "partition"
-            entries = Dict("a" => Cache.Stamped("instance", UInt8[1, 2], 1.0))
+            entries = Dict{String, Cache.Stamped}("a" => Cache.Stamped("instance", UInt8[1, 2], 1.0))
             @test isempty(Cache.shipped_library(artifacts, partition))
             pushfirst!(DEPOT_PATH, joinpath(scratch, "depot"))
             try

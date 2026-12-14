@@ -283,7 +283,7 @@ end
     Facts.visit_annotations(only(Facts.forms(file, "function")), 0) do node
         push!(visited, Facts.source(file, node))
     end
-    @test visited == ["value::Vector{Leaf}"]
+    @test visited == ["(value::Vector{Leaf})"]
 end
 
 @testset "growth repair protects locally bound annotation types" begin
@@ -550,7 +550,7 @@ end
         return Facts.ExplicitImport(statement, [Symbol(name)], [(Symbol(name), use)]), Diagnostic(sample_finding(bytes; fix = Fix("widen", [Edit(use, "Number")], Tier.safe)), Level.deny, "test")
     end
     cases = [loader_case(loaders[1], "a"), loader_case(loaders[2], "b")]
-    loading(imports::Vector{Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(loaders, String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], imports, []))
+    loading(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(loaders, String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], imports, []))
     contributors = last.(cases)
     @test engine.import_follow_ups(loading(first.(cases)), contributors, settings) == contributors
     @test only(engine.import_follow_ups(loading(first.(cases)), contributors[1:1], settings)) !== contributors[1]
