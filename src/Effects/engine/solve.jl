@@ -299,7 +299,8 @@ under block claim of instance that `claims!` effects. Unit keeps every call: cal
 function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, shortcut::Bool)::Body
     method = frame.linfo.def
     own = method isa Method && claims!(run, method)
-    kept = [
+    # Typed comprehensions: element type of untyped one comes from `enumerate` state that infers `Any`, which packages invalidate.
+    kept = Bool[
         (unit && call_statement(frame.src.code[index])) || (own && overrides(frame.src.ssaflags[index])) || reaches_untrusted!(run, call_edges(info))
             for (index, info) in enumerate(frame.stmt_info)
     ]
@@ -309,7 +310,6 @@ function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, 
     outcomes = [limited_outcome!(run, chain, statement_outcome(ir, index, run.world, limit, started)) for index in 1:length(ir.stmts)]
     users = statement_users(ir)
     # Statement compiler inserted has no source statement: its uses after compaction count.
-    # Typed comprehension: element type of untyped one comes from `enumerate` state that infers `Any`, which packages invalidate.
     used = Bool[iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
     debuginfo = method isa Method && library_line(run, method) ? frame.src.debuginfo : nothing
     # Call that never returns leaves its block reached, so `return` after it stays in IR: inferred type tells.
