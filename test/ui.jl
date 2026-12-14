@@ -160,8 +160,7 @@ const FIELD_RULES = [Symbol("concrete-field"), Symbol("vague-field")]
 const FIELD_CASES = [(rule, case) for rule in string.(FIELD_RULES) for case in sort!(readdir(joinpath(UI, rule))) if isdir(joinpath(UI, rule, case))]
 
 """
-Findings of `FIELD_RULES` in package `name` of `rule` after one fix pass, and root module of fixed copy: struct fix
-repairs code that names struct it grows, so fix needs no second pass.
+Findings of `FIELD_RULES` in package `name` of `rule` after one fix pass. Return root module of fixed copy too.
 """
 function fixed_fields(rule::AbstractString, name::AbstractString)::@NamedTuple{findings::Vector{Corset.Facts.Finding}, mod::Module}
     entries = [Corset.Rules.entry(field) for field in FIELD_RULES]

@@ -42,11 +42,10 @@ end
 
 # corset: allow wide-struct -- points-to state of one fixpoint: every field lives exactly as long as that fixpoint
 """
-Points-to state of one instance during its fixpoint (`engine.md`, Origins and points-to): call outcome, message flag
-(`message_statements`) and release balance primitive (`primitive`) per statement; targets per IR value and argument; type sources each IR value derives from
-values that made it (`derived_of`) and of each static parameter; flow-insensitive heap by origin and slot, memory
-backing, unknown-slot stores and global bindings; result targets; accesses by origin and whether they cover places
-below; callback records by call statement; counters and flags that change each round (`progress`). `flush` resolves every callback record here:
+Points-to state of one instance during its fixpoint (`engine.md`, Origins and points-to). Each statement has call outcome,
+message flag and release primitive. IR values and arguments have targets. IR values and static parameters have type sources.
+Track heap slots by origin, memory backing, unknown-slot stores and global bindings. Store result targets, accesses and
+callback records. `progress` tracks counters and round flags. `flush` resolves every callback record here:
 root unit has no caller to resolve them. `record` keeps kinds of writes each call statement makes (`call_kinds`).
 `scheduler`: instance whose access to scheduler fields of `Task` is audited state (`scheduler_method`). `draws` holds
 statements that read default RNG, callee reads before reseed included (`draw!`). `resolved` holds drawing callback

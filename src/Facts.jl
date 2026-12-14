@@ -931,8 +931,8 @@ replace_fix(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, replac
 line_start(file::SyntaxFile, byte::Integer)::Int = something(findprev(==(UInt8('\n')), codeunits(file.text), byte - 1), 0) + 1
 
 """
-Insertion of `line` on new line above first statement of module code in `file` that holds `byte`, with its indent;
-top-level statement when no `module` form holds `byte`. Line goes above own-line Corset comments that cover that
+Insert `line` above first statement of module enclosing `byte`, using its indent. Use first top-level statement when
+no module encloses `byte`. Insert above own-line Corset comments that cover that
 statement (`# corset: allow`), below `allow-file`. `nothing` when statement does not start its line, or `allow-file`
 follows other Corset comment.
 """

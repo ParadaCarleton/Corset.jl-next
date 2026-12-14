@@ -29,9 +29,8 @@ function chosen_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{E
 end
 
 """
-`findings` with repairs of each fix joined to its edits. Main edits come first, as `chosen_edits` picks them. Then, in
-finding order, each repair unit of chosen fix joins when no edit of it overlaps other chosen edit; overlapping unit
-drops whole, since other fix rewrites that code. Fix outside chosen edits loses its repairs.
+Join repairs to edits of each finding. Select main edits first with `chosen_edits`. Check repairs in finding order.
+Skip a whole repair when it overlaps another chosen edit. Fixes outside chosen edits lose their repairs.
 """
 function repaired(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Finding}
     any(finding -> !isnothing(finding.fix) && !isempty(finding.fix.repairs), findings) || return findings

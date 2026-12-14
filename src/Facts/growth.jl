@@ -4,8 +4,8 @@
 const FIELD_RULES = [Symbol("concrete-field"), Symbol("vague-field")]
 
 """
-Names of `grown` structs (`struct_growth`) that `type` holds outside `Type{…}` and `Val{…}`, into `found`: struct fix
-gives each new type parameters, so its name stands for `UnionAll` once fix applies.
+Add names of `grown` structs in `type` to `found`. Skip parameters of `Type{…}` and `Val{…}`.
+Each grown struct name stands for `UnionAll` after its fix applies.
 """
 function grown_names!(found::Vector{Core.TypeName}, @nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Vector{Core.TypeName}
     isempty(grown) && return found
@@ -26,8 +26,8 @@ end
 names_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Bool = !isempty(grown_names!(Core.TypeName[], type, grown))
 
 """
-`type` as code needs it once struct fix gives `grown` structs new parameters: parameter of invariant type that names
-grown struct opens (`Vector{Span}` becomes `Vector{<:Span}`), inside out. `Tuple` and `Union` members stay in place.
+Open invariant parameters in `type` that name `grown` structs. For example, `Vector{Span}` becomes `Vector{<:Span}`.
+Open nested parameters from inside out. Keep `Tuple` and `Union` members in place.
 """
 function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Any
     names_grown(type, grown) || return type
@@ -50,8 +50,8 @@ function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName}
 end
 
 """
-`field_problem` of field `type` once struct fix gives `grown` structs new parameters: type that names one turns
-abstract (`Span`, `Union{Nothing, Span}`) or loses its values (`Some{Span}`), so field needs parameter too.
+`field_problem` after struct fixes give `grown` structs new parameters. Direct references can become abstract, such as
+`Union{Nothing, Span}`. Invariant references can lose their values, such as `Some{Span}`.
 """
 function grown_problem(@nospecialize(type::Any), annotated::Bool, grown::Base.IdSet{Core.TypeName})::Union{Nothing, FieldProblem.Type}
     problem = field_problem(type, annotated)
@@ -90,9 +90,8 @@ function signature_variables(@nospecialize(signature::Type))::Dict{Symbol, TypeV
 end
 
 """
-`<:` insertions that open parameters naming `grown` structs in type syntax `node` of `file`, read in `mod` with
-`variables` in scope: before each such parameter of invariant type, inside out (`Vector{<:Vector{<:Span}}`). Parameter
-written `<:X`, or `where` variable, gets none. `Tuple`, `Union` and `Type` keep members. Grown names go into `names`.
+Insert `<:` before invariant parameters in `node` naming `grown` structs. Resolve types in `mod` with `variables` in scope.
+Open nested parameters from inside out. Skip bounds and `where` variables. Add grown names to `names`.
 """
 function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
     parts = children_of(node)
@@ -134,8 +133,8 @@ function where_bounds(head::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """
-Repair unit of each argument annotation and `where` bound of package method sites, and of each struct header bound,
-that names `grown` struct in invariant parameter: its `<:` insertions (`opening_edits!`) and grown names it holds.
+Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds and
+struct header bounds. Each unit holds `<:` insertions and the grown names they cover.
 """
 function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
@@ -171,9 +170,8 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
 end
 
 """
-Fix of each struct among `package` growth issues, by struct node: `struct_fix` of its fields in field order, in world
-where `grown` structs have new parameters. Fix carries repairs of code its struct grows: struct unit of each struct
-whose field names it, in turn, and annotation unit of each annotation that names one of them (`annotation_units`).
+Fix per struct node with growth issues. Process fields in source order. Each fix carries repairs for transitively
+affected structs and annotations (`annotation_units`).
 `concrete`: package depends on ConcreteStructs.jl (`concrete_structs`).
 """
 function struct_fixes(package::PackageFacts, concrete::Bool)::IdDict{SyntaxNode, Fix}
