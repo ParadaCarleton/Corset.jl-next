@@ -459,6 +459,11 @@ end
     @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set{Symbol}()) == "LeafCrate"
     # Opened alias would stand for opened type, so text names old type in full.
     @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set([:LeafCrate])) == "Crate{Leaf}"
+    nested = Some{GrowthCases.Crate{GrowthCases.Leaf}}
+    opened = Set([:LeafCrate])
+    @test Facts.reads_opened_alias(Meta.parse("Some{GrowthCases.LeafCrate}"), opened)
+    @test !Facts.reads_opened_alias(Meta.parse("Val{:LeafCrate}"), opened)
+    @test Facts.unaliased_text(nested, @__MODULE__, opened) == Facts.enclosed_text(nested, @__MODULE__; aliases = false)
 end
 
 @testset "aliases that need two methods of one signature block growth" begin

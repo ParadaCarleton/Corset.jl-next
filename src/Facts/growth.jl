@@ -466,14 +466,24 @@ function alias_conflicts(modules::AbstractVector{Module}, grown::Base.IdSet{Core
     return blocked
 end
 
+"""Whether type syntax names an opened alias. Include quoted member names in qualified paths."""
+function reads_opened_alias(@nospecialize(expression::Any), opened::AbstractSet{Symbol})::Bool
+    expression isa Symbol && return expression in opened
+    expression isa Expr || return false
+    if expression.head === :. && length(expression.args) == 2
+        member = last(expression.args)
+        member isa QuoteNode && member.value isa Symbol && member.value in opened && return true
+    end
+    return any(argument -> reads_opened_alias(argument, opened), expression.args)
+end
+
 """
 Text of `type` in `mod` (`enclosed_text`), with full type names when text reads alias of `opened` names: repair opens
 them, so `LeafParcel` would stand for opened type. Julia prints exported aliases by name; Base aliases (`Vector`) stay.
 """
 function unaliased_text(@nospecialize(type::Any), mod::Module, opened::AbstractSet{Symbol})::String
     text = enclosed_text(type, mod)
-    isdisjoint(opened, type_identifiers(Meta.parse(text; raise = false))) && return text
-    return enclosed_text(type, mod; aliases = false)
+    return reads_opened_alias(Meta.parse(text; raise = false), opened) ? enclosed_text(type, mod; aliases = false) : text
 end
 
 """
