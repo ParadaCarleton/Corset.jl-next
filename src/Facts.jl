@@ -537,7 +537,7 @@ leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Ki
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = collect(indexed_nodes(file.forms, file.leaves))
 
 """Iterate nodes of kind indexes `forms` and `leaves`, forms first."""
-indexed_nodes(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}) = (node for index in (forms, leaves) for nodes in values(index) for node in nodes)
+indexed_nodes(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Base.Iterators.Flatten = (node for index in (forms, leaves) for nodes in values(index) for node in nodes)
 
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
 function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
