@@ -34,6 +34,9 @@ Rule reads `struct` forms that package code loads; struct from macro without `st
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
 stores `Int`), and code that names `Model{...}` breaks.
+Package that depends on ConcreteStructs.jl gets `@concrete` fix: `weights <: AbstractVector{<:Number}`, untyped field
+as is. Struct with `const` field, struct inside macro call, or parameter that only field bound holds gets explicit
+parameters: `@concrete` drops `const` fields from its constructor and makes such parameter required.
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
 parameters. Bound that module cannot name makes fix manual too.
 Bound in fix is topmost abstract supertype of each concrete type below `Any`: `Vector{Float64}` gives
@@ -51,7 +54,7 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     isnothing(package) && return Finding[]
     # One fix per struct covers its fields; each field finding carries it.
-    fixes = struct_fixes(package.fields)
+    fixes = struct_fixes(package.fields, concrete_structs(facts.project))
     return Finding[
         finding(
             NAME, issue.site.file, issue.node; kind = :concrete, confidence = Confidence.definite,

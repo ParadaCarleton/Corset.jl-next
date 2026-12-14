@@ -373,14 +373,52 @@ function writable(text::AbstractString, @nospecialize(type::Any), mod::Module, v
     return !isnothing(parsed) && something(parsed) == type
 end
 
+"""UUID of ConcreteStructs.jl, whose `@concrete` macro gives each untyped or `field <: bound` field its own parameter."""
+const CONCRETE_STRUCTS = Base.UUID("2569d6c7-a4a2-43d3-a901-331e8e4be471")
+
+"""Whether package of `project` depends on ConcreteStructs.jl: struct fix can write `@concrete`."""
+concrete_structs(project::Union{Nothing, ProjectFacts})::Bool = !isnothing(project) && any(dep -> dep.uuid == CONCRETE_STRUCTS, project.deps)
+
+"""
+`@concrete` edits of struct fix: macro before struct, `field <: bound` for each typed field of `chosen`, whose `bounds`
+come in same order; macro gives untyped field its parameter. Import of macro goes above module code when module lacks
+it. `nothing` when struct sits in macro call or has `const` field (macro leaves it out of constructor), when struct
+parameter is no whole field type after fix (macro constructor then needs it written), or module binds other `@concrete`.
+"""
+function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bounds::AbstractVector{<:Union{Nothing, String}})::Union{Nothing, Vector{Edit}}
+    holder = parent_of(site.node)
+    (isnothing(holder) || kind_name(holder) != "macrocall") || return nothing
+    any(statement -> kind_name(statement) == "const", children_of(children_of(site.node)[end])) && return nothing
+    body = Base.unwrap_unionall(site.type)
+    widened = Set{Symbol}(issue.field for issue in chosen)
+    kept = Any[type for (field, type) in zip(fieldnames(body), fieldtypes(body)) if !(field in widened)]
+    all(variable -> !(variable isa TypeVar) || any(type -> type === variable, kept), body.parameters) || return nothing
+    whole = span(site.file, site.node)
+    edits = Edit[]
+    owner = binding_owner(body.name.module, Symbol("@concrete"))
+    if isnothing(owner)
+        imported = module_top_insertion(site.file, whole.first_byte, "using ConcreteStructs: @concrete")
+        isnothing(imported) && return nothing
+        push!(edits, imported)
+    elseif nameof(owner) !== :ConcreteStructs
+        return nothing
+    end
+    push!(edits, Edit(Span(whole.file, whole.first_byte, whole.first_byte - 1, Precision.exact), "@concrete "))
+    for (issue, bound) in zip(chosen, bounds)
+        isnothing(bound) || push!(edits, Edit(span(site.file, parent_of(issue.node)), "$(issue.field) <: $bound"))
+    end
+    return edits
+end
+
 """
 Fix of field `issues` of struct `site`, concrete and vague alike: each gets new type parameter, bounded by its widened
-type. Both field rules give this one fix, so their edits never overlap and one pass applies it.
+type. Both field rules give this one fix, so their edits never overlap and one pass applies it. Package that depends
+on ConcreteStructs.jl (`concrete`) gets `@concrete` form where macro can take struct (`concrete_edits`).
 Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and code that names `Model{...}` breaks.
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it. Manual for inner
 constructor, or bound that module cannot name.
 """
-function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite)::Fix
+function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool)::Fix
     body = Base.unwrap_unionall(site.type)
     mod = body.name.module
     variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
@@ -392,6 +430,11 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite)::Fix
     inner_constructor(site.node) && return manual_fix("$text, then add parameters to `new` calls of inner constructors")
     for (issue, bound) in zip(chosen, bounds)
         isnothing(bound) || writable(bound, widened_type(issue.type), mod, variables) || return manual_fix("$text, after naming bound in module: Corset cannot write it")
+    end
+    macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
+    if !isnothing(macro_edits)
+        fields = join(("`$(issue.field)$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
+        return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields", macro_edits, Tier.breaking)
     end
     header = children_of(site.node)[1]
     kind_name(header) == "<:" && (header = children_of(header)[1])
@@ -410,13 +453,16 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite)::Fix
     return Fix(text, edits, Tier.breaking)
 end
 
-"""Fix of each struct among field `issues`, by struct node: `struct_fix` of its fields, in field order."""
-function struct_fixes(issues::AbstractVector{FieldIssue})::IdDict{SyntaxNode, Fix}
+"""
+Fix of each struct among field `issues`, by struct node: `struct_fix` of its fields, in field order. `concrete`: package
+depends on ConcreteStructs.jl (`concrete_structs`).
+"""
+function struct_fixes(issues::AbstractVector{FieldIssue}, concrete::Bool)::IdDict{SyntaxNode, Fix}
     groups = IdDict{SyntaxNode, Vector{FieldIssue}}()
     for issue in issues
         push!(get!(Vector{FieldIssue}, groups, issue.site.node), issue)
     end
-    return IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site) for (node, chosen) in groups)
+    return IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete) for (node, chosen) in groups)
 end
 
 """

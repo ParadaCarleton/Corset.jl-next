@@ -47,7 +47,7 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     isnothing(package) && return Finding[]
     # One fix per struct covers its fields; each field finding carries it.
-    fixes = struct_fixes(package.fields)
+    fixes = struct_fixes(package.fields, concrete_structs(facts.project))
     return Finding[
         finding(
             NAME, issue.site.file, issue.node; kind = :vague, confidence = Confidence.definite,
