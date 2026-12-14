@@ -184,7 +184,7 @@ Open nested parameters from inside out. Skip bounds and `where` variables. Add g
 `X` opens too: trait method takes concrete type (`eltype(::Type{Countdown})` gets `Countdown{Int}`). Other parameters of
 `Type` and `Val` hold one value and stay.
 """
-function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
+function opening_edits!(edits::AbstractVector{Edit}, names::AbstractVector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
     parts = children_of(node)
     kind = kind_name(node)
     kind == "<:" && length(parts) == 1 && return opening_edits!(edits, names, mod, file, parts[1], variables, grown)
