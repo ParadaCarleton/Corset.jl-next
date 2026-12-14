@@ -400,25 +400,25 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
     candidates = @NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}[]
     for mod in package.modules, name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
-        value = getglobal(mod, name)
-        (value isa DataType || value isa Union) || continue
-        opened = opened_grown(value, grown)
-        opened == value || push!(candidates, (mod = mod, name = name, type = value, opened = opened))
+        aliased_type = getglobal(mod, name)
+        (aliased_type isa DataType || aliased_type isa Union) || continue
+        opened = opened_grown(aliased_type, grown)
+        opened == aliased_type || push!(candidates, (mod = mod, name = name, type = aliased_type, opened = opened))
     end
     isempty(candidates) && return units
     called = called_names(files, Set{Symbol}(candidate.name for candidate in candidates))
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
     for candidate in candidates
-        mod, name, value = candidate.mod, candidate.name, candidate.type
+        mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
         text = enclosed_text(candidate.opened, mod; aliases = false)
         writable(text, candidate.opened, mod, no_variables) || continue
         builder = nothing
         if name in called
             # Keep forwarding arguments distinct from names in both type expressions.
-            closed = enclosed_text(value, mod; aliases = false)
+            closed = enclosed_text(aliased_type, mod; aliases = false)
             type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
-            (writable(closed, value, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
+            (writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
             used = Set(type_identifiers(Meta.parse(closed; raise = false)))
             push!(used, name)
             function unshadowed(stem::Symbol)::Symbol
@@ -430,7 +430,7 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
             builder = "(::$type_word{$alias})($arguments...; $keywords...)::$alias = ($closed)($arguments...; $keywords...)"
         end
         for file in files, node in forms(file, "const")
-            (node in seen || !defines_alias(mod, file, node, name, value) || isnothing(load_key(places, mod, file, node, false))) && continue
+            (node in seen || !defines_alias(mod, file, node, name, aliased_type) || isnothing(load_key(places, mod, file, node, false))) && continue
             definition = children_of(only(children_of(node)))[2]
             edits = [Edit(span(file, definition), text)]
             if !isnothing(builder)
@@ -439,7 +439,7 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
                 push!(edits, something(insertion))
             end
             push!(seen, node)
-            push!(units, (edits = edits, names = grown_names!(Core.TypeName[], value, grown)))
+            push!(units, (edits = edits, names = grown_names!(Core.TypeName[], aliased_type, grown)))
         end
     end
     return units
