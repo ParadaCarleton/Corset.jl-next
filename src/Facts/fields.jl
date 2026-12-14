@@ -383,13 +383,15 @@ const CONCRETE_STRUCTS = Base.UUID("2569d6c7-a4a2-43d3-a901-331e8e4be471")
 concrete_structs(project::Union{Nothing, ProjectFacts})::Bool = !isnothing(project) && any(dep -> dep.uuid == CONCRETE_STRUCTS, project.deps)
 
 """
-`@concrete` edits of struct fix: macro before struct, `field <: bound` for each typed field of `chosen`, whose `bounds`
-come in same order; macro gives untyped field its parameter. Import of macro goes above module code when module lacks
-it. `nothing` when struct sits in other macro call (`@kwdef`), or module binds other `@concrete`.
+`@concrete` edits of struct fix. `bounds` follow order of `chosen`. Macro gives each untyped field its parameter.
+Import macro above module code when needed. Return `nothing` for wrapped structs, `const` or `@atomic` fields, or
+foreign `@concrete` bindings.
 """
 function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bounds::AbstractVector{<:Union{Nothing, String}})::Union{Nothing, Vector{Edit}}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return nothing
+    body_fields = children_of(children_of(site.node)[end])
+    any(field -> kind_name(field) == "const" || atomic_field(field), body_fields) && return nothing
     body = Base.unwrap_unionall(site.type)
     whole = span(site.file, site.node)
     edits = Edit[]

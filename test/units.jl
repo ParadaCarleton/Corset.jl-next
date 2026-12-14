@@ -22,6 +22,15 @@ module GrowthCases
         var"sample value"::String
     end
 
+    mutable struct ConstField
+        const flag::Bool
+        name::String
+    end
+
+    mutable struct AtomicField
+        @atomic name::String
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -141,6 +150,18 @@ end
     fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
     @test any(edit -> startswith(edit.replacement, "Shadowed{"), fix.edits)
     @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
+end
+
+@testset "concrete fix preserves const and atomic declarations" begin
+    grown = Base.IdSet{Core.TypeName}()
+    for (type, fields) in ((GrowthCases.ConstField, "    const flag::Bool\n    name::String"), (GrowthCases.AtomicField, "    @atomic name::String"))
+        text = "module GrowthCases\nmutable struct $(nameof(type))\n$fields\nend\nend\n"
+        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+        site = Facts.StructSite(type, file, only(Facts.forms(file, "struct")))
+        fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
+        @test any(edit -> startswith(edit.replacement, "$(nameof(type)){"), fix.edits)
+        @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
+    end
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
