@@ -9,6 +9,7 @@ out=$PWD/out work=/tmp/work
 mkdir -p "$out" && cp -R . "$work" && cd "$work" || { echo "COPY-EXIT 1"; exit 1; }
 for project in . test; do timeout 3600 julia --startup-file=no --project=$project -e 'using Pkg; Pkg.instantiate()' >> "$out/instantiate.log" 2>&1; echo "INSTANTIATE-EXIT $project $?"; done
 timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src > "$out/preview.log" 2>&1; echo "PREVIEW-EXIT $?"
+timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src --format json --output "$out/preview.json" > "$out/preview-json.log" 2>&1; echo "PREVIEW-JSON-EXIT $?"
 cp -R src src.orig
 timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset fix src --tier breaking > "$out/fix-1.log" 2>&1
 echo "FIX-PASS 1 exit $? $(grep -o 'applied [0-9]* edits' "$out/fix-1.log" | tail -1)"
@@ -18,6 +19,9 @@ grep -o -E 'fix: replace with .* after [a-z]+ [a-z]+ [a-z]+' "$out/fix-1.log" | 
 cp -R src src.pass1
 diff -ru src.orig src.pass1 > "$out/self-fix.diff"; echo "DIFF-LINES $(wc -l < "$out/self-fix.diff")"
 cp -R src.pass1 "$out/src.pass1"
+cp -R src.orig "$out/src.orig"
+timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src --format json --output "$out/fixed.json" > "$out/fixed-json.log" 2>&1; echo "FIXED-JSON-EXIT $?"
+python3 .github/coverage_diff.py "$out/preview.json" src.orig "$out/fixed.json" src.pass1 > "$out/coverage-diff.txt"; head -40 "$out/coverage-diff.txt" | sed "s/^/COVERAGE /"
 python3 .github/log_converters.py src
 export CONVERTER_LOG=$out/converters.log
 timeout 3600 julia --startup-file=no --check-bounds=yes --project=. -e 'using Corset' > "$out/load.log" 2>&1; loaded=$?; echo "LOAD-EXIT $loaded"
