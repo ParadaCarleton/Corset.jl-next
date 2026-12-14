@@ -172,7 +172,7 @@ function converting_annotation(node::SyntaxNode)::Bool
     return isnothing(holder) || !(kind_name(holder) in ("call", "parameters", "tuple"))
 end
 
-"""Whether `type` keeps conversion from its grown form in `world`. Base tuple and array conversions also need element conversions."""
+"""Whether `type` keeps conversion from its grown form in `world`. Check element conversions for Base containers."""
 function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeName}, @nospecialize(declared::Type), world::UInt)::Bool
     opened = opened_grown(type, grown)
     opened == type && return true
@@ -239,9 +239,9 @@ function reads_annotation_local(file::SyntaxFile, node::SyntaxNode, locals::Abst
 end
 
 """
-Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds, struct
-header bounds, and `::` annotations in method bodies: result annotation and typed local open unless old type converts
-grown value (`converts_grown`); typeassert always opens. Each unit holds `<:` insertions and grown names they cover.
+Build repair units for invariant parameters naming `grown` structs. Check argument, bound, and body annotations.
+Keep result and local annotations when the old type converts the grown value. Open type assertions when their bindings are known.
+Each unit holds `<:` insertions and the grown names they cover.
 """
 function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
