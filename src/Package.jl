@@ -666,22 +666,22 @@ Tests include reflection (`REFLECTION`) and calls inside `try` blocks with handl
 Follow tests through package method arguments. Store guarded calls to known callees in `calls`.
 """
 function probed(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}})::Facts.Probes
-    calls = [(lowered_calls(code), guarded_statements(code)) for (_, code, _) in bodies]
+    calls = [(method = method, code = code, callee_type = key, lowered = lowered_calls(code), guarded = guarded_statements(code)) for (method, code, key) in bodies]
     guarded_calls = Facts.GuardedCall[
-        (caller = method, statement = index, callee = callee) for ((method, _, _), (method_calls, guarded)) in zip(bodies, calls)
-            for (index, callee, _, _) in method_calls if index in guarded && !isnothing(callee)
+        (caller = body.method, statement = index, callee = callee) for body in calls
+            for (index, callee, _, _) in body.lowered if index in body.guarded && !isnothing(callee)
     ]
     found = Base.IdSet{Any}()
     # Tested argument positions by callee type; each pass costs one lookup per call, and passes end when none grows.
     exact, inexact, grown = IdDict{Type, Set{Int}}(), IdDict{Type, Set{Int}}(), true
     while grown
         grown = false
-        for ((method, code, key), (method_calls, guarded)) in zip(bodies, calls), (index, callee, head, operands) in method_calls
+        for body in calls, (index, callee, head, operands) in body.lowered
             # Callee that names no value is argument: its callers test what they pass.
-            index in guarded && isnothing(callee) && (grown |= tested!(found, exact, inexact, key, method, code, head))
+            index in body.guarded && isnothing(callee) && (grown |= tested!(found, exact, inexact, body.callee_type, body.method, body.code, head))
             for position in tested_positions(callee, exact, inexact)
                 position <= length(operands) || continue
-                grown |= tested!(found, exact, inexact, key, method, code, operands[position])
+                grown |= tested!(found, exact, inexact, body.callee_type, body.method, body.code, operands[position])
             end
         end
     end

@@ -553,6 +553,9 @@ struct Report
     sites::Vector{@NamedTuple{method::Method, edit::Union{Nothing, ArgumentEdit}}}
 end
 
+"""Callee annotation and report carried in a grouped fix."""
+const CarriedFix = @NamedTuple{annotation::SyntaxNode, report::Report}
+
 """
 Edits that widen `annotation` as `report` holds: replacement, line that imports each root at module top, then
 definitions of wide aliases.
@@ -569,19 +572,19 @@ Finding for overspecified `annotation` that `report` holds; fix inserts its impo
 is manual with `blocker`, what to do first; else `likely`. Fix carries edits of callee annotations its calls need
 (`carried`, with reports): applied alone, it keeps each call.
 """
-function overspecified_finding(report::Report, annotation::SyntaxNode, blocker::Union{Nothing, String}, carried::AbstractVector{Pair{SyntaxNode, Report}})::Finding
+function overspecified_finding(report::Report, annotation::SyntaxNode, blocker::Union{Nothing, String}, carried::AbstractVector{CarriedFix})::Finding
     (file, wider, imports) = (report.file, report.wider, report.imports)
     text = source(file, annotation)
     causes = [
         [Label(span(file, part), "names specific type") for part in report.reported if part !== annotation];
-        [Label(span(other.file, callee), "fix widens this callee annotation too") for (callee, other) in carried]
+        [Label(span(other.report.file, other.annotation), "fix widens this callee annotation too") for other in carried]
     ]
     added = isempty(imports) ? "" : " and add " * join(("`$(import_line(root))`" for root in imports), ", ")
     defined = join(", define `$(alias.wider)` after `$(alias.name)`" for alias in report.aliases)
     widened = isempty(carried) ? "" : ", and widen callee annotations calls need"
     fix = if isnothing(blocker)
         # Caller and callee in one module add same import: fix holds it once.
-        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); [edit for (callee, other) in carried for edit in widening_edits(other, callee)]]), Tier.likely)
+        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); [edit for other in carried for edit in widening_edits(other.report, other.annotation)]]), Tier.likely)
     else
         manual_fix("replace with `$(report.plain)` after $blocker")
     end
@@ -821,9 +824,9 @@ end
 Callees whose fixes fix of `annotation` carries (`needed`), with `reports`, by file and byte. Identity sets hold them in
 address order; sort gives same output each run.
 """
-function carried_fixes(annotation::SyntaxNode, needed::IdDict{SyntaxNode, Vector{SyntaxNode}}, reports::IdDict{SyntaxNode, Report})::Vector{Pair{SyntaxNode, Report}}
-    carried = Pair{SyntaxNode, Report}[callee => reports[callee] for callee in get(needed, annotation, SyntaxNode[])]
-    return sort!(carried; by = pair -> (pair.second.file.path, span(pair.second.file, pair.first).first_byte))
+function carried_fixes(annotation::SyntaxNode, needed::IdDict{SyntaxNode, Vector{SyntaxNode}}, reports::IdDict{SyntaxNode, Report})::Vector{CarriedFix}
+    carried = CarriedFix[(annotation = callee, report = reports[callee]) for callee in get(needed, annotation, SyntaxNode[])]
+    return sort!(carried; by = item -> (item.report.file.path, span(item.report.file, item.annotation).first_byte))
 end
 
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""

@@ -426,7 +426,7 @@ Wide alias `wider` for the widened `type` of package alias `name`. `file` and `d
 const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}, file::SyntaxFile, definition::SyntaxNode}
 
 """Memo of `wide_alias!` by module and alias name; `nothing`: alias gets no wide alias."""
-const WideAliases = Dict{Tuple{Module, Symbol}, Union{Nothing, WideAlias}}
+const WideAliases = Dict{@NamedTuple{owner::Module, name::Symbol}, Union{Nothing, WideAlias}}
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
 const AliasName = @NamedTuple{text::String, type::Any, wide::Union{Nothing, WideAlias}}
@@ -503,8 +503,9 @@ stays only when text still names `type` (`names_type`). Imports keep roots that 
 """
 function aliased_naming(naming::Naming, type::Any, mod::Module, names::AbstractVector{AliasName}, variables::AbstractDict{Symbol, TypeVar})::@NamedTuple{text::String, imports::Vector{Module}, aliases::Vector{WideAlias}}
     text, used = naming.text, WideAlias[]
-    shown = [(name, type_text(name.type, mod)) for name in names]
-    for (name, printed) in sort(shown; by = pair -> -length(last(pair)))
+    shown = [(alias = name, text = type_text(name.type, mod)) for name in names]
+    for item in sort!(shown; by = item -> -length(item.text))
+        name, printed = item.alias, item.text
         haskey(variables, Symbol(name.text)) && continue
         printed == name.text && continue
         # Name boundary on each side; following `{` would make text head of other type.
@@ -550,7 +551,7 @@ after one `const` definition that `files` hold. `nothing` when type stays, name 
 definition, or text needs import.
 """
 function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, name::Symbol)::Union{Nothing, WideAlias}
-    key = (mod, name)
+    key = (owner = mod, name = name)
     haskey(aliases, key) && return aliases[key]
     aliases[key] = nothing
     type = getglobal(mod, name)
