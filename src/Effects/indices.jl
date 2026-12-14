@@ -864,7 +864,12 @@ function lowered_roots(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecia
     operand isa Core.SSAValue && return get(aliases, operand, Set{Any}())
     operand isa Expr || return Set{Any}()
     operand.head === :call || return Set{Any}()
-    return Set{Any}([COMPUTED; Any[root for argument in @view(operand.args[2:end]) for root in lowered_roots(aliases, argument) if root isa Core.SlotNumber]])
+    # Nested loop keeps `Set` iteration state `Int`; `Iterators.Flatten` state infers `Any`, which package methods invalidate.
+    roots = Set{Any}([COMPUTED])
+    for argument in @view(operand.args[2:end]), root in lowered_roots(aliases, argument)
+        root isa Core.SlotNumber && push!(roots, root)
+    end
+    return roots
 end
 
 """Call expressions of lowered `code`: call statements and calls whose value slot assignment takes (`_4 = f(x)`)."""
