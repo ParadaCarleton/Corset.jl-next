@@ -57,7 +57,7 @@ Abstract type that concrete `type` widens to: topmost supertype below `Any`, exc
 `Integer`, which indexes and counts. Other real number widens to `Real`, which orders and holds autodiff numbers
 (ForwardDiff `Dual <: Real`). `Number` would let float reach index and count.
 """
-function widening_family(type::DataType)::Type
+function widening_family(@nospecialize(type::Type))::Type
     type <: Integer && return Integer
     type <: Real && return Real
     top = type

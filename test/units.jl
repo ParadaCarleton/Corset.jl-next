@@ -2027,6 +2027,7 @@ end
     # Integer indexes and counts; `Real` orders and holds autodiff numbers.
     @test wide(Int) === Integer && wide(UInt8) === Integer && wide(Float32) === Real && wide(Rational{Int}) === Real
     @test wide(ComplexF64) === Number && wide(String) === AbstractString && wide(Union{Int32, Float64}) == Real
+    @test Corset.Facts.widening_family(Vector) == AbstractVector
 end
 
 module GapCases
