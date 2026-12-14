@@ -439,8 +439,8 @@ Memo of `wide_alias!` over package `files`: answer by module and alias name (`fo
 const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{AliasKey, Union{Nothing, WideAlias}}, includes::Dict{String, Vector{IncludeSite}}, siblings::Dict{AliasKey, Vector{Symbol}}}
 
 """
-Empty `WideAliases` of `files`. Only bare `include(path)` runs file in module around call: `Base.include`, Revise
-`includet` and include with module or mapping argument run it elsewhere, so they list no site.
+Create an empty `WideAliases` for `files`. Index bare `include(path)` as a candidate for a module-local load.
+Qualified calls, Revise `includet`, and calls with a module or mapping argument do not enter the index.
 """
 function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
     includes = Dict{String, Vector{IncludeSite}}()
@@ -557,8 +557,8 @@ function sibling_aliases(owner::Module, type::Type)::Vector{Symbol}
 end
 
 """
-Text that names alias `name` of `owner` in `mod`: bare when `mod` binds it, else qualified as text of type `type` of
-`owner` names its module (`JS.` of `JS.TreeNode`). `nothing` when that text names no module.
+Spell alias `name` of `owner` in `mod`. Use a bare name when `mod` binds it.
+Otherwise use the qualifier of `type` (`JS.` of `JS.TreeNode`). Return `nothing` if the type text lacks a qualifier.
 """
 function sibling_text(mod::Module, owner::Module, name::Symbol, type::Type)::Union{Nothing, String}
     isdefined(mod, name) && getglobal(mod, name) === getglobal(owner, name) && return String(name)
@@ -569,9 +569,8 @@ function sibling_text(mod::Module, owner::Module, name::Symbol, type::Type)::Uni
 end
 
 """
-Aliases that bare names of `node` in `file` hold in `mod`, plus wide alias of each package alias `mod` defines
-(`wide_alias!`) when `node` loads after its definition (`load_key`). Alias of other module adds aliases it defines
-for wider types of same family (`sibling_aliases`).
+Collect aliases named in `node`. Include wide aliases defined in `mod` when their definitions load first.
+For aliases from other modules, include their aliases for wider types in the same family.
 """
 function alias_names!(aliases::WideAliases, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{AliasName}
     # Code that ran keeps its place in load order, so `if` around it does not matter.
