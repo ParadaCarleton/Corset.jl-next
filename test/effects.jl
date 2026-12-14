@@ -1426,14 +1426,14 @@ four_way(x::Symbol) = x
     outside = start_flow(code.ir, code.outcomes, code.message, false, false, Sources[], false, false, run.work_limit)
     store!(outside, unknown(NO_DOUBT), Step.Field(:y), Targets(Origin.Caller(parameter(2)) => BLIND_DOUBT, Origin.Allocation(20) => NO_DOUBT))
     store!(outside, Targets(Origin.Allocation(20) => NO_DOUBT), Step.Field(:z), Targets(Origin.Caller(parameter(3)) => sourced(4)))
-    work = outside.work
+    work = outside.progress.work
     sourced_code = Doubt(Level.code, INHERENT | parameter_source(4))
     @test outside_targets!(outside) == Targets(
         Origin.Unknown() => NO_DOUBT, Origin.Allocation(20) => CODE_DOUBT,
         Origin.Caller(parameter(2)) => BLIND_DOUBT, Origin.Caller(Place.Deep(Root.Parameter(2))) => BLIND_DOUBT,
         Origin.Caller(parameter(3)) => sourced_code, Origin.Caller(Place.Deep(Root.Parameter(3))) => sourced_code,
     )
-    @test outside.work == work + 3
+    @test outside.progress.work == work + 3
     # Flow past limit stops walk: round is partial, so summary opens with `BUDGET` cause.
     spent = start_flow(code.ir, code.outcomes, code.message, false, false, Sources[], false, false, 0)
     store!(spent, unknown(NO_DOUBT), Step.Field(:y), Targets(Origin.Allocation(20) => NO_DOUBT))
@@ -1493,7 +1493,7 @@ four_way(x::Symbol) = x
     @test haskey(many.follows, (Origin.Caller(root), prefix))
     @test length(many.follows) >= 40
     # This fixture executes 41 traces; allow headroom for changes in path handling.
-    @test many.traces <= 60
+    @test many.progress.traces <= 60
     # A backing-chain mutation invalidates every trace that reaches the changed origin.
     chain = start_flow(code.ir, code.outcomes, code.message, false, false, Sources[], false, false, run.work_limit)
     first_memory, second_memory = Targets(Origin.Allocation(101) => NO_DOUBT), Targets(Origin.Allocation(102) => NO_DOUBT)
@@ -1511,7 +1511,7 @@ four_way(x::Symbol) = x
     @test isempty(load!(limited, first_memory, Step.Element()))
     store!(limited, second_memory, Step.Element(), Targets(Origin.Unknown() => NO_DOUBT))
     @test isempty(load!(limited, first_memory, Step.Element()))
-    @test limited.traces == 1 && limited.work == 3 && over_budget(limited)
+    @test limited.progress.traces == 1 && limited.progress.work == 3 && over_budget(limited)
     # Long traces stay indexed until the flow membership budget fills.
     long = start_flow(code.ir, code.outcomes, code.message, false, false, Sources[], false, false, run.work_limit)
     memories = [Targets(Origin.Allocation(index) => NO_DOUBT) for index in 1001:2000]
@@ -1520,17 +1520,17 @@ four_way(x::Symbol) = x
     end
     @test all(isempty(load!(long, memory, Step.Element())) for memory in memories)
     memberships = sum(length, values(long.dependents); init = 0)
-    @test memberships == long.memberships && memberships <= Summaries.TRACE_MEMBERSHIP_LIMIT
+    @test memberships == long.progress.memberships && memberships <= Summaries.TRACE_MEMBERSHIP_LIMIT
     @test memberships > 6240 && !isempty(long.coarse)
-    @test long.traces == 1000
-    @test isempty(load!(long, first(memories), Step.Element())) && long.traces == 1000
+    @test long.progress.traces == 1000
+    @test isempty(load!(long, first(memories), Step.Element())) && long.progress.traces == 1000
     store!(long, Targets(Origin.Allocation(2001) => NO_DOUBT), Step.Element(), Targets(Origin.Unknown() => NO_DOUBT))
     @test isempty(long.coarse) && haskey(long.follows, (Origin.Allocation(1001), Step.Element()))
-    @test isempty(load!(long, first(memories), Step.Element())) && long.traces == 1000
+    @test isempty(load!(long, first(memories), Step.Element())) && long.progress.traces == 1000
     store!(long, last(memories), Step.Element(), Targets(Origin.Unknown() => NO_DOUBT))
     expected = Summaries.trace!(long, Origin.Allocation(1001), Step.Element()).targets
     @test load!(long, first(memories), Step.Element()) == expected == Targets(Origin.Unknown() => NO_DOUBT)
-    @test long.memberships == sum(length, values(long.dependents); init = 0)
+    @test long.progress.memberships == sum(length, values(long.dependents); init = 0)
     # Type sources: parameter of caller place, sources of chain; global and merge of fresh objects are doubt in code.
     held_global = Origin.Caller(global_place(@__MODULE__, :HOLDER))
     none = Sources(0)
@@ -1544,12 +1544,12 @@ four_way(x::Symbol) = x
     # Objects decide when they give source: derived sources stand in only for value without object source.
     @test type_sources(flow, Targets(Origin.Caller(parameter(2)) => NO_DOUBT), parameter_source(3)) == parameter_source(2)
     # Growth of derived sources alone starts another round; same sources start none.
-    flow.changed = false
+    flow.progress.changed = false
     derive!(flow, 1, parameter_source(2))
-    @test flow.changed && flow.derived[1] == parameter_source(2)
-    flow.changed = false
+    @test flow.progress.changed && flow.derived[1] == parameter_source(2)
+    flow.progress.changed = false
     derive!(flow, 1, parameter_source(2))
-    @test !flow.changed
+    @test !flow.progress.changed
     # Static parameter takes source of each parameter whose declared type holds it, vararg included.
     @test static_sources(only(methods(static_both))) == [parameter_source(2) | parameter_source(3)]
     @test static_sources(only(methods(static_pair))) == [parameter_source(2), parameter_source(3)] && isempty(static_sources(only(methods(fill_one!))))
