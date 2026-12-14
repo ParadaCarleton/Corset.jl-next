@@ -40,6 +40,7 @@ mutable struct FlowProgress
     traces::Int
 end
 
+# corset: allow wide-struct -- points-to state of one fixpoint: every field lives exactly as long as that fixpoint
 """
 Points-to state of one instance during its fixpoint (`engine.md`, Origins and points-to): call outcome, message flag
 (`message_statements`) and release balance primitive (`primitive`) per statement; targets per IR value and argument; type sources each IR value derives from
