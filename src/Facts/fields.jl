@@ -227,9 +227,11 @@ end
 Text of `type` as code of `mod` writes it (`Naming`): names `mod` sees stay unqualified. Julia prints other type by
 module path from `Main`. Text names it through binding of `mod` instead (`visible_name`). Fix can import root modules
 among `loadable` packages; text resolves once `mod` binds each module of `imports`.
+Use `aliases = false` to render underlying type for alias repairs.
 """
-function type_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId})::Naming
-    text = sprint(show, type; context = :module => mod)
+function type_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId}; aliases::Bool = true)::Naming
+    context = aliases ? (:module => mod) : (:module => mod, :compact => false)
+    text = sprint(show, type; context)
     hidden = [name for name in type_names!(Core.TypeName[], type) if !(isdefined(mod, name.name) && getglobal(mod, name.name) === name.wrapper)]
     isempty(hidden) && return (; text, imports = Module[])
     handles = Pair{Symbol, Module}[]
@@ -260,13 +262,13 @@ type_text(@nospecialize(type::Any), mod::Module)::String = type_naming(type, mod
 `type_naming` of `type` in `mod`, with imports from `loadable`, that stays one type inside annotation or bound. Text
 with outer `where` gets parentheses, since `x::T where S...` splats `S`; `where` inside braces stays bare.
 """
-function enclosed_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId})::Naming
-    naming = type_naming(type, mod, loadable)
+function enclosed_naming(@nospecialize(type::Any), mod::Module, loadable::AbstractSet{Base.PkgId}; aliases::Bool = true)::Naming
+    naming = type_naming(type, mod, loadable; aliases)
     return Meta.isexpr(Meta.parse(naming.text; raise = false), :where) ? (text = "($(naming.text))", imports = naming.imports) : naming
 end
 
 """Text of `enclosed_naming` with no import."""
-enclosed_text(@nospecialize(type::Any), mod::Module)::String = enclosed_naming(type, mod, NO_IMPORTS).text
+enclosed_text(@nospecialize(type::Any), mod::Module; aliases::Bool = true)::String = enclosed_naming(type, mod, NO_IMPORTS; aliases).text
 
 """Problem of `Union` or `Tuple` from problems of `members`: `Vague` beats `Concrete`, which beats none."""
 function worst_problem(members::AbstractVector{<:Union{Nothing, FieldProblem.Type}})::Union{Nothing, FieldProblem.Type}

@@ -411,12 +411,12 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
     no_variables = Dict{Symbol, TypeVar}()
     for candidate in candidates
         mod, name, value = candidate.mod, candidate.name, candidate.type
-        text = enclosed_text(candidate.opened, mod)
+        text = enclosed_text(candidate.opened, mod; aliases = false)
         writable(text, candidate.opened, mod, no_variables) || continue
         builder = nothing
         if name in called
             # Keep forwarding arguments distinct from names in both type expressions.
-            closed = enclosed_text(value, mod)
+            closed = enclosed_text(value, mod; aliases = false)
             type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
             (writable(closed, value, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
             used = Set(type_identifiers(Meta.parse(closed; raise = false)))

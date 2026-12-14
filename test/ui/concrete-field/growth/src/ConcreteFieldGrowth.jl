@@ -49,6 +49,18 @@ no_leaves()::arguments = arguments()
 """Count of `leaves`, including vectors of grown leaves."""
 leaf_count(leaves::arguments)::Int = length(leaves)
 
+"""Parcel with parameterized item type."""
+struct Parcel{T}
+    item::T
+end
+
+export LeafParcel
+"""Public alias for parcels of leaves."""
+const LeafParcel = Parcel{Leaf}
+
+"""Parcel of `leaf` from public alias constructor."""
+parcel(leaf::Leaf)::LeafParcel = LeafParcel(leaf)
+
 """Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""
 struct Weighed
     leaf::Leaf
