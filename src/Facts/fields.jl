@@ -382,6 +382,19 @@ const CONCRETE_STRUCTS = Base.UUID("2569d6c7-a4a2-43d3-a901-331e8e4be471")
 """Whether package of `project` depends on ConcreteStructs.jl: struct fix can write `@concrete`."""
 concrete_structs(project::Union{Nothing, ProjectFacts})::Bool = !isnothing(project) && any(dep -> dep.uuid == CONCRETE_STRUCTS, project.deps)
 
+"""Whether plain ConcreteStructs import in `file` precedes `byte` in same module body."""
+function earlier_concrete_import(file::SyntaxFile, byte::Integer)::Bool
+    home = enclosing_module(file, byte)
+    for kind in ("using", "import"), statement in forms(file, kind)
+        start = span(file, statement).first_byte
+        start < byte && enclosing_module(file, start) === home || continue
+        source(file, statement) in ("using ConcreteStructs", "using ConcreteStructs: @concrete", "import ConcreteStructs: @concrete") || continue
+        owners = Iterators.takewhile(owner -> owner !== home, ancestors(statement))
+        all(owner -> kind_name(owner) in STRAIGHT_FORMS, owners) && return true
+    end
+    return false
+end
+
 """
 `@concrete` edits of struct fix. `bounds` follow order of `chosen`. Macro gives each untyped field its parameter.
 Import macro above module code when needed. Return `nothing` for wrapped structs, `const` or `@atomic` fields, or
@@ -401,12 +414,13 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
     whole = span(site.file, site.node)
     edits = Edit[]
     owner = binding_owner(body.name.module, Symbol("@concrete"))
-    if isnothing(owner)
+    if !isnothing(owner) && (nameof(owner) !== :ConcreteStructs || Base.PkgId(owner).uuid != CONCRETE_STRUCTS)
+        return nothing
+    end
+    if isnothing(owner) || !earlier_concrete_import(site.file, whole.first_byte)
         imported = module_top_insertion(site.file, whole.first_byte, "using ConcreteStructs: @concrete")
         isnothing(imported) && return nothing
         push!(edits, imported)
-    elseif nameof(owner) !== :ConcreteStructs || Base.PkgId(owner).uuid != CONCRETE_STRUCTS
-        return nothing
     end
     push!(edits, Edit(Span(whole.file, whole.first_byte, whole.first_byte - 1, Precision.exact), "@concrete "))
     for (issue, bound) in zip(chosen, bounds)

@@ -180,6 +180,17 @@ end
     @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
 end
 
+@testset "concrete import must execute before the struct" begin
+    for case in ((before = "using ConcreteStructs: @concrete\n", after = "", earlier = true),
+                 (before = "", after = "using ConcreteStructs: @concrete\n", earlier = false),
+                 (before = "if false\nusing ConcreteStructs: @concrete\nend\n", after = "", earlier = false))
+        text = "module Package\n$(case.before)struct Model\n    field::String\nend\n$(case.after)end\n"
+        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+        start = Facts.span(file, only(Facts.forms(file, "struct"))).first_byte
+        @test Facts.earlier_concrete_import(file, start) == case.earlier
+    end
+end
+
 @testset "concrete fix preserves const and atomic declarations" begin
     grown = Base.IdSet{Core.TypeName}()
     for (type, fields) in ((GrowthCases.ConstField, "    const flag::Bool\n    name::String"), (GrowthCases.AtomicField, "    @atomic name::String"))
