@@ -172,18 +172,35 @@ function converting_annotation(node::SyntaxNode)::Bool
     return isnothing(holder) || !(kind_name(holder) in ("call", "parameters", "tuple"))
 end
 
+"""Whether `type` keeps conversion from its grown form in `world`. Base tuple and array conversions also need element conversions."""
+function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeName}, world::UInt)::Bool
+    opened = opened_grown(type, grown)
+    opened == type && return true
+    match = Base._which(Base.signature_type(convert, Tuple{Type{type}, opened}); world, raise = false)
+    isnothing(match) && return false
+    match.method.module === Base && type isa DataType || return true
+    if type.name === Tuple.name
+        return all(type.parameters) do parameter
+            element = Base.unwrapva(parameter)
+            element isa Type && converts_opened(element, grown, world)
+        end
+    end
+    if type.name === Base.unwrap_unionall(Array).name
+        return converts_opened(type.parameters[1], grown, world)
+    end
+    return true
+end
+
 """
-Whether old type of converting annotation `node` turns value of its grown form into old type: `Vector{Leaf}` copies
-`Vector{Leaf{String}}` and empty `Vector{Any}`, so name stays. `WorldView{CodeCache}` has no such `convert`: it opens.
-Type that Corset cannot read, or that names method variables, stays.
+Whether to keep the old type of converting annotation `node`. Retain types Corset cannot resolve or which contain free variables.
+Check conversions in `world`, including conversions of tuple and array elements.
 """
-function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Bool
+function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName}, world::UInt)::Bool
     value = annotation_value(mod, Meta.parse(source(file, node); raise = false), variables)
     isnothing(value) && return true
     type = something(value)
     (type isa Type && !Base.has_free_typevars(type)) || return true
-    opened = opened_grown(type, grown)
-    return opened == type || hasmethod(convert, Tuple{Type{type}, opened})
+    return converts_opened(type, grown, world)
 end
 
 """Visit annotation forms in `node`. Skip macro arguments and quoted data. Visit interpolation that runs here."""
@@ -233,7 +250,7 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
             parts = children_of(node)
             annotation = last(parts)
             (annotation in arguments || annotation in seen) && return nothing
-            length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown) && return nothing
+            length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown, package.world) && return nothing
             add!(mod, site.file, annotation, variables)
         end
     end

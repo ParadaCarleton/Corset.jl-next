@@ -252,6 +252,8 @@ end
         y::Vector{Leaf} = x
         (left::Vector{Leaf}, tail) = (Any[], x)
         local z::Wrapper{Leaf}
+        nested_tuple::Tuple{Wrapper{Leaf}} = (Wrapper(x),)
+        nested_array::Vector{Wrapper{Leaf}} = [Wrapper(x)]
         g(w::Vector{Leaf} = w) = w
         return (x::Vector{Leaf}, ((v::Vector{Leaf}) -> v))
     end
@@ -260,13 +262,17 @@ end
     converting = Dict(Facts.source(file, node) => Facts.converting_annotation(node) for node in Facts.forms(file, "::"))
     @test converting == Dict(
         "f(x)::Vector{Leaf}" => true, "y::Vector{Leaf}" => true, "left::Vector{Leaf}" => true, "z::Wrapper{Leaf}" => true,
+        "nested_tuple::Tuple{Wrapper{Leaf}}" => true, "nested_array::Vector{Wrapper{Leaf}}" => true,
         "w::Vector{Leaf}" => false, "x::Vector{Leaf}" => false, "v::Vector{Leaf}" => false,
     )
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
     type_node(text) = Facts.children_of(only(filter(node -> Facts.source(file, node) == text, Facts.forms(file, "::"))))[2]
     # `Vector` converts grown vector into old type, so name stays; `Wrapper` has no such method, so it opens.
-    @test Facts.converts_grown(GrowthCases, file, type_node("y::Vector{Leaf}"), Dict{Symbol, TypeVar}(), grown)
-    @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), Dict{Symbol, TypeVar}(), grown)
+    variables, world = Dict{Symbol, TypeVar}(), Base.get_world_counter()
+    @test Facts.converts_grown(GrowthCases, file, type_node("y::Vector{Leaf}"), variables, grown, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), variables, grown, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_tuple::Tuple{Wrapper{Leaf}}"), variables, grown, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("nested_array::Vector{Wrapper{Leaf}}"), variables, grown, world)
 end
 
 @testset "growth repair respects macro and quotation boundaries" begin
