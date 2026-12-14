@@ -15,15 +15,16 @@ mutable struct Counter{T}
     count::Int
 end
 
-"""Struct whose parameter appears only inside widened field bound: macro constructor needs it written, so fix spells parameters."""
-struct Holder{T}
-    items::Vector{T}
+"""Clock with documented inner constructor: new parameter breaks its `new` call, so fix is manual."""
+struct Clock
+    rate::Float64
+    """Clock that checks `rate`."""
+    Clock(rate::Real) = rate > 0 ? new(rate) : error("rate must be positive")
 end
 
-"""Mutable struct with `const` field: macro leaves it out of constructor, so fix spells parameters."""
-mutable struct Tagged
-    const rate::Float64
-    name::String
+"""Options under `Base.@kwdef`: macro call holds struct, so fix spells parameters."""
+Base.@kwdef struct Options
+    depth::Int = 1
 end
 
 end

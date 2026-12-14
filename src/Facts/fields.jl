@@ -338,7 +338,9 @@ Whether struct `definition` has inner constructor, or macro call that can write 
 type parameter breaks its `new` call.
 """
 function inner_constructor(definition::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
-    for statement in children_of(children_of(definition)[end])
+    for documented in children_of(children_of(definition)[end])
+        # Docstring wraps documented inner constructor.
+        statement = kind_name(documented) == "doc" ? children_of(documented)[end] : documented
         kind_name(statement) in ("function", "macrocall") && !atomic_field(statement) && return true
         kind_name(statement) == "=" || continue
         head = children_of(statement)[1]
@@ -380,17 +382,12 @@ concrete_structs(project::Union{Nothing, ProjectFacts})::Bool = !isnothing(proje
 """
 `@concrete` edits of struct fix: macro before struct, `field <: bound` for each typed field of `chosen`, whose `bounds`
 come in same order; macro gives untyped field its parameter. Import of macro goes above module code when module lacks
-it. `nothing` when struct sits in macro call or has `const` field (macro leaves it out of constructor), when struct
-parameter is no whole field type after fix (macro constructor then needs it written), or module binds other `@concrete`.
+it. `nothing` when struct sits in other macro call (`@kwdef`), or module binds other `@concrete`.
 """
 function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bounds::AbstractVector{<:Union{Nothing, String}})::Union{Nothing, Vector{Edit}}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return nothing
-    any(statement -> kind_name(statement) == "const", children_of(children_of(site.node)[end])) && return nothing
     body = Base.unwrap_unionall(site.type)
-    widened = Set{Symbol}(issue.field for issue in chosen)
-    kept = Any[type for (field, type) in zip(fieldnames(body), fieldtypes(body)) if !(field in widened)]
-    all(variable -> !(variable isa TypeVar) || any(type -> type === variable, kept), body.parameters) || return nothing
     whole = span(site.file, site.node)
     edits = Edit[]
     owner = binding_owner(body.name.module, Symbol("@concrete"))
