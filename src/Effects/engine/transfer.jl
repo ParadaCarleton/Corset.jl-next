@@ -232,7 +232,7 @@ Contract holds for methods loaded now, so verdict is closed-world. Writes go int
 """
 function contract!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, breached::AbstractVector{<:Integer})::Nothing
     Base.require_one_based_indexing(arguments)
-    flow.closed_world = true
+    flow.progress.closed_world = true
     table!(flow, writes, index, effects, arguments, true)
     for position in breached
         holders = arguments[role(effects, position, length(arguments))]
@@ -257,7 +257,7 @@ function dispatch!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, Eff
         apply!(flow, writes, reads, index, summary!(callees, variant), variant, operands, defers, callees, task)
         return nothing
     end
-    flow.closed_world = true
+    flow.progress.closed_world = true
     member_writes, member_reads = [OriginAccesses() for _ in variants], [OriginAccesses() for _ in variants]
     for (member, variant) in enumerate(variants)
         apply!(flow, member_writes[member], member_reads[member], index, summary!(callees, variant), variant, operands, false, callees, task)
@@ -732,7 +732,7 @@ end
 """
 Targets of callee object outside its caller places: unknown object, and each object stored into it, directly or below.
 Each keeps doubt of its chain, at least `code`: callee may load any of them. Walk revisits object whose doubt changes, as
-`beneath` does; it charges each link it follows to `flow.work` and stops past limit. Caller object keeps own origin, so
+`beneath` does; it charges each link it follows to `flow.progress.work` and stops past limit. Caller object keeps own origin, so
 later loads see callee stores into it, and adds `Deep` of its root (`collapsed`): callee may reach below it.
 """
 function outside_targets!(flow::Flow)::Targets
@@ -740,7 +740,7 @@ function outside_targets!(flow::Flow)::Targets
     while !isempty(pending) && !over_budget(flow)
         origin = pop!(pending)
         foreach_content(flow, origin) do targets
-            flow.work += length(targets)
+            flow.progress.work += length(targets)
             for (target, doubt) in targets
                 add!(reached, target, most(most(doubt, CODE_DOUBT), reached[origin])) && push!(pending, target)
             end

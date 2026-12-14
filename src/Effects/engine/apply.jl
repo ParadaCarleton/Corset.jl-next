@@ -143,9 +143,9 @@ function apply!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, Effect
     method = first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     site = CallSite(arguments, parameter_derived(flow, method, operands), index, summary)
-    summary.closed_world && (flow.closed_world = true)
-    summary.cut && (flow.cut = true)
-    flow.settled || apply_stores!(flow, site, summary, task)
+    summary.closed_world && (flow.progress.closed_world = true)
+    summary.cut && (flow.progress.cut = true)
+    flow.progress.settled || apply_stores!(flow, site, summary, task)
     if defers && deferred(arguments)
         defer!(flow, index, (variant, arguments))
     else
@@ -173,7 +173,7 @@ first. Every round resolves records, so variants of records count as read (`summ
 of callee is scheduler access of caller (`scheduler_access`).
 """
 function apply_accesses!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, reads::AbstractDict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::Union{Nothing, AbstractSet{<:Tuple{Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Number, Any}}}, AbstractVector{<:AbstractDict{Origin.Type, Doubt}}}}}, scheduled::Bool)::Nothing
-    flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
+    flow.progress.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
     for callback in summary.callbacks
         record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
         if defers && deferred(last(record))
@@ -230,7 +230,7 @@ function with_backing!(flow::Flow, objects::Targets)::Targets
         isnothing(backing) && continue
         for (memory, flag) in backing
             over_budget(flow) && break
-            flow.work += 1
+            flow.progress.work += 1
             add!(found, memory, most(most(flag, CODE_DOUBT), found[origin])) && push!(pending, memory)
         end
     end
@@ -248,7 +248,7 @@ function resolve!(flow::Flow, writes::AbstractDict{Tuple{Origin.Type, Bool, Effe
     variant, arguments = record
     summary = summary!(callees, variant)
     # Draw paths read drawing callbacks of settled round only (`draw_paths!`).
-    if flow.settled && summary.rng.draws
+    if flow.progress.settled && summary.rng.draws
         resolved = get!(Vector{Variant}, flow.resolved, index)
         variant in resolved || push!(resolved, variant)
     end
@@ -358,7 +358,7 @@ function address_targets!(flow::Flow, @nospecialize(type::Any), objects::Targets
         isnothing(backing) && (add!(found, origin, doubt); continue)
         for (memory, flag) in backing
             over_budget(flow) && return found
-            flow.work += 1
+            flow.progress.work += 1
             add!(found, memory, most(flag, doubt))
         end
     end

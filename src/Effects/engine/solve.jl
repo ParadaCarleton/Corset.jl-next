@@ -508,10 +508,10 @@ function parameter_of(operand::Operand.Type)::Union{Nothing, Int}
 end
 
 """Variant parameters of instance in progress, its calls as operands and callee, and position of next call."""
-mutable struct ParametersFrame
-    const found::Set{Int}
-    const calls::Vector{Pair{Vector{Operand.Type}, Core.MethodInstance}}
-    next::Int
+struct ParametersFrame
+    found::Set{Int}
+    calls::Vector{Pair{Vector{Operand.Type}, Core.MethodInstance}}
+    next::Base.RefValue{Int}
 end
 
 """Add call with `operands` to each of `callees` to `calls`."""
@@ -527,7 +527,7 @@ callee. Library cache entry gives parameters at once, without code.
 function parameters_frame!(run::Run, instance::Core.MethodInstance)::ParametersFrame
     stored = stored_parameters!(run, instance)
     found = run.parameters[instance] = isnothing(stored) ? Set{Int}() : copy(stored)
-    frame = ParametersFrame(found, Pair{Vector{Operand.Type}, Core.MethodInstance}[], 1)
+    frame = ParametersFrame(found, Pair{Vector{Operand.Type}, Core.MethodInstance}[], Ref(1))
     isnothing(stored) || return frame
     body = body!(run, instance)
     body isa Body || return frame
@@ -557,11 +557,11 @@ function variant_parameters!(run::Run, instance::Core.MethodInstance)::Set{Int}
     stack = [parameters_frame!(run, instance)]
     while !isempty(stack)
         frame = stack[end]
-        frame.next > length(frame.calls) && (pop!(stack); continue)
-        operands, callee = frame.calls[frame.next]
+        frame.next[] > length(frame.calls) && (pop!(stack); continue)
+        operands, callee = frame.calls[frame.next[]]
         haskey(run.parameters, callee) || (push!(stack, parameters_frame!(run, callee)); continue)
         add_parameters!(frame.found, operands, run.parameters[callee])
-        frame.next += 1
+        frame.next[] += 1
     end
     return run.parameters[instance]
 end
@@ -639,16 +639,16 @@ function variant_flow(run::Run, variant::Tuple{Core.MethodInstance, AbstractVect
     flow = start_flow(code.ir, code.outcomes, code.message, flush, code.cut, static_sources(method), record, scheduler_method(method), run.work_limit)
     callees = Callees(code.callees, run.slots, Set{Variant}())
     while true
-        flow.changed = false
+        flow.progress.changed = false
         round!(flow, callees)
         # Round past budget stopped early: its targets are partial.
         over_budget(flow) && break
         # Settled round repeats state of round before it; growth there is engine bug.
-        if flow.settled
-            flow.changed && error("settled round of $(first(variant)) changed targets")
+        if flow.progress.settled
+            flow.progress.changed && error("settled round of $(first(variant)) changed targets")
             break
         end
-        flow.changed || (flow.settled = true)
+        flow.progress.changed || (flow.progress.settled = true)
     end
     return flow, callees
 end

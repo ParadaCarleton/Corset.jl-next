@@ -128,7 +128,7 @@ function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool,
     callbacks = Set{Callback}((variant = variant, parameters = map(nodes_of, arguments)) for records in values(flow.callbacks) for (variant, arguments) in records)
     unguarded_nodes = Dict{Tuple{Node.Type, Resource.T}, Unguarded}((node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded)
     return Summary(
-        exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.closed_world, flow.cut,
+        exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.progress.closed_world, flow.progress.cut,
         returns,
         Balance(exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes), rng,
     )

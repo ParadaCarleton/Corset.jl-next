@@ -17,8 +17,8 @@ const Shard = Base.Lockable{IdDict{Core.MethodInstance, Vector{Core.CodeInstance
 Corset code cache, split in shards by method instance. Cache also owns its entries (`CC.cache_owner`), so native
 cache never serves them, and native method instance chain never holds them.
 """
-mutable struct CodeCache
-    const shards::Vector{Shard}
+struct CodeCache
+    shards::Vector{Shard}
 end
 
 """Shard count of `CodeCache`: power of two, so method instance id picks shard by mask."""
