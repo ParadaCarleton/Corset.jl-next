@@ -254,6 +254,8 @@ end
         local z::Wrapper{Leaf}
         nested_tuple::Tuple{Wrapper{Leaf}} = (Wrapper(x),)
         nested_array::Vector{Wrapper{Leaf}} = [Wrapper(x)]
+        abstract_array::AbstractVector{Wrapper{Leaf}} = [Wrapper(x)]
+        named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}} = (leaf = Wrapper(x),)
         g(w::Vector{Leaf} = w) = w
         return (x::Vector{Leaf}, ((v::Vector{Leaf}) -> v))
     end
@@ -263,6 +265,7 @@ end
     @test converting == Dict(
         "f(x)::Vector{Leaf}" => true, "y::Vector{Leaf}" => true, "left::Vector{Leaf}" => true, "z::Wrapper{Leaf}" => true,
         "nested_tuple::Tuple{Wrapper{Leaf}}" => true, "nested_array::Vector{Wrapper{Leaf}}" => true,
+        "abstract_array::AbstractVector{Wrapper{Leaf}}" => true, "named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}}" => true,
         "w::Vector{Leaf}" => false, "x::Vector{Leaf}" => false, "v::Vector{Leaf}" => false,
     )
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
@@ -273,6 +276,8 @@ end
     @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), variables, grown, Tuple{}, world)
     @test !Facts.converts_grown(GrowthCases, file, type_node("nested_tuple::Tuple{Wrapper{Leaf}}"), variables, grown, Tuple{}, world)
     @test !Facts.converts_grown(GrowthCases, file, type_node("nested_array::Vector{Wrapper{Leaf}}"), variables, grown, Tuple{}, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("abstract_array::AbstractVector{Wrapper{Leaf}}"), variables, grown, Tuple{}, world)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}}"), variables, grown, Tuple{}, world)
     generic = Corset.Syntax.parse_file("f.jl", "wrap(leaf, item::Ref{T})::Wrapper{Tuple{Leaf, T}} where T = Wrapper((leaf, item[]))", Role.package)
     returned = only(node for node in Facts.forms(generic, "::") if length(Facts.children_of(node)) == 2 && Facts.kind_name(first(Facts.children_of(node))) == "call")
     declared = Tuple{Any, Ref{T}} where {T}

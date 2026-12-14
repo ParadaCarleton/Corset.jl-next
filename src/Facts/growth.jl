@@ -187,8 +187,8 @@ function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeN
             element isa TypeVar || (element isa Type && converts_opened(element, grown, declared, world))
         end
     end
-    if type.name === Base.unwrap_unionall(Array).name
-        element = type.parameters[1]
+    if type.name in (Base.unwrap_unionall(Array).name, Base.unwrap_unionall(AbstractArray).name, NAMED_TUPLE)
+        element = type.parameters[type.name === NAMED_TUPLE ? 2 : 1]
         return element isa TypeVar || converts_opened(element, grown, declared, world)
     end
     return true
