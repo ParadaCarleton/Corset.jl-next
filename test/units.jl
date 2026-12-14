@@ -1955,6 +1955,9 @@ end
     @test Corset.Facts.widened_type(Vector{Vector{T}}) == AbstractVector{<:AbstractVector{T}}
     # Own variable of `UnionAll` is not free.
     @test !Corset.Facts.covariant_variable(Tuple{S, Int} where {S})
+    locally_bound = UnionAll(T, Tuple{T, T})
+    @test !Corset.Facts.covariant_variable(Tuple{locally_bound})
+    @test Corset.Facts.covariant_variable(Tuple{locally_bound, T})
     @test !Corset.Facts.covariant_variable(Vararg)
     @test Corset.Facts.widened_type(Vararg) === Vararg
     @test Corset.Facts.abstract_parameter(Tuple{Vararg})

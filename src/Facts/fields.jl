@@ -78,7 +78,7 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_pa
         covariant_variable(parameter) && return parameter
         bound = widened_type(parameter)
         # Value parameter stays as is (`NaN` differs from itself under `==`); type parameter compares as type.
-        (bound === parameter || (parameter isa Type && bound == parameter)) && !abstract_parameter(parameter) && return parameter
+        (bound === parameter || (parameter isa Type && bound == parameter)) && !abstract_parameter_type(parameter) && return parameter
         # Name starting `#` prints as `{<:Bound}`, as Julia prints anonymous parameters.
         push!(variables, TypeVar(Symbol("#s", length(variables) + 1), bound))
         return last(variables)
@@ -91,20 +91,34 @@ end
 Whether `parameter` is abstract type other than `Any` and `Union{}`: invariant parameter rejects its subtypes
 (`Vector{Real}` holds no `Vector{Float64}`).
 """
-abstract_parameter(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter !== Any && parameter !== Union{} && !isconcretetype(parameter) && !covariant_variable(parameter)
+abstract_parameter(@nospecialize(parameter::Any))::Bool = abstract_parameter_type(parameter) && !covariant_variable(parameter)
+
+"""Abstract type parameter eligible for opening before checking free variables."""
+abstract_parameter_type(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
 
 """
 Whether `type` names free type variable at covariant place: alone, in `Union` member, or in `Tuple` parameter.
 Opened parameter (`<:Union{Nothing, T}`) gives such variable lower bound alone. Julia then finds no method for element
 of `UnionAll` type, or leaves variable unbound (`AbstractVector{<:T}`). Invariant type pins variable (`Vector{T}`).
-Variables of `UnionAll` inside `type` are not free (`own`).
+Variables bound inside `type` stay local to their `UnionAll`.
 """
-function covariant_variable(@nospecialize(type::Any), own::Vector{TypeVar} = TypeVar[])::Bool
-    type isa TypeVar && return !any(variable -> variable === type, own)
-    Base.isvarargtype(type) && return isdefined(type, :T) && covariant_variable(type.T, own)
-    type isa Union && return covariant_variable(type.a, own) || covariant_variable(type.b, own)
-    type isa UnionAll && return covariant_variable(type.body, [own; type.var])
-    return type isa DataType && type <: Tuple && any(parameter -> covariant_variable(parameter, own), type.parameters)
+function covariant_variable(@nospecialize(type::Any))::Bool
+    type isa TypeVar && return true
+    return Base.has_free_typevars(type) && covariant_variable(type, TypeVar[])
+end
+
+"""Look for free covariant variables outside current `bound` stack."""
+function covariant_variable(@nospecialize(type::Any), bound::AbstractVector{TypeVar})::Bool
+    type isa TypeVar && return !any(variable -> variable === type, bound)
+    Base.isvarargtype(type) && return isdefined(type, :T) && covariant_variable(type.T, bound)
+    type isa Union && return covariant_variable(type.a, bound) || covariant_variable(type.b, bound)
+    if type isa UnionAll
+        push!(bound, type.var)
+        found = covariant_variable(type.body, bound)
+        pop!(bound)
+        return found
+    end
+    return type isa DataType && type <: Tuple && any(parameter -> covariant_variable(parameter, bound), type.parameters)
 end
 
 """
