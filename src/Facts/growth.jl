@@ -86,6 +86,21 @@ function written_fields(files::AbstractVector{SyntaxFile})::Set{FieldName}
         for kind in ("=", "op="), assignment in forms(file, kind)
             written_targets!(found, first(children_of(assignment)))
         end
+        for call in forms(file, "macrocall")
+            name = root_head(call)
+            if name === Symbol("@atomicreplace")
+                parts = children_of(call)
+                length(parts) >= 3 && written_targets!(found, parts[end - 1])
+            elseif name === Symbol("@atomic")
+                parts = children_of(call)
+                if length(parts) in (4, 5)
+                    written_targets!(found, parts[end - 2])
+                elseif length(parts) in (2, 3)
+                    update = last(parts)
+                    kind_name(update) == "call" && length(children_of(update)) == 3 && written_targets!(found, first(call_arguments(update)))
+                end
+            end
+        end
         for call in forms(file, "call")
             parts = children_of(call)
             (length(parts) >= 3 && final_name(parts[1]) in FIELD_WRITERS) || continue
