@@ -397,14 +397,15 @@ end
 
 """
 `@concrete` edits of struct fix. `bounds` follow order of `chosen`. Macro gives each untyped field its parameter.
-Import macro above module code when needed. Return `nothing` for wrapped structs, `const` or `@atomic` fields, or
-foreign `@concrete` bindings.
+Import macro above module code when needed. Return `nothing` for wrapped structs, `@atomic` fields, or foreign
+`@concrete` bindings.
 """
 function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bounds::AbstractVector{<:Union{Nothing, String}})::Union{Nothing, Vector{Edit}}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return nothing
     body_fields = children_of(children_of(site.node)[end])
-    any(field -> kind_name(field) == "const" || atomic_field(field), body_fields) && return nothing
+    # Macro leaves `@atomic` declaration as is, so its new bound would not parse.
+    any(atomic_field, body_fields) && return nothing
     body = Base.unwrap_unionall(site.type)
     whole = span(site.file, site.node)
     edits = Edit[]
