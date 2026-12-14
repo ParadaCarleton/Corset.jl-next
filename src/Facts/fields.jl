@@ -420,9 +420,8 @@ function struct_fixes(issues::AbstractVector{FieldIssue})::IdDict{SyntaxNode, Fi
 end
 
 """
-Alias that fix defines beside package type alias `name` (`wide_alias!`): `wider` name for `type`, its widened type,
-parsed text that stands for it before definition loads (`expression`), and `edits` that define it and aliases its
-text names. `file` and `definition` locate the original alias.
+Wide alias `wider` for the widened `type` of package alias `name`. `file` and `definition` locate the original alias.
+`expression` represents the widened type before the definition loads. `edits` define the alias and its dependencies.
 """
 const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}, file::SyntaxFile, definition::SyntaxNode}
 

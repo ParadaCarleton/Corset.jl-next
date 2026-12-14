@@ -661,9 +661,9 @@ function lowered_bodies(methods::AbstractVector{Method})::Vector{Tuple{Method, V
 end
 
 """
-Functions, types and callable objects lowered `bodies` (`lowered_bodies`) test for methods (`Facts.Probes`): passes to
-reflection call (`REFLECTION`) or calls in `try` whose handler swallows `MethodError`, directly or through argument of
-package method. Guarded call of callee that lowered code names goes to `calls`.
+Find method tests of functions, types and callable objects in lowered `bodies` (`Facts.Probes`).
+Tests include reflection (`REFLECTION`) and calls inside `try` blocks with handlers for `MethodError`.
+Follow tests through package method arguments. Store guarded calls to known callees in `calls`.
 """
 function probed(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}})::Facts.Probes
     calls = [(lowered_calls(code), guarded_statements(code)) for (_, code, _) in bodies]

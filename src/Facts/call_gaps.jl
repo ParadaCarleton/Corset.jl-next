@@ -15,8 +15,8 @@ argument types, so call throws `MethodError` there.
 const CallGap = @NamedTuple{method::Method, statement::Int, call::Type, matched::Vector{Method}, result::Any, returned::Bool, ambiguous::Bool}
 
 """
-Call of package method in body: callee body `key`, `statement`, type inference gives call (`result`), whether body
-returns call value alone (`returned`), and whether lookup finds one method for every argument type (`full`).
+Package call at `statement`: `key` identifies the callee body and `result` holds the inferred type.
+`returned` marks calls whose result goes directly to `return`. `full` means every argument type finds one method.
 """
 const CalleeCall = @NamedTuple{key::BodyKey, statement::Int, result::Any, returned::Bool, full::Bool}
 

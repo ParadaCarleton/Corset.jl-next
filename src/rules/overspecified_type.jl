@@ -27,13 +27,12 @@ becomes `AbstractVector{Float64}`. Argument stored into struct field, or convert
 passes when its widened type does not fit target type: conversion copies it, and `Union` target converts no member.
 Number target converts by value. Uses count through local, `for` loop, closure
 capture, keyword call and package callee whose parameter type can take argument (`PackageFacts.uses`).
-Fix keeps each call of body and of package code it reaches: when call of `IOBuffer(bytes)` loses its method under
-`AbstractVector{<:Number}`, fix tries `AbstractVector{UInt8}`, then `Vector{<:Number}`; argument passes when none fits.
+Fix keeps calls in the body and in reachable package code. `IOBuffer(bytes)` loses its method under `AbstractVector{<:Number}`.
+The fix then tries `AbstractVector{UInt8}`, followed by `Vector{<:Number}`. The argument passes if all options fail.
 Call that finds two methods equally specific (ambiguous) loses its method too.
-Package method that other fix widens keeps call it then takes, when it returns type that call had, or caller returns
-its value alone: callers of caller then check wider result. Fix carries edit of that method, so fix applied alone
-keeps each call. Manual fix widens nothing. Fix is manual when Corset cannot infer widened body, or body calls
-`invoke`.
+Another fix can provide a method for the call. Its result must fit the inferred type unless the caller returns it directly.
+Check the wider result in any caller that consumes it. Carry the other method's edit in the fix to keep the call.
+Manual fixes have no edits. The fix is manual if Corset cannot infer the widened body or if the body calls `invoke`.
 
 ## Rationale
 Julia compiles method for each concrete argument type, so wider annotation runs as fast.
@@ -59,8 +58,8 @@ Rule reads type of keyword annotation from its text: name that is not constant, 
 Fix widens written container: caller with view, range or static array gets `MethodError` at resize.
 Rule follows calls into package code only: package closure that Base code calls (`map(f, xs)`) keeps no call.
 Call with more matching methods than inference follows counts as kept.
-Caller passes when widened package callee returns wider type that caller passes to code other than `return`: rule
-does not infer caller again with that type.
+The rule skips a caller if it consumes a wider result from a widened package callee.
+Inference of the caller uses the original result type.
 Fix that carries edit of code opt-out covers is manual (`OptOuts.guarded`).
 Fix is manual when module cannot name widened type: `baremodule` without `Base`.
 Fix text keeps alias name where aliased type stays. Package alias `X` that widens becomes `AbstractX`, which fix
@@ -139,9 +138,9 @@ function keeps_dispatch(wide::Type, other::Type, old::Type, old_other::Type)::Bo
 end
 
 """
-Whether `edit` of `method` keeps dispatch beside each other method of its function (`keeps_dispatch`), under every
-combination of other fixes of both (`edits`; method without entry has none). Other method whose fixes are unknown
-(`nothing`) fails; `nothing` past `COMBINATION_LIMIT`. Other methods come from package `world`.
+Check whether `edit` of `method` preserves dispatch beside each other method in `world` (`keeps_dispatch`).
+Try every combination of other fixes in `edits`. An absent entry means no fixes. An unknown entry forces failure.
+Return `nothing` past `COMBINATION_LIMIT`.
 """
 function dispatch_safe(method::Method, edit::ArgumentEdit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, world::UInt)::Union{Nothing, Bool}
     own = ArgumentEdit[other for other in something(edits[method]) if other.positions != edit.positions]
@@ -290,9 +289,9 @@ function reads_kept(@nospecialize(declared::Type), @nospecialize(wide::Type), re
 end
 
 """
-Widenings of `declared` to try, widest first, that keep each name body reads (`read`, in `world`): widest type of same
-shape, same parameters under widened names (`AbstractVector{UInt8}`), same names with widened parameters. Written
-container keeps exact parameters: `push!(x, 1.5)` fails on `Vector{Int}`.
+List widenings of `declared` that keep the names read by the body (`read`, in `world`).
+Try the widest type of the same shape, then widen names alone, then widen parameters alone.
+Keep parameters exact for written containers. For example, `push!(x, 1.5)` fails on `Vector{Int}`.
 """
 function widenings(@nospecialize(declared::Any), read::Reads, world::UInt)::Vector{Any}
     tried = read.written ? Any[widened_type(declared; keep_parameters = true)] : Any[widened_type(declared), widened_type(declared; keep_parameters = true), widened_type(declared; keep_name = true)]
@@ -349,8 +348,8 @@ end
 const NO_EDITS = ArgumentEdit[]
 
 """
-Fixes of each package method in one pass of `choose_widenings!` (`edits`), and memo of `widened_extra!` under them
-(`extras`): type by body, `nothing` when Corset cannot infer some body.
+`edits` holds fixes for each package method in one pass of `choose_widenings!`.
+`extras` memoizes `widened_extra!` by body. `nothing` means inference could not check a body.
 """
 const Planned = @NamedTuple{edits::IdDict{Method, Vector{ArgumentEdit}}, extras::Dict{Facts.BodyKey, Any}}
 
@@ -361,10 +360,9 @@ const Walked = @NamedTuple{type::Any, whole::Bool}
 const UNINFERRED = Walked((nothing, true))
 
 """
-Types body `key` can return once `planned` fixes apply, past its inferred result: what widened package method returns
-where body returns its call value alone (`returned`), directly or through package callee. `Union{}` when fixes add
-none; `nothing` when Corset cannot infer some body. Type is union over bodies that returned calls reach, so body walk
-`seen` holds (recursion included) adds nothing again. Answer of walk that met such body can lack types: no memo.
+Collect types returned by `key` after `planned` fixes, beyond its inferred result. Follow package calls returned directly.
+Return `Union{}` if the fixes add no types. Return `nothing` if Corset cannot infer a body.
+A body in `seen` contributes once to the union. Memoize results only if the walk visits each reached body once.
 """
 function widened_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned, seen::Set{Facts.BodyKey})::Walked
     haskey(planned.extras, key) && return (type = planned.extras[key], whole = true)
@@ -462,10 +460,9 @@ function old_gap(before::Baseline, gap::Facts.CallGap)::Bool
 end
 
 """
-Whether body of `method` on signature with `edits` finds method for each call that finds one on declared signature, and
-so do package callees it reaches. Package method `planned` widens covers call it then takes (`covered!`); `credits` gets
-each such method. `nothing` when Corset cannot infer body, generated body changes statements, or body calls `invoke`:
-inference does not check its type selector against widened arguments. `baselines` memoizes `baseline!`.
+Check whether `edits` preserve covered calls in `method` and in its reachable package callees.
+Use `baselines` to memoize original bodies. Record methods widened by `planned` that cover new calls in `credits`.
+Return `nothing` for failed inference, changed generated statements, or `invoke`. Inference cannot check the selector against widened arguments.
 """
 function calls_kept!(cache::Facts.GapCache, baselines::IdDict{Method, Union{Nothing, Baseline}}, method::Method, edits::AbstractVector{ArgumentEdit}, planned::Planned, credits::Base.IdSet{Method})::Union{Nothing, Bool}
     isempty(edits) && return true
@@ -500,11 +497,10 @@ const Frozen = IdDict{SyntaxNode, @NamedTuple{index::Int, blocker::String}}
 const Choice = @NamedTuple{choice::IdDict{SyntaxNode, Int}, unverified::Base.IdSet{SyntaxNode}, credits::IdDict{Method, Base.IdSet{Method}}}
 
 """
-Option each annotation keeps (`choice`, index into `options`): first whose fixes keep calls of each method it changes
-(`calls_kept!`), with fixes of other methods in place. Index past last option: annotation passes. `frozen` annotation
-keeps its option and plans no edit. `unverified` holds annotations of method Corset cannot check. `credits` holds,
-by method, package methods whose fixes keep its calls. Annotation that loses call alone moves to next option; when
-none does, each annotation of method moves.
+`choice` gives the first option that keeps calls in every method it changes (`calls_kept!`). Check with the other fixes in place.
+An index past the last option makes the annotation pass. A `frozen` annotation keeps its option and plans no edit.
+`unverified` holds annotations of methods Corset cannot check. `credits` holds methods whose fixes preserve calls for each method.
+Advance the options for annotations that lose calls alone. Advance all annotations of the method if none loses calls alone.
 """
 function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{Slot}}, order::AbstractVector{Method}, options::IdDict{SyntaxNode, Vector{Any}}, frozen::Frozen)::Choice
     # Frozen annotation sits past last option while others choose: it plans no edit and never moves.
@@ -542,8 +538,8 @@ fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
 import_line(root::Module)::String = "using $(nameof(root)): $(nameof(root))"
 
 """
-Overspecified annotation of `file`: widened text, its imports, wide aliases it names (`Facts.wide_alias!`), text that
-names no wide alias (`plain`), reported parts, and each method of definition with fix.
+Fix of overspecified annotation in `file`: widened text, required imports and wide aliases (`Facts.wide_alias!`).
+`plain` holds text without new aliases. `reported` holds the labeled nodes, and `sites` holds fixes by method.
 """
 struct Report
     file::SyntaxFile
@@ -613,9 +609,8 @@ function argument_places(arguments::AbstractVector{SyntaxNode})::Vector{Argument
 end
 
 """
-Annotation under check in method of `site`: node as `written`, node of type it widens (`annotation`; element type inside
-`Vararg`), `declared` type, and signature `slot` (`nothing`: keyword, or position method lacks). `unknown`: last
-annotation Corset cannot resolve, which can hold `Vararg`.
+Annotation under check in `site`. `written` is the original node. `annotation` points to the type to widen, including inside `Vararg`.
+`declared` is its type. `slot` is absent for keywords or missing method positions. `unknown` marks unresolved trailing annotations.
 """
 struct Pending
     site::MethodSite
@@ -634,8 +629,8 @@ function add_slot!(slots::IdDict{Method, Vector{Slot}}, order::Vector{Method}, s
 end
 
 """
-Fix plan of package: annotations under check (`Pending`), widenings each tries (`options`), methods `checked`, and
-signature slots each fix changes (`slots`), by method in `order` of first slot.
+Package fix plan: `pending` holds annotations to check and `options` holds their candidate widenings.
+`checked` lists methods. `slots` maps each method to changed signature positions. `order` records methods by first slot.
 """
 const Plan = @NamedTuple{pending::Vector{Pending}, options::IdDict{SyntaxNode, Vector{Any}}, checked::Vector{Method}, slots::IdDict{Method, Vector{Slot}}, order::Vector{Method}}
 
@@ -716,8 +711,8 @@ Memos of fix text: packages each root module binds by name (`loadable_packages`)
 const TextMemos = @NamedTuple{loadable::IdDict{Module, Set{Base.PkgId}}, aliases::Facts.WideAliases}
 
 """
-Report of each annotation that keeps option (`choice`), in `order` of first report, and fixes of each checked method
-(`edits`; `nothing` when rule cannot build them). `invariant-parameter` fixes annotations of `others`.
+Reports for annotations with a selected option, in first report `order`. `edits` holds fixes for each checked method.
+An unknown fix is `nothing`. `invariant-parameter` fixes annotations of `others`.
 """
 const Reports = @NamedTuple{reports::IdDict{SyntaxNode, Report}, order::Vector{SyntaxNode}, edits::IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}, others::Base.IdSet{SyntaxNode}}
 
@@ -767,8 +762,8 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
 end
 
 """
-Blocker of each annotation `built` reports whose fix is manual: `frozen` one keeps its own; else `Vararg` doubt,
-`unverified` widened body, then first `fix_blocker` of its methods in `package`.
+Report blockers for manual fixes in `built`. First use a `frozen` blocker, unresolved `Vararg`, or an `unverified` body.
+Otherwise use the first blocker from `fix_blocker` for methods in `package`.
 """
 function report_blockers(built::Reports, unverified::Base.IdSet{SyntaxNode}, frozen::Frozen, package::PackageFacts, cache::Facts.GapCache)::IdDict{SyntaxNode, String}
     blockers = IdDict{SyntaxNode, String}()
