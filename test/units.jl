@@ -37,6 +37,11 @@ module GrowthCases
         users::Union{Nothing, Vector{Int}}
     end
 
+    mutable struct Link
+        label::String
+        next::Union{Nothing, Link}
+    end
+
     """Wrapper with no `convert` between its parameterizations."""
     struct Wrapper{T}
         value::T
@@ -377,6 +382,23 @@ end
     # `const` field takes no write after construction.
     @test growth_fix(GrowthCases.Lazy, fields; written = Set([:label])).fix.tier == Tier.breaking
     @test growth_fix(GrowthCases.Leaf, "    name::String"; written = Set([:name])).fix.tier == Tier.breaking
+end
+
+@testset "growth of written self-reference stays manual" begin
+    text = """
+    mutable struct Link
+        label::String
+        next::Union{Nothing, Link}
+    end
+    connect!(link, next) = (link.next = next)
+    """
+    file = Corset.Syntax.parse_file("link.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Link, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], Facts.written_fields([file]))
+    @test isempty(growth.grown)
+    @test only(growth.issues).field === :label
+    fix = Facts.struct_fix(growth.issues, site, false, growth.grown, growth.written)
+    @test fix.tier == Tier.manual && isempty(fix.edits)
 end
 
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin

@@ -549,10 +549,19 @@ function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, gro
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
     can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
-    if ismutabletype(body)
+    if ismutabletype(body) && !isempty(written)
         rewritten = [issue.field for issue in issues if issue.field in written && !isconst(body, issue.field)]
-        fields = join(("`$(name_text(field))`" for field in rewritten), ", ")
-        isempty(rewritten) || return "then build it with explicit parameters: later writes of $fields must fit type of first value"
+        if isempty(rewritten)
+            # Check self-references before growth adds them to `issues` on the next round.
+            own = Base.IdSet{Core.TypeName}([body.name])
+            for (field, declared) in zip(fieldnames(body), fieldtypes(body))
+                field in written && !isconst(body, field) && names_grown(declared, own) && push!(rewritten, field)
+            end
+        end
+        if !isempty(rewritten)
+            fields = join(("`$(name_text(field))`" for field in rewritten), ", ")
+            return "then build it with explicit parameters: later writes of $fields must fit type of first value"
+        end
     end
     mod = body.name.module
     variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
