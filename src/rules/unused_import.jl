@@ -100,12 +100,26 @@ function removal_fix(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSy
     return replace_fix(file, statement, "$(kind_name(statement)) $head$(join((source(file, path) for path in kept), ", "))", Tier.likely)
 end
 
+"""Node of `imported` statement in `file`."""
+statement_node(file::SyntaxFile, imported::ExplicitImport)::SyntaxNode =
+    only(node for kind in ("using", "import") for node in forms(file, kind) if span(file, node) == imported.statement)
+
+"""Packages that only one import of `files` loads, with file role: package code and scripts count apart."""
+function sole_loaders(files::AbstractVector{SyntaxFile})::Set{Tuple{Role.T, String}}
+    counts = Dict{Tuple{Role.T, String}, Int}()
+    for file in files, kind in ("using", "import"), statement in forms(file, kind), package in loaded_packages(file, statement)
+        counts[(file.role, package)] = get(counts, (file.role, package), 0) + 1
+    end
+    # Julia loads `Base` and `Core` before any package.
+    return Set(key for (key, count) in counts if count == 1 && !(last(key) in ("Base", "Core")))
+end
+
 """
 Finding for `imported` statement of `file` with names its module never uses; `nothing` when all are used. `sole` holds
 packages only one import of file role loads.
 """
 function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{<:Tuple{Role.T, AbstractString}})::Union{Nothing, Finding}
-    statement = only(node for kind in ("using", "import") for node in forms(file, kind) if span(file, node) == imported.statement)
+    statement = statement_node(file, imported)
     used = Set(first.(imported.uses))
     # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
     unused = [path for path in bound_paths(statement) if bound_name(file, path) in imported.names && bound_name(file, path) ∉ used]
@@ -122,13 +136,7 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     isnothing(external) && return Finding[]
-    files = Dict(file.path => file for file in facts.files)
-    counts = Dict{Tuple{Role.T, String}, Int}()
-    for file in facts.files, kind in ("using", "import"), statement in forms(file, kind), package in loaded_packages(file, statement)
-        counts[(file.role, package)] = get(counts, (file.role, package), 0) + 1
-    end
-    # Julia loads `Base` and `Core` before any package.
-    sole = Set(key for (key, count) in counts if count == 1 && !(last(key) in ("Base", "Core")))
+    files, sole = Dict(file.path => file for file in facts.files), sole_loaders(facts.files)
     found = (unused_finding(files[imported.statement.file], imported, sole) for imported in external.explicit_imports)
     return Finding[finding for finding in found if !isnothing(finding)]
 end

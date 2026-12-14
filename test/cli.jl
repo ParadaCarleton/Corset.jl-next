@@ -111,6 +111,52 @@ end
     end
 end
 
+@testset "fix also fixes imports that its edits change" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do root
+        uuid = Base.UUID(rand(UInt128))
+        write(joinpath(root, "Project.toml"), "name = \"FollowSample\"\nuuid = \"$uuid\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+        mkpath(joinpath(root, "src"))
+        source = joinpath(root, "src", "FollowSample.jl")
+        write(
+            source, """
+            \"\"\"Boxes and code that opens them.\"\"\"
+            module FollowSample
+            \"\"\"Box type with aliases.\"\"\"
+            module Boxes
+            \"\"\"Box of `item`.\"\"\"
+            struct Box{T}
+                item::T
+            end
+            \"\"\"Box of integer.\"\"\"
+            const IntBox = Box{Int}
+            \"\"\"Box of number.\"\"\"
+            const NumberBox = Box{<:Number}
+            end
+            \"\"\"Code that opens boxes.\"\"\"
+            module Unboxing
+            using ..Boxes: Boxes, IntBox
+            \"\"\"Item of `box` plus one.\"\"\"
+            unbox(box::IntBox)::Number = box.item + 1
+            end
+            end
+            """,
+        )
+        push!(LOAD_PATH, root)
+        try
+            # Widened text names sibling alias through `Boxes`, which was unused: fix keeps it, and drops `IntBox`.
+            code, _, err = corset("fix", root, "--tier", "breaking")
+            @test code == Corset.CLI.EXIT_RECHECK && occursin("corset: applied ", err)
+            fixed = read(source, String)
+            @test occursin("using ..Boxes: Boxes\n", fixed)
+            @test occursin("unbox(box::Boxes.NumberBox)::Number", fixed)
+            # One pass reaches fixed point.
+            @test occursin("applied 0 edits", corset("fix", root, "--tier", "breaking")[3])
+        finally
+            pop!(LOAD_PATH)
+        end
+    end
+end
+
 @testset "cli fix, baseline, explain" begin
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         write(joinpath(directory, "Project.toml"), "[deps]\n")

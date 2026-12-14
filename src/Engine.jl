@@ -3,8 +3,10 @@
 module Engine
 
 using Salsa: Salsa
-using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts
+using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts, ExplicitImport, SyntaxFile, Span, Edit, Fix, Label, Tier, Role
 using ..Rules: REGISTRY, entry
+using ..Rules.UnusedImport: UnusedImport
+using ..Rules.MisplacedImport: MisplacedImport
 using ..Config: Config, Flags, Settings, Level, level_of, project_root
 using ..OptOuts: OptOuts
 using ..Fixes: Fixes
@@ -67,6 +69,120 @@ function diagnostics(findings::AbstractVector{Finding}, settings::Settings)::Vec
         level == Level.allow || push!(reported, Diagnostic(finding, level, source))
     end
     return reported
+end
+
+"""Whether text of `edit` names `name` bare: outside dotted names, as code that uses import of `name` does."""
+names_bare(edit::Edit, name::Symbol)::Bool = occursin(Regex("(?<![\\w!.])\\Q$name\\E(?![\\w!])"), edit.replacement)
+
+"""Whether `edit` drops `use` of imported `name`: edit covers use, and its text does not name `name` bare."""
+function drops_use(edit::Edit, name::Symbol, use::Span)::Bool
+    covers = edit.span.file == use.file && edit.span.first_byte <= use.first_byte && use.last_byte <= edit.span.last_byte
+    return covers && !names_bare(edit, name)
+end
+
+"""
+`unused-import` diagnostic of `imported` in `file` whose fix keeps each name that applicable fix of other code in
+`leveled` names bare: fixed code uses it. Fix is `nothing` when it keeps every name. `diagnostic` itself when none.
+"""
+function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{Tuple{Role.T, String}})::Diagnostic
+    statement, used = UnusedImport.statement_node(file, imported), Set(first.(imported.uses))
+    unused = [path for path in UnusedImport.bound_paths(statement) if (name = UnusedImport.bound_name(file, path); name in imported.names && !(name in used))]
+    # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
+    others = [edit for index in applicable if !(leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME)) for edit in something(leveled[index].finding.fix).edits]
+    kept = [path for path in unused if !any(edit -> names_bare(edit, UnusedImport.bound_name(file, path)), others)]
+    length(kept) == length(unused) && return diagnostic
+    fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)
+    finding = diagnostic.finding
+    return Diagnostic(Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, fix), diagnostic.level, diagnostic.source)
+end
+
+"""
+Import fix that fixes of diagnostics at `contributors` need: they drop uses of names of import `statement`. `rule`
+gives `fix`: `unused-import` removal, or `misplaced-import` move; `reason` names what fixes leave.
+"""
+const FollowUp = @NamedTuple{contributors::Vector{Int}, statement::Span, rule::Symbol, fix::Fix, reason::String}
+
+"""
+Import fix of `imported` in `file` once fixes of `leveled` at `applicable` apply. Fixes drop every use of name:
+removal as `unused-import` gives. Fixes leave names in one other file only: move as `misplaced-import` gives.
+`nothing` when fixes drop no use, other fix edits statement, rule is off, or import fix is manual.
+"""
+function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{Tuple{Role.T, String}}, settings::Settings)::Union{Nothing, FollowUp}
+    edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
+    dropped, kept = Dict{Symbol, Vector{Int}}(), Tuple{Symbol, Span}[]
+    for (name, use) in imported.uses
+        index = findfirst(index -> any(edit -> drops_use(edit, name, use), edits(index)), applicable)
+        isnothing(index) ? push!(kept, (name, use)) : push!(get!(Vector{Int}, dropped, name), applicable[index])
+    end
+    isempty(dropped) && return nothing
+    whole = imported.statement
+    any(index -> any(edit -> Fixes.overlap(edit, Edit(whole, "")), edits(index)), applicable) && return nothing
+    gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> first(item) == name, kept)])
+    named = join(("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", ")
+    if !isempty(gone)
+        enabled(settings, entry(UnusedImport.NAME)) || return nothing
+        statement = UnusedImport.statement_node(file, imported)
+        paths = [path for path in UnusedImport.bound_paths(statement) if UnusedImport.bound_name(file, path) in gone]
+        fix, rule, reason = UnusedImport.removal_fix(file, statement, paths, sole), UnusedImport.NAME, "fix leaves $named unused"
+        contributors = Int[index for name in gone for index in dropped[name]]
+    else
+        users = unique(use.file for (_, use) in kept)
+        (length(users) == 1 && only(users) != whole.file && enabled(settings, entry(MisplacedImport.NAME))) || return nothing
+        target = files[only(users)]
+        fix, rule, reason = MisplacedImport.move_fix(file, whole, target, last(first(kept))), MisplacedImport.NAME, "fix leaves $named used only in `$(basename(target.path))`"
+        contributors = Int[index for indices in values(dropped) for index in indices]
+    end
+    fix.tier == Tier.manual && return nothing
+    return (contributors = sort!(unique!(contributors)), statement = whole, rule = rule, fix = fix, reason = reason)
+end
+
+"""`diagnostic` whose fix also applies import fixes of `follows`, with fixes of their other contributors in `leveled`."""
+function followed(diagnostic::Diagnostic, follows::AbstractVector{FollowUp}, leveled::AbstractVector{Diagnostic})::Diagnostic
+    finding, own = diagnostic.finding, something(diagnostic.finding.fix)
+    fixes = Fix[own; [follow.fix for follow in follows]; [something(leveled[index].finding.fix) for follow in follows for index in follow.contributors]]
+    text = join([own.text; ["$(follow.reason): $(follow.fix.text)" for follow in follows]], "; ")
+    fix = Fix(text, unique!(Edit[edit for each in fixes for edit in each.edits]), maximum(each.tier for each in fixes))
+    return Diagnostic(Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, fix), diagnostic.level, diagnostic.source)
+end
+
+"""
+`leveled` with import follow-ups (`import_follow_up`): fixes that drop uses of import also fix import, as
+`unused-import` and `misplaced-import` would after fixes apply. Fix run applies all in one pass. Each fix that drops
+use carries edits of every other: import changes only when all apply. Opt-out of import rule at statement skips it.
+First, `unused-import` fixes keep names other fixes start to use (`revived`).
+"""
+function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings::Settings)::Vector{Diagnostic}
+    external = facts.external
+    isnothing(external) && return leveled
+    applies(diagnostic::Diagnostic)::Bool = Fixes.applies(diagnostic.finding.fix, settings.tier)
+    applicable = Int[index for (index, diagnostic) in enumerate(leveled) if applies(diagnostic)]
+    isempty(applicable) && return leveled
+    files, sole = Dict(file.path => file for file in facts.files), UnusedImport.sole_loaders(facts.files)
+    # Finding of `unused-import` labels names inside its statement first.
+    within(imported::ExplicitImport, span::Span)::Bool = span.file == imported.statement.file && imported.statement.first_byte <= span.first_byte <= imported.statement.last_byte
+    statements = [findfirst(imported -> within(imported, diagnostic.finding.primary.span), external.explicit_imports) for diagnostic in leveled]
+    checked = Diagnostic[
+        diagnostic.finding.rule == UnusedImport.NAME && applies(diagnostic) && !isnothing(statements[index]) ?
+            revived(diagnostic, external.explicit_imports[something(statements[index])], files[diagnostic.finding.primary.span.file], leveled, applicable, sole) : diagnostic
+            for (index, diagnostic) in enumerate(leveled)
+    ]
+    leveled, applicable = checked, Int[index for (index, diagnostic) in enumerate(checked) if applies(diagnostic)]
+    found = FollowUp[]
+    for imported in external.explicit_imports
+        follow = import_follow_up(imported, files[imported.statement.file], files, leveled, applicable, sole, settings)
+        isnothing(follow) || push!(found, follow)
+    end
+    isempty(found) && return leveled
+    # Probe finding at each statement: opt-out that covers it covers import rule there.
+    probes = Finding[Finding(follow.rule, :follow_up, Confidence.definite, "", Label(follow.statement, ""), Label[], "", nothing) for follow in found]
+    names = Set(rule.name for rule in REGISTRY)
+    allowed = Set((probe.rule, probe.primary.span) for probe in first(OptOuts.apply(facts, probes, names, names)))
+    filter!(follow -> (follow.rule, follow.statement) in allowed, found)
+    extra = Dict{Int, Vector{FollowUp}}()
+    for follow in found, index in follow.contributors
+        push!(get!(Vector{FollowUp}, extra, index), follow)
+    end
+    return Diagnostic[haskey(extra, index) ? followed(diagnostic, extra[index], leveled) : diagnostic for (index, diagnostic) in enumerate(leveled)]
 end
 
 """Whether `report` fails run: stale baseline entry, any `deny` diagnostic, or any `warn` diagnostic under `--deny warnings`."""
@@ -265,7 +381,7 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
     checked = Set(rule.name for rule in REGISTRY if Facts.built(facts, rule.stage))
     kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")
-    leveled = diagnostics(kept, settings)
+    leveled = import_follow_ups(facts, diagnostics(kept, settings), settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
     checks = [

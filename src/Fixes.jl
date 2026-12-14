@@ -2,11 +2,14 @@
 """Apply fix edits to source text, filtered by tier."""
 module Fixes
 
-using ..Facts: Finding, Edit, Tier
+using ..Facts: Finding, Fix, Edit, Tier
 
 """Whether edits `left` and `right` touch same bytes of one file."""
 overlap(left::Edit, right::Edit)::Bool =
     left.span.file == right.span.file && left.span.first_byte <= right.span.last_byte && right.span.first_byte <= left.span.last_byte
+
+"""Whether fix run at fix tier `tier` applies `fix`: its tier is at most `tier`, and `manual` fix never applies."""
+applies(fix::Union{Nothing, Fix}, tier::Tier.T)::Bool = !isnothing(fix) && fix.tier <= (tier == Tier.manual ? Tier.breaking : tier)
 
 """
 Edits of `findings` in every file whose fix tier is at most `tier`; `manual` fixes never apply.
@@ -14,11 +17,10 @@ Fix whose edits overlap other edit chosen earlier, in any file, is skipped whole
 Equal edits apply once: two fixes, or one, can add same import, or carry same edit of other finding.
 """
 function applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit}
-    allowed = tier == Tier.manual ? Tier.breaking : tier
     chosen = Edit[]
     for finding in findings
-        (isnothing(finding.fix) || finding.fix.tier > allowed) && continue
-        edits = finding.fix.edits
+        applies(finding.fix, tier) || continue
+        edits = something(finding.fix).edits
         any(edit -> any(other -> other != edit && overlap(edit, other), chosen), edits) && continue
         for edit in edits
             edit in chosen || push!(chosen, edit)
