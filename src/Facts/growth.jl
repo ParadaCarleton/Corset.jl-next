@@ -181,8 +181,18 @@ function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variabl
     return opened == type || hasmethod(convert, Tuple{Type{type}, opened})
 end
 
-"""Whether `node` lies in `quote` inside `definition`: quoted code is data, so repair leaves it."""
-quoted(node::SyntaxNode, definition::SyntaxNode)::Bool = any(owner -> kind_name(owner) == "quote", Iterators.takewhile(owner -> owner !== definition, ancestors(node)))
+"""Visit annotation forms in `node`. Skip macro arguments and quoted data. Visit interpolation that runs here."""
+function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing where {F}
+    kind = kind_name(node)
+    kind == "macrocall" && return nothing
+    parts = children_of(node)
+    quotes == 0 && kind == "::" && !isempty(parts) && visit(node)
+    inner = kind == "quote" ? quotes + 1 : kind == "\$" ? max(quotes - 1, 0) : quotes
+    for child in parts
+        visit_annotations(visit, child, inner)
+    end
+    return nothing
+end
 
 """
 Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds, struct
@@ -214,12 +224,11 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         foreach(bound -> add!(mod, site.file, bound, variables), where_bounds(children_of(definition)[1]))
         definition in walked && continue
         push!(walked, definition)
-        for node in descendants(definition)
-            # Operator token `::` is leaf of same kind: only form with type child annotates.
-            (kind_name(node) == "::" && !isempty(children_of(node))) || continue
-            annotation = children_of(node)[end]
-            (annotation in arguments || annotation in seen || quoted(node, definition)) && continue
-            length(children_of(node)) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown) && continue
+        visit_annotations(definition, 0) do node
+            parts = children_of(node)
+            annotation = last(parts)
+            (annotation in arguments || annotation in seen) && return nothing
+            length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown) && return nothing
             add!(mod, site.file, annotation, variables)
         end
     end

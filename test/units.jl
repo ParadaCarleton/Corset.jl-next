@@ -268,6 +268,24 @@ end
     @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), Dict{Symbol, TypeVar}(), grown)
 end
 
+@testset "growth repair respects macro and quotation boundaries" begin
+    text = """
+    function sample(value)
+        @exact value::Vector{Leaf}
+        return quote
+            raw::Vector{Leaf}
+            \$(value::Vector{Leaf})
+        end
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    visited = String[]
+    Facts.visit_annotations(only(Facts.forms(file, "function")), 0) do node
+        push!(visited, Facts.source(file, node))
+    end
+    @test visited == ["value::Vector{Leaf}"]
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
