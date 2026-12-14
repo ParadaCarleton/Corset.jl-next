@@ -212,10 +212,12 @@ end
     make(values) = build(values)
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    names = Facts.value_names([file])
+    candidates = Set([:Pick, :Ranked, :Factory])
+    names = Facts.value_names([file], candidates)
     @test :Ranked in names
     @test :Factory in names
     @test :Pick ∉ names
+    @test isempty(Facts.value_names([file], Set{Symbol}()))
 end
 
 @testset "alias repair preserves types used for conversion" begin
@@ -231,7 +233,8 @@ end
     dispatched(input::DispatchAlias) = input
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    names = Facts.value_names([file])
+    candidates = Set([:FieldAlias, :ReturnAlias, :LocalAlias, :DispatchAlias])
+    names = Facts.value_names([file], candidates)
     @test :FieldAlias in names
     @test :ReturnAlias in names
     @test :LocalAlias in names

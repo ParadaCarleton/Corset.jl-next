@@ -220,15 +220,19 @@ function dispatch_annotations(file::SyntaxFile)::Base.IdSet{SyntaxNode}
     return dispatch
 end
 
-"""Names of aliases that may be used as values, including qualified calls and references through other bindings."""
-function value_names(files::AbstractVector{SyntaxFile})::Set{Symbol}
+"""Names in `candidates` used as values, including qualified calls and references through other bindings."""
+function value_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet{Symbol})::Set{Symbol}
     found = Set{Symbol}()
+    isempty(candidates) && return found
     for file in files
-        dispatch = dispatch_annotations(file)
+        dispatch = nothing
         for nodes in (leaves(file, "Identifier"), forms(file, ".")), node in nodes
             name = final_name(node)
-            isnothing(name) || annotation_or_definition(node, dispatch) || push!(found, name)
+            (isnothing(name) || !(name in candidates) || name in found) && continue
+            isnothing(dispatch) && (dispatch = dispatch_annotations(file))
+            annotation_or_definition(node, dispatch) || push!(found, name)
         end
+        length(found) == length(candidates) && break
     end
     return found
 end
@@ -241,11 +245,20 @@ module of alias (`load_key`).
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
-    used, places = value_names(files), wide_aliases(files)
+    candidates = @NamedTuple{mod::Module, name::Symbol, type::DataType}[]
     for mod in package.modules, name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
         value = getglobal(mod, name)
-        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown) && !(name in used)) || continue
+        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown)) || continue
+        push!(candidates, (mod = mod, name = name, type = value))
+    end
+    isempty(candidates) && return units
+    used = value_names(files, Set{Symbol}(candidate.name for candidate in candidates))
+    all(candidate -> candidate.name in used, candidates) && return units
+    places = wide_aliases(files)
+    for candidate in candidates
+        mod, name, value = candidate.mod, candidate.name, candidate.type
+        name in used && continue
         opened = opened_grown(value, grown)
         text = enclosed_text(opened, mod)
         writable(text, opened, mod, Dict{Symbol, TypeVar}()) || continue
