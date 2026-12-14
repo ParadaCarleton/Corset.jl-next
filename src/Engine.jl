@@ -80,15 +80,21 @@ function drops_use(edit::Edit, name::Symbol, use::Span)::Bool
     return covers && !names_bare(edit, name)
 end
 
+"""Edits for an import's module, with edits whose module is unknown."""
+const ImportEdits = @NamedTuple{scoped::Vector{Edit}, uncertain::Vector{Edit}}
+
+"""Whether any replacement in `edits` names `name` bare."""
+names_bare(edits::ImportEdits, name::Symbol)::Bool = any(edit -> names_bare(edit, name), edits.scoped) || any(edit -> names_bare(edit, name), edits.uncertain)
+
 """
 `unused-import` diagnostic of `imported` in `file` whose fix keeps each name that edit in `others` names bare: fixed
 code uses it. `others` holds applicable edits of other code in module of import. Fix is `nothing` when it keeps every
 name. `diagnostic` itself when none.
 """
-function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, others::AbstractVector{Edit}, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
+function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, others::ImportEdits, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
     statement, used = UnusedImport.statement_node(file, imported), Set(first.(imported.uses))
     unused = [path for path in UnusedImport.bound_paths(statement) if (name = UnusedImport.bound_name(file, path); name in imported.names && !(name in used))]
-    kept = [path for path in unused if !any(edit -> names_bare(edit, UnusedImport.bound_name(file, path)), others)]
+    kept = [path for path in unused if !names_bare(others, UnusedImport.bound_name(file, path))]
     length(kept) == length(unused) && return diagnostic
     fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)
     finding = diagnostic.finding
@@ -108,7 +114,7 @@ removal as `unused-import` gives. Fixes leave names in one other file only: move
 that edit in `others` (`revived`) names bare stays: fixed code uses it.
 `nothing` when fixes drop no use, another fix edits the statement, or the import fix is disabled or above the selected tier.
 """
-function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, others::AbstractVector{Edit}, sole::AbstractSet{UnusedImport.PackageLoad}, settings::Settings)::Union{Nothing, FollowUp}
+function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, others::ImportEdits, sole::AbstractSet{UnusedImport.PackageLoad}, settings::Settings)::Union{Nothing, FollowUp}
     edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
     dropped = Dict{Symbol, Vector{Int}}()
     kept = @NamedTuple{name::Symbol, span::Span}[]
@@ -119,7 +125,7 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
     isempty(dropped) && return nothing
     whole = imported.statement
     any(index -> any(edit -> Fixes.overlap(edit, Edit(whole, "")), edits(index)), applicable) && return nothing
-    introduced(name::Symbol)::Bool = any(edit -> names_bare(edit, name), others)
+    introduced(name::Symbol)::Bool = names_bare(others, name)
     gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> item.name == name, kept) && !introduced(name)])
     named = join(("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", ")
     if !isempty(gone)
@@ -182,14 +188,22 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
         return Facts.module_scope(includes, modules, file, span.first_byte)
     end
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
-    written = @NamedTuple{edit::Edit, scope::Union{Nothing, Facts.ModuleScope}}[
-        (edit = edit, scope = scope(edit.span)) for index in applicable if !(leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME))
-            for edit in something(leveled[index].finding.fix).edits
-    ]
+    written, by_scope = Edit[], Dict{Union{Nothing, Facts.ModuleScope}, Vector{Edit}}()
+    for index in applicable
+        finding = leveled[index].finding
+        finding.rule in (UnusedImport.NAME, MisplacedImport.NAME) && continue
+        for edit in something(finding.fix).edits
+            push!(written, edit)
+            push!(get!(Vector{Edit}, by_scope, scope(edit.span)), edit)
+        end
+    end
     # Bare name binds in own module only; edit Corset cannot place in module counts in every module.
-    function others(statement::Span)::Vector{Edit}
+    none = Edit[]
+    uncertain = get(by_scope, nothing, none)
+    function others(statement::Span)::ImportEdits
         at = scope(statement)
-        return Edit[item.edit for item in written if isnothing(at) || isnothing(item.scope) || item.scope == at]
+        isnothing(at) && return (scoped = written, uncertain = none)
+        return (scoped = get(by_scope, at, none), uncertain = uncertain)
     end
     # Finding of `unused-import` labels names inside its statement first.
     within(imported::ExplicitImport, span::Span)::Bool = span.file == imported.statement.file && imported.statement.first_byte <= span.first_byte <= imported.statement.last_byte
