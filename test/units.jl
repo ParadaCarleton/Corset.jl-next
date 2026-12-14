@@ -260,7 +260,9 @@ end
 
 @testset "struct fix keeps converting constructor" begin
     fixed = growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String")
-    line = "ConstField(flag::Any, name::Any)::ConstField = ConstField(Base.convert(Bool, flag), Base.convert(String, name))"
+    flag = "(Base.isa(flag, Bool) ? flag : Base.convert(Bool, flag)::(Bool))"
+    name = "(Base.isa(name, String) ? name : Base.convert(String, name)::(String))"
+    line = "ConstField(flag::Any, name::Any)::ConstField = ConstField($flag, $name)"
     @test occursin("end\n\n$line\n\nend", Corset.Fixes.apply_edits(fixed.text, fixed.fix.edits))
     @test endswith(fixed.fix.text, "and add constructor that converts arguments to old field types")
     # Argument named `Leaf` would shadow type it converts to, so fix is manual.
