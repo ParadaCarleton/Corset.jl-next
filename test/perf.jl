@@ -246,6 +246,15 @@ end
             @test specializations(Corset, Base) == before
         end
     end
+    @testset "alias use scan does not allocate per unrelated identifier" begin
+        source = "unrelated_identifier_with_no_alias_binding()\n"
+        small = [Corset.Syntax.parse_file("small.jl", source, Role.package)]
+        large = [Corset.Syntax.parse_file("large.jl", repeat(source, 1024), Role.package)]
+        names = Set([:Alias])
+        scan(files) = Corset.Facts.value_names(files, names)
+        @test isempty(scan(small)) && isempty(scan(large))
+        @test (@allocated scan(large)) <= (@allocated scan(small)) + 1024
+    end
     @testset "cost linear in function size" begin
         # Every UI and opt-out case inside one function, 16 and 128 copies: linear cost grows 8×, quadratic 64×.
         # Both sizes exceed processor cache: smaller trees fit in it, and cache step looks like superlinear time.

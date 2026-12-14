@@ -453,7 +453,7 @@ end
 function value_names(files::AbstractVector{SyntaxFile}, names::AbstractSet{Symbol})::Set{Symbol}
     used = Set{Symbol}()
     for file in files, node in leaves(file, "Identifier")
-        name = Symbol(something(identifier_name(node)))
+        name = node.val::Symbol
         name in names && value_use(node) && push!(used, name)
     end
     return used
