@@ -211,8 +211,13 @@ end
     @test call(:pick_name, (leaf = leaf, count = 1)) == "oak"
     @test call(:first_rank, leaf).rank == 1
     @test call(:leaf_count, [leaf]) == 1
+    # Calls of opened aliases, direct, through value and by conversion, build old type.
     empty_leaves = call(:no_leaves)
-    @test isempty(empty_leaves) && eltype(empty_leaves) === getglobal(fixed.mod, :Leaf)
+    @test isempty(empty_leaves)
+    @test eltype(empty_leaves) === getglobal(fixed.mod, :Leaf)
+    @test eltype(call(:no_foliage)) === getglobal(fixed.mod, :Leaf)
+    @test eltype(call(:as_leaves, Any[leaf])) === getglobal(fixed.mod, :Leaf)
+    @test call(:as_leaves, [leaf]) == [leaf]
     @test call(:parcel, leaf).item === leaf
     # Converting constructor keeps old call with empty untyped vector; widened bound keeps integer as integer.
     @test isempty(call(:Basket, Any[]).leaves)
