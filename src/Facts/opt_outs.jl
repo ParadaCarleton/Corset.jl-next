@@ -38,12 +38,12 @@ struct CodeLayout
     stops::Dict{Int, Int}
 end
 
-"""Layout of `text` with `comments` and indexed `nodes` (`indexed_nodes`)."""
-function CodeLayout(text::String, comments::AbstractVector{UnitRange{Int}}, nodes::AbstractVector{SyntaxNode})::CodeLayout
+"""Layout of `text` with `comments` and both node indexes."""
+function CodeLayout(text::String, comments::AbstractVector{UnitRange{Int}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::CodeLayout
     code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(text))
     foreach(comment -> code[comment] .= false, comments)
     stops = Dict{Int, Int}()
-    for node in nodes
+    for node in indexed_nodes(forms, leaves)
         kind_name(node) == "toplevel" && continue
         bytes = trimmed_bytes(text, node)
         stops[first(bytes)] = max(last(bytes), get(stops, first(bytes), last(bytes)))
@@ -68,12 +68,15 @@ function next_statement(layout::CodeLayout, index::Integer)::UnitRange{Int}
     return target:get(layout.stops, target, target)
 end
 
+"""View of comment `bytes` in `text`, including its final character."""
+opt_out_text(text::AbstractString, bytes::AbstractUnitRange{<:Integer})::SubString = SubString(text, first(bytes), thisind(text, last(bytes)))
+
 """
 Opt-out in comment `bytes` of `text`, problem, or `nothing` when comment does not address Corset. File with such
 comment has `layout`. Rule names stay unchecked: parse has no rule registry.
 """
 function read_opt_out(layout::Union{Nothing, CodeLayout}, text::String, bytes::UnitRange{Int})::Union{Nothing, OptOut, CommentProblem}
-    comment = String(codeunits(text)[bytes])
+    comment = opt_out_text(text, bytes)
     legacy = match(LEGACY_OPT_OUT, comment)
     isnothing(legacy) || return CommentProblem((
         bytes = bytes, kind = :legacy, message = "old `# lint:` opt-out form", why = "Corset reads no `# lint:` comment, so finding it names still reports",
@@ -108,9 +111,9 @@ end
 Reads of `comments` in `text` that address Corset (`read_opt_out`), in comment order. Syntax stage calls it once per
 file with its kind index `forms` and `leaves`; layout gets built only for file with comment that addresses Corset.
 """
-function opt_out_reads(text::String, comments::AbstractVector{UnitRange{Int}}, forms::AbstractDict{Kind, Vector{SyntaxNode}}, leaves::AbstractDict{Kind, Vector{SyntaxNode}})::Vector{Union{OptOut, CommentProblem}}
-    addressed = any(bytes -> occursin(ADDRESSED, String(codeunits(text)[bytes])), comments)
-    layout = addressed ? CodeLayout(text, comments, indexed_nodes(forms, leaves)) : nothing
+function opt_out_reads(text::String, comments::AbstractVector{UnitRange{Int}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Vector{Union{OptOut, CommentProblem}}
+    addressed = any(bytes -> occursin(ADDRESSED, opt_out_text(text, bytes)), comments)
+    layout = addressed ? CodeLayout(text, comments, forms, leaves) : nothing
     reads = Union{OptOut, CommentProblem}[]
     for bytes in comments
         read = read_opt_out(layout, text, bytes)

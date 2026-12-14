@@ -534,10 +534,10 @@ forms(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.forms, Kind
 leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
 
 """Every node of `file`: forms, then leaves."""
-all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = indexed_nodes(file.forms, file.leaves)
+all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = collect(indexed_nodes(file.forms, file.leaves))
 
-"""Nodes of kind index `forms` and `leaves` (`SyntaxFile`), forms first."""
-indexed_nodes(forms::AbstractDict{Kind, Vector{SyntaxNode}}, leaves::AbstractDict{Kind, Vector{SyntaxNode}})::Vector{SyntaxNode} = [node for index in (forms, leaves) for nodes in values(index) for node in nodes]
+"""Iterate nodes of kind indexes `forms` and `leaves`, forms first."""
+indexed_nodes(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}) = (node for index in (forms, leaves) for nodes in values(index) for node in nodes)
 
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
 function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}

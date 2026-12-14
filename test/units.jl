@@ -1485,6 +1485,12 @@ end
 end
 
 @testset "opt-outs" begin
+    unicode = Corset.Syntax.parse_file("unicode.jl", "x = 1 # corset: allow one-letter -- café", Role.package)
+    comment = Facts.opt_out_text(unicode.text, only(unicode.comments))
+    @test comment isa SubString && endswith(comment, "café")
+    @test only(unicode.opt_outs) isa Facts.OptOut
+    nodes = Facts.indexed_nodes(unicode.forms, unicode.leaves)
+    @test !(nodes isa AbstractVector) && collect(nodes) == Facts.all_nodes(unicode)
     report = Corset.Engine.check(joinpath(@__DIR__, "optout", "cases.jl"))
     lines = Dict(path => Corset.Facts.line_starts(text) for (path, text) in report.sources)
     located = [
