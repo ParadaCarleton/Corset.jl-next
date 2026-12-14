@@ -180,7 +180,9 @@ end
 
 """
 Insert `<:` before invariant parameters in `node` naming `grown` structs. Resolve types in `mod` with `variables` in scope.
-Open nested parameters from inside out. Skip bounds and `where` variables. Add grown names to `names`.
+Open nested parameters from inside out. Skip bounds and `where` variables. Add grown names to `names`. `Type{X}` of grown
+`X` opens too: trait method takes concrete type (`eltype(::Type{Countdown})` gets `Countdown{Int}`). Other parameters of
+`Type` and `Val` hold one value and stay.
 """
 function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
     parts = children_of(node)
@@ -203,7 +205,18 @@ function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::
     resolved = annotation_value(mod, Meta.parse(source(file, parts[1]); raise = false), variables)
     isnothing(resolved) && return nothing
     head = something(resolved)
-    (head === Type || head === Val) && return nothing
+    head === Val && return nothing
+    if head === Type
+        (length(parts) == 2 && kind_name(parts[2]) != "<:") || return nothing
+        value = annotation_value(mod, Meta.parse(source(file, parts[2]); raise = false), variables)
+        isnothing(value) && return nothing
+        body = Base.unwrap_unionall(something(value))
+        (body isa DataType && body.name in grown) || return nothing
+        union!(names, [body.name])
+        start = span(file, parts[2]).first_byte
+        push!(edits, Edit(Span(file.path, start, start - 1, Precision.exact), "<:"))
+        return nothing
+    end
     invariant = head isa Type && invariant_head(head)
     for parameter in parts[2:end]
         opening_edits!(edits, names, mod, file, parameter, variables, grown)
