@@ -513,14 +513,16 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
     declarations = [isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for (issue, bound) in zip(chosen, bounds)]
     declared = join(("`$(source(site.file, issue.node))::$(issue.parameter)`" for issue in chosen), ", ")
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
-    reason = manual_reason(chosen, site, grown)
+    required = needs_converter(site)
+    converter = required ? converting_constructor(site) : nothing
+    reason = manual_reason(chosen, site, grown; can_convert = !required || !isnothing(converter))
     isnothing(reason) || return manual_fix("$text, $reason")
-    converter = needs_converter(site) ? Edit[something(converting_constructor(site))] : Edit[]
-    converted = isempty(converter) ? "" : ", and add constructor that converts arguments to old field types"
+    converted = isnothing(converter) ? "" : ", and add constructor that converts arguments to old field types"
     macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
     if !isnothing(macro_edits)
         fields = join(("`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
-        return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields$(converted)", [macro_edits; converter], Tier.breaking)
+        isnothing(converter) || push!(macro_edits, converter)
+        return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields$(converted)", macro_edits, Tier.breaking)
     end
     header = children_of(site.node)[1]
     kind_name(header) == "<:" && (header = children_of(header)[1])
@@ -536,17 +538,18 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
             push!(edits, Edit(Span(name.file, name.last_byte + 1, name.last_byte, Precision.exact), "::$(issue.parameter)"))
         end
     end
-    return Fix("$text$converted", [edits; converter], Tier.breaking)
+    isnothing(converter) || push!(edits, converter)
+    return Fix("$text$converted", edits, Tier.breaking)
 end
 
 """
 Why struct fix of field `issues` of `site` must be manual, as clause after fix text; `nothing` when Corset can apply it.
 Inner constructor needs parameters in its `new` calls; bound with `grown` structs open must have name in module.
-Converting constructor must be writable (`converting_constructor`).
+`can_convert` records whether a required converting constructor can be written.
 """
-function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName})::Union{Nothing, String}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}; can_convert::Bool)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
-    needs_converter(site) && isnothing(converting_constructor(site)) && return "then add constructor that converts arguments to old field types"
+    can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
     mod = body.name.module
     variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)

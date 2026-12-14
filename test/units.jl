@@ -298,6 +298,10 @@ end
     computed = growth_fix(GrowthCases.ComputedField, "    items::field_type()").fix
     @test computed.tier == Tier.manual
     @test isempty(computed.edits)
+    text = "module GrowthCases\nstruct ComputedField\n    items::field_type()\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.ComputedField, file, only(Facts.forms(file, "struct")))
+    @test isempty(Facts.struct_growth([site]).grown)
 end
 
 @testset "converting constructor checks generated global names" begin

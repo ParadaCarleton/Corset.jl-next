@@ -65,13 +65,17 @@ end
 """
 function struct_growth(structs::AbstractVector{StructSite})::Growth
     grown = Base.IdSet{Core.TypeName}()
+    converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct, so rounds stop by struct count.
     for _ in 0:length(structs)
         issues = field_issues(structs, grown)
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
             site = first(chosen).site
-            isnothing(manual_reason(chosen, site, grown)) && push!(joined, Base.unwrap_unionall(site.type).name)
+            can_convert = get!(converters, site.node) do
+                !needs_converter(site) || !isnothing(converting_constructor(site))
+            end
+            isnothing(manual_reason(chosen, site, grown; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
         end
         all(name -> name in grown, joined) && length(joined) == length(grown) && return (grown = grown, issues = issues)
         grown = joined
