@@ -67,7 +67,9 @@ function body_frame(method::Method, @nospecialize(signature::Type), world::UInt)
     end
     # Fix never widens annotation that names static parameter, so values from narrower part hold for wider body.
     met = ccall(:jl_type_intersection_with_env, Any, (Any, Any), signature, method.sig)::Core.SimpleVector
-    specific, parameters = met[1] === Union{} ? (method.sig, Core.svec(variables...)) : (met[1], met[2]::Core.SimpleVector)
+    # Parameter that call leaves free can name variable outside `signature`: whole method signature keeps its own.
+    bound = met[1] !== Union{} && !any(value -> value isa TypeVar, met[2]::Core.SimpleVector)
+    specific, parameters = bound ? (met[1], met[2]::Core.SimpleVector) : (method.sig, Core.svec(variables...))
     # Instance of part of `signature` that method signature holds; argument types of `signature` replace its own.
     instance = Core.Compiler.specialize_method(method, specific, parameters)
     result = Core.Compiler.InferenceResult(instance, Core.Compiler.most_general_argtypes(method, signature), nothing)

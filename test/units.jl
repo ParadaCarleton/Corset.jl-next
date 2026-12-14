@@ -1436,6 +1436,9 @@ end
     # Type argument binds static parameter `T` in widened body too, as call binds it.
     parsed = Corset.Facts.BodyKey(only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{GapCases.Fruit}, AbstractString})
     @test something(Corset.Facts.body_gaps!(cache, parsed)).result === GapCases.Fruit
+    # Signature that leaves `T` free infers on method signature: result is bound of `T`.
+    free = Corset.Facts.BodyKey(only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{<:Enum}, AbstractString})
+    @test something(Corset.Facts.body_gaps!(cache, free)).result === Enum
 end
 
 module ReturnChains
