@@ -465,63 +465,6 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
     return edits
 end
 
-"""
-Name and declared type text of each field of struct `site`, in field order: `nothing` type for untyped field.
-`nothing` when body holds other statement, or names differ from fields of loaded type.
-"""
-function field_declarations(site::StructSite)::Union{Nothing, Vector{@NamedTuple{name::String, type::Union{Nothing, String}}}}
-    declarations = @NamedTuple{name::String, type::Union{Nothing, String}}[]
-    for field in children_of(children_of(site.node)[end])
-        kind_name(field) == "doc" && (field = children_of(field)[end])
-        kind_name(field) == "const" && (field = children_of(field)[1])
-        atomic_field(field) && (field = children_of(field)[end])
-        typed = kind_name(field) == "::" && length(children_of(field)) == 2
-        node = typed ? children_of(field)[1] : field
-        kind_name(node) in ("Identifier", "var") || return nothing
-        push!(declarations, (name = source(site.file, node), type = typed ? source(site.file, children_of(field)[2]) : nothing))
-    end
-    names = [Meta.parse(declaration.name; raise = false) for declaration in declarations]
-    return names == collect(Any, fieldnames(site.type)) ? declarations : nothing
-end
-
-"""
-Whether fix of struct `site` must keep converting constructor. Default constructor of struct without parameters
-converts each argument to its field type: `Model(Any[])` for `Vector{Leaf}` field, `Model(1)` for `Float64`. Fixed
-struct takes arguments as they are, so those calls fail. Parametric struct never converted.
-"""
-needs_converter(site::StructSite)::Bool = site.type isa DataType && isempty(site.type.parameters) && any(type -> type !== Any, fieldtypes(site.type))
-
-"""
-Constructor that keeps conversion of fixed struct `site`, as insertion after struct: `::Any` arguments convert to
-declared field types, then call new constructor. Converted values meet new bounds, so call never recurses.
-Return `nothing` when field types cannot be read from stable bindings, names conflict, or code shares struct line.
-"""
-function converting_constructor(site::StructSite)::Union{Nothing, Edit}
-    declarations = field_declarations(site)
-    isnothing(declarations) && return nothing
-    owner = source(site.file, definition_name(site.node))
-    # Argument takes field name, so it must not shadow name that constructor reads.
-    arguments = fieldnames(site.type)
-    used = Set{Symbol}([:Base, nameof(site.type)])
-    mod = parentmodule(site.type)
-    variables = Dict{Symbol, TypeVar}()
-    base = global_value(mod, :Base)
-    (isnothing(base) || something(base) !== Base) && return nothing
-    any_type = writable("Any", Any, mod, variables) ? "Any" : "Core.Any"
-    writable(any_type, Any, mod, variables) || return nothing
-    for (declaration, type) in zip(declarations, fieldtypes(site.type))
-        isnothing(declaration.type) && continue
-        expression = Meta.parse(declaration.type; raise = false)
-        resolved = annotation_value(mod, expression, variables)
-        (!isnothing(resolved) && something(resolved) == type) || return nothing
-        union!(used, type_identifiers(expression))
-    end
-    isdisjoint(arguments, used) || return nothing
-    signature = join(("$(declaration.name)::$any_type" for declaration in declarations), ", ")
-    values = join((isnothing(declaration.type) ? declaration.name : "Base.convert($(declaration.type), $(declaration.name))" for declaration in declarations), ", ")
-    return insertion_after(site.file, site.node, ["$owner($signature)::$owner = $owner($values)"])
-end
-
 """Symbol names in parsed type `expression`, dotted paths and their parts included."""
 function type_identifiers(expression::Any)::Vector{Symbol}
     expression isa Symbol && return [expression]
@@ -538,7 +481,7 @@ Fix of field `issues` of struct `site`, concrete and vague alike: each gets new 
 type. Both field rules give this one fix, so their edits never overlap and one pass applies it. Package that depends
 on ConcreteStructs.jl (`concrete`) gets `@concrete` form where macro can take struct (`concrete_edits`).
 Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and code that names `Model{...}` breaks.
-Struct without parameters keeps converting constructor (`converting_constructor`), so old calls still build it.
+Call that relied on conversion (`Model(Any[])` for `Vector{Leaf}` field) fails: caller must pass declared type.
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it.
 Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
@@ -549,16 +492,12 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
     declarations = [isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for (issue, bound) in zip(chosen, bounds)]
     declared = join(("`$(source(site.file, issue.node))::$(issue.parameter)`" for issue in chosen), ", ")
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
-    required = needs_converter(site)
-    converter = required ? converting_constructor(site) : nothing
-    reason = manual_reason(chosen, site, grown, written; can_convert = !required || !isnothing(converter))
+    reason = manual_reason(chosen, site, grown, written)
     isnothing(reason) || return manual_fix("$text, $reason")
-    converted = isnothing(converter) ? "" : ", and add constructor that converts arguments to old field types"
     macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
     if !isnothing(macro_edits)
         fields = join(("`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
-        isnothing(converter) || push!(macro_edits, converter)
-        return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields$(converted)", macro_edits, Tier.breaking)
+        return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields", macro_edits, Tier.breaking)
     end
     header = children_of(site.node)[1]
     kind_name(header) == "<:" && (header = children_of(header)[1])
@@ -574,19 +513,16 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
             push!(edits, Edit(Span(name.file, name.last_byte + 1, name.last_byte, Precision.exact), "::$(issue.parameter)"))
         end
     end
-    isnothing(converter) || push!(edits, converter)
-    return Fix("$text$converted", edits, Tier.breaking)
+    return Fix(text, edits, Tier.breaking)
 end
 
 """
 Manual fix reason for `issues` of `site`. Return `nothing` for automatic fixes.
 Inner constructor `new` calls need parameters. Opened bounds need names in their module.
 Mutable field parameters take their type from first value. Later writes of other types can then fail.
-`can_convert` records whether Corset can generate required converting constructor.
 """
-function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::FieldWrites; can_convert::Bool)::Union{Nothing, String}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::FieldWrites)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
-    can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
     if ismutabletype(body) && (written.computed || !isempty(written.selectors))
         selectors = written.selectors

@@ -32,8 +32,8 @@ end
 Rule reads `struct` forms that package code loads; struct from macro without `struct` form passes.
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
-stores `Int`), and code that names `Model{...}` breaks. Struct without parameters keeps converting constructor:
-`Model(weights::Any)::Model = Model(Base.convert(Vector{Float64}, weights))` keeps `Model(Any[])` and `Model([1])`.
+stores `Int`), and code that names `Model{...}` breaks. Call that relied on conversion fails: `Model(Any[])` for
+`Vector{Float64}` field. Pass declared type: `Float64[x for x in xs]`, since empty comprehension can be `Vector{Any}`.
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
 parameters. Unresolvable bounds and writes to mutable fields can also require manual fixes.
 Mutable field parameters take their type from first value. For example, `Reaches(nothing)` can make `r.users = Dict()` fail.

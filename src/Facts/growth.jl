@@ -144,7 +144,6 @@ Growth can expose further field issues in holders. `written` holds field writes 
 """
 function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites, modules::AbstractVector{Module})::Growth
     grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
-    converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct or blocks one; block starts growth again from fewer structs, so rounds stop by struct count
     # squared.
     for _ in 0:((length(structs) + 1)^2)
@@ -152,10 +151,7 @@ function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
             site = first(chosen).site
-            can_convert = get!(converters, site.node) do
-                !needs_converter(site) || !isnothing(converting_constructor(site))
-            end
-            isnothing(manual_reason(chosen, site, grown, written; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
+            isnothing(manual_reason(chosen, site, grown, written)) && push!(joined, Base.unwrap_unionall(site.type).name)
         end
         # Blocked name stays blocked: conflict that holder brings would else drop and regrow its struct each round.
         for name in keys(blocked)

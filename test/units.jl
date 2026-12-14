@@ -47,37 +47,6 @@ module GrowthCases
         value::T
     end
 
-    """Struct whose field name shadows name of its field type."""
-    struct Shadowing
-        Leaf::Vector{Leaf}
-    end
-
-    struct EscapedBase
-        var"Base"::Vector{Leaf}
-    end
-
-    field_type() = Vector{Leaf}
-
-    struct ComputedField
-        items::field_type()
-    end
-
-    baremodule NoBase
-        using Base: Vector
-
-        struct Model
-            items::Vector{Any}
-        end
-    end
-
-    module ShadowedAny
-        const Any = Nothing
-
-        struct Model
-            item::Float64
-        end
-    end
-
     """Crate of one item, for exported alias alone."""
     struct Crate{T}
         item::T
@@ -566,35 +535,12 @@ end
     @test all(edit -> !occursin("@concrete", edit.replacement), atomic.edits)
 end
 
-@testset "struct fix keeps converting constructor" begin
+@testset "struct fix adds no converting constructor" begin
+    # Caller passes declared type: fix keeps no call that relied on conversion, such as `Any[]` for `Vector{Leaf}`.
     fixed = growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String")
-    line = "ConstField(flag::Any, name::Any)::ConstField = ConstField(Base.convert(Bool, flag), Base.convert(String, name))"
-    @test occursin("end\n\n$line\n\nend", Corset.Fixes.apply_edits(fixed.text, fixed.fix.edits))
-    @test endswith(fixed.fix.text, "and add constructor that converts arguments to old field types")
-    # Argument named `Leaf` would shadow type it converts to, so fix is manual.
-    shadowing = growth_fix(GrowthCases.Shadowing, "    Leaf::Vector{Leaf}").fix
-    @test isempty(shadowing.edits)
-    @test endswith(shadowing.text, "then add constructor that converts arguments to old field types")
-    escaped_base = growth_fix(GrowthCases.EscapedBase, "    var\"Base\"::Vector{Leaf}").fix
-    @test escaped_base.tier == Tier.manual
-    @test isempty(escaped_base.edits)
-end
-
-@testset "converting constructor does not replay computed field types" begin
-    computed = growth_fix(GrowthCases.ComputedField, "    items::field_type()").fix
-    @test computed.tier == Tier.manual
-    @test isempty(computed.edits)
-    text = "module GrowthCases\nstruct ComputedField\n    items::field_type()\nend\nend\n"
-    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    site = Facts.StructSite(GrowthCases.ComputedField, file, only(Facts.forms(file, "struct")))
-    @test isempty(Facts.struct_growth([site], NO_WRITES, Module[]).grown)
-end
-
-@testset "converting constructor checks generated global names" begin
-    absent_base = growth_fix(GrowthCases.NoBase.Model, "    items::Vector{Any}").fix
-    @test absent_base.tier == Tier.manual
-    shadowed_any = growth_fix(GrowthCases.ShadowedAny.Model, "    item::Float64").fix
-    @test any(edit -> occursin("Model(item::Core.Any)", edit.replacement), shadowed_any.edits)
+    @test fixed.fix.tier == Tier.breaking
+    @test !occursin("Base.convert", Corset.Fixes.apply_edits(fixed.text, fixed.fix.edits))
+    @test !occursin("constructor", fixed.fix.text)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
