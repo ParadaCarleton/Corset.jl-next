@@ -477,11 +477,10 @@ Return `nothing` for unknown or ambiguous load paths.
 """
 function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, modules::AbstractVector{Module}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
     holder, at = file, byte
-    # Include path longer than include site count repeats file: cycle.
-    for depth in 0:sum(length, values(includes); init = 0)
-        holders = filter(node -> span(holder, node).first_byte <= at <= span(holder, node).last_byte, forms(holder, "module"))
-        if !isempty(holders)
-            form = last(holders)
+    # Each step leaves one indexed target file; a longer path repeats a file.
+    for depth in 0:length(includes)
+        form = enclosing_module(holder, at)
+        if !isnothing(form)
             depth == 0 || any(mod -> makes_module(mod, holder, form) && includes_into(mod), modules) || return nothing
             return (path = holder.path, first_byte = span(holder, form).first_byte)
         end

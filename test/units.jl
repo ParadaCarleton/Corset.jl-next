@@ -143,6 +143,7 @@ end
     boundary = Corset.Syntax.parse_file("f.jl", "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nmodule Child\nend\nend\n", Role.package)
     child = last(Facts.forms(boundary, "module"))
     child_span = Facts.span(boundary, child)
+    @test Facts.enclosing_module(boundary, child_span.first_byte) === child
     insertion = Span(boundary.path, child_span.first_byte, child_span.first_byte - 1, Precision.exact)
     boundary_facts = Facts.FactSet([boundary], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nested_facts.external)
     for edited in (insertion, child_span)
