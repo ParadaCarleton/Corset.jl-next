@@ -177,6 +177,21 @@ end
     @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Tuple" => "Vector{<:Tuple")
 end
 
+@testset "alias repair preserves constructor values" begin
+    text = """
+    const Pick = Tuple{Int}
+    select(pick::Pick) = pick
+    make_ranked(values) = Support.Ranked(values)
+    const build = Factory
+    make(values) = build(values)
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    names = Facts.value_names([file])
+    @test :Ranked in names
+    @test :Factory in names
+    @test :Pick ∉ names
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
