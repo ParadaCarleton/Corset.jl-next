@@ -49,7 +49,11 @@ With `keep_parameters`, only names widen and parameters stay exact, as written c
 `Vector{UInt8}` becomes `AbstractVector{UInt8}`. Parameter stays inside bound its type declares (`declared_bounds`).
 """
 function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_parameters::Bool = false)::Any
-    Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T; keep_parameters), type.N} : Vararg{widened_type(type.T; keep_parameters)}
+    if Base.isvarargtype(type)
+        isdefined(type, :T) || return type
+        element = widened_type(type.T; keep_parameters)
+        return isdefined(type, :N) ? Vararg{element, type.N} : Vararg{element}
+    end
     if type isa UnionAll
         upper = keep_parameters ? type.var.ub : widened_type(type.var.ub)
         variable = TypeVar(type.var.name, type.var.lb, upper)
@@ -97,7 +101,7 @@ Variables of `UnionAll` inside `type` are not free (`own`).
 """
 function covariant_variable(@nospecialize(type::Any), own::Vector{TypeVar} = TypeVar[])::Bool
     type isa TypeVar && return !any(variable -> variable === type, own)
-    Base.isvarargtype(type) && return covariant_variable(type.T, own)
+    Base.isvarargtype(type) && return isdefined(type, :T) && covariant_variable(type.T, own)
     type isa Union && return covariant_variable(type.a, own) || covariant_variable(type.b, own)
     type isa UnionAll && return covariant_variable(type.body, [own; type.var])
     return type isa DataType && type <: Tuple && any(parameter -> covariant_variable(parameter, own), type.parameters)

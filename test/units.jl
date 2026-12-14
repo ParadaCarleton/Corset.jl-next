@@ -1948,6 +1948,9 @@ end
     @test Corset.Facts.widened_type(Vector{Vector{T}}) == AbstractVector{<:AbstractVector{T}}
     # Own variable of `UnionAll` is not free.
     @test !Corset.Facts.covariant_variable(Tuple{S, Int} where {S})
+    @test !Corset.Facts.covariant_variable(Vararg)
+    @test Corset.Facts.widened_type(Vararg) === Vararg
+    @test Corset.Facts.abstract_parameter(Tuple{Vararg})
     @test !Corset.Facts.abstract_parameter(Union{Nothing, T}) && Corset.Facts.abstract_parameter(Union{Nothing, Int})
     # Element of `UnionAll` type: opened parameter finds no method, exact one does.
     element = Union{Nothing, Some}
