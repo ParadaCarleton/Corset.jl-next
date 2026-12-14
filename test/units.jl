@@ -896,6 +896,10 @@ f() = 1
     guarded, guard_problems = Corset.OptOuts.apply(Facts.FactSet([guard], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), findings, Set([:sample]), Set([:sample]))
     @test [something(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
     @test isempty(guard_problems)
+    # Replacement can cross into opted-out code from an earlier line.
+    scope = Dict("guard.jl" => [Corset.OptOuts.OptOut([:sample], 1:1, callee)])
+    crossing = widened(caller, [Edit(at((first(callee) - 1):first(callee)), "Integer")])
+    @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
 end
 
 @testset "baseline" begin

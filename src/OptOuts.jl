@@ -139,7 +139,11 @@ other finding: opt-out keeps that code.
 function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVector{OptOut}})::Finding
     fix = finding.fix
     (isnothing(fix) || fix.tier == Tier.manual) && return finding
-    kept_code(edit) = any(optout -> finding.rule in optout.rules && edit.span.first_byte in optout.scope, get(optouts, edit.span.file, OptOut[]))
+    function kept_code(edit::Facts.Edit)::Bool
+        span = edit.span
+        touched = span.first_byte:max(span.first_byte, span.last_byte)
+        return any(optout -> finding.rule in optout.rules && !isdisjoint(touched, optout.scope), get(optouts, span.file, OptOut[]))
+    end
     any(kept_code, fix.edits) || return finding
     manual = Facts.manual_fix("$(fix.text); opt-out covers code fix edits, so apply it by hand")
     return Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, manual)
