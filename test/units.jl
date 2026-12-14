@@ -475,8 +475,10 @@ end
 
 @testset "alias repair prints package aliases in full" begin
     aliases = Facts.package_alias_names([GrowthCases])
-    @test :LeafCrate in aliases && :Leaves in aliases
-    @test !(:Leaf in aliases) && !(:Crate in aliases)
+    @test :LeafCrate in aliases
+    @test :Rows in aliases
+    @test !(:Leaf in aliases)
+    @test !(:Crate in aliases)
     @test Facts.unaliased_text(Vector{GrowthCases.Leaf}, GrowthCases, aliases) == "Vector{Leaf}"
     @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set{Symbol}()) == "LeafCrate"
     # Opened alias would stand for opened type, so text names old type in full.
@@ -1589,10 +1591,14 @@ f() = 1
     crossing = widened(caller, view(crossing_edits, :))
     @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
     # First comment wins even if its scope starts later. Empty and repeated scopes add no intervals.
-    nested = Corset.OptOuts.opt_out_index(Dict("n.jl" => [
-        Facts.OptOut([:sample], 1:1, 10:20), Facts.OptOut([:sample], 2:2, 5:40),
-        Facts.OptOut([:sample], 3:3, 4:3), Facts.OptOut([:sample], 4:4, 10:20),
-    ]))
+    nested = Corset.OptOuts.opt_out_index(
+        Dict(
+            "n.jl" => [
+                Facts.OptOut([:sample], 1:1, 10:20), Facts.OptOut([:sample], 2:2, 5:40),
+                Facts.OptOut([:sample], 3:3, 4:3), Facts.OptOut([:sample], 4:4, 10:20),
+            ]
+        )
+    )
     @test only(keys(nested)) == (file = "n.jl", rule = :sample)
     @test length(only(values(nested))) == 2
     @test Corset.OptOuts.first_covering(nested, SubString("n.jl", 1), :sample, 12:12) === 1
