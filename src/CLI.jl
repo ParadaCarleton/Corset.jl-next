@@ -205,6 +205,20 @@ end
 """Exit code of finished relaunched `process`; signal that ended it is internal error."""
 exit_code(process::Base.Process)::Int = process.termsignal == 0 ? process.exitcode : EXIT_INTERNAL
 
+"""
+Run `fix` rounds through `relaunch(args, stage)` while edits require fresh package load. At limit, report with
+`check` so last edits appear in report.
+"""
+function relaunch_fix(relaunch::Function, args::AbstractVector{String}, err::IO)::Int
+    for _ in 1:FIX_ROUNDS
+        code = relaunch(args, "analysis process")
+        code == EXIT_RECHECK || return code
+    end
+    println(err, "corset: reached fix limit of ", FIX_ROUNDS, " rounds; checking edited files")
+    flush(err)
+    return relaunch(recheck_arguments(args), "check process")
+end
+
 """Warning when work limit stopped effects analysis in `report`, with count of its `BUDGET` blind spots; else `nothing`."""
 function budget_warning(report::Report)::Union{Nothing, String}
     budget = count(spot -> spot.cause == BUDGET, report.blind_spots)
@@ -275,18 +289,11 @@ function run_command(command::String, path::String, options::AbstractDict{String
         # Fix writes files and checks again, so it always runs in relaunched process.
         stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Launch.load_path(env)), timings, "cache lookup")
         isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
-        timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
-        # Fix edited package, so its image is stale again. Round that applies no edit reports.
-        for _ in 2:FIX_ROUNDS
-            code == EXIT_RECHECK || return code
+        function relaunch(round_args::AbstractVector{String}, stage::String)::Int
             timed(() -> Launch.build_images(env, target, err), timings, "package images")
-            code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
+            return exit_code(timed(() -> Launch.supervise(env, round_args, cache, out, err, Launch.CRASHES), timings, stage))
         end
-        code == EXIT_RECHECK || return code
-        println(err, "corset: fixes still apply after ", FIX_ROUNDS, " rounds; run `corset fix` again")
-        timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        return exit_code(timed(() -> Launch.supervise(env, recheck_arguments(args), cache, out, err, Launch.CRASHES), timings, "check process"))
+        return command == "fix" ? relaunch_fix(relaunch, args, err) : relaunch(args, "analysis process")
     end
     stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Base.load_path()), timings, "cache lookup")
     isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)

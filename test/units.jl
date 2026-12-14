@@ -107,6 +107,26 @@ const NO_WRITES = (selectors = Set{Facts.FieldName}(), computed = false)
 """Field writes of package that writes fields `selectors` by literal selector alone."""
 literal_writes(selectors::AbstractVector{<:Facts.FieldName})::Facts.FieldWrites = (selectors = Set{Facts.FieldName}(selectors), computed = false)
 
+@testset "fix round limit reports edited files" begin
+    mktemp() do path, err
+        cli = Corset.CLI
+        args = ["fix", "src", "--tier", "breaking"]
+        stages = String[]
+        code = cli.relaunch_fix(args, err) do round_args, stage
+            push!(stages, stage)
+            if first(round_args) == "fix"
+                @test round_args == args
+                return cli.EXIT_RECHECK
+            end
+            @test round_args == ["check", "src"]
+            @test read(path, String) == "corset: reached fix limit of $(cli.FIX_ROUNDS) rounds; checking edited files\n"
+            return cli.EXIT_FAIL
+        end
+        @test code == cli.EXIT_FAIL
+        @test stages == [fill("analysis process", cli.FIX_ROUNDS); "check process"]
+    end
+end
+
 @testset "fixes" begin
     text = "abc def"
     edit(first, last, replacement) = Edit(Span("f.jl", first, last, Precision.exact), replacement)
