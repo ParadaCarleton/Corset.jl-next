@@ -71,7 +71,7 @@ end
 
 """`leveled` with repairs of each fix joined to its edits (`Fixes.repaired`), as fix run at tier of `settings` applies them."""
 function repaired(leveled::Vector{Diagnostic}, settings::Settings)::Vector{Diagnostic}
-    findings = Fixes.repaired([diagnostic.finding for diagnostic in leveled], settings.tier)
+    findings = Fixes.repaired(Finding[diagnostic.finding for diagnostic in leveled], settings.tier)
     return [Diagnostic(finding, diagnostic.level, diagnostic.source) for (finding, diagnostic) in zip(findings, leveled)]
 end
 
@@ -556,7 +556,7 @@ Write baseline of `analyzed` at its project root: every reported finding, and ol
 unchecked (`unchecked`), which run can neither confirm nor retire. Return entry count.
 """
 function baseline(settings::Settings, analyzed::Analysis)::Int
-    kept = [key for (key, count) in Baseline.read_baseline(analyzed.root) if unchecked(settings, key) for _ in 1:count]
+    kept = Baseline.Key[key for (key, count) in Baseline.read_baseline(analyzed.root) if unchecked(settings, key) for _ in 1:count]
     keys = [analyzed.keys; kept]
     Baseline.write_baseline(analyzed.root, keys)
     return length(keys)

@@ -590,7 +590,7 @@ function overspecified_finding(report::Report, annotation::SyntaxNode, blocker::
     widened = isempty(carried) ? "" : ", and widen callee annotations calls need"
     fix = if isnothing(blocker)
         # Caller and callee in one module add same import: fix holds it once.
-        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); [edit for other in carried for edit in widening_edits(other.report, other.annotation)]]), Tier.likely)
+        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); Edit[edit for other in carried for edit in widening_edits(other.report, other.annotation)]]), Tier.likely)
     else
         manual_fix("replace with `$(report.plain)` after $blocker")
     end

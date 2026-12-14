@@ -821,7 +821,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     by_path = Dict(file.path => file for file in files)
     untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
-    sites = Dict(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
+    sites = Dict{Method, MethodSite}(site.method => site for site in Iterators.flatten((package.methods, package.keyword_bodies)))
     hashes = Dict(file.path => bytes2hex(sha256(file.text)) for file in files)
     modules, helpers, effects = Set(package.modules), HelperVerdicts(), !isnothing(store) && something(store).effects
     roots = Cache.package_roots(package.modules)
