@@ -34,19 +34,19 @@ const Pick = @NamedTuple{leaf::Leaf, count::Int}
 """Name of leaf of `pick`: alias argument takes literal with grown leaf."""
 pick_name(pick::Pick)::String = pick.leaf.name
 
-"""Ranked leaf: code calls alias, so repair opens it and adds method that builds old type."""
+"""Ranked leaf. Alias repair opens type and adds forwarding constructor for old type."""
 const Ranked = @NamedTuple{leaf::Leaf, rank::Int}
 
 """Ranked `leaf` at first rank: call of alias builds value of alias type."""
 first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 
-"""Leaves in order: repair opens alias, so vector of grown leaves passes its annotations."""
+"""Leaves in order. Opened alias accepts vectors of grown leaves."""
 const Leaves = Vector{Leaf}
 
-"""No leaves: call of opened alias still builds old type."""
+"""Empty vector from alias constructor."""
 no_leaves()::Leaves = Leaves()
 
-"""Count of `leaves`: argument takes vector of grown leaves."""
+"""Count of `leaves`, including vectors of grown leaves."""
 leaf_count(leaves::Leaves)::Int = length(leaves)
 
 """Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""

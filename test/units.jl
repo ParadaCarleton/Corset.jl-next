@@ -31,7 +31,7 @@ module GrowthCases
         @atomic name::String
     end
 
-    """Mutable struct with concrete `const` field and concrete field that code can write."""
+    """Mutable struct with constant label and writable users."""
     mutable struct Lazy
         const label::String
         users::Union{Nothing, Vector{Int}}

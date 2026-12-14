@@ -35,16 +35,16 @@ Both rules give same fix, so one `corset fix` pass applies it whole. Constructor
 stores `Int`), and code that names `Model{...}` breaks. Struct without parameters keeps converting constructor:
 `Model(weights::Any)::Model = Model(Base.convert(Vector{Float64}, weights))` keeps `Model(Any[])` and `Model([1])`.
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
-parameters. Bound that module cannot name makes fix manual too. So does mutable field that code writes after
-construction: parameter takes type of first value, so `r.users = Dict()` after `Reaches(nothing)` fails.
+parameters. Unresolvable bounds and writes to mutable fields can also require manual fixes.
+Mutable field parameters take their type from first value. For example, `Reaches(nothing)` can make `r.users = Dict()` fail.
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.
 Overlapping fixes can drop repairs. Result annotations and typed locals keep old types when method lookup finds
 `convert` for grown values. That conversion can still throw. Corset opens other annotations and type assertions
 with resolvable type names. Locally bound type names in assertions prevent repair. Macro arguments and quoted code
-stay. `isa` checks keep old types and can miss grown instances. Alias that names grown struct opens too:
-`const Runs = Vector{Run}` becomes `Vector{<:Run}`. Alias that code calls gains method that builds old type.
+stay. `isa` checks keep old types and can miss grown instances. Alias repairs can open `Vector{Run}` to `Vector{<:Run}`.
+Direct alias calls can get forwarding constructors for old type.
 Opted-out holders keep declared field types. Their constructors can copy vectors. Later writes to original vectors
 then miss those holders.
 """

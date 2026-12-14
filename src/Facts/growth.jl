@@ -378,7 +378,7 @@ end
 """NamedTuple type name: conversion to opened NamedTuple checks its element types (`converts_opened`)."""
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
-"""Names in `candidates` that code calls, qualified or not: `Runs()`, `Model.Runs(values)`."""
+"""Called names from `candidates`. Include qualified calls such as `Model.Runs(values)`."""
 function called_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet{Symbol})::Set{Symbol}
     found = Set{Symbol}()
     isempty(candidates) && return found
@@ -391,10 +391,9 @@ function called_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet
 end
 
 """
-Repair unit of each package alias whose value names `grown` struct at invariant parameter: `const Runs = Vector{Run}`
-opens to `Vector{<:Run}` (`opened_grown`), so values with grown structs pass annotations that name alias. Alias that
-code calls gains method that builds old type: `Runs()` keeps its value. Annotations that convert to alias lose
-conversion of values outside opened type. Definition must lie in module of alias (`load_key`).
+Open invariant parameters naming `grown` structs in package aliases. For example, open `Vector{Run}` to `Vector{<:Run}`.
+Add forwarding constructors for direct alias calls when possible. Each forwarding constructor builds old type.
+Conversions to opened aliases can fail for values outside opened type. Check definition ownership with `load_key`.
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()

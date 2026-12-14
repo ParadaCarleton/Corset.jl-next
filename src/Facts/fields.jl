@@ -499,8 +499,8 @@ type. Both field rules give this one fix, so their edits never overlap and one p
 on ConcreteStructs.jl (`concrete`) gets `@concrete` form where macro can take struct (`concrete_edits`).
 Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and code that names `Model{...}` breaks.
 Struct without parameters keeps converting constructor (`converting_constructor`), so old calls still build it.
-Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it. Manual for inner
-constructor, bound that module cannot name, or mutable field that code writes (`written`).
+Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it.
+Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
 function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName})::Fix
     mod = Base.unwrap_unionall(site.type).name.module
@@ -539,11 +539,10 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
 end
 
 """
-Why struct fix of field `issues` of `site` must be manual, as clause after fix text; `nothing` when Corset can apply it.
-Inner constructor needs parameters in its `new` calls; bound with `grown` structs open must have name in module.
-Parameter of mutable field takes type of first value, so later write of `written` field of other type fails:
-`r.users = Dict()` after `Reaches(nothing)`. `can_convert` records whether a required converting constructor can be
-written.
+Manual fix reason for `issues` of `site`. Return `nothing` for automatic fixes.
+Inner constructor `new` calls need parameters. Opened bounds need names in their module.
+Mutable field parameters take their type from first value. Later writes of other types can then fail.
+`can_convert` records whether Corset can generate required converting constructor.
 """
 function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName}; can_convert::Bool)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"

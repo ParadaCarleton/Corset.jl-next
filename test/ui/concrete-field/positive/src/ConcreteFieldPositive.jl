@@ -52,7 +52,7 @@ struct Entry
     kind::DataType
 end
 
-"""Lazy list of users that code fills later: parameter would take `Nothing` from first value, so fix is manual."""
+"""Lazy list of users. Later writes replace `nothing` with vector."""
 mutable struct Lazy
     users::Union{Nothing, Vector{Int}}
 end

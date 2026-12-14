@@ -40,16 +40,16 @@ and struct header bound open invariant parameters that name grown struct: `Vecto
 Overlapping fixes can drop repairs. Result annotations and typed locals keep old types when method lookup finds
 `convert` for grown values. That conversion can still throw. Corset opens other annotations and type assertions
 with resolvable type names. Locally bound type names in assertions prevent repair. Macro arguments and quoted code
-stay. `isa` checks keep old types and can miss grown instances. Alias that names grown struct opens too:
-`const Runs = Vector{Run}` becomes `Vector{<:Run}`. Alias that code calls gains method that builds old type.
+stay. `isa` checks keep old types and can miss grown instances. Alias repairs can open `Vector{Run}` to `Vector{<:Run}`.
+Direct alias calls can get forwarding constructors for old type.
 Opted-out holders keep declared field types. Their constructors can copy vectors. Later writes to original vectors
 then miss those holders.
 Package that depends on ConcreteStructs.jl gets `@concrete` fix: `weights <: AbstractVector{<:Number}`, untyped field
 as is. Struct inside other macro call (`@kwdef`) gets explicit parameters. ConcreteStructs.jl 0.2.8 drops `const`
 fields from its constructor (SciML/ConcreteStructs.jl#14) and requires parameter that only field bound holds (#18).
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
-parameters. Bound that module cannot name makes fix manual too. So does mutable field that code writes after
-construction: parameter takes type of first value, so `r.users = Dict()` after `Reaches(nothing)` fails.
+parameters. Unresolvable bounds and writes to mutable fields can also require manual fixes.
+Mutable field parameters take their type from first value. For example, `Reaches(nothing)` can make `r.users = Dict()` fail.
 Bound in fix is topmost abstract supertype of each concrete type below `Any`: `Vector{Float64}` gives
 `AbstractVector{<:Number}`.
 Code that needs narrower bound, as `Real` for `<`, must narrow it.
