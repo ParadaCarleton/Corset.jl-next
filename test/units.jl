@@ -278,9 +278,9 @@ end
 end
 
 @testset "alias builder only for alias that code uses as value" begin
-    text = "const Runs = Vector{Run}\nconst Used = Vector{Run}\nf(r::Runs, s::Vector{Runs}, t::Boxes.Runs)::Runs = Runs[]\nusing .Boxes: Runs\nmake() = Used()\nkeep = Boxes.Used\n"
+    text = "const Runs = Vector{Run}\nconst Used = Vector{Run}\nf(r::Runs, s::Vector{Runs}, t::Boxes.Runs) = Runs[]\nusing .Boxes: Runs\nmake() = Used()\nkeep = Boxes.Used\nconvert_result()::Converted = []\n"
     file = Corset.Syntax.parse_file("aliases.jl", text, Role.package)
-    @test Facts.value_names([file], Set([:Runs, :Used])) == Set([:Used])
+    @test Facts.value_names([file], Set([:Runs, :Used, :Converted])) == Set([:Used, :Converted])
     @test isempty(Facts.value_names([file], Set([:Runs])))
 end
 

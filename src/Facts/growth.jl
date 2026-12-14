@@ -429,9 +429,9 @@ function builder_text(alias::Symbol, closed::AbstractString, type_word::Abstract
 end
 
 """
-Whether identifier `node` uses its value outside type syntax: call (`Runs()`), argument (`convert(Runs, x)`) or binding
-(`ctor = Runs`). Annotation, type parameter, bound, `where`, `Runs[]`, import, export and own `const` definition name
-type alone. Qualified name (`Boxes.Runs`) counts where it stands.
+Whether identifier `node` may construct its type. Count calls, arguments, bindings and converting annotations.
+Skip dispatch annotations, assertions, type parameters, bounds, typed literals and name declarations.
+Qualified name (`Boxes.Runs`) counts where it stands.
 """
 function value_use(node::SyntaxNode)::Bool
     child, parent = node, parent_of(node)
@@ -441,7 +441,9 @@ function value_use(node::SyntaxNode)::Bool
     isnothing(parent) && return false
     kind, parts = kind_name(parent), children_of(parent)
     kind in ("curly", "<:", ">:", "where", "importpath", "import", "using", "export", "public", "as", ":") && return false
-    kind == "::" && last(parts) === child && return false
+    if kind == "::" && last(parts) === child
+        return length(parts) == 2 && converting_annotation(parent)
+    end
     kind == "ref" && first(parts) === child && return false
     grand = parent_of(parent)
     kind == "=" && first(parts) === child && !isnothing(grand) && kind_name(grand) == "const" && return false
