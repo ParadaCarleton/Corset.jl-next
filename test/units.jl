@@ -31,6 +31,12 @@ module GrowthCases
         @atomic name::String
     end
 
+    """Mutable struct with concrete `const` field and concrete field that code can write."""
+    mutable struct Lazy
+        const label::String
+        users::Union{Nothing, Vector{Int}}
+    end
+
     """Wrapper with no `convert` between its parameterizations."""
     struct Wrapper{T}
         value::T
@@ -182,7 +188,7 @@ end
     site = Facts.StructSite(GrowthCases.Escaped, file, only(Facts.forms(file, "struct")))
     grown = Base.IdSet{Core.TypeName}()
     issues = Facts.field_issues([site], grown)
-    fix = Facts.struct_fix(issues, site, true, grown)
+    fix = Facts.struct_fix(issues, site, true, grown, Set{Symbol}())
     @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
 end
 
@@ -317,7 +323,7 @@ end
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.ConcreteStructs.Shadowed, file, only(Facts.forms(file, "struct")))
     grown = Base.IdSet{Core.TypeName}()
-    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
+    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, Set{Symbol}())
     @test any(edit -> startswith(edit.replacement, "Shadowed{"), fix.edits)
     @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
 end
@@ -335,13 +341,42 @@ end
     end
 end
 
-"""Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text."""
-function growth_fix(type::Type, fields::AbstractString)::@NamedTuple{fix::Facts.Fix, text::String}
+"""
+Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text. Code writes `written`
+fields after construction.
+"""
+function growth_fix(type::Type, fields::AbstractString; written::Set{Symbol} = Set{Symbol}())::@NamedTuple{fix::Facts.Fix, text::String}
     grown = Base.IdSet{Core.TypeName}()
     text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(type, file, only(Facts.forms(file, "struct")))
-    return (fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown), text = text)
+    return (fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, written), text = text)
+end
+
+@testset "struct fix of written mutable field is manual" begin
+    text = """
+    function update!(x, y, name)
+        x.users = Int[]
+        x.count += 1
+        x.left, y.right = 1, 2
+        @atomic x.ticks = 1
+        setproperty!(x, :label, "a")
+        setfield!(x, name, 1)
+        read = x.read
+        return read
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    @test Facts.written_fields([file]) == Set([:users, :count, :left, :right, :ticks, :label])
+    fields = "    const label::String\n    users::Union{Nothing, Vector{Int}}"
+    # Parameter of `users` would take `Nothing` from `Lazy("a", nothing)`, so later write of vector fails.
+    written = growth_fix(GrowthCases.Lazy, fields; written = Set([:users])).fix
+    @test written.tier == Tier.manual
+    @test isempty(written.edits)
+    @test occursin("later writes of `users` must fit type of first value", written.text)
+    # `const` field takes no write after construction.
+    @test growth_fix(GrowthCases.Lazy, fields; written = Set([:label])).fix.tier == Tier.breaking
+    @test growth_fix(GrowthCases.Leaf, "    name::String"; written = Set([:name])).fix.tier == Tier.breaking
 end
 
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
@@ -373,7 +408,7 @@ end
     text = "module GrowthCases\nstruct ComputedField\n    items::field_type()\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.ComputedField, file, only(Facts.forms(file, "struct")))
-    @test isempty(Facts.struct_growth([site]).grown)
+    @test isempty(Facts.struct_growth([site], Set{Symbol}()).grown)
 end
 
 @testset "converting constructor checks generated global names" begin

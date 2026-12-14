@@ -8,7 +8,7 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
-using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, FieldName, field_issues, struct_growth, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, FieldName, field_issues, struct_growth, written_fields, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 using Random: AbstractRNG
@@ -667,7 +667,7 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     end
     structs = struct_sites(sites, files, modules)
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), struct_growth(structs), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), struct_growth(structs, written_fields(files)), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end

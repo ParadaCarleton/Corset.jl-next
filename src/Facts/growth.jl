@@ -59,11 +59,42 @@ function grown_problem(@nospecialize(type::Any), annotated::Bool, grown::Base.Id
     return annotated && names_grown(type, grown) ? FieldProblem.Concrete() : nothing
 end
 
+"""Functions that write field named by their second argument: `setproperty!(x, :name, value)`."""
+const FIELD_WRITERS = Set{Symbol}([:setproperty!, :setfield!, :modifyproperty!, :modifyfield!, :swapproperty!, :swapfield!, :replaceproperty!, :replacefield!, :setpropertyonce!, :setfieldonce!])
+
+"""
+Field names that code of `files` writes after construction: `x.users = value`, `x.count += 1`, `@atomic x.ticks = 1`,
+`setproperty!(x, :users, value)`. Names stand for fields of every struct. Computed field name of write call counts
+no field.
+"""
+function written_fields(files::AbstractVector{SyntaxFile})::Set{Symbol}
+    found = Set{Symbol}()
+    for file in files
+        for kind in ("=", "op="), assignment in forms(file, kind)
+            target = first(children_of(assignment))
+            places = kind_name(target) == "tuple" ? children_of(target) : [target]
+            for place in places
+                kind_name(place) == "." || continue
+                name = final_name(place)
+                isnothing(name) || push!(found, something(name))
+            end
+        end
+        for call in forms(file, "call")
+            parts = children_of(call)
+            (length(parts) >= 3 && final_name(parts[1]) in FIELD_WRITERS && kind_name(parts[3]) == "quote") || continue
+            quoted = children_of(parts[3])
+            length(quoted) == 1 && kind_name(only(quoted)) == "Identifier" && push!(found, Symbol(source(file, only(quoted))))
+        end
+    end
+    return found
+end
+
 """
 `Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
 (`manual_reason`). Field that names grown struct then turns abstract, so its struct grows too, until no struct joins.
+`written`: field names that code writes after construction (`written_fields`).
 """
-function struct_growth(structs::AbstractVector{StructSite})::Growth
+function struct_growth(structs::AbstractVector{StructSite}, written::Set{Symbol})::Growth
     grown = Base.IdSet{Core.TypeName}()
     converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct, so rounds stop by struct count.
@@ -75,10 +106,10 @@ function struct_growth(structs::AbstractVector{StructSite})::Growth
             can_convert = get!(converters, site.node) do
                 !needs_converter(site) || !isnothing(converting_constructor(site))
             end
-            isnothing(manual_reason(chosen, site, grown; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
+            isnothing(manual_reason(chosen, site, grown, written; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
         end
         # Closure over `grown` would box it: loop reassigns it.
-        issetequal(joined, grown) && return (grown = grown, issues = issues)
+        issetequal(joined, grown) && return (grown = grown, issues = issues, written = written)
         grown = joined
     end
     error("struct growth of $(length(structs)) structs reached no fixed point")
@@ -387,7 +418,7 @@ affected structs and annotations (`annotation_units`).
 function struct_fixes(package::PackageFacts, files::AbstractVector{SyntaxFile}, concrete::Bool)::IdDict{SyntaxNode, Fix}
     grown = package.growth.grown
     groups = issue_groups(package.growth.issues)
-    own = IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete, grown) for (node, chosen) in groups)
+    own = IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete, grown, package.growth.written) for (node, chosen) in groups)
     isempty(grown) && return own
     # Struct order of issues: repairs come in same order each run.
     order, listed = SyntaxNode[], Base.IdSet{SyntaxNode}()

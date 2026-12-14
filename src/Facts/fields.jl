@@ -500,9 +500,9 @@ on ConcreteStructs.jl (`concrete`) gets `@concrete` form where macro can take st
 Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and code that names `Model{...}` breaks.
 Struct without parameters keeps converting constructor (`converting_constructor`), so old calls still build it.
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it. Manual for inner
-constructor, or bound that module cannot name.
+constructor, bound that module cannot name, or mutable field that code writes (`written`).
 """
-function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName})::Fix
+function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{Symbol})::Fix
     mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
     bounds = [(type = bound_type(issue, grown); isnothing(type) ? nothing : enclosed_text(type, mod)) for issue in chosen]
@@ -511,7 +511,7 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
     required = needs_converter(site)
     converter = required ? converting_constructor(site) : nothing
-    reason = manual_reason(chosen, site, grown; can_convert = !required || !isnothing(converter))
+    reason = manual_reason(chosen, site, grown, written; can_convert = !required || !isnothing(converter))
     isnothing(reason) || return manual_fix("$text, $reason")
     converted = isnothing(converter) ? "" : ", and add constructor that converts arguments to old field types"
     macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
@@ -541,12 +541,19 @@ end
 """
 Why struct fix of field `issues` of `site` must be manual, as clause after fix text; `nothing` when Corset can apply it.
 Inner constructor needs parameters in its `new` calls; bound with `grown` structs open must have name in module.
-`can_convert` records whether a required converting constructor can be written.
+Parameter of mutable field takes type of first value, so later write of `written` field of other type fails:
+`r.users = Dict()` after `Reaches(nothing)`. `can_convert` records whether a required converting constructor can be
+written.
 """
-function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}; can_convert::Bool)::Union{Nothing, String}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{Symbol}; can_convert::Bool)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
     can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
+    if ismutabletype(body)
+        rewritten = [issue.field for issue in issues if issue.field in written && !isconst(body, issue.field)]
+        fields = join(("`$(name_text(field))`" for field in rewritten), ", ")
+        isempty(rewritten) || return "then build it with explicit parameters: later writes of $fields must fit type of first value"
+    end
     mod = body.name.module
     variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
     for issue in issues

@@ -44,8 +44,9 @@ end
 """
 Structs that struct fix gives new type parameters, and their field issues once it does (`package` stage fact).
 `grown`: struct names. `issues`: field issues with grown structs (`field_issues`), source of every struct fix.
+`written`: field names that code writes after construction (`written_fields`).
 """
-const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}}
+const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::Set{Symbol}}
 
 """Field that `getfield` reads: name, or position when argument type has several field lists."""
 const FieldName = Union{Symbol, Int}

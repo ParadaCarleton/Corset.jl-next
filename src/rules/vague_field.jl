@@ -35,7 +35,8 @@ Both rules give same fix, so one `corset fix` pass applies it whole. Constructor
 stores `Int`), and code that names `Model{...}` breaks. Struct without parameters keeps converting constructor:
 `Model(weights::Any)::Model = Model(Base.convert(Vector{Float64}, weights))` keeps `Model(Any[])` and `Model([1])`.
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
-parameters. Bound that module cannot name makes fix manual too.
+parameters. Bound that module cannot name makes fix manual too. So does mutable field that code writes after
+construction: parameter takes type of first value, so `r.users = Dict()` after `Reaches(nothing)` fails.
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.

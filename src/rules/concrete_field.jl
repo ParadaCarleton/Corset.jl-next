@@ -48,7 +48,8 @@ Package that depends on ConcreteStructs.jl gets `@concrete` fix: `weights <: Abs
 as is. Struct inside other macro call (`@kwdef`) gets explicit parameters. ConcreteStructs.jl 0.2.8 drops `const`
 fields from its constructor (SciML/ConcreteStructs.jl#14) and requires parameter that only field bound holds (#18).
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
-parameters. Bound that module cannot name makes fix manual too.
+parameters. Bound that module cannot name makes fix manual too. So does mutable field that code writes after
+construction: parameter takes type of first value, so `r.users = Dict()` after `Reaches(nothing)` fails.
 Bound in fix is topmost abstract supertype of each concrete type below `Any`: `Vector{Float64}` gives
 `AbstractVector{<:Number}`.
 Code that needs narrower bound, as `Real` for `<`, must narrow it.

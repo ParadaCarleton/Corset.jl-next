@@ -52,6 +52,17 @@ struct Entry
     kind::DataType
 end
 
+"""Lazy list of users that code fills later: parameter would take `Nothing` from first value, so fix is manual."""
+mutable struct Lazy
+    users::Union{Nothing, Vector{Int}}
+end
+
+"""Users of `lazy`, filled on first call."""
+function users!(lazy::Lazy)::Vector{Int}
+    isnothing(lazy.users) && (lazy.users = Int[])
+    return something(lazy.users)
+end
+
 """Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
 mutable struct Counter
     @atomic ticks::Int
