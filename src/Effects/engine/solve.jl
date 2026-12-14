@@ -310,7 +310,8 @@ function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, 
     outcomes = [limited_outcome!(run, chain, statement_outcome(ir, index, run.world, limit, started)) for index in 1:length(ir.stmts)]
     users = statement_users(ir)
     # Statement compiler inserted has no source statement: its uses after compaction count.
-    used = [iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
+    # Typed comprehension: element type of untyped one comes from `enumerate` state that infers `Any`, which packages invalidate.
+    used = Bool[iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
     debuginfo = method isa Method && library_line(run, method) ? frame.src.debuginfo : nothing
     # Call that never returns leaves its block reached, so `return` after it stays in IR: inferred type tells.
     returns = frame.bestguess !== Union{}
