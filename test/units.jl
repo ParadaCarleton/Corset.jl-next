@@ -35,6 +35,11 @@ module GrowthCases
         names::Vector{T}
     end
 
+    struct MacroParameter{__T_name}
+        tag::__T_name
+        name::String
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -191,6 +196,16 @@ end
     text = "module GrowthCases\nstruct BoundedField{T}\n    names::Vector{T}\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.BoundedField, file, only(Facts.forms(file, "struct")))
+    grown = Base.IdSet{Core.TypeName}()
+    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
+    @test any(edit -> startswith(edit.replacement, ", N <: "), fix.edits)
+    @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
+end
+
+@testset "concrete fix avoids generated parameter collisions" begin
+    text = "module GrowthCases\nstruct MacroParameter{__T_name}\n    tag::__T_name\n    name::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.MacroParameter, file, only(Facts.forms(file, "struct")))
     grown = Base.IdSet{Core.TypeName}()
     fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
     @test any(edit -> startswith(edit.replacement, ", N <: "), fix.edits)

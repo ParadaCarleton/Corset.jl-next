@@ -393,6 +393,11 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
     body_fields = children_of(children_of(site.node)[end])
     any(field -> kind_name(field) == "const" || atomic_field(field), body_fields) && return nothing
     body = Base.unwrap_unionall(site.type)
+    taken = Set{Symbol}(parameter.name for parameter in body.parameters if parameter isa TypeVar)
+    for issue in chosen
+        generated = Symbol(:__T_, issue.field)
+        (generated in taken || isdefinedglobal(body.name.module, generated)) && return nothing
+    end
     whole = span(site.file, site.node)
     edits = Edit[]
     owner = binding_owner(body.name.module, Symbol("@concrete"))
