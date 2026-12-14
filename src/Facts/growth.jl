@@ -402,7 +402,7 @@ end
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
 """
-Text of method for calls of `alias`: `(::Type{Runs})(arguments...; keywords...)::Runs` calls old type `closed`
+Text of method for calls of `alias`: `(::Type{Runs})(arguments::Any...; keywords...)::Runs` calls old type `closed`
 (`Vector{Run}`). `type_word` names `Type` in module of alias. Argument names avoid names of both types, so they shadow
 neither.
 """
@@ -411,7 +411,37 @@ function builder_text(alias::Symbol, closed::AbstractString, type_word::Abstract
     push!(used, alias)
     unshadowed(stem::Symbol)::Symbol = stem in used ? first(option for option in (Symbol(stem, index) for index in Iterators.countfrom(2)) if option ∉ used) : stem
     arguments, keywords, name = unshadowed(:arguments), unshadowed(:keywords), name_text(alias)
-    return "(::$type_word{$name})($arguments...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
+    return "(::$type_word{$name})($arguments::Any...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
+end
+
+"""
+Whether identifier `node` uses its value outside type syntax: call (`Runs()`), argument (`convert(Runs, x)`) or binding
+(`ctor = Runs`). Annotation, type parameter, bound, `where`, `Runs[]`, import, export and own `const` definition name
+type alone. Qualified name (`Boxes.Runs`) counts where it stands.
+"""
+function value_use(node::SyntaxNode)::Bool
+    child, parent = node, parent_of(node)
+    while !isnothing(parent) && kind_name(parent) == "." && last(children_of(parent)) === child
+        child, parent = parent, parent_of(parent)
+    end
+    isnothing(parent) && return false
+    kind, parts = kind_name(parent), children_of(parent)
+    kind in ("curly", "<:", ">:", "where", "importpath", "import", "using", "export", "public", "as", ":") && return false
+    kind == "::" && last(parts) === child && return false
+    kind == "ref" && first(parts) === child && return false
+    grand = parent_of(parent)
+    kind == "=" && first(parts) === child && !isnothing(grand) && kind_name(grand) == "const" && return false
+    return true
+end
+
+"""Names of `names` that identifier in `files` uses as value (`value_use`): alias that needs method for old type."""
+function value_names(files::AbstractVector{SyntaxFile}, names::AbstractSet{Symbol})::Set{Symbol}
+    used = Set{Symbol}()
+    for file in files, node in leaves(file, "Identifier")
+        name = Symbol(something(identifier_name(node)))
+        name in names && value_use(node) && push!(used, name)
+    end
+    return used
 end
 
 """Package aliases of `modules` that open once `grown` structs grow: old type and opened type (`opened_grown`)."""
@@ -493,10 +523,11 @@ end
 """
 Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
-Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
-keep old value. Aliases that open to one type share one method, since second method of same signature overwrites
-first. It follows first of their definitions in load order (`load_key`). Other conversions to opened alias can fail for
-values outside opened type. Definition must lie in module of alias.
+Opened alias that code uses as value (`value_names`) gains method for old type (`builder_text`): `Runs()`,
+`ctor = Runs; ctor()` and `convert(Runs, Any[])` keep old value. Other alias gets no method, so conversion of value
+outside opened type throws (`f()::Runs = []`). Aliases that open to one type share one method, since second method of
+same signature overwrites first. It follows first of their definitions in load order (`load_key`). Definition must lie
+in module of alias.
 `blocked`: grown names whose alias repair needs hand work, with reason as clause after fix text: method for old type
 has no place after first definition.
 """
@@ -505,6 +536,7 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
     candidates = alias_candidates(package.modules, grown)
     isempty(candidates) && return (units = units, blocked = blocked)
     places = wide_aliases(files)
+    called = value_names(files, Set{Symbol}(candidate.name for candidate in candidates))
     no_variables = Dict{Symbol, TypeVar}()
     seen, aliases = Base.IdSet{SyntaxNode}(), package_alias_names(package.modules)
     sites = @NamedTuple{candidate::Int, file::SyntaxFile, node::SyntaxNode, order::Vector{Int}, text::String, builder::String}[]
@@ -528,8 +560,9 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         alike = opened_types .== Ref{Type}(opened_types[position])
         findfirst(alike) == position || continue
         names = grown_names!(Core.TypeName[], candidates[first_site.candidate].type, grown)
-        insertion = insertion_after(first_site.file, first_site.node, [first_site.builder])
-        if isnothing(insertion)
+        builds = any(site -> candidates[site.candidate].name in called, sites[alike])
+        insertion = builds ? insertion_after(first_site.file, first_site.node, [first_site.builder]) : nothing
+        if builds && isnothing(insertion)
             for name in names
                 blocked[name] = "then add method that builds old type of alias `$(name_text(candidates[first_site.candidate].name))` by hand"
             end
@@ -538,7 +571,7 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         for site in sites[alike]
             definition = children_of(only(children_of(site.node)))[2]
             edits = [Edit(span(site.file, definition), site.text)]
-            site === first_site && push!(edits, something(insertion))
+            site === first_site && builds && push!(edits, something(insertion))
             push!(units, (edits = edits, names = names))
         end
     end
