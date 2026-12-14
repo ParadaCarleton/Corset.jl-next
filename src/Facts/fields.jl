@@ -478,11 +478,7 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
     end
     isdisjoint(arguments, used) || return nothing
     signature = join(("$(declaration.name)::$any_type" for declaration in declarations), ", ")
-    values = join(
-        (isnothing(declaration.type) ? declaration.name :
-                "(Base.isa($(declaration.name), $(declaration.type)) ? $(declaration.name) : Base.convert($(declaration.type), $(declaration.name))::($(declaration.type)))"
-            for declaration in declarations), ", ",
-    )
+    values = join((isnothing(declaration.type) ? declaration.name : "Base.convert($(declaration.type), $(declaration.name))" for declaration in declarations), ", ")
     return insertion_after(site.file, site.node, ["$owner($signature)::$owner = $owner($values)"])
 end
 
