@@ -313,6 +313,12 @@ module ExportedGrowth
     const ExportedLeaves = Vector{Leaf}
 end
 
+@testset "renamed import keeps builder for source alias" begin
+    text = "using .Boxes: ImportedLeaves as LocalLeaves\nmake() = LocalLeaves()\n"
+    file = Corset.Syntax.parse_file("imports.jl", text, Role.package)
+    @test Facts.value_names([file], Set([:ImportedLeaves])) == Set([:ImportedLeaves])
+end
+
 @testset "public alias keeps constructor for outside callers" begin
     file = Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)
     package = Corset.Package.package_facts([ExportedGrowth], [file])

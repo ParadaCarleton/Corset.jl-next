@@ -434,12 +434,14 @@ Qualified name (`Boxes.Runs`) counts where it stands.
 """
 function value_use(node::SyntaxNode)::Bool
     child, parent = node, parent_of(node)
-    while !isnothing(parent) && kind_name(parent) == "." && last(children_of(parent)) === child
+    while !isnothing(parent) && kind_name(parent) in (".", "importpath") && last(children_of(parent)) === child
         child, parent = parent, parent_of(parent)
     end
     isnothing(parent) && return false
     kind, parts = kind_name(parent), children_of(parent)
-    kind in ("curly", "<:", ">:", "where", "importpath", "import", "using", "export", "public", "as", ":") && return false
+    # Renamed import can call alias under other name, outside `value_names`' symbol index.
+    kind == "as" && return first(parts) === child
+    kind in ("curly", "<:", ">:", "where", "importpath", "import", "using", "export", "public", ":") && return false
     if kind == "::" && last(parts) === child
         return length(parts) == 2 && converting_annotation(parent)
     end
