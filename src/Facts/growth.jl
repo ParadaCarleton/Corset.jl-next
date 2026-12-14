@@ -183,12 +183,39 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
     return units
 end
 
+"""NamedTuple type name: alias of it gets repair unit (`alias_units`)."""
+const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
+
+"""
+Repair unit of each NamedTuple alias definition in package `files` whose value names `grown` struct. Code builds its
+values from literals with concrete field types, so definition opens to `NamedTuple{names, <:Tuple{…}}`. Other alias
+stays: code builds its values through alias (`Calls()`), and those still match it.
+"""
+function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
+    units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
+    for mod in package.modules, name in names(mod; all = true)
+        (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
+        value = getglobal(mod, name)
+        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown)) || continue
+        opened = opened_grown(value, grown)
+        text = enclosed_text(opened, mod)
+        writable(text, opened, mod, Dict{Symbol, TypeVar}()) || continue
+        for file in files, node in forms(file, "const")
+            (node in seen || !defines_alias(mod, file, node, name, value)) && continue
+            push!(seen, node)
+            definition = children_of(only(children_of(node)))[2]
+            push!(units, (edits = [Edit(span(file, definition), text)], names = grown_names!(Core.TypeName[], value, grown)))
+        end
+    end
+    return units
+end
+
 """
 Fix per struct node with growth issues. Process fields in source order. Each fix carries repairs for transitively
 affected structs and annotations (`annotation_units`).
 `concrete`: package depends on ConcreteStructs.jl (`concrete_structs`).
 """
-function struct_fixes(package::PackageFacts, concrete::Bool)::IdDict{SyntaxNode, Fix}
+function struct_fixes(package::PackageFacts, files::AbstractVector{SyntaxFile}, concrete::Bool)::IdDict{SyntaxNode, Fix}
     grown = package.growth.grown
     groups = issue_groups(package.growth.issues)
     own = IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete, grown) for (node, chosen) in groups)
@@ -207,7 +234,7 @@ function struct_fixes(package::PackageFacts, concrete::Bool)::IdDict{SyntaxNode,
             push!(get!(Vector{SyntaxNode}, holders, name), node)
         end
     end
-    annotations = annotation_units(package, grown)
+    annotations = [annotation_units(package, grown); alias_units(package, files, grown)]
     users = IdDict{Core.TypeName, Vector{Int}}()
     for (index, unit) in enumerate(annotations), name in unit.names
         push!(get!(Vector{Int}, users, name), index)

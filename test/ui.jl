@@ -207,6 +207,7 @@ end
     @test call(:leaf_names, [call(:Holder, leaf)]) == ["oak"]
     @test call(:first_name, call(:Basket, [leaf])) == "oak"
     @test call(:Box, [leaf]).items == [leaf]
+    @test call(:pick_name, (leaf = leaf, count = 1)) == "oak"
 end
 
 @testset "include that import rules cannot follow" begin

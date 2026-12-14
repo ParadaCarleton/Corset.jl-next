@@ -28,6 +28,12 @@ count_leaves(leaves::AbstractVector{Leaf})::Int = length(leaves)
 """Names of leaves `holders` hold: repair opens `Holder`, which grows with `Leaf`."""
 leaf_names(holders::AbstractVector{Holder})::Vector{String} = [holder.leaf.name for holder in holders]
 
+"""Pick of one leaf: code builds it from literal, so repair opens alias to take grown leaves."""
+const Pick = @NamedTuple{leaf::Leaf, count::Int}
+
+"""Name of leaf of `pick`: alias argument takes literal with grown leaf."""
+pick_name(pick::Pick)::String = pick.leaf.name
+
 """Name of first leaf of `basket`: argument names `Basket` alone, which needs no repair."""
 first_name(basket::Basket)::String = first(basket.leaves).name
 
