@@ -65,6 +65,26 @@ end
     @test isempty(dates([parsed(main)]))
 end
 
+@testset "import follow-up keeps names introduced by another edit" begin
+    engine = Corset.Engine
+    code = "using .Boxes: IntBox\nf(x::IntBox) = x\ng(x::Any) = x\n"
+    file = Corset.Syntax.parse_file("f.jl", code, Role.package)
+    using_span = Facts.span(file, only(Facts.forms(file, "using")))
+    function last_span(name::String)::Span
+        bytes = something(findlast(name, code))
+        return Span(file.path, first(bytes), last(bytes), Precision.exact)
+    end
+    use = last_span("IntBox")
+    imported = Facts.ExplicitImport(using_span, [:IntBox], [(:IntBox, use)])
+    drop = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("widen", [Edit(use, "Number")], Tier.safe)), Level.deny, "test")
+    add_at = last_span("Any")
+    add = Diagnostic(sample_finding(add_at.first_byte:add_at.last_byte; fix = Fix("use alias", [Edit(add_at, "IntBox")], Tier.safe)), Level.deny, "test")
+    files, sole = Dict(file.path => file), Set{Tuple{Role.T, String}}()
+    settings = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.likely, levels = ["unused-import" => Level.deny]), REGISTRY)
+    @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, settings))
+    @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], sole, settings))
+end
+
 @testset "bare using outside analyzed files gives no statement" begin
     case = joinpath(@__DIR__, "ui", "implicit-import", "positive")
     main = joinpath(case, "src", "ImplicitImportPositive.jl")

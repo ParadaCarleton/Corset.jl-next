@@ -117,7 +117,13 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
     isempty(dropped) && return nothing
     whole = imported.statement
     any(index -> any(edit -> Fixes.overlap(edit, Edit(whole, "")), edits(index)), applicable) && return nothing
-    gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> first(item) == name, kept)])
+    function introduced(name::Symbol)::Bool
+        return any(applicable) do index
+            leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME) && return false
+            return any(edit -> names_bare(edit, name), edits(index))
+        end
+    end
+    gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> first(item) == name, kept) && !introduced(name)])
     named = join(("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", ")
     if !isempty(gone)
         enabled(settings, entry(UnusedImport.NAME)) || return nothing
@@ -126,6 +132,7 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
         fix, rule, reason = UnusedImport.removal_fix(file, statement, paths, sole), UnusedImport.NAME, "fix leaves $named unused"
         contributors = Int[index for name in gone for index in dropped[name]]
     else
+        any(introduced, imported.names) && return nothing
         users = unique(use.file for (_, use) in kept)
         (length(users) == 1 && only(users) != whole.file && enabled(settings, entry(MisplacedImport.NAME))) || return nothing
         target = files[only(users)]
