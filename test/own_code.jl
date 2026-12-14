@@ -40,21 +40,38 @@ function boxed_methods()::Vector{String}
 end
 
 """
-Name of each constant that Corset defines twice in one module. Julia keeps last value without warning, so code
-of first file reads table of second.
+Name of each constant of `holders` that code defines twice with other value. Julia keeps last value without warning,
+so code of first file reads table of second. `export` after `const` adds partition with same value: it counts no
+redefinition.
 """
-function redefined_constants()::Vector{String}
+function redefined_constants(holders::AbstractVector{Module})::Vector{String}
     found = String[]
-    for holder in modules_of(Corset), name in names(holder; all = true)
+    for holder in holders, name in names(holder; all = true)
         partition = convert(Core.Binding, GlobalRef(holder, name)).partitions
-        count = 0
+        first_value, changed = nothing, false
         while !isnothing(partition)
-            count += Base.binding_kind(partition) == Base.PARTITION_KIND_CONST
+            if Base.binding_kind(partition) == Base.PARTITION_KIND_CONST
+                changed |= !isnothing(first_value) && something(first_value) !== partition.restriction
+                isnothing(first_value) && (first_value = Some{Any}(partition.restriction))
+            end
             partition = isdefined(partition, :next) ? partition.next : nothing
         end
-        count > 1 && push!(found, "$holder.$name")
+        changed && push!(found, "$holder.$name")
     end
     return found
+end
+
+"""Constant that code exports after it binds it: binding gets second partition with same value."""
+module ExportAfterConst
+    using Base: Base
+    const Alias = Base
+    export Alias
+end
+
+"""Constant that code binds twice with other value."""
+module RedefinedConst
+    const Limit = 1
+    const Limit = 2
 end
 
 """Stock serializer functions: they write no intrinsic function, so Corset code calls `Cache.serialized`."""
@@ -91,7 +108,9 @@ function target_methods(holders::AbstractVector{Module}, targets::Tuple)::Vector
 end
 
 @testset "constant redefinitions" begin
-    @test isempty(redefined_constants())
+    @test isempty(redefined_constants([ExportAfterConst]))
+    @test redefined_constants([RedefinedConst]) == ["$RedefinedConst.Limit"]
+    @test isempty(redefined_constants(modules_of(Corset)))
 end
 
 @testset "boxed captures" begin
