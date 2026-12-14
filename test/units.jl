@@ -1590,6 +1590,7 @@ f() = 1
     @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
     # Nested opt-outs: first in comment order covers finding; lookup finds both.
     nested = Corset.OptOuts.opt_out_index(Dict("n.jl" => [Facts.OptOut([:sample], 1:1, 5:40), Facts.OptOut([:sample], 2:2, 10:20), Facts.OptOut([:sample], 3:3, 4:3)]))
+    @test only(keys(nested)) == (file = "n.jl", rule = :sample)
     @test sort!(Corset.OptOuts.covering(nested, "n.jl", :sample, 12:12)) == [1, 2]
     @test Corset.OptOuts.covering(nested, "n.jl", :sample, 41:50) == Int[]
     @test Corset.OptOuts.covering(nested, "n.jl", :other, 12:12) == Int[]

@@ -27,25 +27,35 @@ problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::St
     Label[], why, Facts.manual_fix(fix),
 )
 
-"""Opt-outs by file and rule: interval tree of scopes, each valued by opt-out position in comment order of file."""
-const OptOutIndex = Dict{Tuple{String, Symbol}, IntervalTree{Int, IntervalValue{Int, Int}}}
+"""File and rule whose opt-outs share one interval tree."""
+const OptOutKey = @NamedTuple{file::String, rule::Symbol}
+
+"""Interval tree of scopes with opt-out positions in comment order."""
+const ScopeTree = IntervalTree{Int, IntervalValue{Int, Int}}
+
+"""Index of opt-out scopes by file and rule."""
+const OptOutIndex = Dict{OptOutKey, ScopeTree}
+
+"""Opt-out used to suppress one or more findings of `rule`."""
+const UsedOptOut = @NamedTuple{file::String, comment::UnitRange{Int}, rule::Symbol}
 
 """
 `OptOutIndex` of `optouts` by file. Lookup cost stays logarithmic in opt-out count, so check stays linear in findings.
 Empty scope (no code after comment) covers nothing.
 """
 function opt_out_index(optouts::AbstractDict{String, <:AbstractVector{OptOut}})::OptOutIndex
-    intervals = Dict{Tuple{String, Symbol}, Vector{IntervalValue{Int, Int}}}()
+    intervals = Dict{OptOutKey, Vector{IntervalValue{Int, Int}}}()
     for (path, listed) in optouts, (position, optout) in enumerate(listed), rule in optout.rules
         isempty(optout.scope) && continue
-        push!(get!(Vector{IntervalValue{Int, Int}}, intervals, (path, rule)), IntervalValue(first(optout.scope), last(optout.scope), position))
+        key = (file = path, rule = rule)
+        push!(get!(Vector{IntervalValue{Int, Int}}, intervals, key), IntervalValue(first(optout.scope), last(optout.scope), position))
     end
-    return OptOutIndex(key => IntervalTree{Int, IntervalValue{Int, Int}}(sort!(found)) for (key, found) in intervals)
+    return OptOutIndex(key => ScopeTree(sort!(found)) for (key, found) in intervals)
 end
 
 """Positions in comment order of opt-outs in `index` for `rule` in `file` whose scope meets `bytes`."""
 function covering(index::OptOutIndex, file::String, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Vector{Int}
-    tree = get(index, (file, rule), nothing)
+    tree = get(index, (file = file, rule = rule), nothing)
     isnothing(tree) && return Int[]
     return Int[IntervalTrees.value(hit) for hit in intersect(tree, (Int(first(bytes)), Int(last(bytes))))]
 end
@@ -97,7 +107,7 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
             )
         )
     end
-    kept, used, index = Finding[], Set{Tuple{String, UnitRange{Int}, Symbol}}(), opt_out_index(optouts)
+    kept, used, index = Finding[], Set{UsedOptOut}(), opt_out_index(optouts)
     for finding in findings
         span = finding.primary.span
         listed = optouts[span.file]
@@ -105,11 +115,11 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
         if isempty(cover)
             push!(kept, guarded(finding, index))
         else
-            push!(used, (span.file, listed[minimum(cover)].comment, finding.rule))
+            push!(used, (file = span.file, comment = listed[minimum(cover)].comment, rule = finding.rule))
         end
     end
     for file in facts.files, optout in optouts[file.path], rule in optout.rules
-        (rule in checked && !((file.path, optout.comment, rule) in used)) && push!(
+        (rule in checked && !((file = file.path, comment = optout.comment, rule = rule) in used)) && push!(
             problems, problem(
                 file, optout.comment, :unused, "opt-out for `$rule` suppresses nothing",
                 "stale opt-out would hide later findings of `$rule` here", "delete `$rule` from comment, or move comment to code it covers",
