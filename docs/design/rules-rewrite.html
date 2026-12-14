@@ -1898,7 +1898,7 @@ Build holds file lock. Next run removes lock of dead process at once when lock i
 <li>Missing module or extension file is config error.</li>
 </ul>
 <p>Exit codes: <code>0</code> no <code>deny</code> finding; <code>1</code> <code>deny</code> finding; <code>2</code> config or usage error; <code>101</code> internal error (Cargo convention).
-Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: loaded methods keep old code. Relaunching process then runs <code>fix</code> again in fresh process, up to four rounds, as <code>cargo fix</code> does: fix of one rule can expose finding of another. Round that applies no edit reports. After fourth round, <code>check</code> reports and warns. User never sees <code>3</code>.</p>
+Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: loaded methods keep old code. Relaunching process then runs <code>fix</code> again in fresh process, as <code>cargo fix</code> does. Fix of one rule can expose finding of another. Round that applies no edit reports. When fourth round edits files, relaunching process warns and runs <code>check</code>. User never sees <code>3</code>.</p>
 </div><div class="decision"><h3>Rule contract</h3>
 <p>Main goal of rewrite: clean structure. Legacy implemented each rule on its own, so analyses repeated and code grew.</p>
 <ul>

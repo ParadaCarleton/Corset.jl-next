@@ -566,10 +566,10 @@ end
 baseline(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing)::Int = baseline(analysis(path, flags, cache, nothing, nothing)...)
 
 """
-Apply fixes of reported findings under `path` up to fix tier. Return edit count, report before edits, and whether
-report of edited files needs fresh process. `cache`, `journal`, `timings` as in `check`.
+Apply fixes of reported findings under `path` up to fix tier. Return edit count, settings and analysis before edits,
+and whether report of edited files needs fresh process. `cache`, `journal`, `timings` as in `check`.
 """
-function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::@NamedTuple{count::Int, stale::Bool, report::Report}
+function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::@NamedTuple{count::Int, stale::Bool, settings::Settings, analyzed::Analysis}
     found = timed(() -> inputs(path, flags), timings, "discovery")
     settings, analyzed = analysis(found, flags, cache, journal, timings)
     before = report(settings, analyzed)
@@ -578,7 +578,7 @@ function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String
     files = unique(edit.span.file for edit in edits)
     fixed = Dict(file => Fixes.apply_edits(before.sources[file], filter(edit -> edit.span.file == file, edits)) for file in files)
     foreach(((file, text),) -> write(file, text), fixed)
-    return (count = length(edits), stale = !isempty(edits) && loads(last(found).project, settings), report = before)
+    return (count = length(edits), stale = !isempty(edits) && loads(last(found).project, settings), settings, analyzed)
 end
 
 end

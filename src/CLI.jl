@@ -277,11 +277,7 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
         return EXIT_PASS
     end
     isnothing(output) || check_output(output, analyzed)
-    return finish_report(Engine.report(settings, analyzed), out, err, format, output)
-end
-
-"""Write completed `report` and warnings. Return exit code for its findings."""
-function finish_report(report::Report, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
+    report = Engine.report(settings, analyzed)
     if isnothing(output)
         write_report(out, report, format)
     else
@@ -316,7 +312,8 @@ function run_command(command::String, path::String, options::AbstractDict{String
     if command == "fix"
         fixed = Engine.fix!(path; flags, cache, journal, timings)
         println(err, "corset: applied ", fixed.count, " edits")
-        fixed.count == 0 && return finish_report(fixed.report, out, err, options["format"], output)
+        # Round that applies no edit leaves analysis current, so it reports.
+        fixed.count == 0 && return finish(command, fixed.settings, fixed.analyzed, out, err, options["format"], output)
         # Process loaded package before edits, so its methods are stale; only relaunched child gets here.
         if fixed.stale
             launch && error("fix loaded package without relaunch")
