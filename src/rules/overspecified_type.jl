@@ -173,7 +173,12 @@ function specific_parts(mod::Module, file::SyntaxFile, node::SyntaxNode; heads::
         head in (Type, Val) && return SyntaxNode[]
         children = head === Union ? children[2:end] : heads ? children[1:1] : children
     end
-    return reduce(vcat, (specific_parts(mod, file, child; heads) for child in children); init = SyntaxNode[])
+    # Accumulator keeps `Vector{SyntaxNode}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+    found = SyntaxNode[]
+    for child in children
+        append!(found, specific_parts(mod, file, child; heads))
+    end
+    return found
 end
 
 """Whether curly annotation `node` of `file` has head that names no `Vararg` in `mod`: annotation cannot hold `Vararg`."""
@@ -740,7 +745,7 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
         mod, home = site.method.module, Base.moduleroot(site.method.module)
         naming = enclosed_naming(wide, mod, get!(() -> loadable_packages(facts.project, home), memos.loadable, home))
         # Alias names stand for parts of text; manual fix names no wide alias, since it defines none.
-        aliases = Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation)
+        aliases = Facts.alias_names!(memos.aliases, mod, site.file, annotation)
         named = Facts.aliased_naming(naming, wide, mod, aliases, variables)
         plain = isempty(named.aliases) ? named.text : Facts.aliased_naming(naming, wide, mod, filter(alias -> isnothing(alias.wide), aliases), variables).text
         (wider, imports) = (named.text, named.imports)
@@ -836,7 +841,7 @@ function findings(facts::FactSet)::Vector{Finding}
     isnothing(package) && return Finding[]
     plan = fix_plan(package)
     cache, frozen = Facts.GapCache(package.world, package.modules), Frozen()
-    memos = TextMemos((IdDict{Module, Set{Base.PkgId}}(), Facts.WideAliases()))
+    memos = TextMemos((IdDict{Module, Set{Base.PkgId}}(), Facts.wide_aliases(facts.files)))
     outcome = fix_round(facts, package, plan, cache, frozen, memos)
     # Fix this rule does not apply keeps no call: choose again until no new one turns up.
     while !all(annotation -> haskey(frozen, annotation), [collect(keys(outcome.blockers)); collect(outcome.built.others)])
