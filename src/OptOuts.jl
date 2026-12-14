@@ -1,11 +1,9 @@
-# corset: private
 """
 Opt-out comments, modeled on Rust lint attributes:
 
 - `# corset: allow <rule>, <rule> -- <reason>` after code covers that line.
 - Same comment on own line covers next statement: function, struct, block or expression.
 - `# corset: allow-file <rule> -- <reason>` before first code covers whole file.
-- `# corset: private` on own line marks next statement private (`Facts.private_starts`); after code it is problem.
 
 Malformed comment, missing reason, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses
 nothing are problems.
@@ -100,11 +98,6 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
     )
     # Rest of comment that addresses Corset must follow `GRAMMAR`.
     occursin(Facts.ADDRESSED, text) || return nothing
-    # Same placement test as `Facts.private_starts`, so accepted marker always marks.
-    occursin(Facts.PRIVATE, text) && return Facts.own_line(file, bytes) ? nothing : problem(
-            file, bytes, :late_private, "`private` after code", "`private` marks next statement, so it needs own line",
-            "move comment to own line above definition",
-        )
     parsed = match(GRAMMAR, text)
     isnothing(parsed) && return problem(
         file, bytes, :malformed, "malformed opt-out comment", "Corset cannot tell which rule comment allows",

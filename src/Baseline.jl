@@ -1,4 +1,3 @@
-# corset: private
 """
 Baseline: known findings that never fail run, stored in `corset-baseline.toml` at project root.
 

@@ -1,4 +1,3 @@
-# corset: private
 """
 `inference` stage: infer package methods on stand-in signatures (`Signatures`); map typed statements to source spans.
 

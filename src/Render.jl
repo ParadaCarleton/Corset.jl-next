@@ -1,4 +1,3 @@
-# corset: private
 """Render diagnostics as Rust-style text messages."""
 module Render
 

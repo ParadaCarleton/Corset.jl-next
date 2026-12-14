@@ -1,4 +1,3 @@
-# corset: private
 """
 `external` stage: run external checks on loaded package; keep their output as facts.
 

@@ -1,4 +1,3 @@
-# corset: private
 """
 `inference` stage scan for hard-coded `Array` construction that drops caller's array type (`type-disruption`, F16).
 

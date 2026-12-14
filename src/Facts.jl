@@ -1,4 +1,3 @@
-# corset: private
 """
 Fact types and query API. Only module rule code may import.
 
@@ -922,7 +921,7 @@ line_start(file::SyntaxFile, byte::Integer)::Int = something(findprev(==(UInt8('
 """
 Insertion of `line` on new line above first statement of module code in `file` that holds `byte`, with its indent;
 top-level statement when no `module` form holds `byte`. Line goes above own-line Corset comments that cover that
-statement (`# corset: private`), below `allow-file`. `nothing` when statement does not start its line, or `allow-file`
+statement (`# corset: allow`), below `allow-file`. `nothing` when statement does not start its line, or `allow-file`
 follows other Corset comment.
 """
 function module_top_insertion(file::SyntaxFile, byte::Integer, line::AbstractString)::Union{Nothing, Edit}
@@ -942,7 +941,7 @@ function module_top_insertion(file::SyntaxFile, byte::Integer, line::AbstractStr
     isnothing(first_statement) && return Edit(Span(file.path, start, start - 1, Precision.exact), "$indent$line\n")
     any(comment -> occursin(FILE_WIDE, text(comment)), covering[first_statement:end]) && return nothing
     above = line_start(file, first(covering[first_statement]))
-    # Block comment that ends on comment line (`=# # corset: private`) holds line start: no line for import.
+    # Block comment that ends on comment line (`=# # corset: allow`) holds line start: no line for import.
     inside = comment_at(file, above)
     (isnothing(inside) || first(inside) == above) || return nothing
     return Edit(Span(file.path, above, above - 1, Precision.exact), "$indent$line\n")
@@ -972,7 +971,7 @@ include("Facts/weak.jl")
 include("Facts/annotations.jl")
 include("Facts/includes.jl")
 include("Facts/fields.jl")
-include("Facts/private.jl")
+include("Facts/comments.jl")
 include("Statements.jl")
 
 end

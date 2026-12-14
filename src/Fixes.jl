@@ -1,4 +1,3 @@
-# corset: private
 """Apply fix edits to source text, filtered by tier."""
 module Fixes
 

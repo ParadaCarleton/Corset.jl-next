@@ -1,4 +1,3 @@
-# corset: private
 """
 `inference` stage scan for type tests whose narrowing `&&` or `||` value drops (`lost-narrowing`).
 

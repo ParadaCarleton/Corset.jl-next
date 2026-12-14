@@ -1,4 +1,3 @@
-# corset: private
 """
 Command-line relaunch: build temporary environment for target package, then run command line again inside it.
 

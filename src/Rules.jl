@@ -1,4 +1,3 @@
-# corset: private
 """Rule registry: one pure function per rule. Each rule file imports only `Facts`."""
 module Rules
 

@@ -998,7 +998,6 @@ end
     @test located == [
         (Symbol("approx-zero"), :literal_zero, 10), (optout, :unused, 11), (optout, :no_reason, 12), (optout, :unknown_rule, 13),
         (optout, :malformed, 14), (optout, :late_file, 15), (optout, :legacy, 16), (optout, :legacy, 17), (optout, :legacy, 18),
-        (optout, :late_private, 19),
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [something(diagnostic.finding.fix).text for diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy]
@@ -1670,11 +1669,11 @@ end
         return isnothing(edit) ? nothing : Corset.Fixes.apply_edits(file.text, [edit])
     end
     file_wide = "# corset: allow-file one-letter -- short names\n"
-    @test inserted(file_wide * "# corset: private\nstruct S end\n") == file_wide * "using A: A\n# corset: private\nstruct S end\n"
+    @test inserted(file_wide * "# corset: allow vague-field -- test\nstruct S end\n") == file_wide * "using A: A\n# corset: allow vague-field -- test\nstruct S end\n"
     # `allow-file` after other Corset comment leaves no line for import.
-    @test isnothing(inserted("# corset: private\n" * file_wide * "struct S end\n"))
-    # Block comment that ends on marker line holds line start.
-    @test isnothing(inserted("#= Note\n=# # corset: private\nstruct S end\n"))
+    @test isnothing(inserted("# corset: allow vague-field -- test\n" * file_wide * "struct S end\n"))
+    # Block comment that ends on opt-out line holds line start.
+    @test isnothing(inserted("#= Note\n=# # corset: allow vague-field -- test\nstruct S end\n"))
     @test inserted("# Header.\nf() = 1\n") == "# Header.\nusing A: A\nf() = 1\n"
 end
 
@@ -1720,83 +1719,6 @@ end
     # Both findings carry one fix, so second rule's edits never wait for another `corset fix` run.
     fixed = Corset.Fixes.apply_edits(text, Corset.Fixes.applicable_edits(found, Tier.breaking))
     @test occursin("struct Mixed{R <: Number, C}\n        rate::R\n        callback::C\n    end", fixed)
-end
-
-module PrivateFields
-    # corset: private
-    struct Hidden
-        rate::Float64
-        callback
-    end
-end
-
-@testset "private struct keeps concrete fields" begin
-    text = read(@__FILE__, String)
-    files = [Corset.Syntax.parse_file(@__FILE__, text, Role.package)]
-    package = Corset.Package.package_facts([PrivateFields], files)
-    # Untyped field still boxes, so `vague-field` reports it; its fix leaves concrete field alone.
-    @test [(issue.field, issue.site.private) for issue in package.fields] == [(:callback, true)]
-    facts = Facts.FactSet(files, String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing)
-    @test isempty(Corset.Rules.ConcreteField.findings(facts))
-    fixed = Corset.Fixes.apply_edits(text, Corset.Fixes.applicable_edits(Corset.Rules.VagueField.findings(facts), Tier.breaking))
-    @test occursin("struct Hidden{C}\n        rate::Float64\n        callback::C\n    end", fixed)
-end
-
-@testset "private marker covers next statement" begin
-    text = """
-    # corset: private
-    struct A end
-    # corset: private
-    # Note between marker and code.
-    \"\"\"Documented.\"\"\"
-    Base.@kwdef struct B
-        x::Int = 1
-    end
-    struct C end
-    # corset: private
-    module Inner
-    struct D end
-    end
-    module Outer
-    # corset: private
-    struct E end
-    struct F end
-    end
-    struct G end  # corset: private
-    struct H end
-    #= note =# # corset: private
-    struct I end
-    # corset: private
-    struct J end; struct K end
-    # corset: private
-    # corset: private
-    struct L end
-    """
-    file = Corset.Syntax.parse_file("private.jl", text, Role.package)
-    marked = Facts.private_starts(file)
-    private = [Facts.source(file, Facts.definition_name(node)) => Facts.marked_private(file, node, marked) for node in Facts.forms(file, "struct")]
-    # Marker covers struct, `@kwdef` and docstring around it, or whole module; trailing marker covers nothing.
-    @test private[1:8] == ["A" => true, "B" => true, "C" => false, "D" => true, "E" => true, "F" => false, "G" => false, "H" => false]
-    # Block comment before marker counts as blank, as opt-out check reads it; `;` chain marks first statement only.
-    @test private[9:11] == ["I" => true, "J" => true, "K" => false]
-    # Second marker before same statement reuses first scan.
-    @test private[12:end] == ["L" => true]
-    @test length(marked) == 7
-end
-
-include(joinpath(@__DIR__, "private", "PrivateSites.jl"))
-
-@testset "private module covers files it includes" begin
-    paths = [joinpath(@__DIR__, "private", name) for name in ("PrivateSites.jl", "internal_part.jl", "open_part.jl")]
-    files = [Corset.Syntax.parse_file(path, read(path, String), Role.package) for path in paths]
-    package = Corset.Package.package_facts(Corset.Package.module_tree(PrivateSites), files)
-    private = Dict(nameof(site.type) => site.private for site in package.structs)
-    @test private == Dict(:Hidden => true, :Shown => false, :Semi => true, :After => false)
-    # `Generated` comes from `@eval` with `$name`: no form matches, so it stays public.
-    marked = Dict(file.path => Facts.private_starts(file) for file in files)
-    hidden = Corset.Package.private_modules(Corset.Package.module_tree(PrivateSites), files, marked)
-    @test hidden == Base.IdSet{Module}([PrivateSites.Internal])
-    @test isdefined(PrivateSites, :Generated)
 end
 
 module WorldCases
