@@ -481,16 +481,15 @@ function alias_precedes(wide::WideAlias, file::SyntaxFile, node::SyntaxNode)::Bo
 end
 
 """
-Names for alias parts of type text in `mod`: each bare identifier of `node` in `file` that holds alias. With `planned`,
-package alias that `mod` defines adds its wide alias (`wide_alias!`) if its definition precedes use in that module.
+Collect aliases named by `node` in `file`. Include planned wide aliases if their definitions precede use in the same file and module.
 """
-function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}; planned::Bool)::Vector{AliasName}
+function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{AliasName}
     found = AliasName[]
     for leaf in bare_names(node)
         name = Symbol(source(file, leaf))
         type_alias(mod, name) || continue
         push!(found, (text = String(name), type = getglobal(mod, name), wide = nothing))
-        (planned && binding_owner(mod, name) === mod) || continue
+        binding_owner(mod, name) === mod || continue
         wide = wide_alias!(aliases, files, mod, name)
         !isnothing(wide) && alias_precedes(wide, file, node) && push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
     end
@@ -564,7 +563,7 @@ function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mo
     naming = type_naming(wide, mod, NO_IMPORTS)
     # Definition names only aliases that load before it.
     definition = children_of(only(children_of(node)))[2]
-    named = aliased_naming(naming, wide, mod, alias_names!(aliases, files, mod, file, definition; planned = true), Dict{Symbol, TypeVar}())
+    named = aliased_naming(naming, wide, mod, alias_names!(aliases, files, mod, file, definition), Dict{Symbol, TypeVar}())
     names_type(mod, named.text, wide, named.aliases, Module[], Dict{Symbol, TypeVar}()) || return nothing
     insertion = insertion_after(file, node, ["\"\"\"Wide form of `$name` for argument annotations.\"\"\"", "const $wider = $(named.text)"])
     isnothing(insertion) && return nothing

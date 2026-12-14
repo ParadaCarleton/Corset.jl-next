@@ -740,8 +740,9 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
         mod, home = site.method.module, Base.moduleroot(site.method.module)
         naming = enclosed_naming(wide, mod, get!(() -> loadable_packages(facts.project, home), memos.loadable, home))
         # Alias names stand for parts of text; manual fix names no wide alias, since it defines none.
-        named = Facts.aliased_naming(naming, wide, mod, Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation; planned = true), variables)
-        plain = Facts.aliased_naming(naming, wide, mod, Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation; planned = false), variables).text
+        aliases = Facts.alias_names!(memos.aliases, facts.files, mod, site.file, annotation)
+        named = Facts.aliased_naming(naming, wide, mod, aliases, variables)
+        plain = isempty(named.aliases) ? named.text : Facts.aliased_naming(naming, wide, mod, filter(alias -> isnothing(alias.wide), aliases), variables).text
         (wider, imports) = (named.text, named.imports)
         # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
         fits = Facts.names_type(mod, wider, wide, named.aliases, imports, variables)

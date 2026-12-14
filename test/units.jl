@@ -1383,15 +1383,15 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     unicode = Corset.Syntax.parse_file("unicode-alias.jl", "const Tally = Dict{Symbol, Int} # café\n", Role.package)
     @test !isnothing(Corset.Facts.wide_alias!(Corset.Facts.WideAliases(), [unicode], AliasCases, :Tally))
     groups = Corset.Facts.children_of(Corset.Facts.forms(file, "::")[2])[2]
+    names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups)
     function named(type::Type, planned::Bool)::String
-        names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups; planned)
-        return Corset.Facts.aliased_naming(Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS), type, AliasCases, names, none).text
+        available = planned ? names : filter(alias -> isnothing(alias.wide), names)
+        return Corset.Facts.aliased_naming(Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS), type, AliasCases, available, none).text
     end
     # Widened element takes wide alias; kept element keeps alias name.
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
     @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
-    names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups; planned = true)
     shadowed = Dict(:AbstractTally => TypeVar(:AbstractTally))
     wider = AbstractVector{<:AbstractDict{Symbol, <:Number}}
     original = Corset.Facts.type_naming(wider, AliasCases, Corset.Facts.NO_IMPORTS)
@@ -1402,8 +1402,8 @@ Base.include_string(AliasCases, ALIAS_TEXT)
         )
         scope = Corset.Syntax.parse_file("alias-scope.jl", source, Role.package)
         annotation = Corset.Facts.children_of(only(Corset.Facts.forms(scope, "::")))[2]
-        names = Corset.Facts.alias_names!(Corset.Facts.WideAliases(), [scope], AliasCases, scope, annotation; planned = true)
-        @test only(names).text == "Tally" && isnothing(only(names).wide)
+        local_names = Corset.Facts.alias_names!(Corset.Facts.WideAliases(), [scope], AliasCases, scope, annotation)
+        @test only(local_names).text == "Tally" && isnothing(only(local_names).wide)
     end
 end
 
