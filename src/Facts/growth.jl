@@ -186,12 +186,12 @@ end
 """NamedTuple type name: alias of it gets repair unit (`alias_units`)."""
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
-"""Whether `node` lies within an annotation type or names a constant at its definition."""
-function annotation_or_definition(node::SyntaxNode)::Bool
+"""Whether `node` lies within a dispatch annotation or names a constant at its definition."""
+function annotation_or_definition(node::SyntaxNode, dispatch::Base.IdSet{SyntaxNode})::Bool
     child = node
     for owner in ancestors(node)
         kind = kind_name(owner)
-        kind == "::" && return child === last(children_of(owner))
+        kind == "::" && return child in dispatch
         if kind == "="
             parent = parent_of(owner)
             return !isnothing(parent) && kind_name(parent) == "const" && child === first(children_of(owner))
@@ -202,12 +202,29 @@ function annotation_or_definition(node::SyntaxNode)::Bool
     return false
 end
 
+"""Type nodes of method arguments in `file`. Other annotations can convert values."""
+function dispatch_annotations(file::SyntaxFile)::Base.IdSet{SyntaxNode}
+    dispatch = Base.IdSet{SyntaxNode}()
+    for kind in ("function", "="), definition in forms(file, kind)
+        isempty(children_of(definition)) && continue
+        parts = signature(definition)
+        isnothing(parts) && continue
+        for argument in parts.arguments
+            union!(dispatch, argument_annotations(argument))
+        end
+    end
+    return dispatch
+end
+
 """Names of aliases that may be used as values, including qualified calls and references through other bindings."""
 function value_names(files::AbstractVector{SyntaxFile})::Set{Symbol}
     found = Set{Symbol}()
-    for file in files, nodes in (leaves(file, "Identifier"), forms(file, ".")), node in nodes
-        name = final_name(node)
-        isnothing(name) || annotation_or_definition(node) || push!(found, name)
+    for file in files
+        dispatch = dispatch_annotations(file)
+        for nodes in (leaves(file, "Identifier"), forms(file, ".")), node in nodes
+            name = final_name(node)
+            isnothing(name) || annotation_or_definition(node, dispatch) || push!(found, name)
+        end
     end
     return found
 end

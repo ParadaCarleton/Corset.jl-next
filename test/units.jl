@@ -218,6 +218,26 @@ end
     @test :Pick ∉ names
 end
 
+@testset "alias repair preserves types used for conversion" begin
+    text = """
+    struct Holder
+        item::FieldAlias
+    end
+    returned(input)::ReturnAlias = input
+    function stored(input)
+        slot::LocalAlias = input
+        return slot
+    end
+    dispatched(input::DispatchAlias) = input
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    names = Facts.value_names([file])
+    @test :FieldAlias in names
+    @test :ReturnAlias in names
+    @test :LocalAlias in names
+    @test :DispatchAlias ∉ names
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
