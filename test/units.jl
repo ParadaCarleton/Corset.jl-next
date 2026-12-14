@@ -254,15 +254,18 @@ end
 
 @testset "growth repairs open type of grown struct in trait method" begin
     # `eltype(typeof(leaf))` passes `Leaf{T}` once `Leaf` grows: `Type{Leaf}` matches only `UnionAll`.
-    open_text(text::String)::String = begin
+    open_text(text::AbstractString)::String = begin
         file = Corset.Syntax.parse_file("f.jl", text, Role.package)
         edits, names = Edit[], Core.TypeName[]
         for argument in something(Facts.signature(only(Facts.forms(file, "function")))).arguments
-            Facts.opening_edits!(edits, names, GrowthCases, file, only(Facts.argument_annotations(argument)), Dict{Symbol, TypeVar}(), Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name]))
+            grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name, Base.unwrap_unionall(GrowthCases.Wrapper).name])
+            Facts.opening_edits!(edits, names, GrowthCases, file, only(Facts.argument_annotations(argument)), Dict{Symbol, TypeVar}(), grown)
         end
         Corset.Fixes.apply_edits(text, edits)
     end
     @test open_text("Base.eltype(::Type{Leaf}) = Int\n") == "Base.eltype(::Type{<:Leaf}) = Int\n"
+    @test open_text("Base.eltype(::Type{Wrapper{Int}}) = Int\n") == "Base.eltype(::Type{<:Wrapper{Int}}) = Int\n"
+    @test open_text("Base.eltype(::Type{Wrapper}) = Any\n") == "Base.eltype(::Type{Wrapper}) = Any\n"
     # Type of other struct, and `Val`, hold one value.
     @test open_text("f(::Type{Int}, ::Val{Leaf}) = 0\n") == "f(::Type{Int}, ::Val{Leaf}) = 0\n"
 end

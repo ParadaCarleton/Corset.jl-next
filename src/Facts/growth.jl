@@ -210,9 +210,10 @@ function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::
         (length(parts) == 2 && kind_name(parts[2]) != "<:") || return nothing
         value = annotation_value(mod, Meta.parse(source(file, parts[2]); raise = false), variables)
         isnothing(value) && return nothing
-        body = Base.unwrap_unionall(something(value))
-        (body isa DataType && body.name in grown) || return nothing
-        union!(names, [body.name])
+        selected = something(value)
+        # An already-parametric family still names the family after growth. Keep its exact type-object method.
+        (selected isa DataType && selected.name in grown) || return nothing
+        selected.name in names || push!(names, selected.name)
         start = span(file, parts[2]).first_byte
         push!(edits, Edit(Span(file.path, start, start - 1, Precision.exact), "<:"))
         return nothing
