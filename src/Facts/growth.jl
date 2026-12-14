@@ -539,7 +539,7 @@ end
 """
 Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
-Opened alias that code uses as value (`value_names`) gains method for old type (`builder_text`): `Runs()`,
+Public alias or alias that code uses as value (`value_names`) gains method for old type (`builder_text`): `Runs()`,
 `ctor = Runs; ctor()` and `convert(Runs, Any[])` keep old value. Other alias gets no method, so conversion of value
 outside opened type throws (`f()::Runs = []`). Aliases that open to one type share one method, since second method of
 same signature overwrites first. It follows first of their definitions in load order (`load_key`). Definition must lie
@@ -576,7 +576,10 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         alike = opened_types .== Ref{Type}(opened_types[position])
         findfirst(alike) == position || continue
         names = grown_names!(Core.TypeName[], candidates[first_site.candidate].type, grown)
-        builds = any(site -> candidates[site.candidate].name in called, sites[alike])
+        builds = any(sites[alike]) do site
+            candidate = candidates[site.candidate]
+            candidate.type in package.public || candidate.name in called
+        end
         insertion = builds ? insertion_after(first_site.file, first_site.node, [first_site.builder]) : nothing
         if builds && isnothing(insertion)
             for name in names

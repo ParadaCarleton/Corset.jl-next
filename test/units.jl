@@ -284,6 +284,22 @@ end
     @test isempty(Facts.value_names([file], Set([:Runs])))
 end
 
+module ExportedGrowth
+    export ExportedLeaves
+
+    struct Leaf
+        name::String
+    end
+    const ExportedLeaves = Vector{Leaf}
+end
+
+@testset "public alias keeps constructor for outside callers" begin
+    file = Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)
+    package = Corset.Package.package_facts([ExportedGrowth], [file])
+    repaired = Facts.alias_units(package, [file], package.growth.grown)
+    @test any(edit -> occursin("::Type{ExportedLeaves}", edit.replacement), only(repaired.units).edits)
+end
+
 @testset "growth repair opens body annotations that cannot convert" begin
     text = """
     function f(x)::Vector{Leaf}
