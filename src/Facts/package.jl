@@ -45,11 +45,18 @@ end
 const FieldName = Union{Symbol, Int}
 
 """
+Field writes after construction (`written_fields`). `selectors`: field names and positions of writes
+(`x.users = value`, `setfield!(x, 2, value)`); each stands for field of every struct. `computed`: some write call takes
+selector from run-time value (`setfield!(x, name, value)`), so it can write every field.
+"""
+const FieldWrites = @NamedTuple{selectors::Set{FieldName}, computed::Bool}
+
+"""
 Structs that struct fix gives new type parameters, and their field issues once it does (`package` stage fact).
 `grown`: struct names. `issues`: field issues with grown structs (`field_issues`), source of every struct fix.
-`written`: field selectors from writes after construction (`written_fields`).
+`written`: field writes after construction (`written_fields`).
 """
-const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::Set{FieldName}}
+const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::FieldWrites}
 
 """
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct

@@ -505,7 +505,7 @@ Struct without parameters keeps converting constructor (`converting_constructor`
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it.
 Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
-function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName})::Fix
+function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::FieldWrites)::Fix
     mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
     bounds = [(type = bound_type(issue, grown); isnothing(type) ? nothing : enclosed_text(type, mod)) for issue in chosen]
@@ -547,12 +547,13 @@ Inner constructor `new` calls need parameters. Opened bounds need names in their
 Mutable field parameters take their type from first value. Later writes of other types can then fail.
 `can_convert` records whether Corset can generate required converting constructor.
 """
-function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName}; can_convert::Bool)::Union{Nothing, String}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::FieldWrites; can_convert::Bool)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
     can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
-    if ismutabletype(body) && !isempty(written)
-        writable_field(field::Symbol)::Bool = !isconst(body, field) && (field in written || Base.fieldindex(body, field) in written)
+    if ismutabletype(body) && (written.computed || !isempty(written.selectors))
+        selectors = written.selectors
+        writable_field(field::Symbol)::Bool = !isconst(body, field) && (written.computed || field in selectors || Base.fieldindex(body, field) in selectors)
         rewritten = [issue.field for issue in issues if writable_field(issue.field)]
         if isempty(rewritten)
             # Check self-references before growth adds them to `issues` on the next round.

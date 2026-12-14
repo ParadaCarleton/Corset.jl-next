@@ -50,6 +50,7 @@ fields from its constructor (SciML/ConcreteStructs.jl#14) and requires parameter
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
 parameters. Unresolvable bounds and writes to mutable fields can also require manual fixes.
 Mutable field parameters take their type from first value. For example, `Reaches(nothing)` can make `r.users = Dict()` fail.
+Write with run-time field name, as `setfield!(x, name, value)`, counts as write of every field.
 Bound in fix is topmost abstract supertype of each concrete type below `Any`: `Vector{Float64}` gives
 `AbstractVector{<:Number}`.
 Code that needs narrower bound, as `Real` for `<`, must narrow it.

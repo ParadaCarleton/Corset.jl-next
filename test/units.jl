@@ -97,6 +97,12 @@ function sample_finding(bytes::UnitRange{Int}; precision = Precision.exact, caus
     )
 end
 
+"""Field writes of package that writes no field after construction."""
+const NO_WRITES = (selectors = Set{Facts.FieldName}(), computed = false)
+
+"""Field writes of package that writes fields `selectors` by literal selector alone."""
+literal_writes(selectors::AbstractVector{<:Facts.FieldName})::Facts.FieldWrites = (selectors = Set{Facts.FieldName}(selectors), computed = false)
+
 @testset "fixes" begin
     text = "abc def"
     edit(first, last, replacement) = Edit(Span("f.jl", first, last, Precision.exact), replacement)
@@ -193,7 +199,7 @@ end
     site = Facts.StructSite(GrowthCases.Escaped, file, only(Facts.forms(file, "struct")))
     grown = Base.IdSet{Core.TypeName}()
     issues = Facts.field_issues([site], grown)
-    fix = Facts.struct_fix(issues, site, true, grown, Set{Symbol}())
+    fix = Facts.struct_fix(issues, site, true, grown, NO_WRITES)
     @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
 end
 
@@ -320,7 +326,7 @@ end
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.ConcreteStructs.Shadowed, file, only(Facts.forms(file, "struct")))
     grown = Base.IdSet{Core.TypeName}()
-    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, Set{Symbol}())
+    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, NO_WRITES)
     @test any(edit -> startswith(edit.replacement, "Shadowed{"), fix.edits)
     @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
 end
@@ -339,10 +345,10 @@ end
 end
 
 """
-Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text. Code writes `written`
-fields after construction.
+Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text. Code writes fields
+after construction as `written` lists.
 """
-function growth_fix(type::Type, fields::AbstractString; written::AbstractSet{<:Facts.FieldName} = Set{Facts.FieldName}())::@NamedTuple{fix::Facts.Fix, text::String}
+function growth_fix(type::Type, fields::AbstractString; written::Facts.FieldWrites = NO_WRITES)::@NamedTuple{fix::Facts.Fix, text::String}
     grown = Base.IdSet{Core.TypeName}()
     text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
@@ -365,25 +371,35 @@ end
         setproperty!(x, :label, "a")
         setproperty!(x, :var"other field", 1)
         Core.setfield!(x, 2, Int[])
-        setfield!(x, name, 1)
         read = x.read
         return read
     end
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    @test Facts.written_fields([file]) == Set([
-        :users, :count, :left, :right, :middle, :inner, :outer, :ticks, :slot, :total, :other, :label, Symbol("other field"), 2,
-    ])
+    found = Facts.written_fields([file])
+    @test found.selectors == Set(
+        [
+            :users, :count, :left, :right, :middle, :inner, :outer, :ticks, :slot, :total, :other, :label, Symbol("other field"), 2,
+        ]
+    )
+    @test !found.computed
+    # Run-time value picks field of write call: it can write any field.
+    for call in ("setfield!(x, name, 1)", "setproperty!(x, QuoteNode(:users), 1)")
+        computed = Facts.written_fields([Corset.Syntax.parse_file("g.jl", "update!(x, name) = $call\n", Role.package)])
+        @test isempty(computed.selectors)
+        @test computed.computed
+    end
     fields = "    const label::String\n    users::Union{Nothing, Vector{Int}}"
     # Parameter of `users` would take `Nothing` from `Lazy("a", nothing)`, so later write of vector fails.
-    written = growth_fix(GrowthCases.Lazy, fields; written = Set([:users])).fix
+    written = growth_fix(GrowthCases.Lazy, fields; written = literal_writes([:users])).fix
     @test written.tier == Tier.manual
     @test isempty(written.edits)
     @test occursin("later writes of `users` must fit type of first value", written.text)
-    @test growth_fix(GrowthCases.Lazy, fields; written = Set([2])).fix.tier == Tier.manual
+    @test growth_fix(GrowthCases.Lazy, fields; written = literal_writes([2])).fix.tier == Tier.manual
+    @test growth_fix(GrowthCases.Lazy, fields; written = (selectors = Set{Facts.FieldName}(), computed = true)).fix.tier == Tier.manual
     # `const` field takes no write after construction.
-    @test growth_fix(GrowthCases.Lazy, fields; written = Set([:label])).fix.tier == Tier.breaking
-    @test growth_fix(GrowthCases.Leaf, "    name::String"; written = Set([:name])).fix.tier == Tier.breaking
+    @test growth_fix(GrowthCases.Lazy, fields; written = literal_writes([:label])).fix.tier == Tier.breaking
+    @test growth_fix(GrowthCases.Leaf, "    name::String"; written = (selectors = Set{Facts.FieldName}(), computed = true)).fix.tier == Tier.breaking
 end
 
 @testset "growth of written self-reference stays manual" begin
@@ -432,7 +448,7 @@ end
     text = "module GrowthCases\nstruct ComputedField\n    items::field_type()\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.ComputedField, file, only(Facts.forms(file, "struct")))
-    @test isempty(Facts.struct_growth([site], Set{Symbol}()).grown)
+    @test isempty(Facts.struct_growth([site], NO_WRITES).grown)
 end
 
 @testset "converting constructor checks generated global names" begin
