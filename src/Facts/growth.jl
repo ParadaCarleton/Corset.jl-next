@@ -196,7 +196,7 @@ function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeN
 end
 
 """
-Whether converting annotation `node` keeps old type. Type that Corset cannot resolve stays.
+Whether converting annotation `node` keeps old type. Unresolved types stay.
 Bind static parameters from `declared`. Look up `convert` in `world`, for tuple and array elements too.
 """
 function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName}, @nospecialize(declared::Type), world::UInt)::Bool
@@ -207,7 +207,7 @@ function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variabl
     return converts_opened(type, grown, declared, world)
 end
 
-"""Visit annotation forms in `node`. Skip macro arguments and quoted code; visit interpolation, which runs here."""
+"""Visit annotation forms in `node`. Skip macro arguments and quoted code. Visit interpolation evaluated in current scope."""
 function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing where {F}
     kind = kind_name(node)
     kind == "macrocall" && return nothing
@@ -220,7 +220,7 @@ function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing
     return nothing
 end
 
-"""Names bound in each function of `file`: local bindings, and static parameters of nested definitions."""
+"""Names bound in each function of `file`. Include local bindings and static parameters of nested definitions."""
 function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
     found = IdDict{SyntaxNode, Set{Symbol}}()
     for binding in file.bindings
@@ -259,8 +259,8 @@ end
 
 """
 Build repair units for invariant parameters naming `grown` structs. Check argument, bound, and body annotations.
-Result annotation and typed local keep old type when `convert` takes grown value (`converts_grown`). Type assertion
-opens, unless local binding shadows its type name.
+Result annotations and typed locals keep old types when `converts_grown` finds conversion support.
+Open type assertions with resolvable type names. Skip assertions with locally bound type names.
 Each unit holds `<:` insertions and grown names they cover.
 """
 function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}

@@ -37,11 +37,12 @@ stores `Int`), and code that names `Model{...}` breaks. Struct without parameter
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.
-Repair that other fix overlaps drops. Result annotation and typed local keep old type when `convert` method takes
-grown value: method lookup only, so package `convert` that throws breaks fixed code. Other annotation and type assertion
-open, unless local binding shadows its type name. Macro arguments and quoted code stay. `isa` check keeps old type and
-misses grown instances. NamedTuple alias opens when code uses it only in dispatch. Holder that opt-out covers keeps
-declared field types: its constructor can copy vector, so later writes miss holder.
+Overlapping fixes can drop repairs. Result annotations and typed locals keep old types when method lookup finds
+`convert` for grown values. That conversion can still throw. Corset opens other annotations and type assertions
+with resolvable type names. Locally bound type names in assertions prevent repair. Macro arguments and quoted code
+stay. `isa` checks keep old types and can miss grown instances. Dispatch-only NamedTuple aliases can open.
+Opted-out holders keep declared field types. Their constructors can copy vectors. Later writes to original vectors
+then miss those holders.
 Package that depends on ConcreteStructs.jl gets `@concrete` fix: `weights <: AbstractVector{<:Number}`, untyped field
 as is. Struct inside other macro call (`@kwdef`) gets explicit parameters. ConcreteStructs.jl 0.2.8 drops `const`
 fields from its constructor (SciML/ConcreteStructs.jl#14) and requires parameter that only field bound holds (#18).
