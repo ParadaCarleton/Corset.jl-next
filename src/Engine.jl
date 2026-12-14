@@ -105,7 +105,7 @@ const FollowUp = @NamedTuple{contributors::Vector{Int}, statement::Span, rule::S
 """
 Import fix of `imported` in `file` once fixes of `leveled` at `applicable` apply. Fixes drop every use of name:
 removal as `unused-import` gives. Fixes leave names in one other file only: move as `misplaced-import` gives.
-`nothing` when fixes drop no use, other fix edits statement, rule is off, or import fix is manual.
+`nothing` when fixes drop no use, another fix edits the statement, or the import fix is disabled or above the selected tier.
 """
 function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{Tuple{Role.T, String}}, settings::Settings)::Union{Nothing, FollowUp}
     edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
@@ -139,7 +139,7 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
         fix, rule, reason = MisplacedImport.move_fix(file, whole, target, last(first(kept))), MisplacedImport.NAME, "fix leaves $named used only in `$(basename(target.path))`"
         contributors = Int[index for indices in values(dropped) for index in indices]
     end
-    fix.tier == Tier.manual && return nothing
+    Fixes.applies(fix, settings.tier) || return nothing
     return (contributors = sort!(unique!(contributors)), statement = whole, rule = rule, fix = fix, reason = reason)
 end
 

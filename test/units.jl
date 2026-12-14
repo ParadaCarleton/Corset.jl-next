@@ -83,6 +83,8 @@ end
     settings = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.likely, levels = ["unused-import" => Level.deny]), REGISTRY)
     @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, settings))
     @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], sole, settings))
+    safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
+    @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, safe))
 end
 
 @testset "bare using outside analyzed files gives no statement" begin
