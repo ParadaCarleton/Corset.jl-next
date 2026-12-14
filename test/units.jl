@@ -46,6 +46,22 @@ module GrowthCases
         items::field_type()
     end
 
+    baremodule NoBase
+        using Base: Vector
+
+        struct Model
+            items::Vector{Any}
+        end
+    end
+
+    module ShadowedAny
+        const Any = Nothing
+
+        struct Model
+            item::Float64
+        end
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -260,6 +276,13 @@ end
     computed = growth_fix(GrowthCases.ComputedField, "    items::field_type()").fix
     @test computed.tier == Tier.manual
     @test isempty(computed.edits)
+end
+
+@testset "converting constructor checks generated global names" begin
+    absent_base = growth_fix(GrowthCases.NoBase.Model, "    items::Vector{Any}").fix
+    @test absent_base.tier == Tier.manual
+    shadowed_any = growth_fix(GrowthCases.ShadowedAny.Model, "    item::Float64").fix
+    @test any(edit -> occursin("Model(item::Core.Any)", edit.replacement), shadowed_any.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin

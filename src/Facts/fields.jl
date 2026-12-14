@@ -465,6 +465,10 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
     used = Set{Symbol}([:Base, nameof(site.type)])
     mod = parentmodule(site.type)
     variables = Dict{Symbol, TypeVar}()
+    base = global_value(mod, :Base)
+    (isnothing(base) || something(base) !== Base) && return nothing
+    any_type = writable("Any", Any, mod, variables) ? "Any" : "Core.Any"
+    writable(any_type, Any, mod, variables) || return nothing
     for (declaration, type) in zip(declarations, fieldtypes(site.type))
         isnothing(declaration.type) && continue
         expression = Meta.parse(declaration.type; raise = false)
@@ -473,7 +477,7 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
         union!(used, type_identifiers(expression))
     end
     isdisjoint(arguments, used) || return nothing
-    signature = join(("$(declaration.name)::Any" for declaration in declarations), ", ")
+    signature = join(("$(declaration.name)::$any_type" for declaration in declarations), ", ")
     values = join((isnothing(declaration.type) ? declaration.name : "Base.convert($(declaration.type), $(declaration.name))" for declaration in declarations), ", ")
     return insertion_after(site.file, site.node, ["$owner($signature)::$owner = $owner($values)"])
 end
