@@ -133,6 +133,16 @@ end
     qualified_facts = Facts.FactSet([qualified, part], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nested_facts.external)
     added = Diagnostic(sample_finding(part_bytes; fix = Fix("use alias", [Edit(part_span, "IntBox")], Tier.safe)), Level.deny, "test")
     @test first(engine.import_follow_ups(qualified_facts, [widen, added], settings)) === widen
+    # Text inserted before a module header runs outside that module.
+    boundary = Corset.Syntax.parse_file("f.jl", "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nmodule Child\nend\nend\n", Role.package)
+    child = last(Facts.forms(boundary, "module"))
+    child_span = Facts.span(boundary, child)
+    insertion = Span(boundary.path, child_span.first_byte, child_span.first_byte - 1, Precision.exact)
+    boundary_facts = Facts.FactSet([boundary], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nested_facts.external)
+    for edited in (insertion, child_span)
+        added = Diagnostic(sample_finding(edited.first_byte:edited.first_byte; fix = Fix("use alias", [Edit(edited, "const saved = IntBox\n")], Tier.safe)), Level.deny, "test")
+        @test first(engine.import_follow_ups(boundary_facts, [widen, added], settings)) === widen
+    end
     # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
     loaders = [Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (("one.jl", "using Solo: a\nf(x::a) = x\n"), ("two.jl", "using Solo: b\ng(x::b) = x\n"))]
     function loader_case(file::Facts.SyntaxFile, name::String)::Tuple{Facts.ExplicitImport, Diagnostic}
