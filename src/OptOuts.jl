@@ -8,7 +8,7 @@ Opt-out comments, modeled on Rust lint attributes:
 Malformed comment, missing reason, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses
 nothing are problems.
 Problems always fail run, as rustc fails on unfulfilled `#[expect]` under `-D warnings`.
-Syntax stage reads comments (`Facts.opt_out_reads`); this check names unknown rules and applies opt-outs to findings.
+Syntax stage reads comments (`Facts.opt_out_reads`). This check validates rule names and applies opt-outs to findings.
 """
 module OptOuts
 

@@ -121,9 +121,9 @@ function written_fields(files::AbstractVector{SyntaxFile})::FieldWrites
 end
 
 """
-Structs of `structs` whose code opt-out of field rule covers in part (`SyntaxFile.opt_outs`), with reason as clause
-after fix text. Opt-out keeps struct as source writes it, so struct never grows. Opt-out check rejects comment
-that names unknown rule; growth reads it all the same, so struct fix turns manual and run fails on comment.
+Manual fix reasons for structs covered by field-rule opt-outs (`SyntaxFile.opt_outs`).
+Any overlap keeps struct out of growth. Growth uses directives before registry validation.
+Opt-out check reports unknown rule names.
 """
 function opted_out(structs::AbstractVector{StructSite})::IdDict{Core.TypeName, String}
     found = IdDict{Core.TypeName, String}()
@@ -139,10 +139,8 @@ function opted_out(structs::AbstractVector{StructSite})::IdDict{Core.TypeName, S
 end
 
 """
-`Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
-(`manual_reason`), opt-out keeps struct (`opted_out`) or aliases of package `modules` block it (`alias_conflicts`). Field that names grown struct then
-turns abstract, so its struct grows too, until no struct joins. `written`: field writes after construction
-(`written_fields`).
+Compute fixed point of package struct growth. Exclude manual fixes, field-rule opt-outs and alias conflicts.
+Growth can expose further field issues in holders. `written` holds field writes after construction (`written_fields`).
 """
 function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites, modules::AbstractVector{Module})::Growth
     grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
@@ -478,8 +476,8 @@ function reads_opened_alias(@nospecialize(expression::Any), opened::AbstractSet{
 end
 
 """
-Text of `type` in `mod` (`enclosed_text`), with full type names when text reads alias of `opened` names: repair opens
-them, so `LeafParcel` would stand for opened type. Julia prints exported aliases by name; Base aliases (`Vector`) stay.
+Print `type` in `mod` with `enclosed_text`. Switch to full names when text refers to alias scheduled to open.
+Keep Base aliases in other cases.
 """
 function unaliased_text(@nospecialize(type::Any), mod::Module, opened::AbstractSet{Symbol})::String
     text = enclosed_text(type, mod)

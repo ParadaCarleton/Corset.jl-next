@@ -1,8 +1,8 @@
 # Opt-out comments as syntax stage reads them; `OptOuts` checks rule names and applies them to findings.
 
 """
-Opt-out comment as parse reads it (`opt_out_reads`): rules it names, comment bytes, and bytes it covers. Opt-out check
-(`OptOuts.apply`) rejects comment that names unknown rule.
+Parsed opt-out directive (`opt_out_reads`). Store rule names, comment bytes and scope bytes.
+Opt-out check (`OptOuts.apply`) validates rule names.
 """
 struct OptOut
     rules::Vector{Symbol}
@@ -14,8 +14,8 @@ end
 const CommentProblem = @NamedTuple{bytes::UnitRange{Int}, kind::Symbol, message::String, why::String, fix::String, rules::Union{Nothing, Vector{Symbol}}}
 
 """
-Old opt-out form: `# lint: <rule>` covered own line, `<rule>-file` whole file, `<rule>-begin` … `<rule>-end` lines
-between. Corset reads no such comment, so its finding still reports.
+Legacy opt-out forms. `# lint: <rule>` covered its line. `<rule>-file` covered its file.
+`<rule>-begin` and `<rule>-end` marked span boundaries. Corset reports these comments as problems.
 """
 const LEGACY_OPT_OUT = r"^#\s*lint:\s*(?:[a-z0-9]+(?:-[a-z0-9]+)*?(?:-(?<form>file|begin|end))?(?![\w-]))?"
 
@@ -73,8 +73,8 @@ end
 opt_out_text(text::AbstractString, bytes::AbstractUnitRange{<:Integer})::SubString = SubString(text, first(bytes), thisind(text, last(bytes)))
 
 """
-Opt-out in comment `bytes` of `text`, problem, or `nothing` when comment does not address Corset. File with such
-comment has `layout`. Rule names stay unchecked: parse has no rule registry.
+Read comment at `comment_bytes` in `text`. Return parsed directive or problem for Corset comments.
+Return `nothing` for other comments. Use `layout` to resolve scope. Leave rule names for later validation.
 """
 function read_opt_out(layout::Union{Nothing, CodeLayout}, text::AbstractString, comment_bytes::AbstractUnitRange{<:Integer})::Union{Nothing, OptOut, CommentProblem}
     bytes = Int(first(comment_bytes)):Int(last(comment_bytes))
@@ -110,8 +110,7 @@ function read_opt_out(layout::Union{Nothing, CodeLayout}, text::AbstractString, 
 end
 
 """
-Reads of `comments` in `text` that address Corset (`read_opt_out`), in comment order. Syntax stage calls it once per
-file with its kind index `forms` and `leaves`; layout gets built only for file with comment that addresses Corset.
+Read Corset comments in source order. Use `forms` and `leaves` to build layout for files with Corset comments.
 """
 function opt_out_reads(text::AbstractString, comments::AbstractVector{<:AbstractUnitRange{<:Integer}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Vector{Union{OptOut, CommentProblem}}
     source = String(text)

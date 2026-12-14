@@ -149,7 +149,7 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
 `groups` maps node to bytes of grouping parentheses that wrap only it (`Syntax.groups`).
 `parse_errors` label each JuliaSyntax parse error; tree holds recovered code there.
 `bindings` lists names code binds, in kind order (`Syntax.binding_sites`).
-`opt_outs` reads each comment that addresses Corset, in order: opt-out, or problem (`opt_out_reads`).
+`opt_outs` holds parsed opt-outs and comment problems in source order (`opt_out_reads`).
 """
 struct SyntaxFile
     path::String
