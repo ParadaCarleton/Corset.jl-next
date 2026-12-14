@@ -667,7 +667,7 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     end
     structs = struct_sites(sites, files, modules)
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), struct_growth(structs, written_fields(files)), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), struct_growth(structs, written_fields(files), modules), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end

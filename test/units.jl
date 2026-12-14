@@ -78,6 +78,23 @@ module GrowthCases
         end
     end
 
+    """Seed whose aliases name other old types but open to one type: they block its growth."""
+    struct Seed
+        name::String
+    end
+    const Rows = Vector{Vector{Seed}}
+    const LooseRows = Vector{Vector{<:Seed}}
+
+    """Bud with alias of one type in two modules: place of shared method for old type stays unknown."""
+    struct Bud
+        name::String
+    end
+    const Buds = Vector{Bud}
+    module Nursery
+        using ..GrowthCases: Bud
+        const Buds = Vector{Bud}
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -412,11 +429,27 @@ end
     """
     file = Corset.Syntax.parse_file("link.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.Link, file, only(Facts.forms(file, "struct")))
-    growth = Facts.struct_growth([site], Facts.written_fields([file]))
+    growth = Facts.struct_growth([site], Facts.written_fields([file]), Module[])
     @test isempty(growth.grown)
     @test only(growth.issues).field === :label
     fix = Facts.struct_fix(growth.issues, site, false, growth.grown, growth.written)
     @test fix.tier == Tier.manual && isempty(fix.edits)
+end
+
+@testset "aliases that need two methods of one signature block growth" begin
+    seed, bud, leaf = (Base.unwrap_unionall(type).name for type in (GrowthCases.Seed, GrowthCases.Bud, GrowthCases.Leaf))
+    modules = [GrowthCases, GrowthCases.Nursery]
+    blocked = Facts.alias_conflicts(modules, Base.IdSet{Core.TypeName}([seed, bud, leaf]))
+    @test occursin("aliases `LooseRows`, `Rows` by hand: they name other old types but open to one type", blocked[seed])
+    @test occursin("they lie in several modules", blocked[bud])
+    @test !haskey(blocked, leaf)
+    text = "module GrowthCases\nstruct Seed\n    name::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Seed, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], NO_WRITES, modules)
+    @test isempty(growth.grown)
+    @test haskey(growth.blocked, seed)
+    @test only(growth.issues).field === :name
 end
 
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
@@ -448,7 +481,7 @@ end
     text = "module GrowthCases\nstruct ComputedField\n    items::field_type()\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     site = Facts.StructSite(GrowthCases.ComputedField, file, only(Facts.forms(file, "struct")))
-    @test isempty(Facts.struct_growth([site], NO_WRITES).grown)
+    @test isempty(Facts.struct_growth([site], NO_WRITES, Module[]).grown)
 end
 
 @testset "converting constructor checks generated global names" begin

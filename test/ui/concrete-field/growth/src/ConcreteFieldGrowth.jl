@@ -43,6 +43,9 @@ first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 """Leaves in order: repair opens alias, so vectors of grown leaves pass its annotations."""
 const Leaves = Vector{Leaf}
 
+"""No leaves, built at load: method for old type must follow `Leaves`, though `Foliage` comes first by name."""
+const NO_LEAVES = Leaves()
+
 """Alias of same type as `Leaves`: both share one method that builds old type."""
 const Foliage = Vector{Leaf}
 
@@ -60,6 +63,17 @@ as_leaves(values::AbstractVector)::Leaves = values
 
 """Count of `leaves`: argument takes vector of grown leaves."""
 leaf_count(leaves::Leaves)::Int = length(leaves)
+
+"""Seed with concrete name: its aliases block repair, so fix is manual."""
+struct Seed
+    name::String
+end
+
+"""Rows of seeds: `LooseRows` opens to same type, and no one method builds both old types."""
+const Rows = Vector{Vector{Seed}}
+
+"""Rows of seed vectors of any seed type."""
+const LooseRows = Vector{Vector{<:Seed}}
 
 """Parcel of one item."""
 struct Parcel{T}
