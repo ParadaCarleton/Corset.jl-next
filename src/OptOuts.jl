@@ -55,7 +55,7 @@ function opt_out_index(optouts::AbstractDict{<:AbstractString, <:AbstractVector{
 end
 
 """Iterator over scopes meeting `bytes`, or `nothing` for empty query or absent tree."""
-function intersecting_scopes(index::AbstractDict{OptOutKey, ScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})
+function intersecting_scopes(index::AbstractDict{OptOutKey, ScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Union{Nothing, IntervalTrees.IntervalIntersectionIterator}
     isempty(bytes) && return nothing
     tree = get(index, (file = file, rule = rule), nothing)
     return isnothing(tree) ? nothing : intersect(tree, Int(first(bytes)), Int(last(bytes)))
