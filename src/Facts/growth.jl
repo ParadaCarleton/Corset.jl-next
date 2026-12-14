@@ -428,9 +428,9 @@ function builder_text(alias::Symbol, closed::AbstractString, type_word::Abstract
 end
 
 """
-Whether identifier `node` may construct its type. Count calls, arguments, bindings and converting annotations.
-Skip dispatch annotations, assertions, type parameters, bounds, typed literals and name declarations.
-Qualified name (`Boxes.Runs`) counts where it stands.
+Whether identifier `node` uses its value outside type syntax: call (`Runs()`), argument (`convert(Runs, x)`) or binding
+(`ctor = Runs`). Annotation, type parameter, bound, `where`, `Runs[]`, import, export and own `const` definition name
+type alone. Qualified name (`Boxes.Runs`) counts where it stands.
 """
 function value_use(node::SyntaxNode)::Bool
     child, parent = node, parent_of(node)
@@ -442,9 +442,7 @@ function value_use(node::SyntaxNode)::Bool
     # Renamed import can call alias under other name, outside `value_names`' symbol index.
     kind == "as" && return first(parts) === child
     kind in ("curly", "<:", ">:", "where", "importpath", "import", "using", "export", "public", ":") && return false
-    if kind == "::" && last(parts) === child
-        return length(parts) == 2 && converting_annotation(parent)
-    end
+    kind == "::" && last(parts) === child && return false
     kind == "ref" && first(parts) === child && return false
     grand = parent_of(parent)
     kind == "=" && first(parts) === child && !isnothing(grand) && kind_name(grand) == "const" && return false
@@ -542,6 +540,7 @@ Repair units of package aliases with `grown` struct at invariant parameter. Each
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
 Public alias or alias that code uses as value (`value_names`) gains method for old type (`builder_text`): `Runs()`,
 `ctor = Runs; ctor()` and `convert(Runs, Any[])` keep old value. Computed lookup can hide construction of private alias.
+Other alias gets no method: conversion of value outside opened type throws (`f()::Runs = []`, `Int[]`).
 Aliases that open to one type share one method. It follows first of their definitions in load order (`load_key`).
 Definition must lie in module of alias.
 `blocked`: grown names whose alias repair needs hand work, with reason as clause after fix text: method for old type

@@ -43,6 +43,7 @@ with resolvable type names. Locally bound type names in assertions prevent repai
 stay. `isa` checks keep old types and can miss grown instances. Alias repair opens `const Runs = Vector{Run}` to `Vector{<:Run}`.
 Public alias or alias with visible construction gains method for old type.
 Computed lookup of private alias can hide construction and leave it without this method.
+Alias without this method cannot convert value outside opened type: `f()::Runs = []` throws.
 Fix is manual when aliases would need two such methods of one signature: `Vector{Vector{Run}}` and
 `Vector{Vector{<:Run}}`.
 Opted-out holders keep declared field types. Their constructors can copy vectors. Later writes to original vectors
