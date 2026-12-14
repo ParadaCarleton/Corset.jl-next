@@ -219,6 +219,10 @@ end
     @test eltype(call(:as_leaves, Any[leaf])) === getglobal(fixed.mod, :Leaf)
     @test call(:as_leaves, [leaf]) == [leaf]
     @test call(:parcel, leaf).item === leaf
+    @test isempty(getglobal(fixed.mod, :NO_LEAVES))
+    # Aliases with other old types open alike: fix of `Seed` is manual, so both aliases still build.
+    @test isempty(call(:Rows))
+    @test isempty(call(:LooseRows))
     # Converting constructor keeps old call with empty untyped vector; widened bound keeps integer as integer.
     @test isempty(call(:Basket, Any[]).leaves)
     @test call(:Weighed, leaf, 1).weight === 1

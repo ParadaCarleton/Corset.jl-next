@@ -122,14 +122,16 @@ end
 
 """
 `Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
-(`manual_reason`). Field that names grown struct then turns abstract, so its struct grows too, until no struct joins.
-`written`: field writes after construction (`written_fields`).
+(`manual_reason`) or aliases of package `modules` block it (`alias_conflicts`). Field that names grown struct then
+turns abstract, so its struct grows too, until no struct joins. `written`: field writes after construction
+(`written_fields`).
 """
-function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites)::Growth
-    grown = Base.IdSet{Core.TypeName}()
+function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites, modules::AbstractVector{Module})::Growth
+    grown, blocked = Base.IdSet{Core.TypeName}(), IdDict{Core.TypeName, String}()
     converters = IdDict{SyntaxNode, Bool}()
-    # Each round adds struct, so rounds stop by struct count.
-    for _ in 0:length(structs)
+    # Each round adds struct or blocks one; block starts growth again from fewer structs, so rounds stop by struct count
+    # squared.
+    for _ in 0:((length(structs) + 1)^2)
         issues = field_issues(structs, grown)
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
@@ -139,8 +141,16 @@ function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites
             end
             isnothing(manual_reason(chosen, site, grown, written; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
         end
+        # Blocked name stays blocked: conflict that holder brings would else drop and regrow its struct each round.
+        for name in keys(blocked)
+            delete!(joined, name)
+        end
+        merge!(blocked, alias_conflicts(modules, joined))
+        for name in keys(blocked)
+            delete!(joined, name)
+        end
         # Closure over `grown` would box it: loop reassigns it.
-        issetequal(joined, grown) && return (grown = grown, issues = issues, written = written)
+        issetequal(joined, grown) && return (grown = grown, issues = issues, written = written, blocked = blocked)
         grown = joined
     end
     error("struct growth of $(length(structs)) structs reached no fixed point")
@@ -392,49 +402,105 @@ function builder_text(alias::Symbol, closed::AbstractString, type_word::Abstract
     return "(::$type_word{$name})($arguments...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
 end
 
-"""
-Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
-`const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
-Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
-keep old value. Aliases of one type share one method, since second method of same signature overwrites first.
-Other conversions to opened alias can fail for values outside opened type. Definition must lie in module of alias
-(`load_key`).
-"""
-function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
-    units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
+"""Package aliases of `modules` that open once `grown` structs grow: old type and opened type (`opened_grown`)."""
+function alias_candidates(modules::AbstractVector{Module}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}}
     candidates = @NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}[]
-    for mod in package.modules, name in names(mod; all = true)
+    isempty(grown) && return candidates
+    for mod in modules, name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
         aliased_type = getglobal(mod, name)
         (aliased_type isa DataType || aliased_type isa Union) || continue
         opened = opened_grown(aliased_type, grown)
         opened == aliased_type || push!(candidates, (mod = mod, name = name, type = aliased_type, opened = opened))
     end
-    isempty(candidates) && return units
+    return candidates
+end
+
+"""
+Grown structs that aliases of package `modules` keep from growing, with reason as clause after fix text. Aliases with
+other old types that open to one type would need two methods of one signature: `Vector{Vector{Run}}` and
+`Vector{Vector{<:Run}}`. Aliases of one type in several modules leave place of shared method unknown, since
+`load_key` orders code of one module.
+"""
+function alias_conflicts(modules::AbstractVector{Module}, grown::Base.IdSet{Core.TypeName})::IdDict{Core.TypeName, String}
+    blocked = IdDict{Core.TypeName, String}()
+    candidates = alias_candidates(modules, grown)
+    # Broadcast over `Ref{Type}`: closure over type value compiles once per value.
+    opened_types, old_types = Type[candidate.opened for candidate in candidates], Type[candidate.type for candidate in candidates]
+    for (position, candidate) in enumerate(candidates)
+        alike = opened_types .== Ref{Type}(candidate.opened)
+        # Each group of aliases that open alike counts once, at its first member.
+        findfirst(alike) == position || continue
+        members = candidates[alike]
+        aliases = join(("`$(name_text(member.name))`" for member in members), ", ")
+        reason = if !all(old_types[alike] .== Ref{Type}(candidate.type))
+            "then repair aliases $aliases by hand: they name other old types but open to one type"
+        elseif length(unique(member.mod for member in members)) > 1
+            "then repair aliases $aliases by hand: they lie in several modules, so method for old type has no known place"
+        else
+            nothing
+        end
+        isnothing(reason) && continue
+        for member in members, name in grown_names!(Core.TypeName[], member.type, grown)
+            blocked[name] = something(reason)
+        end
+    end
+    return blocked
+end
+
+"""
+Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
+`const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
+Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
+keep old value. Aliases that open to one type share one method, since second method of same signature overwrites
+first. It follows first of their definitions in load order (`load_key`). Other conversions to opened alias can fail for
+values outside opened type. Definition must lie in module of alias.
+`blocked`: grown names whose alias repair needs hand work, with reason as clause after fix text: method for old type
+has no place after first definition.
+"""
+function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::@NamedTuple{units::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}, blocked::IdDict{Core.TypeName, String}}
+    units, blocked = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], IdDict{Core.TypeName, String}()
+    candidates = alias_candidates(package.modules, grown)
+    isempty(candidates) && return (units = units, blocked = blocked)
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
-    # Old types with builder method. Broadcast over `Ref{Type}`: closure over type value compiles once per value.
-    built = Type[]
-    for candidate in candidates
+    seen = Base.IdSet{SyntaxNode}()
+    sites = @NamedTuple{candidate::Int, file::SyntaxFile, node::SyntaxNode, order::Vector{Int}, text::String, builder::String}[]
+    for (index, candidate) in enumerate(candidates)
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
         text, closed = enclosed_text(candidate.opened, mod; aliases = false), enclosed_text(aliased_type, mod; aliases = false)
         type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
         (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")
-            (node in seen || !defines_alias(mod, file, node, name, aliased_type) || isnothing(load_key(places, mod, file, node, false))) && continue
-            definition = children_of(only(children_of(node)))[2]
-            edits = [Edit(span(file, definition), text)]
-            if !any(built .== Ref{Type}(aliased_type))
-                insertion = insertion_after(file, node, [builder_text(name, closed, type_word)])
-                isnothing(insertion) && continue
-                push!(edits, something(insertion))
-                push!(built, aliased_type)
-            end
+            (node in seen || !defines_alias(mod, file, node, name, aliased_type)) && continue
+            key = load_key(places, mod, file, node, false)
+            isnothing(key) && continue
             push!(seen, node)
-            push!(units, (edits = edits, names = grown_names!(Core.TypeName[], aliased_type, grown)))
+            push!(sites, (candidate = index, file = file, node = node, order = something(key), text = text, builder = builder_text(name, closed, type_word)))
         end
     end
-    return units
+    # Growth leaves out structs with conflicting aliases (`alias_conflicts`): aliases that open alike share old type and module.
+    sort!(sites; by = site -> site.order)
+    opened_types = Type[candidates[site.candidate].opened for site in sites]
+    for (position, first_site) in enumerate(sites)
+        alike = opened_types .== Ref{Type}(opened_types[position])
+        findfirst(alike) == position || continue
+        names = grown_names!(Core.TypeName[], candidates[first_site.candidate].type, grown)
+        insertion = insertion_after(first_site.file, first_site.node, [first_site.builder])
+        if isnothing(insertion)
+            for name in names
+                blocked[name] = "then add method that builds old type of alias `$(name_text(candidates[first_site.candidate].name))` by hand"
+            end
+            continue
+        end
+        for site in sites[alike]
+            definition = children_of(only(children_of(site.node)))[2]
+            edits = [Edit(span(site.file, definition), site.text)]
+            site === first_site && push!(edits, something(insertion))
+            push!(units, (edits = edits, names = names))
+        end
+    end
+    return (units = units, blocked = blocked)
 end
 
 """
@@ -446,6 +512,11 @@ function struct_fixes(package::PackageFacts, files::AbstractVector{SyntaxFile}, 
     grown = package.growth.grown
     groups = issue_groups(package.growth.issues)
     own = IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete, grown, package.growth.written) for (node, chosen) in groups)
+    # Struct whose aliases block its growth keeps old type: fix is manual (`alias_conflicts`).
+    for (node, chosen) in groups
+        reason = get(package.growth.blocked, Base.unwrap_unionall(first(chosen).site.type).name, nothing)
+        isnothing(reason) || isempty(own[node].edits) || (own[node] = manual_fix("$(own[node].text), $reason"))
+    end
     isempty(grown) && return own
     # Struct order of issues: repairs come in same order each run.
     order, listed = SyntaxNode[], Base.IdSet{SyntaxNode}()
@@ -461,7 +532,8 @@ function struct_fixes(package::PackageFacts, files::AbstractVector{SyntaxFile}, 
             push!(get!(Vector{SyntaxNode}, holders, name), node)
         end
     end
-    annotations = [annotation_units(package, grown); alias_units(package, files, grown)]
+    aliases = alias_units(package, files, grown)
+    annotations = [annotation_units(package, grown); aliases.units]
     users = IdDict{Core.TypeName, Vector{Int}}()
     for (index, unit) in enumerate(annotations), name in unit.names
         push!(get!(Vector{Int}, users, name), index)
@@ -482,6 +554,12 @@ function struct_fixes(package::PackageFacts, files::AbstractVector{SyntaxFile}, 
                 push!(queue, names[holder])
                 push!(structs, holder)
             end
+        end
+        # Fix that grows struct with blocked alias repair is manual: half of repair would break alias.
+        reasons = unique!(String[aliases.blocked[name] for name in reached if haskey(aliases.blocked, name)])
+        if !isempty(reasons)
+            fixes[node] = manual_fix("$(fix.text), $(join(reasons, "; "))")
+            continue
         end
         indices = sort!(unique!(Int[index for name in reached for index in get(users, name, Int[])]))
         repairs = Repair[(edits = own[holder].edits, rules = FIELD_RULES) for holder in structs]

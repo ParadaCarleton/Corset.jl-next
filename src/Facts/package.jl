@@ -54,9 +54,10 @@ const FieldWrites = @NamedTuple{selectors::Set{FieldName}, computed::Bool}
 """
 Structs that struct fix gives new type parameters, and their field issues once it does (`package` stage fact).
 `grown`: struct names. `issues`: field issues with grown structs (`field_issues`), source of every struct fix.
-`written`: field writes after construction (`written_fields`).
+`written`: field writes after construction (`written_fields`). `blocked`: structs that aliases keep from growing, with
+reason as clause after fix text (`alias_conflicts`).
 """
-const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::FieldWrites}
+const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::FieldWrites, blocked::IdDict{Core.TypeName, String}}
 
 """
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
