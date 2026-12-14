@@ -8,7 +8,7 @@ export BOXRUN_PLAIN_JULIA=1 JULIA_LOAD_PATH="@:@stdlib" JULIA_PKG_PRECOMPILE_AUT
 out=$PWD/out work=/tmp/work
 mkdir -p "$out" && cp -R . "$work" && cd "$work" || { echo "COPY-EXIT 1"; exit 1; }
 for project in . test; do timeout 3600 julia --startup-file=no --project=$project -e 'using Pkg; Pkg.instantiate()' >> "$out/instantiate.log" 2>&1; echo "INSTANTIATE-EXIT $project $?"; done
-timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src --tier breaking > "$out/preview.log" 2>&1; echo "PREVIEW-EXIT $?"
+timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src > "$out/preview.log" 2>&1; echo "PREVIEW-EXIT $?"
 cp -R src src.orig
 timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset fix src --tier breaking > "$out/fix-1.log" 2>&1
 echo "FIX-PASS 1 exit $? $(grep -o 'applied [0-9]* edits' "$out/fix-1.log" | tail -1)"
