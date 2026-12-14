@@ -67,8 +67,9 @@ function workload(directory::AbstractString)::Nothing
     write(script, SAMPLE)
     commands = [["check", script, "--format", format] for format in ("text", "json", "sarif")]
     for args in [commands; [["fix", script], ["baseline", script], ["check", script], ["explain", "approx-zero"]]]
-        code = CLI.execute(args, IOBuffer(), IOBuffer(); launch = false, cache = joinpath(directory, "cache"))
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: `corset $(join(args, ' '))` exited with $code")
+        err = IOBuffer()
+        code = CLI.execute(args, IOBuffer(), err; launch = false, cache = joinpath(directory, "cache"))
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: `corset $(join(args, ' '))` exited with $code:\n$(String(take!(err)))")
     end
     isnothing(Engine.cached(script, Config.Flags(), joinpath(directory, "cache"), Base.load_path())) && error("precompile workload: cache missed sample analysis")
     # Fresh cache outside sample project: hit of first cache skips analysis, and files in project change its inputs.
