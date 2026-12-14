@@ -209,9 +209,9 @@ end
     @test call(:Box, [leaf]).items == [leaf]
     @test call(:pick_name, (leaf = leaf, count = 1)) == "oak"
     @test call(:first_rank, leaf).rank == 1
-    # Converting constructor keeps old calls: empty untyped vector, integer for float field.
+    # Converting constructor keeps old call with empty untyped vector; widened bound keeps integer as integer.
     @test isempty(call(:Basket, Any[]).leaves)
-    @test call(:Weighed, leaf, 1).weight === 1.0
+    @test call(:Weighed, leaf, 1).weight === 1
     @test call(:wrap, leaf).value === leaf
     @test call(:asserted, [leaf]) == 1
 end

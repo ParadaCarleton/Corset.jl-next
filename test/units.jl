@@ -189,7 +189,7 @@ end
 @testset "growth repairs open Vararg element containers" begin
     text = "f(groups::Vararg{Vector{Leaf}}) = length(groups)\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    definition = only(Facts.forms(file, "="))
+    definition = only(Facts.forms(file, "function"))
     argument = only(something(Facts.signature(definition)).arguments)
     edits, names = Edit[], Core.TypeName[]
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
@@ -200,7 +200,7 @@ end
 @testset "growth repairs open containers inside inline where clauses" begin
     text = "f(groups::Vector{Tuple{Leaf, T}} where T) = length(groups)\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    definition = only(Facts.forms(file, "="))
+    definition = only(Facts.forms(file, "function"))
     argument = only(something(Facts.signature(definition)).arguments)
     edits, names = Edit[], Core.TypeName[]
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])

@@ -40,7 +40,7 @@ const Ranked = @NamedTuple{leaf::Leaf, rank::Int}
 """Ranked `leaf` at first rank: call of alias builds value of alias type."""
 first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 
-"""Weighed leaf: converting constructor keeps `Weighed(leaf, 1)` working for `Float64` field."""
+"""Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""
 struct Weighed
     leaf::Leaf
     weight::Float64
