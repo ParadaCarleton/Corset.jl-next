@@ -219,7 +219,7 @@ function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing
     return nothing
 end
 
-"""Names bound by parameters, assignments, or loops within each function in `file`. Include nested bindings conservatively."""
+"""Names bound within each function in `file`. Include local bindings and static parameters of nested definitions."""
 function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
     found = IdDict{SyntaxNode, Set{Symbol}}()
     for binding in file.bindings
@@ -227,6 +227,24 @@ function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
         name = Symbol(something(identifier_name(binding.name)))
         for owner in ancestors(binding.name)
             kind_name(owner) == "function" && push!(get!(Set{Symbol}, found, owner), name)
+        end
+    end
+    for definition in forms(file, "function")
+        head = first(children_of(definition))
+        names = Symbol[]
+        while kind_name(head) in ("where", "::") && length(children_of(head)) >= 2
+            if kind_name(head) == "where"
+                for clause in children_of(head)[2:end], part in (kind_name(clause) == "braces" ? children_of(clause) : (clause,))
+                    target = kind_name(part) in ("<:", ">:") && !isempty(children_of(part)) ? first(children_of(part)) : part
+                    name = identifier_name(target)
+                    isnothing(name) || push!(names, Symbol(name))
+                end
+            end
+            head = first(children_of(head))
+        end
+        isempty(names) && continue
+        for owner in ancestors(definition)
+            kind_name(owner) == "function" && union!(get!(Set{Symbol}, found, owner), names)
         end
     end
     return found

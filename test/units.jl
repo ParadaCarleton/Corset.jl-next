@@ -321,6 +321,20 @@ end
     @test protected == ["Vector{Leaf}", "Container{GlobalLeaf}"]
 end
 
+@testset "growth repair protects static parameters of nested definitions" begin
+    text = """
+    function outer(argument)
+        inner(value::Wrapper{Leaf}, ::Type{Leaf}) where {Leaf} = value
+        return inner(argument, Real)
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    outer, inner = Facts.forms(file, "function")
+    locals = Facts.annotation_locals(file)
+    @test :Leaf in locals[outer]
+    @test :Leaf ∉ locals[inner]
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
