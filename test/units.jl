@@ -88,6 +88,16 @@ end
     rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
     follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused"))
     @test engine.followed(drop, [follow], [drop, rival]) === drop
+    waived_code = "using .Boxes:\n    IntBox # corset: allow unused-import -- keep alias\nf(x::IntBox) = x\n"
+    waived = Corset.Syntax.parse_file("f.jl", waived_code, Role.package)
+    waived_statement = Facts.span(waived, only(Facts.forms(waived, "using")))
+    waived_use = something(findlast("IntBox", waived_code))
+    waived_span = Span(waived.path, first(waived_use), last(waived_use), Precision.exact)
+    waived_import = Facts.ExplicitImport(waived_statement, [:IntBox], [(:IntBox, waived_span)])
+    external = Facts.ExternalFacts([], [], [], [], [waived_import], [])
+    facts = Facts.FactSet([waived], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, external)
+    contributor = Diagnostic(sample_finding(waived_use; fix = Fix("widen", [Edit(waived_span, "Number")], Tier.safe)), Level.deny, "test")
+    @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
 end
 
 @testset "bare using outside analyzed files gives no statement" begin

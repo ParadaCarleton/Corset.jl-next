@@ -184,10 +184,10 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
         isnothing(follow) || push!(found, follow)
     end
     isempty(found) && return leveled
-    # Probe finding at each statement: opt-out that covers it covers import rule there.
-    probes = Finding[Finding(follow.rule, :follow_up, Confidence.definite, "", Label(follow.statement, ""), Label[], "", nothing) for follow in found]
+    # Check the import edits against opt-outs of the import rule, including waivers inside a statement.
+    probes = Finding[Finding(follow.rule, :follow_up, Confidence.definite, "", Label(follow.statement, ""), Label[], "", follow.fix) for follow in found]
     names = Set(rule.name for rule in REGISTRY)
-    allowed = Set((probe.rule, probe.primary.span) for probe in first(OptOuts.apply(facts, probes, names, names)))
+    allowed = Set((probe.rule, probe.primary.span) for probe in first(OptOuts.apply(facts, probes, names, names)) if Fixes.applies(probe.fix, settings.tier))
     filter!(follow -> (follow.rule, follow.statement) in allowed, found)
     extra = Dict{Int, Vector{FollowUp}}()
     for follow in found, index in follow.contributors
