@@ -1387,6 +1387,15 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
     @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
+    for source in (
+            "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\ntotal(counts::Tally) = 0\n",
+            "total(counts::Tally) = 0\nconst Tally = Dict{Symbol, Int}\n",
+        )
+        scope = Corset.Syntax.parse_file("alias-scope.jl", source, Role.package)
+        annotation = Corset.Facts.children_of(only(Corset.Facts.forms(scope, "::")))[2]
+        names = Corset.Facts.alias_names!(Corset.Facts.WideAliases(), [scope], AliasCases, scope, annotation; planned = true)
+        @test only(names).text == "Tally" && isnothing(only(names).wide)
+    end
 end
 
 module ShadowedAny

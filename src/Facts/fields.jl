@@ -422,9 +422,9 @@ end
 """
 Alias that fix defines beside package type alias `name` (`wide_alias!`): `wider` name for `type`, its widened type,
 parsed text that stands for it before definition loads (`expression`), and `edits` that define it and aliases its
-text names.
+text names. `file` and `definition` locate the original alias.
 """
-const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}}
+const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}, file::SyntaxFile, definition::SyntaxNode}
 
 """Memo of `wide_alias!` by module and alias name; `nothing`: alias gets no wide alias."""
 const WideAliases = Dict{Tuple{Module, Symbol}, Union{Nothing, WideAlias}}
@@ -465,9 +465,25 @@ function names_type(mod::Module, text::AbstractString, type::Any, aliases::Abstr
     return !isnothing(value) && something(value) == type
 end
 
+"""Module body around `node`, or the file tree for code outside module forms."""
+function alias_body(file::SyntaxFile, node::SyntaxNode)::SyntaxNode
+    for owner in ancestors(node)
+        kind_name(owner) == "module" && return last(children_of(owner))
+    end
+    return file.tree
+end
+
+"""Whether the new alias loads first in the same file and module body as `node`."""
+function alias_precedes(wide::WideAlias, file::SyntaxFile, node::SyntaxNode)::Bool
+    wide.file === file || return false
+    owner = parent_of(wide.definition)
+    !isnothing(owner) && kind_name(owner) == "doc" && (owner = parent_of(owner))
+    return owner === alias_body(file, node) && first(wide.edits).span.first_byte < span(file, node).first_byte
+end
+
 """
 Names for alias parts of type text in `mod`: each bare identifier of `node` in `file` that holds alias. With `planned`,
-package alias that `mod` defines adds its wide alias (`wide_alias!`). Code loads aliases `node` names before `node`.
+package alias that `mod` defines adds its wide alias (`wide_alias!`) if its definition precedes use in that module.
 """
 function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}; planned::Bool)::Vector{AliasName}
     found = AliasName[]
@@ -477,7 +493,7 @@ function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, m
         push!(found, (text = String(name), type = getglobal(mod, name), wide = nothing))
         (planned && binding_owner(mod, name) === mod) || continue
         wide = wide_alias!(aliases, files, mod, name)
-        isnothing(wide) || push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
+        !isnothing(wide) && alias_precedes(wide, file, node) && push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
     end
     return found
 end
@@ -540,9 +556,10 @@ function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mo
     type = getglobal(mod, name)
     wide, wider = widened_type(type), Symbol("Abstract", name)
     (wide == type || isdefinedglobal(mod, wider)) && return nothing
-    sites = [(file, node) for file in files for node in forms(file, "const") if defines_alias(mod, file, node, name, type)]
+    sites = [(file = file, definition = node) for file in files for node in forms(file, "const") if defines_alias(mod, file, node, name, type)]
     length(sites) == 1 || return nothing
-    (file, node) = only(sites)
+    site = only(sites)
+    file, node = site.file, site.definition
     naming = type_naming(wide, mod, NO_IMPORTS)
     # Definition names only aliases that load before it.
     definition = children_of(only(children_of(node)))[2]
@@ -552,7 +569,7 @@ function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mo
     isnothing(insertion) && return nothing
     edits = unique!(Edit[insertion; [edit for alias in named.aliases for edit in alias.edits]])
     expression = inlined_aliases(Meta.parse(named.text; raise = false), named.aliases)
-    found = (name = name, wider = wider, type = wide, expression = expression, edits = edits)
+    found = (name = name, wider = wider, type = wide, expression = expression, edits = edits, file = file, definition = node)
     aliases[key] = found
     return found
 end
