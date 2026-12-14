@@ -101,6 +101,7 @@ end
     @test opened(Type{Vector{GrowthCases.Leaf}}) === Type{Vector{GrowthCases.Leaf}}
     @test opened(AbstractVector{<:Pair{GrowthCases.Leaf, Int}}) == AbstractVector{<:Pair{<:GrowthCases.Leaf, Int}}
     @test opened(Vector{Int}) === Vector{Int}
+    @test isempty(Facts.grown_names!(Core.TypeName[], Vararg, grown))
     # Field that names grown struct gets issue; `Type{Leaf}` field holds type value and passes.
     @test Facts.isa_variant(something(Facts.grown_problem(GrowthCases.Leaf, true, grown)), Facts.FieldProblem.Concrete)
     @test Facts.isa_variant(something(Facts.grown_problem(Union{Nothing, GrowthCases.Leaf}, true, grown)), Facts.FieldProblem.Concrete)

@@ -14,7 +14,7 @@ function grown_names!(found::Vector{Core.TypeName}, @nospecialize(type::Any), gr
     elseif type isa Union
         foreach(part -> grown_names!(found, part, grown), Any[type.a, type.b])
     elseif Base.isvarargtype(type)
-        grown_names!(found, type.T, grown)
+        isdefined(type, :T) && grown_names!(found, type.T, grown)
     elseif type isa DataType && type.name !== Type.body.name && type.name !== Val.body.name
         type.name in grown && !any(name -> name === type.name, found) && push!(found, type.name)
         foreach(part -> grown_names!(found, part, grown), type.parameters)
