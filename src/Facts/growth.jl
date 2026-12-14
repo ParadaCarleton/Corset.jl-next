@@ -215,7 +215,8 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         definition in walked && continue
         push!(walked, definition)
         for node in descendants(definition)
-            kind_name(node) == "::" || continue
+            # Operator token `::` is leaf of same kind: only form with type child annotates.
+            (kind_name(node) == "::" && !isempty(children_of(node))) || continue
             annotation = children_of(node)[end]
             (annotation in arguments || annotation in seen || quoted(node, definition)) && continue
             length(children_of(node)) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown) && continue

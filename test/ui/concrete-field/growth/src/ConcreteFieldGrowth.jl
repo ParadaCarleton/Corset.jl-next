@@ -57,6 +57,9 @@ wrap(leaf::Leaf)::Wrapper{Leaf} = Wrapper(leaf)
 """`leaves` as vector of leaves: typeassert never converts, so repair opens it."""
 asserted(leaves::AbstractVector)::Int = length(leaves::Vector{Leaf})
 
+"""Annotation operator as symbol: quoted `::` has no type child, so repair passes it."""
+annotation_operator()::Symbol = :(::)
+
 """Name of first leaf of `basket`: argument names `Basket` alone, which needs no repair."""
 first_name(basket::Basket)::String = first(basket.leaves).name
 
