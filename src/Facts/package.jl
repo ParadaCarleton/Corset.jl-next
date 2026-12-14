@@ -41,6 +41,12 @@ struct FieldIssue
     parameter::Symbol
 end
 
+"""
+Structs that struct fix gives new type parameters, and their field issues once it does (`package` stage fact).
+`grown`: struct names. `issues`: field issues with grown structs (`field_issues`), source of every struct fix.
+"""
+const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}}
+
 """Field that `getfield` reads: name, or position when argument type has several field lists."""
 const FieldName = Union{Symbol, Int}
 
@@ -88,6 +94,7 @@ public names reach, and sites of methods and structs package modules define in a
 `probed`: functions, types and callable objects package methods test for methods (`Probes`).
 `uses`: arguments of package methods, by position, whose uses need declared container type (`ArgumentUse`).
 `fields`: fields of `structs` whose declared type is not type parameter (`FieldIssue`).
+`growth`: structs that struct fix gives new type parameters, and field issues once it does (`Growth`).
 `keyword_bodies`: keyword body (`#f#1`) of each method in `methods` with keywords, at site of its definition. Code of
 method with keywords runs there; `methods` keeps wrapper that fills defaults.
 `world`: world age after package load. Rules look up dispatch and infer there (`matching_methods`, `invoked_method`,
@@ -102,6 +109,7 @@ struct PackageFacts
     overwrites::Vector{Tuple{MethodSite, MethodSite}}
     structs::Vector{StructSite}
     fields::Vector{FieldIssue}
+    growth::Growth
     probed::Probes
     uses::IdDict{Method, Dict{Int, ArgumentUse}}
 end

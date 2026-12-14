@@ -33,8 +33,13 @@ Rule reads `struct` forms that package code loads; struct from macro without `st
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
 stores `Int`), and code that names `Model{...}` breaks.
-Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new parameters. Bound that module cannot name
-makes fix manual too.
+Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
+parameters. Bound that module cannot name makes fix manual too.
+Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
+field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
+and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.
+Repair that other fix overlaps drops, since other fix rewrites that code. Result annotation, typed local and `isa`
+check keep old name: conversion copies, `isa` misses new instances.
 """
 module VagueField
 
@@ -47,7 +52,7 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     isnothing(package) && return Finding[]
     # One fix per struct covers its fields; each field finding carries it.
-    fixes = struct_fixes(package.fields, concrete_structs(facts.project))
+    fixes = struct_fixes(package, concrete_structs(facts.project))
     return Finding[
         finding(
             NAME, issue.site.file, issue.node; kind = :vague, confidence = Confidence.definite,

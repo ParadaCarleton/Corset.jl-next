@@ -309,10 +309,10 @@ end
 field_name(node::SyntaxNode)::Union{Nothing, String} = kind_name(node) == "var" ? identifier_name(only(children_of(node))) : identifier_name(node)
 
 """
-Fields of package `structs` whose declared type is not type parameter, in struct and field order. Concrete field of
-private struct passes.
+Fields of package `structs` whose declared type is not type parameter, in struct and field order. With `grown`
+structs (`struct_growth`), field that names one gets issue too (`grown_problem`): fix of grown struct makes it abstract.
 """
-function field_issues(structs::AbstractVector{StructSite})::Vector{FieldIssue}
+function field_issues(structs::AbstractVector{StructSite}, grown::Base.IdSet{Core.TypeName})::Vector{FieldIssue}
     found = FieldIssue[]
     for site in structs
         body = Base.unwrap_unionall(site.type)
@@ -323,7 +323,7 @@ function field_issues(structs::AbstractVector{StructSite})::Vector{FieldIssue}
             node = get(nodes, field, nothing)
             isnothing(node) && continue
             annotated = kind_name(parent_of(node)) == "::"
-            problem = field_problem(type, annotated)
+            problem = grown_problem(type, annotated, grown)
             isnothing(problem) && continue
             parameter = parameter_name(field, taken, body.name.module)
             push!(taken, parameter)
@@ -361,10 +361,13 @@ end
 """Declared type of field `issue` as source writes it: `Vector{T}`, `Int`; Julia prints `Array{T, 1}`, `Int64`."""
 written_type(issue::FieldIssue)::String = source(issue.site.file, annotation(issue))
 
-"""Bound text of new parameter for `issue` in `mod`: widened declared type; `nothing` when field has no type."""
-function bound_text(issue::FieldIssue, mod::Module)::Union{Nothing, String}
+"""
+Bound of new parameter for `issue`: widened declared type, with parameters that name `grown` structs open
+(`opened_grown`); `nothing` when field has no type.
+"""
+function bound_type(issue::FieldIssue, grown::Base.IdSet{Core.TypeName})::Any
     issue.annotated || return nothing
-    return enclosed_text(widened_type(issue.type), mod)
+    return opened_grown(widened_type(issue.type), grown)
 end
 
 """Whether `text` names type `type` in `mod`, where struct parameters `variables` are in scope: fix can write it."""
@@ -413,19 +416,15 @@ Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and 
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it. Manual for inner
 constructor, or bound that module cannot name.
 """
-function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool)::Fix
-    body = Base.unwrap_unionall(site.type)
-    mod = body.name.module
-    variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
+function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName})::Fix
+    mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
-    bounds = [bound_text(issue, mod) for issue in chosen]
+    bounds = [(type = bound_type(issue, grown); isnothing(type) ? nothing : enclosed_text(type, mod)) for issue in chosen]
     declarations = [isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for (issue, bound) in zip(chosen, bounds)]
     declared = join(("`$(source(site.file, issue.node))::$(issue.parameter)`" for issue in chosen), ", ")
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
-    inner_constructor(site.node) && return manual_fix("$text, then add parameters to `new` calls of inner constructors")
-    for (issue, bound) in zip(chosen, bounds)
-        isnothing(bound) || writable(bound, widened_type(issue.type), mod, variables) || return manual_fix("$text, after naming bound in module: Corset cannot write it")
-    end
+    reason = manual_reason(chosen, site, grown)
+    isnothing(reason) || return manual_fix("$text, $reason")
     macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
     if !isnothing(macro_edits)
         fields = join(("`$(issue.field)$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
@@ -449,15 +448,28 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
 end
 
 """
-Fix of each struct among field `issues`, by struct node: `struct_fix` of its fields, in field order. `concrete`: package
-depends on ConcreteStructs.jl (`concrete_structs`).
+Why struct fix of field `issues` of `site` must be manual, as clause after fix text; `nothing` when Corset can apply it.
+Inner constructor needs parameters in its `new` calls; bound with `grown` structs open must have name in module.
 """
-function struct_fixes(issues::AbstractVector{FieldIssue}, concrete::Bool)::IdDict{SyntaxNode, Fix}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName})::Union{Nothing, String}
+    inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
+    body = Base.unwrap_unionall(site.type)
+    mod = body.name.module
+    variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
+    for issue in issues
+        type = bound_type(issue, grown)
+        isnothing(type) || writable(enclosed_text(type, mod), type, mod, variables) || return "after naming bound in module: Corset cannot write it"
+    end
+    return nothing
+end
+
+"""Field `issues` by struct node, in field order."""
+function issue_groups(issues::AbstractVector{FieldIssue})::IdDict{SyntaxNode, Vector{FieldIssue}}
     groups = IdDict{SyntaxNode, Vector{FieldIssue}}()
     for issue in issues
         push!(get!(Vector{FieldIssue}, groups, issue.site.node), issue)
     end
-    return IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete) for (node, chosen) in groups)
+    return groups
 end
 
 """

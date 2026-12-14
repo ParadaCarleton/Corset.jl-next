@@ -1,0 +1,224 @@
+# Struct growth of `package` stage: structs that struct fix gives new type parameters, and code that names them.
+
+"""Rules whose findings carry struct fix: opt-out of either keeps struct as source writes it."""
+const FIELD_RULES = [Symbol("concrete-field"), Symbol("vague-field")]
+
+"""
+Names of `grown` structs (`struct_growth`) that `type` holds outside `Type{…}` and `Val{…}`, into `found`: struct fix
+gives each new type parameters, so its name stands for `UnionAll` once fix applies.
+"""
+function grown_names!(found::Vector{Core.TypeName}, @nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Vector{Core.TypeName}
+    isempty(grown) && return found
+    if type isa UnionAll
+        foreach(part -> grown_names!(found, part, grown), Any[type.var.lb, type.var.ub, type.body])
+    elseif type isa Union
+        foreach(part -> grown_names!(found, part, grown), Any[type.a, type.b])
+    elseif Base.isvarargtype(type)
+        grown_names!(found, type.T, grown)
+    elseif type isa DataType && type.name !== Type.body.name && type.name !== Val.body.name
+        type.name in grown && !any(name -> name === type.name, found) && push!(found, type.name)
+        foreach(part -> grown_names!(found, part, grown), type.parameters)
+    end
+    return found
+end
+
+"""Whether `type` names struct of `grown` (`grown_names!`)."""
+names_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Bool = !isempty(grown_names!(Core.TypeName[], type, grown))
+
+"""
+`type` as code needs it once struct fix gives `grown` structs new parameters: parameter of invariant type that names
+grown struct opens (`Vector{Span}` becomes `Vector{<:Span}`), inside out. `Tuple` and `Union` members stay in place.
+"""
+function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Any
+    names_grown(type, grown) || return type
+    if type isa UnionAll
+        variable = TypeVar(type.var.name, opened_grown(type.var.lb, grown), opened_grown(type.var.ub, grown))
+        return UnionAll(variable, opened_grown(type{variable}, grown))
+    end
+    type isa Union && return Union{opened_grown(type.a, grown), opened_grown(type.b, grown)}
+    Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{opened_grown(type.T, grown), type.N} : Vararg{opened_grown(type.T, grown)}
+    type <: Tuple && return Tuple{Any[opened_grown(parameter, grown) for parameter in type.parameters]...}
+    variables = TypeVar[]
+    parameters = map(type.parameters) do parameter
+        names_grown(parameter, grown) || return parameter
+        # Name starting `#` prints as `{<:Bound}`, as Julia prints anonymous parameters.
+        push!(variables, TypeVar(Symbol("#s", length(variables) + 1), opened_grown(parameter, grown)))
+        return last(variables)
+    end
+    isempty(variables) && return type
+    return foldr(UnionAll, variables; init = type.name.wrapper{parameters...})
+end
+
+"""
+`field_problem` of field `type` once struct fix gives `grown` structs new parameters: type that names one turns
+abstract (`Span`, `Union{Nothing, Span}`) or loses its values (`Some{Span}`), so field needs parameter too.
+"""
+function grown_problem(@nospecialize(type::Any), annotated::Bool, grown::Base.IdSet{Core.TypeName})::Union{Nothing, FieldProblem.Type}
+    problem = field_problem(type, annotated)
+    isnothing(problem) || return problem
+    return annotated && names_grown(type, grown) ? FieldProblem.Concrete() : nothing
+end
+
+"""
+`Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
+(`manual_reason`). Field that names grown struct then turns abstract, so its struct grows too, until no struct joins.
+"""
+function struct_growth(structs::AbstractVector{StructSite})::Growth
+    grown = Base.IdSet{Core.TypeName}()
+    # Each round adds struct, so rounds stop by struct count.
+    for _ in 0:length(structs)
+        issues = field_issues(structs, grown)
+        joined = Base.IdSet{Core.TypeName}()
+        for chosen in values(issue_groups(issues))
+            site = first(chosen).site
+            isnothing(manual_reason(chosen, site, grown)) && push!(joined, Base.unwrap_unionall(site.type).name)
+        end
+        all(name -> name in grown, joined) && length(joined) == length(grown) && return (grown = grown, issues = issues)
+        grown = joined
+    end
+    error("struct growth of $(length(structs)) structs reached no fixed point")
+end
+
+"""Names `where` clauses bind in method signature `signature`, outermost first."""
+function signature_variables(@nospecialize(signature::Type))::Dict{Symbol, TypeVar}
+    variables = Dict{Symbol, TypeVar}()
+    while signature isa UnionAll
+        variables[signature.var.name] = signature.var
+        signature = signature.body
+    end
+    return variables
+end
+
+"""
+`<:` insertions that open parameters naming `grown` structs in type syntax `node` of `file`, read in `mod` with
+`variables` in scope: before each such parameter of invariant type, inside out (`Vector{<:Vector{<:Span}}`). Parameter
+written `<:X`, or `where` variable, gets none. `Tuple`, `Union` and `Type` keep members. Grown names go into `names`.
+"""
+function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
+    parts = children_of(node)
+    kind_name(node) == "<:" && length(parts) == 1 && return opening_edits!(edits, names, mod, file, parts[1], variables, grown)
+    kind_name(node) == "curly" || return nothing
+    head = resolve_type(mod, file, parts[1])
+    (isnothing(head) || head === Type || head === Val) && return nothing
+    for parameter in parts[2:end]
+        opening_edits!(edits, names, mod, file, parameter, variables, grown)
+        invariant_head(head) || continue
+        kind_name(parameter) == "<:" && continue
+        kind_name(parameter) == "Identifier" && haskey(variables, Symbol(identifier_name(parameter))) && continue
+        value = annotation_value(mod, Meta.parse(source(file, parameter); raise = false), variables)
+        isnothing(value) && continue
+        found = grown_names!(Core.TypeName[], something(value), grown)
+        isempty(found) && continue
+        union!(names, found)
+        start = span(file, parameter).first_byte
+        push!(edits, Edit(Span(file.path, start, start - 1, Precision.exact), "<:"))
+    end
+    return nothing
+end
+
+"""Bound nodes of `where` clauses of definition head `head`: `X` of `T <: X`, outermost clause last."""
+function where_bounds(head::SyntaxNode)::Vector{SyntaxNode}
+    bounds = SyntaxNode[]
+    while kind_name(head) in ("where", "::") && length(children_of(head)) >= 2
+        if kind_name(head) == "where"
+            for clause in children_of(head)[2:end], part in (kind_name(clause) == "braces" ? children_of(clause) : [clause])
+                kind_name(part) == "<:" && length(children_of(part)) == 2 && push!(bounds, children_of(part)[2])
+            end
+        end
+        head = children_of(head)[1]
+    end
+    return bounds
+end
+
+"""
+Repair unit of each argument annotation and `where` bound of package method sites, and of each struct header bound,
+that names `grown` struct in invariant parameter: its `<:` insertions (`opening_edits!`) and grown names it holds.
+"""
+function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
+    units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
+    seen = Base.IdSet{SyntaxNode}()
+    function add!(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar})::Nothing
+        node in seen && return nothing
+        push!(seen, node)
+        edits, names = Edit[], Core.TypeName[]
+        opening_edits!(edits, names, mod, file, node, variables, grown)
+        isempty(edits) || push!(units, (edits = edits, names = names))
+        return nothing
+    end
+    for site in [package.methods; package.keyword_bodies]
+        parts = isnothing(site.node) ? nothing : signature(site.node)
+        isnothing(parts) && continue
+        variables = signature_variables(site.method.sig)
+        for argument in parts.arguments, annotation in argument_annotations(argument)
+            add!(site.method.module, site.file, annotation, variables)
+        end
+        foreach(bound -> add!(site.method.module, site.file, bound, variables), where_bounds(children_of(site.node)[1]))
+    end
+    for site in package.structs
+        body = Base.unwrap_unionall(site.type)
+        header = children_of(site.node)[1]
+        kind_name(header) == "<:" && (header = children_of(header)[1])
+        kind_name(header) == "curly" || continue
+        variables = Dict{Symbol, TypeVar}(variable.name => variable for variable in body.parameters if variable isa TypeVar)
+        for parameter in children_of(header)[2:end]
+            kind_name(parameter) == "<:" && length(children_of(parameter)) == 2 && add!(body.name.module, site.file, children_of(parameter)[2], variables)
+        end
+    end
+    return units
+end
+
+"""
+Fix of each struct among `package` growth issues, by struct node: `struct_fix` of its fields in field order, in world
+where `grown` structs have new parameters. Fix carries repairs of code its struct grows: struct unit of each struct
+whose field names it, in turn, and annotation unit of each annotation that names one of them (`annotation_units`).
+`concrete`: package depends on ConcreteStructs.jl (`concrete_structs`).
+"""
+function struct_fixes(package::PackageFacts, concrete::Bool)::IdDict{SyntaxNode, Fix}
+    grown = package.growth.grown
+    groups = issue_groups(package.growth.issues)
+    own = IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site, concrete, grown) for (node, chosen) in groups)
+    isempty(grown) && return own
+    # Struct order of issues: repairs come in same order each run.
+    order, listed = SyntaxNode[], Base.IdSet{SyntaxNode}()
+    for issue in package.growth.issues
+        issue.site.node in listed || (push!(listed, issue.site.node); push!(order, issue.site.node))
+    end
+    # Struct whose field names grown struct grows with it: holders by grown name.
+    holders, names = IdDict{Core.TypeName, Vector{SyntaxNode}}(), IdDict{SyntaxNode, Core.TypeName}()
+    for node in order
+        names[node] = Base.unwrap_unionall(first(groups[node]).site.type).name
+        isempty(own[node].edits) && continue
+        for issue in groups[node], name in grown_names!(Core.TypeName[], issue.type, grown)
+            push!(get!(Vector{SyntaxNode}, holders, name), node)
+        end
+    end
+    annotations = annotation_units(package, grown)
+    users = IdDict{Core.TypeName, Vector{Int}}()
+    for (index, unit) in enumerate(annotations), name in unit.names
+        push!(get!(Vector{Int}, users, name), index)
+    end
+    fixes = IdDict{SyntaxNode, Fix}()
+    for node in order
+        fix = own[node]
+        if isempty(fix.edits)
+            fixes[node] = fix
+            continue
+        end
+        # Breadth first from own struct: each struct that holds reached struct grows too.
+        reached, queue, structs = Base.IdSet{Core.TypeName}([names[node]]), [names[node]], SyntaxNode[]
+        while !isempty(queue)
+            for holder in get(holders, popfirst!(queue), SyntaxNode[])
+                names[holder] in reached && continue
+                push!(reached, names[holder])
+                push!(queue, names[holder])
+                push!(structs, holder)
+            end
+        end
+        indices = sort!(unique!(Int[index for name in reached for index in get(users, name, Int[])]))
+        repairs = Repair[(edits = own[holder].edits, rules = FIELD_RULES) for holder in structs]
+        append!(repairs, Repair[(edits = annotations[index].edits, rules = Symbol[]) for index in indices])
+        owner = source(first(groups[node]).site.file, definition_name(node))
+        fixes[node] = isempty(repairs) ? fix : Fix("$(fix.text); repair package code that names `$owner`", fix.edits, fix.tier, repairs)
+    end
+    return fixes
+end

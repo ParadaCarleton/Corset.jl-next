@@ -11,11 +11,11 @@ overlap(left::Edit, right::Edit)::Bool =
 applies(fix::Union{Nothing, Fix}, tier::Tier.T)::Bool = !isnothing(fix) && fix.tier <= (tier == Tier.manual ? Tier.breaking : tier)
 
 """
-Edits of `findings` in every file whose fix tier is at most `tier`; `manual` fixes never apply.
+Main edits of `findings` in every file whose fix tier is at most `tier`; `manual` fixes never apply.
 Fix whose edits overlap other edit chosen earlier, in any file, is skipped whole; next fix run applies it.
 Equal edits apply once: two fixes, or one, can add same import, or carry same edit of other finding.
 """
-function applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit}
+function chosen_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit}
     chosen = Edit[]
     for finding in findings
         applies(finding.fix, tier) || continue
@@ -27,6 +27,34 @@ function applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vect
     end
     return chosen
 end
+
+"""
+`findings` with repairs of each fix joined to its edits. Main edits come first, as `chosen_edits` picks them. Then, in
+finding order, each repair unit of chosen fix joins when no edit of it overlaps other chosen edit; overlapping unit
+drops whole, since other fix rewrites that code. Fix outside chosen edits loses its repairs.
+"""
+function repaired(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Finding}
+    any(finding -> !isnothing(finding.fix) && !isempty(finding.fix.repairs), findings) || return findings
+    chosen = chosen_edits(findings, tier)
+    return map(findings) do finding
+        fix = finding.fix
+        (isnothing(fix) || isempty(fix.repairs)) && return finding
+        edits = copy(fix.edits)
+        if applies(fix, tier) && all(edit -> edit in chosen, fix.edits)
+            for unit in fix.repairs
+                any(edit -> !(edit in chosen) && any(other -> overlap(edit, other), chosen), unit.edits) && continue
+                for edit in unit.edits
+                    edit in chosen || push!(chosen, edit)
+                    edit in edits || push!(edits, edit)
+                end
+            end
+        end
+        return Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, Fix(fix.text, edits, fix.tier))
+    end
+end
+
+"""Edits of `findings` that fix run applies at `tier`: `chosen_edits` of findings with their repairs joined (`repaired`)."""
+applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit} = chosen_edits(repaired(findings, tier), tier)
 
 """`text` of one file with its `edits` applied. Overlapping edits throw: two fixes would fight over same bytes."""
 function apply_edits(text::AbstractString, edits::AbstractVector{Edit})::String

@@ -70,6 +70,12 @@ function diagnostics(findings::AbstractVector{Finding}, settings::Settings)::Vec
     return reported
 end
 
+"""`leveled` with repairs of each fix joined to its edits (`Fixes.repaired`), as fix run at tier of `settings` applies them."""
+function repaired(leveled::Vector{Diagnostic}, settings::Settings)::Vector{Diagnostic}
+    findings = Fixes.repaired([diagnostic.finding for diagnostic in leveled], settings.tier)
+    return [Diagnostic(finding, diagnostic.level, diagnostic.source) for (finding, diagnostic) in zip(findings, leveled)]
+end
+
 """Whether text of `edit` names `name` bare: outside dotted names, as code that uses import of `name` does."""
 names_bare(edit::Edit, name::Symbol)::Bool = occursin(Regex("(?<![\\w!.])\\Q$name\\E(?![\\w!])"), edit.replacement)
 
@@ -448,7 +454,7 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     facts = FactSet(sources.files, sources.entries, settings.bans, sources.project, loaded.facts, inference, effects, lifecycle, external)
     checked = Set(rule.name for rule in REGISTRY if Facts.built(facts, rule.stage))
     kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")
-    leveled = import_follow_ups(facts, diagnostics(kept, settings), settings)
+    leveled = import_follow_ups(facts, repaired(diagnostics(kept, settings), settings), settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
     checks = [

@@ -744,14 +744,16 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
             continue
         end
         mod, home = site.method.module, Base.moduleroot(site.method.module)
-        naming = enclosed_naming(wide, mod, get!(() -> loadable_packages(facts.project, home), memos.loadable, home))
+        # Text opens parameters that name structs struct fix grows: it replaces repair of this annotation.
+        shown = opened_grown(wide, facts.package.growth.grown)
+        naming = enclosed_naming(shown, mod, get!(() -> loadable_packages(facts.project, home), memos.loadable, home))
         # Alias names stand for parts of text; manual fix names no wide alias, since it defines none.
         aliases = Facts.alias_names!(memos.aliases, mod, site.file, annotation)
-        named = Facts.aliased_naming(naming, wide, mod, aliases, variables)
-        plain = isempty(named.aliases) ? named.text : Facts.aliased_naming(naming, wide, mod, filter(alias -> isnothing(alias.wide), aliases), variables).text
+        named = Facts.aliased_naming(naming, shown, mod, aliases, variables)
+        plain = isempty(named.aliases) ? named.text : Facts.aliased_naming(naming, shown, mod, filter(alias -> isnothing(alias.wide), aliases), variables).text
         (wider, imports) = (named.text, named.imports)
         # Fix text must name widened type in module (`const Number = 1`, `baremodule` break it) after its imports.
-        fits = Facts.names_type(mod, wider, wide, named.aliases, imports, variables)
+        fits = Facts.names_type(mod, wider, shown, named.aliases, imports, variables)
         # One-line module has no line for import.
         placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
         type = item.unknown || !placed || !fits ? nothing : wide

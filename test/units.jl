@@ -11,6 +11,14 @@ using Test: @test, @testset, @test_throws, LogRecord, TestLogger
 
 include("helpers.jl")
 
+"""Structs for growth tests: `Leaf` stands for struct that struct fix gives type parameters."""
+module GrowthCases
+    """Struct that grows."""
+    struct Leaf
+        name::String
+    end
+end
+
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
 function sample_finding(bytes::UnitRange{Int}; precision = Precision.exact, causes = Label[], fix = nothing)::Finding
     return Finding(
@@ -51,6 +59,53 @@ end
     # Equal insertion twice in one fix applies once.
     twice = Fix("t", [edit(1, 0, "using A\n"), edit(5, 7, "y"), edit(1, 0, "using A\n")], Tier.likely)
     @test Corset.Fixes.applicable_edits([sample_finding(5:7; fix = twice)], Tier.likely) == [edit(1, 0, "using A\n"), edit(5, 7, "y")]
+end
+
+@testset "repairs join chosen fix" begin
+    edit(first, last, replacement) = Edit(Span("f.jl", first, last, Precision.exact), replacement)
+    unit(edits::Edit...; rules::Vector{Symbol} = Symbol[]) = (edits = Edit[edits...], rules = rules)
+    grows = Fix("t", [edit(2, 3, "XY")], Tier.breaking, [unit(edit(10, 9, "<:")), unit(edit(20, 19, "<:"), edit(30, 29, "<:"))])
+    # Unit that no chosen edit overlaps joins main edits of its fix.
+    @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix = grows)], Tier.breaking) == [edit(2, 3, "XY"), edit(10, 9, "<:"), edit(20, 19, "<:"), edit(30, 29, "<:")]
+    # Other fix rewrites code of unit: unit drops whole, later in finding order too; other unit still joins.
+    rival = Fix("t", [edit(25, 32, "AbstractVector{<:Span}")], Tier.likely)
+    @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix = grows), sample_finding(25:25; fix = rival)], Tier.breaking) == [edit(2, 3, "XY"), edit(10, 9, "<:"), edit(25, 32, "AbstractVector{<:Span}")]
+    # Unit equal to edit of other fix joins: equal edits apply once.
+    carried = Fix("t", [edit(10, 9, "<:")], Tier.likely)
+    @test Corset.Fixes.applicable_edits([sample_finding(5:5; fix = carried), sample_finding(1:1; fix = grows)], Tier.breaking) == [edit(10, 9, "<:"), edit(2, 3, "XY"), edit(20, 19, "<:"), edit(30, 29, "<:")]
+    # Fix that run skips, by overlap or by tier, carries no unit.
+    blocker = Fix("t", [edit(1, 2, "x")], Tier.safe)
+    @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix = blocker), sample_finding(1:1; fix = grows)], Tier.breaking) == [edit(1, 2, "x")]
+    @test isempty(Corset.Fixes.applicable_edits([sample_finding(1:1; fix = grows)], Tier.likely))
+    # Repaired finding shows units among its edits and carries no repair left.
+    shown = only(Corset.Fixes.repaired([sample_finding(1:1; fix = grows)], Tier.breaking)).fix
+    @test isempty(shown.repairs) && length(shown.edits) == 4
+    # Opt-out of rule of unit drops it; opt-out of other rule keeps it.
+    kept = unit(edit(40, 39, "<:"); rules = [:field])
+    held = Fix("t", [edit(1, 0, "@concrete ")], Tier.breaking, [kept, unit(edit(50, 49, "<:"))])
+    optouts(rule::Symbol) = Dict("f.jl" => [Corset.OptOuts.OptOut([rule], 35:36, 38:45)])
+    @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:field)).fix).repairs == [unit(edit(50, 49, "<:"))]
+    @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:other)).fix).repairs == held.repairs
+end
+
+@testset "grown structs open invariant parameters" begin
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    opened(type) = Facts.opened_grown(type, grown)
+    @test opened(GrowthCases.Leaf) === GrowthCases.Leaf
+    @test opened(Vector{GrowthCases.Leaf}) == Vector{<:GrowthCases.Leaf}
+    @test opened(Vector{Vector{GrowthCases.Leaf}}) == Vector{<:Vector{<:GrowthCases.Leaf}}
+    @test opened(Dict{String, GrowthCases.Leaf}) == Dict{String, <:GrowthCases.Leaf}
+    # Covariant members stay in place, and `Type` holds type value.
+    @test opened(Tuple{GrowthCases.Leaf, Vector{GrowthCases.Leaf}}) == Tuple{GrowthCases.Leaf, Vector{<:GrowthCases.Leaf}}
+    @test opened(Union{Nothing, Vector{GrowthCases.Leaf}}) == Union{Nothing, Vector{<:GrowthCases.Leaf}}
+    @test opened(Type{Vector{GrowthCases.Leaf}}) === Type{Vector{GrowthCases.Leaf}}
+    @test opened(AbstractVector{<:Pair{GrowthCases.Leaf, Int}}) == AbstractVector{<:Pair{<:GrowthCases.Leaf, Int}}
+    @test opened(Vector{Int}) === Vector{Int}
+    # Field that names grown struct gets issue; `Type{Leaf}` field holds type value and passes.
+    @test Facts.isa_variant(something(Facts.grown_problem(GrowthCases.Leaf, true, grown)), Facts.FieldProblem.Concrete)
+    @test Facts.isa_variant(something(Facts.grown_problem(Union{Nothing, GrowthCases.Leaf}, true, grown)), Facts.FieldProblem.Concrete)
+    @test isnothing(Facts.grown_problem(Type{GrowthCases.Leaf}, true, grown))
+    @test isnothing(Facts.grown_problem(GrowthCases.Leaf, true, Base.IdSet{Core.TypeName}()))
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
