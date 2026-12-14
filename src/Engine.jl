@@ -143,12 +143,16 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
     return (contributors = sort!(unique!(contributors)), statement = whole, rule = rule, fix = fix, reason = reason)
 end
 
-"""`diagnostic` whose fix also applies import fixes of `follows`, with fixes of their other contributors in `leveled`."""
+"""Attach import fixes in `follows` and their contributors. Keep the original diagnostic if the combined edits conflict."""
 function followed(diagnostic::Diagnostic, follows::AbstractVector{FollowUp}, leveled::AbstractVector{Diagnostic})::Diagnostic
     finding, own = diagnostic.finding, something(diagnostic.finding.fix)
     fixes = Fix[own; [follow.fix for follow in follows]; [something(leveled[index].finding.fix) for follow in follows for index in follow.contributors]]
+    edits = unique!(Edit[edit for each in fixes for edit in each.edits])
+    for index in eachindex(edits), prior in 1:(index - 1)
+        Fixes.overlap(edits[index], edits[prior]) && return diagnostic
+    end
     text = join([own.text; ["$(follow.reason): $(follow.fix.text)" for follow in follows]], "; ")
-    fix = Fix(text, unique!(Edit[edit for each in fixes for edit in each.edits]), maximum(each.tier for each in fixes))
+    fix = Fix(text, edits, maximum(each.tier for each in fixes))
     return Diagnostic(Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, fix), diagnostic.level, diagnostic.source)
 end
 

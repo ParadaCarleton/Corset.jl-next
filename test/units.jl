@@ -85,6 +85,9 @@ end
     @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], sole, settings))
     safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
     @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, safe))
+    rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
+    follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused"))
+    @test engine.followed(drop, [follow], [drop, rival]) === drop
 end
 
 @testset "bare using outside analyzed files gives no statement" begin
