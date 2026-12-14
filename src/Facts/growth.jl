@@ -219,6 +219,25 @@ function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing
     return nothing
 end
 
+"""Names bound by parameters, assignments, or loops within each function in `file`. Include nested bindings conservatively."""
+function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
+    found = IdDict{SyntaxNode, Set{Symbol}}()
+    for binding in file.bindings
+        binding.kind in (BindingKind.parameter, BindingKind.assignment, BindingKind.loop) || continue
+        name = Symbol(something(identifier_name(binding.name)))
+        for owner in ancestors(binding.name)
+            kind_name(owner) == "function" && push!(get!(Set{Symbol}, found, owner), name)
+        end
+    end
+    return found
+end
+
+"""Whether type syntax at `node` can read a local binding instead of a module binding."""
+function reads_annotation_local(file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{Symbol})::Bool
+    isempty(locals) && return false
+    return any(in(locals), type_identifiers(Meta.parse(source(file, node); raise = false)))
+end
+
 """
 Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds, struct
 header bounds, and `::` annotations in method bodies: result annotation and typed local open unless old type converts
@@ -236,6 +255,8 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         return nothing
     end
     walked = Base.IdSet{SyntaxNode}()
+    local_index = Dict{String, IdDict{SyntaxNode, Set{Symbol}}}()
+    no_locals = Set{Symbol}()
     for site in [package.methods; package.keyword_bodies]
         parts = isnothing(site.node) ? nothing : signature(site.node)
         isnothing(parts) && continue
@@ -249,10 +270,15 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         foreach(bound -> add!(mod, site.file, bound, variables), where_bounds(children_of(definition)[1]))
         definition in walked && continue
         push!(walked, definition)
+        locals = get!(local_index, site.file.path) do
+            annotation_locals(site.file)
+        end
+        bindings = get(locals, definition, no_locals)
         visit_annotations(definition, 0) do node
             parts = children_of(node)
             annotation = last(parts)
             (annotation in arguments || annotation in seen) && return nothing
+            reads_annotation_local(site.file, annotation, bindings) && return nothing
             length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown, site.method.sig, package.world) && return nothing
             add!(mod, site.file, annotation, variables)
         end

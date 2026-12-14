@@ -298,6 +298,24 @@ end
     @test visited == ["value::Vector{Leaf}"]
 end
 
+@testset "growth repair protects locally bound annotation types" begin
+    text = """
+    function checked(Leaf, values)
+        local Container = Vector
+        return (values::Vector{Leaf}, values::Container{GlobalLeaf}, values::Other.Leaf)
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "function"))
+    bindings = Facts.annotation_locals(file)[definition]
+    protected = String[]
+    Facts.visit_annotations(definition, 0) do node
+        annotation = last(Facts.children_of(node))
+        Facts.reads_annotation_local(file, annotation, bindings) && push!(protected, Facts.source(file, annotation))
+    end
+    @test protected == ["Vector{Leaf}", "Container{GlobalLeaf}"]
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
