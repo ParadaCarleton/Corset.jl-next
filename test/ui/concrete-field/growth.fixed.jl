@@ -33,15 +33,13 @@ leaf_names(holders::AbstractVector{<:Holder})::Vector{String} = [holder.leaf.nam
 """Pick of one leaf: code builds it from literal, so repair opens alias to take grown leaves."""
 const Pick = NamedTuple{(:leaf, :count), <:Tuple{Leaf, Int64}}
 
-(::Type{Pick})(arguments...; keywords...)::Pick = (@NamedTuple{leaf::Leaf, count::Int64})(arguments...; keywords...)
-
 """Name of leaf of `pick`: alias argument takes literal with grown leaf."""
 pick_name(pick::Pick)::String = pick.leaf.name
 
 """Ranked leaf: repair opens alias and adds method that builds old type."""
 const Ranked = NamedTuple{(:leaf, :rank), <:Tuple{Leaf, Int64}}
 
-(::Type{Ranked})(arguments...; keywords...)::Ranked = (@NamedTuple{leaf::Leaf, rank::Int64})(arguments...; keywords...)
+(::Type{Ranked})(arguments::Any...; keywords...)::Ranked = (@NamedTuple{leaf::Leaf, rank::Int64})(arguments...; keywords...)
 
 """Ranked `leaf` at first rank: call of alias builds value of alias type."""
 first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
@@ -49,7 +47,7 @@ first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 """Leaves in order: repair opens alias, so vectors of grown leaves pass its annotations."""
 const Leaves = Vector{<:Leaf}
 
-(::Type{Leaves})(arguments...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)
+(::Type{Leaves})(arguments::Any...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)
 
 """No leaves, built at load: method for old type must follow `Leaves`, though `Foliage` comes first by name."""
 const NO_LEAVES = Leaves()
@@ -92,7 +90,7 @@ export LeafParcel
 """Exported alias: Julia can print `Parcel{Leaf}` by this name, so method that builds old type prints it in full."""
 const LeafParcel = Parcel{<:Leaf}
 
-(::Type{LeafParcel})(arguments...; keywords...)::LeafParcel = (Parcel{Leaf})(arguments...; keywords...)
+(::Type{LeafParcel})(arguments::Any...; keywords...)::LeafParcel = (Parcel{Leaf})(arguments...; keywords...)
 
 """Parcel of `leaf`: call of exported alias builds old type."""
 parcel(leaf::Leaf)::LeafParcel = LeafParcel(leaf)
@@ -100,7 +98,7 @@ parcel(leaf::Leaf)::LeafParcel = LeafParcel(leaf)
 """Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""
 @concrete struct Weighed
     leaf <: Leaf
-    weight <: Number
+    weight <: Real
 end
 
 """Wrapper with no `convert` between its parameterizations."""

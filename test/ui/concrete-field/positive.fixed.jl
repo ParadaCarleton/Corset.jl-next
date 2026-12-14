@@ -4,7 +4,7 @@
 module ConcreteFieldPositive
 
 """Model with concrete number, container, string and optional fields."""
-struct Model{R2 <: Number, C <: Number, L <: AbstractString, W <: AbstractVector{<:Number}, F <: Union{Nothing, Number}}
+struct Model{R2 <: Real, C <: Integer, L <: AbstractString, W <: AbstractVector{<:Real}, F <: Union{Nothing, Real}}
     rate::R2
     count::C
     label::L
@@ -13,7 +13,7 @@ struct Model{R2 <: Number, C <: Number, L <: AbstractString, W <: AbstractVector
 end
 
 """Holder whose container field wraps type parameter; abstract `scale` takes `S`, so field `s` takes `S2`."""
-mutable struct Holder{T, I <: AbstractArray{T, 1}, S <: Real, S2 <: AbstractDict{<:AbstractString, <:Number}}
+mutable struct Holder{T, I <: AbstractArray{T, 1}, S <: Real, S2 <: AbstractDict{<:AbstractString, <:Integer}}
     items::I
     scale::S
     s::S2
@@ -23,7 +23,7 @@ end
 const R = Symbol
 
 """Mutable struct with `const` concrete field, and leaf field through alias."""
-mutable struct Tagged{R2 <: Number}
+mutable struct Tagged{R2 <: Real}
     name::R
     const rate::R2
 end
@@ -42,13 +42,13 @@ struct Stopwatch{T}
 end
 
 """Sample whose escaped fields report by name; `var"1count"` gets parameter `F`, since `1` names no parameter."""
-struct Sample{R2 <: Number, F <: Number}
+struct Sample{R2 <: Real, F <: Integer}
     var"rate"::R2
     var"1count"::F
 end
 
 """Struct whose `Pair` field has concrete parameters, and field of `DataType`, which widens to `Type`."""
-struct Entry{P <: Pair{<:Number, <:AbstractString}, K <: Type}
+struct Entry{P <: Pair{<:Integer, <:AbstractString}, K <: Type}
     pair::P
     kind::K
 end
@@ -65,7 +65,7 @@ function users!(lazy::Lazy)::Vector{Int}
 end
 
 """Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
-mutable struct Counter{T <: Number}
+mutable struct Counter{T <: Integer}
     @atomic ticks::T
 end
 

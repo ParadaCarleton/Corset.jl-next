@@ -7,22 +7,22 @@ export scale, encode, total, middle, weighted, present, rows, absolute, Point, p
 public counted, sizes, members, mean
 
 """Scaled copy of values."""
-scale(values::AbstractVector{<:Number}, factor::Number) = values .* factor
+scale(values::AbstractVector{<:Real}, factor::Real) = values .* factor
 
 """Bytes, characters, text and C integers widen too; `Bool` flag passes."""
-encode(flag::Bool, byte::Number, letter::AbstractChar, text::AbstractString, code::Number) = (flag, byte, letter, text, code)
+encode(flag::Bool, byte::Integer, letter::AbstractChar, text::AbstractString, code::Integer) = (flag, byte, letter, text, code)
 
 """Sum of counts."""
-total(counts::AbstractDict{<:AbstractString, <:Number}) = sum(values(counts))
+total(counts::AbstractDict{<:AbstractString, <:Integer}) = sum(values(counts))
 
 """Midpoint of two integers."""
-middle(low::Number, high::Number) = (low + high) / 2
+middle(low::Integer, high::Real) = (low + high) / 2
 
 """Half sum of pair, times weight."""
-weighted(pair::NTuple{2, Float64}; weight::Number = 1.0f0) = weight * sum(pair) / 2
+weighted(pair::NTuple{2, Float64}; weight::Real = 1.0f0) = weight * sum(pair) / 2
 
 """Whether value is present."""
-present(value::Union{Nothing, Number}) = value !== nothing
+present(value::Union{Nothing, Real}) = value !== nothing
 
 """Row count of grid."""
 rows(grid::AbstractMatrix{<:Real}) = size(grid, 1)
@@ -40,23 +40,23 @@ const AbstractExactReals = AbstractVector{<:Real}
 first_real(values::AbstractExactReals) = first(values)
 
 """Sum of absolute values."""
-absolute(values::AbstractVector{<:Number}) = sum(abs, values)
+absolute(values::AbstractVector{<:Real}) = sum(abs, values)
 
 """Count plus start; two methods, one report per annotation."""
-counted(items::AbstractVector{<:Number}, start::Number = 0) = start + length(items)
+counted(items::AbstractVector{<:Integer}, start::Integer = 0) = start + length(items)
 
 """Point in plane; inner constructor takes only `Float64`."""
 struct Point
     x::Float64
     y::Float64
-    Point(x::Number, y::Number) = new(x, y)
+    Point(x::Real, y::Real) = new(x, y)
 end
 
 """Member count of vector or set."""
 members(collection::Union{AbstractSet, AbstractVector}) = length(collection)
 
 """Mean of values with float elements."""
-mean(values::AbstractVector{<:Number}) = sum(values) / length(values)
+mean(values::AbstractVector{<:Real}) = sum(values) / length(values)
 
 """Power of base; widened method would overlap `Integer` method, so call `power(2, 3)` becomes ambiguous."""
 power(base::Float64, exponent::Int) = base^exponent
@@ -67,24 +67,24 @@ code(value::Int8) = 1
 code(value::Int) = 2
 
 """Rounded value; widened `Float64` method nests `Integer` method, so dispatch keeps both."""
-rounded(value::Number) = round(Int, value)
+rounded(value::Real) = round(Int, value)
 rounded(value::Integer) = value
 
 """Length of values; private helper takes only `Vector{Float64}`, so public function does too."""
 forwarded(values) = forwarded_length(values)
-forwarded_length(values::AbstractVector{<:Number}) = length(values)
+forwarded_length(values::AbstractVector{<:Real}) = length(values)
 
 """Private helper."""
-helper(x::Number) = 2x
+helper(x::Real) = 2x
 
 """Private struct; its constructor takes only `Float64`."""
 struct Hidden
     value::Float64
-    Hidden(value::Number) = new(value)
+    Hidden(value::Real) = new(value)
 end
 
 """Lengths of named groups."""
-sizes(groups::AbstractDict{Symbol, <:AbstractVector{<:Number}}) = Dict(name => length(group) for (name, group) in groups)
+sizes(groups::AbstractDict{Symbol, <:AbstractVector{<:Real}}) = Dict(name => length(group) for (name, group) in groups)
 
 """Half of float, else zero; widened private `halved` would change `applicable` answer, so fix is manual."""
 halve(x) = Base.applicable(halved, x) ? halved(x) : 0
@@ -123,7 +123,7 @@ doubled(x) = applicable(doubler, x) ? doubler(x) : 0
 
 
 """Count as float; result annotation converts number by value, so `Real` caller fits."""
-as_float(count::Number)::Float64 = count
+as_float(count::Real)::Float64 = count
 
 """Appends one; resized argument widens container, element type stays."""
 appended(items::AbstractVector{Float64}) = push!(items, 1.0)
@@ -132,7 +132,7 @@ appended(items::AbstractVector{Float64}) = push!(items, 1.0)
 appended_bound(items::AbstractVector{<:Float64}) = push!(items, 1.0)
 
 """Appends zero to each row; rows and outer container widen."""
-function padded(rows::AbstractVector{<:AbstractVector{<:Number}})
+function padded(rows::AbstractVector{<:AbstractVector{<:Real}})
     for row in rows
         push!(row, 0.0)
     end
@@ -154,15 +154,19 @@ forward_into(items::AbstractVector{Any}) = collect_into(items, (1, 2))
 
 """Float vector under alias name; both methods widen to same signature, so fixes are manual."""
 const FloatValues = Vector{Float64}
-aliased(values::FloatValues, factor::Float64) = factor
+
+"""Wide form of `FloatValues` for argument annotations."""
+const AbstractFloatValues = AbstractVector{<:Real}
+
+aliased(values::AbstractFloatValues, factor::Float64) = factor
 aliased(values::AbstractVector{Float64}, factor::Int) = factor
 
 """Shapes values; fixed signature keeps literals, `where` and method variables."""
-shaped(cell::Ref{<:Number}, mode::Tuple{Val{:fast}, AbstractMatrix{<:Number}}, pair::Tuple{Number, T}, table::AbstractDict{<:Number, <:Ref{U} where U<:Integer}) where {T} = pair
+shaped(cell::Ref{<:Real}, mode::Tuple{Val{:fast}, AbstractMatrix{<:Real}}, pair::Tuple{Real, T}, table::AbstractDict{<:Real, <:Ref{U} where U<:Integer}) where {T} = pair
 
 """Picks first; both methods widen to `Tuple{Number, Val{2}}`, so fixes are manual."""
-picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
-picked(pair::Tuple{Int, Val{2}}) = pair[1]
+picked(pair::Tuple{Real, Val{2}}) = pair[1]
+picked(pair::Tuple{Integer, Val{2}}) = pair[1]
 
 """Zeroes bytes, gives empty integers."""
 pick(bytes::Vector{UInt8}) = (fill!(bytes, 0x00); Int[])
@@ -180,8 +184,8 @@ end
 
 TagType = Int
 """Tags pair; signature holds `Int`, which `TagType` names at definition; `Tuple` head rules out `Vararg`."""
-tupled(pair::Tuple{TagType, Float64}) = :tagged
-tupled(pair::Tuple{Signed, Int}) = :signed
+tupled(pair::Tuple{Integer, Real}) = :tagged
+tupled(pair::Tuple{Signed, Integer}) = :signed
 
 """Scales count; `factor` fix makes `scaled(1, "x", 1)` ambiguous, so fixes are manual."""
 scaled(count::Int, label::String, factor::Float64) = count
@@ -199,16 +203,16 @@ sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = 
 module NoNumber
 const Number = 1
 """First item."""
-first_number(items::AbstractVector{<:Core.Number}) = first(items)
+first_number(items::AbstractVector{<:Real}) = first(items)
 """Keyword count."""
-counted(; count::Core.Number = 1) = count
+counted(; count::Integer = 1) = count
 end
 
 """Module whose `AbstractVector` names no type: fix names `Base.AbstractVector`."""
 module NoVector
 const AbstractVector = 1
 """First item."""
-first_item(items::Base.AbstractVector{<:Number}) = first(items)
+first_item(items::Base.AbstractVector{<:Real}) = first(items)
 end
 
 """First item; `where` inside annotation widens too."""
@@ -227,14 +231,14 @@ module Marked
 using Dates: Dates
 # corset: allow overspecified-type -- fixture keeps day count narrow
 """Day count as given."""
-count_of(day::Number) = day
+count_of(day::Integer) = day
 using Dates: Date
 """Empty holder for day."""
 holder_of(day::Dates.AbstractTime) = 0
 end
 
 """Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
-pair_sum(pair::NamedTuple{(:a, :b), <:Tuple{Number, Number}}) = pair.a + pair.b
+pair_sum(pair::NamedTuple{(:a, :b), <:Tuple{Integer, Integer}}) = pair.a + pair.b
 
 """Mark with labeled subtype; `Mark` lacks field `value` that body reads, so fix keeps `Labeled` and widens parameter."""
 abstract type Mark end
@@ -243,13 +247,13 @@ struct Labeled{T} <: Mark
     value::T
 end
 """Value of label."""
-label_value(labeled::Labeled{<:Number}) = labeled.value
+label_value(labeled::Labeled{<:Real}) = labeled.value
 
 """Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
 tabled(pairs::Pair{<:AbstractString}...) = Dict(pairs)
 
 """Pair of floats as fixed-count vararg; fix widens element type and keeps count."""
-paired(xs::Vararg{Number, 2}) = xs
+paired(xs::Vararg{Real, 2}) = xs
 
 OneFloat = Vararg{Float64, 1}
 """Packs one float into tuple; `OneFloat` is not constant and holds `Vararg`, so fix is manual."""
@@ -267,13 +271,13 @@ greeted(name::AbstractString) = greeting(name)
 greeting(name::AbstractString) = "hello " * name
 
 """Framed bytes; keyword body holds `IOBuffer` call, so fix keeps `UInt8`."""
-framed(bytes::Vector{UInt8}; width::Number = 1) = (IOBuffer(bytes), width)
+framed(bytes::Vector{UInt8}; width::Integer = 1) = (IOBuffer(bytes), width)
 
 """Buffer of keyword bytes; keyword body passes them to `IOBuffer`, so fix keeps `UInt8`."""
 keyed_buffer(; bytes::AbstractVector{UInt8} = UInt8[]) = IOBuffer(bytes)
 
 """Bytes as given; widened method returns wider type, so caller `open_bytes` passes."""
-pass_bytes(bytes::AbstractVector{<:Number}) = bytes
+pass_bytes(bytes::AbstractVector{<:Integer}) = bytes
 """Stream over bytes; `IOBuffer` would take wider result of widened `pass_bytes` alone."""
 open_bytes(bytes::Vector{UInt8}) = IOBuffer(pass_bytes(bytes))
 """Bytes through untyped package function, which returns result of `pass_bytes` alone."""
@@ -284,7 +288,7 @@ open_relayed(bytes::Vector{UInt8}) = IOBuffer(relay_bytes(bytes))
 """Count down to one; recursive call returns its value alone."""
 tally(count::Integer) = count <= 0 ? 1 : tally(count - 1)
 """Bytes with tally; recursive `tally` returns no wider type once fixes apply, so fix widens bytes."""
-tallied(bytes::AbstractVector{<:Number}, count::Integer) = (bytes, tally(count))
+tallied(bytes::AbstractVector{<:Integer}, count::Integer) = (bytes, tally(count))
 
 """Stream over bytes."""
 relay(bytes) = IOBuffer(bytes)
@@ -324,7 +328,7 @@ end
 const Tally = Dict{Symbol, Int}
 
 """Wide form of `Tally` for argument annotations."""
-const AbstractTally = AbstractDict{Symbol, <:Number}
+const AbstractTally = AbstractDict{Symbol, <:Integer}
 
 """Sum of counts; fix names widened `Tally` through alias `AbstractTally`, which it defines after `Tally`."""
 total(counts::AbstractTally) = sum(values(counts))

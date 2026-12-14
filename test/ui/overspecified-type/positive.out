@@ -1,4 +1,4 @@
-warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Real}` accepts
  --> src/OverspecifiedTypePositive.jl:9:15
   |
 9 | scale(values::Vector{Float64}, factor::Float64) = values .* factor
@@ -7,29 +7,29 @@ warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<
   |                      ------- names specific type
   |
   = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-  = fix: replace with `AbstractVector{<:Number}`   [likely]
+  = fix: replace with `AbstractVector{<:Real}`   [likely]
   = docs: corset explain overspecified-type
   = note: warn from composability group, library preset
   = note: opt out with `# corset: allow overspecified-type -- <reason>`
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
  --> src/OverspecifiedTypePositive.jl:9:40
   |
 9 | scale(values::Vector{Float64}, factor::Float64) = values .* factor
   |                                        ^^^^^^^ narrower than code needs
   |
   = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-  = fix: replace with `Number`   [likely]
+  = fix: replace with `Real`   [likely]
   = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `UInt8` rejects callers `Number` accepts
+warning[overspecified-type]: `UInt8` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:12:26
    |
 12 | encode(flag::Bool, byte::UInt8, letter::Char, text::String, code::Cint) = (flag, byte, letter, text, code)
    |                          ^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Integer`   [likely]
    = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Char` rejects callers `AbstractChar` accepts
@@ -52,17 +52,17 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
    = fix: replace with `AbstractString`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Cint` rejects callers `Number` accepts
+warning[overspecified-type]: `Cint` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:12:67
    |
 12 | encode(flag::Bool, byte::UInt8, letter::Char, text::String, code::Cint) = (flag, byte, letter, text, code)
    |                                                                   ^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Integer`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Dict{String, Int}` rejects callers `AbstractDict{<:AbstractString, <:Number}` accepts
+warning[overspecified-type]: `Dict{String, Int}` rejects callers `AbstractDict{<:AbstractString, <:Integer}` accepts
   --> src/OverspecifiedTypePositive.jl:15:15
    |
 15 | total(counts::Dict{String, Int}) = sum(values(counts))
@@ -72,10 +72,10 @@ warning[overspecified-type]: `Dict{String, Int}` rejects callers `AbstractDict{<
    |                            --- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractDict{<:AbstractString, <:Number}`   [likely]
+   = fix: replace with `AbstractDict{<:AbstractString, <:Integer}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Union{Int32, Int64}` rejects callers `Number` accepts
+warning[overspecified-type]: `Union{Int32, Int64}` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:18:13
    |
 18 | middle(low::Union{Int32, Int64}, high::Union{Int32, Float64}) = (low + high) / 2
@@ -84,10 +84,10 @@ warning[overspecified-type]: `Union{Int32, Int64}` rejects callers `Number` acce
    |                          ----- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Integer`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Union{Int32, Float64}` rejects callers `Number` accepts
+warning[overspecified-type]: `Union{Int32, Float64}` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:18:40
    |
 18 | middle(low::Union{Int32, Int64}, high::Union{Int32, Float64}) = (low + high) / 2
@@ -96,20 +96,20 @@ warning[overspecified-type]: `Union{Int32, Float64}` rejects callers `Number` ac
    |                                                     ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float32` rejects callers `Number` accepts
+warning[overspecified-type]: `Float32` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:21:44
    |
 21 | weighted(pair::NTuple{2, Float64}; weight::Float32 = 1.0f0) = weight * sum(pair) / 2
    |                                            ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Union{Nothing, Float64}` rejects callers `Union{Nothing, Number}` accepts
+warning[overspecified-type]: `Union{Nothing, Float64}` rejects callers `Union{Nothing, Real}` accepts
   --> src/OverspecifiedTypePositive.jl:24:16
    |
 24 | present(value::Union{Nothing, Float64}) = value !== nothing
@@ -117,7 +117,7 @@ warning[overspecified-type]: `Union{Nothing, Float64}` rejects callers `Union{No
    |                               ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Union{Nothing, Number}`   [likely]
+   = fix: replace with `Union{Nothing, Real}`   [likely]
    = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Matrix{<:Real}` rejects callers `AbstractMatrix{<:Real}` accepts
@@ -152,7 +152,7 @@ warning[overspecified-type]: `ExactReals` rejects callers `AbstractVector{<:Real
    = fix: replace with `AbstractExactReals`, define `AbstractExactReals` after `ExactReals`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Base.Vector{Float64}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Base.Vector{Float64}` rejects callers `AbstractVector{<:Real}` accepts
   --> src/OverspecifiedTypePositive.jl:38:18
    |
 38 | absolute(values::Base.Vector{Float64}) = sum(abs, values)
@@ -161,10 +161,10 @@ warning[overspecified-type]: `Base.Vector{Float64}` rejects callers `AbstractVec
    |                              ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractVector{<:Number}`   [likely]
+   = fix: replace with `AbstractVector{<:Real}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Int}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{Int}` rejects callers `AbstractVector{<:Integer}` accepts
   --> src/OverspecifiedTypePositive.jl:41:16
    |
 41 | counted(items::Vector{Int}, start::Int = 0) = start + length(items)
@@ -174,37 +174,37 @@ warning[overspecified-type]: `Vector{Int}` rejects callers `AbstractVector{<:Num
    |                                    --- fix widens this callee annotation too
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractVector{<:Number}`, and widen callee annotations calls need   [likely]
+   = fix: replace with `AbstractVector{<:Integer}`, and widen callee annotations calls need   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:41:36
    |
 41 | counted(items::Vector{Int}, start::Int = 0) = start + length(items)
    |                                    ^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Integer`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:47:14
    |
 47 |     Point(x::Float64, y::Float64) = new(x, y)
    |              ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:47:26
    |
 47 |     Point(x::Float64, y::Float64) = new(x, y)
    |                          ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Union{Vector, Set}` rejects callers `Union{AbstractSet, AbstractVector}` accepts
@@ -219,7 +219,7 @@ warning[overspecified-type]: `Union{Vector, Set}` rejects callers `Union{Abstrac
    = fix: replace with `Union{AbstractSet, AbstractVector}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `AbstractVector{<:Float64}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `AbstractVector{<:Float64}` rejects callers `AbstractVector{<:Real}` accepts
   --> src/OverspecifiedTypePositive.jl:54:14
    |
 54 | mean(values::AbstractVector{<:Float64}) = sum(values) / length(values)
@@ -227,60 +227,60 @@ warning[overspecified-type]: `AbstractVector{<:Float64}` rejects callers `Abstra
    |                               ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractVector{<:Number}`   [likely]
+   = fix: replace with `AbstractVector{<:Real}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:57:13
    |
 57 | power(base::Float64, exponent::Int) = base^exponent
    |             ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+   = fix: replace with `Real` after other methods change: widened method overlaps them   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:57:32
    |
 57 | power(base::Float64, exponent::Int) = base^exponent
    |                                ^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+   = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int8` rejects callers `Number` accepts
+warning[overspecified-type]: `Int8` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:61:13
    |
 61 | code(value::Int8) = 1
    |             ^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+   = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
   --> src/OverspecifiedTypePositive.jl:62:13
    |
 62 | code(value::Int) = 2
    |             ^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+   = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:65:16
    |
 65 | rounded(value::Float64) = round(Int, value)
    |                ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Real}` accepts
   --> src/OverspecifiedTypePositive.jl:70:26
    |
 70 | forwarded_length(values::Vector{Float64}) = length(values)
@@ -289,30 +289,30 @@ warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<
    |                                 ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractVector{<:Number}`   [likely]
+   = fix: replace with `AbstractVector{<:Real}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:73:11
    |
 73 | helper(x::Float64) = 2x
    |           ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:78:19
    |
 78 |     Hidden(value::Float64) = new(value)
    |                   ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number`   [likely]
+   = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Dict{Symbol, Vector{Float64}}` rejects callers `AbstractDict{Symbol, <:AbstractVector{<:Number}}` accepts
+warning[overspecified-type]: `Dict{Symbol, Vector{Float64}}` rejects callers `AbstractDict{Symbol, <:AbstractVector{<:Real}}` accepts
   --> src/OverspecifiedTypePositive.jl:82:15
    |
 82 | sizes(groups::Dict{Symbol, Vector{Float64}}) = Dict(name => length(group) for (name, group) in groups)
@@ -322,57 +322,57 @@ warning[overspecified-type]: `Dict{Symbol, Vector{Float64}}` rejects callers `Ab
    |                                   ------- names specific type
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `AbstractDict{Symbol, <:AbstractVector{<:Number}}`   [likely]
+   = fix: replace with `AbstractDict{Symbol, <:AbstractVector{<:Real}}`   [likely]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:86:11
    |
 86 | halved(x::Float64) = x / 2
    |           ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+   = fix: replace with `Real` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:97:12
    |
 97 | thirded(x::Float64) = x / 3
    |            ^^^^^^^ narrower than code needs
    |
    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-   = fix: replace with `Number` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+   = fix: replace with `Real` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
    = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:107:14
     |
 107 | quartered(x::Float64) = x / 4
     |              ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+    = fix: replace with `Real` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:113:21
     |
 113 | (scaler::Scaler)(x::Float64) = scaler.factor * x
     |                     ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+    = fix: replace with `Real` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:121:17
     |
 121 | as_float(count::Float64)::Float64 = count
     |                 ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number`   [likely]
+    = fix: replace with `Real`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{Float64}` accepts
@@ -397,7 +397,7 @@ warning[overspecified-type]: `Vector{<:Float64}` rejects callers `AbstractVector
     = fix: replace with `AbstractVector{<:Float64}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Vector{Float64}}` rejects callers `AbstractVector{<:AbstractVector{<:Number}}` accepts
+warning[overspecified-type]: `Vector{Vector{Float64}}` rejects callers `AbstractVector{<:AbstractVector{<:Real}}` accepts
    --> src/OverspecifiedTypePositive.jl:130:23
     |
 130 | function padded(rows::Vector{Vector{Float64}})
@@ -407,7 +407,7 @@ warning[overspecified-type]: `Vector{Vector{Float64}}` rejects callers `Abstract
     |                                     ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:AbstractVector{<:Number}}`   [likely]
+    = fix: replace with `AbstractVector{<:AbstractVector{<:Real}}`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{Float64}` accepts
@@ -457,27 +457,27 @@ warning[overspecified-type]: `Vector{Any}` rejects callers `AbstractVector{Any}`
     = fix: replace with `AbstractVector{Any}`, and widen callee annotations calls need   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `FloatValues` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `FloatValues` rejects callers `AbstractVector{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:152:17
     |
 152 | aliased(values::FloatValues, factor::Float64) = factor
     |                 ^^^^^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Number}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `AbstractFloatValues`, define `AbstractFloatValues` after `FloatValues`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:152:38
     |
 152 | aliased(values::FloatValues, factor::Float64) = factor
     |                                      ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Real` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `AbstractVector{Float64}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `AbstractVector{Float64}` rejects callers `AbstractVector{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:153:17
     |
 153 | aliased(values::AbstractVector{Float64}, factor::Int) = factor
@@ -485,20 +485,20 @@ warning[overspecified-type]: `AbstractVector{Float64}` rejects callers `Abstract
     |                                ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Number}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `AbstractVector{<:Real}` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:153:50
     |
 153 | aliased(values::AbstractVector{Float64}, factor::Int) = factor
     |                                                  ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Base.RefValue{Float64}` rejects callers `Ref{<:Number}` accepts
+warning[overspecified-type]: `Base.RefValue{Float64}` rejects callers `Ref{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:156:14
     |
 156 | shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
@@ -507,10 +507,10 @@ warning[overspecified-type]: `Base.RefValue{Float64}` rejects callers `Ref{<:Num
     |                            ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Ref{<:Number}`   [likely]
+    = fix: replace with `Ref{<:Real}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{Val{:fast}, Array{Float64, 2}}` rejects callers `Tuple{Val{:fast}, AbstractMatrix{<:Number}}` accepts
+warning[overspecified-type]: `Tuple{Val{:fast}, Array{Float64, 2}}` rejects callers `Tuple{Val{:fast}, AbstractMatrix{<:Real}}` accepts
    --> src/OverspecifiedTypePositive.jl:156:44
     |
 156 | shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
@@ -519,10 +519,10 @@ warning[overspecified-type]: `Tuple{Val{:fast}, Array{Float64, 2}}` rejects call
     |                                                                    ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Val{:fast}, AbstractMatrix{<:Number}}`   [likely]
+    = fix: replace with `Tuple{Val{:fast}, AbstractMatrix{<:Real}}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{Float64, T}` rejects callers `Tuple{Number, T}` accepts
+warning[overspecified-type]: `Tuple{Float64, T}` rejects callers `Tuple{Real, T}` accepts
    --> src/OverspecifiedTypePositive.jl:156:88
     |
 156 | shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
@@ -530,10 +530,10 @@ warning[overspecified-type]: `Tuple{Float64, T}` rejects callers `Tuple{Number, 
     |                                                                                              ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Number, T}`   [likely]
+    = fix: replace with `Tuple{Real, T}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Dict{Float64, Ref{U} where {U <: Integer}}` rejects callers `AbstractDict{<:Number, <:Ref{U} where U<:Integer}` accepts
+warning[overspecified-type]: `Dict{Float64, Ref{U} where {U <: Integer}}` rejects callers `AbstractDict{<:Real, <:Ref{U} where U<:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:156:114
     |
 156 | shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
@@ -542,10 +542,10 @@ warning[overspecified-type]: `Dict{Float64, Ref{U} where {U <: Integer}}` reject
     |                                                                                                                       ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractDict{<:Number, <:Ref{U} where U<:Integer}`   [likely]
+    = fix: replace with `AbstractDict{<:Real, <:Ref{U} where U<:Integer}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{Float64, Val{sum((1, 1))}}` rejects callers `Tuple{Number, Val{2}}` accepts
+warning[overspecified-type]: `Tuple{Float64, Val{sum((1, 1))}}` rejects callers `Tuple{Real, Val{2}}` accepts
    --> src/OverspecifiedTypePositive.jl:159:14
     |
 159 | picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
@@ -553,10 +553,10 @@ warning[overspecified-type]: `Tuple{Float64, Val{sum((1, 1))}}` rejects callers 
     |                    ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Number, Val{2}}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Tuple{Real, Val{2}}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{Int, Val{2}}` rejects callers `Tuple{Number, Val{2}}` accepts
+warning[overspecified-type]: `Tuple{Int, Val{2}}` rejects callers `Tuple{Integer, Val{2}}` accepts
    --> src/OverspecifiedTypePositive.jl:160:14
     |
 160 | picked(pair::Tuple{Int, Val{2}}) = pair[1]
@@ -564,7 +564,7 @@ warning[overspecified-type]: `Tuple{Int, Val{2}}` rejects callers `Tuple{Number,
     |                    --- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Number, Val{2}}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Tuple{Integer, Val{2}}`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
@@ -578,7 +578,7 @@ warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UIn
     = fix: replace with `AbstractVector{UInt8}` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `SubArray{UInt8, 1}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `SubArray{UInt8, 1}` rejects callers `AbstractVector{<:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:165:13
     |
 165 | pick(bytes::SubArray{UInt8, 1}) = UInt8[]
@@ -587,10 +587,10 @@ warning[overspecified-type]: `SubArray{UInt8, 1}` rejects callers `AbstractVecto
     |                      ----- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Number}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `AbstractVector{<:Integer}` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Int}` rejects callers `Base.AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{Int}` rejects callers `Base.AbstractVector{<:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:173:13
     |
 173 | head(items::Vector{Int}) = first(items)
@@ -599,10 +599,10 @@ warning[overspecified-type]: `Vector{Int}` rejects callers `Base.AbstractVector{
     |                    --- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Base.AbstractVector{<:Number}` after checking other methods of function: Corset cannot build widened signature   [manual]
+    = fix: replace with `Base.AbstractVector{<:Integer}` after checking other methods of function: Corset cannot build widened signature   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{TagType, Float64}` rejects callers `Tuple{Number, Number}` accepts
+warning[overspecified-type]: `Tuple{TagType, Float64}` rejects callers `Tuple{Integer, Real}` accepts
    --> src/OverspecifiedTypePositive.jl:178:14
     |
 178 | tupled(pair::Tuple{TagType, Float64}) = :tagged
@@ -611,10 +611,10 @@ warning[overspecified-type]: `Tuple{TagType, Float64}` rejects callers `Tuple{Nu
     |                             ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Number, Number}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Tuple{Integer, Real}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tuple{Signed, Int}` rejects callers `Tuple{Signed, Number}` accepts
+warning[overspecified-type]: `Tuple{Signed, Int}` rejects callers `Tuple{Signed, Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:179:14
     |
 179 | tupled(pair::Tuple{Signed, Int}) = :signed
@@ -622,17 +622,17 @@ warning[overspecified-type]: `Tuple{Signed, Int}` rejects callers `Tuple{Signed,
     |                            --- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Tuple{Signed, Number}` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Tuple{Signed, Integer}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:182:15
     |
 182 | scaled(count::Int, label::String, factor::Float64) = count
     |               ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
@@ -645,14 +645,14 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     = fix: replace with `AbstractString` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:182:43
     |
 182 | scaled(count::Int, label::String, factor::Float64) = count
     |                                           ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Real` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
@@ -665,177 +665,177 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     = fix: replace with `AbstractString` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:183:46
     |
 183 | scaled(count::Signed, label::String, factor::Int) = count
     |                                              ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:186:16
     |
 186 | stepped(count::Int, step::Int, factor::Float64) = count
     |                ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:186:27
     |
 186 | stepped(count::Int, step::Int, factor::Float64) = count
     |                           ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:186:40
     |
 186 | stepped(count::Int, step::Int, factor::Float64) = count
     |                                        ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Real` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `UInt8` rejects callers `Number` accepts
+warning[overspecified-type]: `UInt8` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:187:30
     |
 187 | stepped(count::Signed, step::UInt8, factor::Signed) = count
     |                              ^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after other methods change: widened method overlaps them   [manual]
+    = fix: replace with `Integer` after other methods change: widened method overlaps them   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:10
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |          ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:18
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |                  ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:26
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |                          ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:34
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |                                  ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:42
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |                                          ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:190:50
     |
 190 | sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
     |                                                  ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Integer` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:10
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |          ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:22
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |                      ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:34
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |                                  ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:46
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |                                              ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:58
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |                                                          ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:191:70
     |
 191 | sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
     |                                                                      ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking other methods of function: too many fixes to check each combination   [manual]
+    = fix: replace with `Real` after checking other methods of function: too many fixes to check each combination   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Core.Number}` accepts
+warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:197:21
     |
 197 | first_number(items::Vector{Float64}) = first(items)
@@ -844,20 +844,20 @@ warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{<
     |                            ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Core.Number}`   [likely]
+    = fix: replace with `AbstractVector{<:Real}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Core.Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:199:18
     |
 199 | counted(; count::Int = 1) = count
     |                  ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Core.Number`   [likely]
+    = fix: replace with `Integer`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Float64}` rejects callers `Base.AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{Float64}` rejects callers `Base.AbstractVector{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:206:19
     |
 206 | first_item(items::Vector{Float64}) = first(items)
@@ -866,7 +866,7 @@ warning[overspecified-type]: `Vector{Float64}` rejects callers `Base.AbstractVec
     |                          ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Base.AbstractVector{<:Number}`   [likely]
+    = fix: replace with `Base.AbstractVector{<:Real}`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Union{Vector{T}, Set{T}} where {T}` rejects callers `(Union{AbstractSet{T}, AbstractVector{T}} where T)` accepts
@@ -891,14 +891,14 @@ warning[overspecified-type]: `Date` rejects callers `Dates.AbstractTime` accepts
     = fix: replace with `Dates.AbstractTime` and add `using Dates: Dates`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:223:15
     |
 223 | count_of(day::Int) = day
     |               ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number`   [likely]
+    = fix: replace with `Integer`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Date` rejects callers `Dates.AbstractTime` accepts
@@ -911,7 +911,7 @@ warning[overspecified-type]: `Date` rejects callers `Dates.AbstractTime` accepts
     = fix: replace with `Dates.AbstractTime` and add `using Dates: Dates`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `@NamedTuple{a::Int, b::Int}` rejects callers `NamedTuple{(:a, :b), <:Tuple{Number, Number}}` accepts
+warning[overspecified-type]: `@NamedTuple{a::Int, b::Int}` rejects callers `NamedTuple{(:a, :b), <:Tuple{Integer, Integer}}` accepts
    --> src/OverspecifiedTypePositive.jl:230:16
     |
 230 | pair_sum(pair::@NamedTuple{a::Int, b::Int}) = pair.a + pair.b
@@ -920,10 +920,10 @@ warning[overspecified-type]: `@NamedTuple{a::Int, b::Int}` rejects callers `Name
     |                                       --- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `NamedTuple{(:a, :b), <:Tuple{Number, Number}}`   [likely]
+    = fix: replace with `NamedTuple{(:a, :b), <:Tuple{Integer, Integer}}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Labeled{Float64}` rejects callers `Labeled{<:Number}` accepts
+warning[overspecified-type]: `Labeled{Float64}` rejects callers `Labeled{<:Real}` accepts
    --> src/OverspecifiedTypePositive.jl:239:22
     |
 239 | label_value(labeled::Labeled{Float64}) = labeled.value
@@ -931,7 +931,7 @@ warning[overspecified-type]: `Labeled{Float64}` rejects callers `Labeled{<:Numbe
     |                              ------- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Labeled{<:Number}`   [likely]
+    = fix: replace with `Labeled{<:Real}`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Pair{String}` rejects callers `Pair{<:AbstractString}` accepts
@@ -945,24 +945,24 @@ warning[overspecified-type]: `Pair{String}` rejects callers `Pair{<:AbstractStri
     = fix: replace with `Pair{<:AbstractString}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Float64` rejects callers `Number` accepts
+warning[overspecified-type]: `Float64` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:245:19
     |
 245 | paired(xs::Vararg{Float64, 2}) = xs
     |                   ^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number`   [likely]
+    = fix: replace with `Real`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `OneFloat` rejects callers `Number` accepts
+warning[overspecified-type]: `OneFloat` rejects callers `Real` accepts
    --> src/OverspecifiedTypePositive.jl:249:12
     |
 249 | packed(xs::OneFloat) = xs
     |            ^^^^^^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking that `OneFloat` holds no `Vararg`; inside `Vararg`, widen element type and keep count   [manual]
+    = fix: replace with `Real` after checking that `OneFloat` holds no `Vararg`; inside `Vararg`, widen element type and keep count   [manual]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
@@ -1009,14 +1009,14 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     = fix: replace with `AbstractString`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:263:37
     |
 263 | framed(bytes::Vector{UInt8}; width::Int = 1) = (IOBuffer(bytes), width)
     |                                     ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number`   [likely]
+    = fix: replace with `Integer`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
@@ -1030,7 +1030,7 @@ warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UIn
     = fix: replace with `AbstractVector{UInt8}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:269:19
     |
 269 | pass_bytes(bytes::Vector{UInt8}) = bytes
@@ -1039,10 +1039,10 @@ warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:N
     |                          ----- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Number}`   [likely]
+    = fix: replace with `AbstractVector{<:Integer}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:Number}` accepts
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:280:16
     |
 280 | tallied(bytes::Vector{UInt8}, count::Integer) = (bytes, tally(count))
@@ -1051,7 +1051,7 @@ warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{<:N
     |                       ----- names specific type
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `AbstractVector{<:Number}`   [likely]
+    = fix: replace with `AbstractVector{<:Integer}`   [likely]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
@@ -1065,24 +1065,24 @@ warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UIn
     = fix: replace with `AbstractVector{UInt8}`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:288:21
     |
 288 | probed_count(count::Int) = count
     |                     ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+    = fix: replace with `Integer` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Int` rejects callers `Number` accepts
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:295:16
     |
 295 | forward(count::Int) = invoke(identity, Tuple{Int}, count)
     |                ^^^ narrower than code needs
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
-    = fix: replace with `Number` after checking calls of widened body: Corset cannot check each one   [manual]
+    = fix: replace with `Integer` after checking calls of widened body: Corset cannot check each one   [manual]
     = docs: corset explain overspecified-type
 
 warning[overspecified-type]: `Vector{Float64}` rejects callers `AbstractVector{Float64}` accepts
@@ -1119,7 +1119,7 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     = fix: replace with `AbstractString`, and widen callee annotations calls need   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Tally` rejects callers `AbstractDict{Symbol, <:Number}` accepts
+warning[overspecified-type]: `Tally` rejects callers `AbstractDict{Symbol, <:Integer}` accepts
    --> src/OverspecifiedTypePositive.jl:319:15
     |
 319 | total(counts::Tally) = sum(values(counts))
@@ -1129,7 +1129,7 @@ warning[overspecified-type]: `Tally` rejects callers `AbstractDict{Symbol, <:Num
     = fix: replace with `AbstractTally`, define `AbstractTally` after `Tally`   [likely]
     = docs: corset explain overspecified-type
 
-warning[overspecified-type]: `Vector{Tally}` rejects callers `AbstractVector{<:AbstractDict{Symbol, <:Number}}` accepts
+warning[overspecified-type]: `Vector{Tally}` rejects callers `AbstractVector{<:AbstractDict{Symbol, <:Integer}}` accepts
    --> src/OverspecifiedTypePositive.jl:321:21
     |
 321 | grand_total(groups::Vector{Tally}) = sum(total, groups)

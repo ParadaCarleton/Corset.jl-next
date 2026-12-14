@@ -5,7 +5,7 @@ warning[concrete-field]: field `rate` of `Model` has concrete type `Float64`
   |     ^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: mark `Model` `@concrete` (ConcreteStructs.jl) and declare `rate <: Number`, `weights <: AbstractVector{<:Number}`, `label`   [breaking]
+  = fix: mark `Model` `@concrete` (ConcreteStructs.jl) and declare `rate <: Real`, `weights <: AbstractVector{<:Real}`, `label`   [breaking]
   = docs: corset explain concrete-field
   = note: warn from composability group, library preset
   = note: opt out with `# corset: allow concrete-field -- <reason>`
@@ -17,7 +17,7 @@ warning[concrete-field]: field `weights` of `Model` has concrete type `Vector{Fl
   |     ^^^^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: mark `Model` `@concrete` (ConcreteStructs.jl) and declare `rate <: Number`, `weights <: AbstractVector{<:Number}`, `label`   [breaking]
+  = fix: mark `Model` `@concrete` (ConcreteStructs.jl) and declare `rate <: Real`, `weights <: AbstractVector{<:Real}`, `label`   [breaking]
   = docs: corset explain concrete-field
 
 warning[concrete-field]: field `count` of `Counter` has concrete type `Int`
@@ -27,7 +27,7 @@ warning[concrete-field]: field `count` of `Counter` has concrete type `Int`
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: mark `Counter` `@concrete` (ConcreteStructs.jl) and declare `count <: Number`   [breaking]
+   = fix: mark `Counter` `@concrete` (ConcreteStructs.jl) and declare `count <: Integer`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
@@ -37,7 +37,7 @@ warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `R <: Number` to `Clock` and declare `rate::R`, then add parameters to `new` calls of inner constructors   [manual]
+   = fix: add type parameter `R <: Real` to `Clock` and declare `rate::R`, then add parameters to `new` calls of inner constructors   [manual]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `depth` of `Options` has concrete type `Int`
@@ -47,6 +47,6 @@ warning[concrete-field]: field `depth` of `Options` has concrete type `Int`
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `D <: Number` to `Options` and declare `depth::D`   [breaking]
+   = fix: add type parameter `D <: Integer` to `Options` and declare `depth::D`   [breaking]
    = docs: corset explain concrete-field
 

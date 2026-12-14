@@ -5,7 +5,7 @@ warning[concrete-field]: field `rate` of `Model` has concrete type `Float64`
   |     ^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: add type parameters `R2 <: Number`, `C <: Number`, `L <: AbstractString`, `W <: AbstractVector{<:Number}`, `F <: Union{Nothing, Number}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
+  = fix: add type parameters `R2 <: Real`, `C <: Integer`, `L <: AbstractString`, `W <: AbstractVector{<:Real}`, `F <: Union{Nothing, Real}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
   = docs: corset explain concrete-field
   = note: warn from composability group, library preset
   = note: opt out with `# corset: allow concrete-field -- <reason>`
@@ -17,7 +17,7 @@ warning[concrete-field]: field `count` of `Model` has concrete type `Int`
   |     ^^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: add type parameters `R2 <: Number`, `C <: Number`, `L <: AbstractString`, `W <: AbstractVector{<:Number}`, `F <: Union{Nothing, Number}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
+  = fix: add type parameters `R2 <: Real`, `C <: Integer`, `L <: AbstractString`, `W <: AbstractVector{<:Real}`, `F <: Union{Nothing, Real}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
   = docs: corset explain concrete-field
 
 warning[concrete-field]: field `label` of `Model` has concrete type `String`
@@ -27,7 +27,7 @@ warning[concrete-field]: field `label` of `Model` has concrete type `String`
   |     ^^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: add type parameters `R2 <: Number`, `C <: Number`, `L <: AbstractString`, `W <: AbstractVector{<:Number}`, `F <: Union{Nothing, Number}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
+  = fix: add type parameters `R2 <: Real`, `C <: Integer`, `L <: AbstractString`, `W <: AbstractVector{<:Real}`, `F <: Union{Nothing, Real}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
   = docs: corset explain concrete-field
 
 warning[concrete-field]: field `weights` of `Model` has concrete type `Vector{Float64}`
@@ -37,7 +37,7 @@ warning[concrete-field]: field `weights` of `Model` has concrete type `Vector{Fl
    |     ^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `C <: Number`, `L <: AbstractString`, `W <: AbstractVector{<:Number}`, `F <: Union{Nothing, Number}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
+   = fix: add type parameters `R2 <: Real`, `C <: Integer`, `L <: AbstractString`, `W <: AbstractVector{<:Real}`, `F <: Union{Nothing, Real}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `fallback` of `Model` has concrete type `Union{Nothing, Float64}`
@@ -47,7 +47,7 @@ warning[concrete-field]: field `fallback` of `Model` has concrete type `Union{No
    |     ^^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `C <: Number`, `L <: AbstractString`, `W <: AbstractVector{<:Number}`, `F <: Union{Nothing, Number}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
+   = fix: add type parameters `R2 <: Real`, `C <: Integer`, `L <: AbstractString`, `W <: AbstractVector{<:Real}`, `F <: Union{Nothing, Real}` to `Model` and declare `rate::R2`, `count::C`, `label::L`, `weights::W`, `fallback::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `items` of `Holder` has concrete type `Vector{T}`
@@ -57,7 +57,7 @@ warning[concrete-field]: field `items` of `Holder` has concrete type `Vector{T}`
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `I <: AbstractArray{T, 1}`, `S <: Real`, `S2 <: AbstractDict{<:AbstractString, <:Number}` to `Holder` and declare `items::I`, `scale::S`, `s::S2`   [breaking]
+   = fix: add type parameters `I <: AbstractArray{T, 1}`, `S <: Real`, `S2 <: AbstractDict{<:AbstractString, <:Integer}` to `Holder` and declare `items::I`, `scale::S`, `s::S2`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `s` of `Holder` has concrete type `Dict{String, Int}`
@@ -67,7 +67,7 @@ warning[concrete-field]: field `s` of `Holder` has concrete type `Dict{String, I
    |     ^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `I <: AbstractArray{T, 1}`, `S <: Real`, `S2 <: AbstractDict{<:AbstractString, <:Number}` to `Holder` and declare `items::I`, `scale::S`, `s::S2`   [breaking]
+   = fix: add type parameters `I <: AbstractArray{T, 1}`, `S <: Real`, `S2 <: AbstractDict{<:AbstractString, <:Integer}` to `Holder` and declare `items::I`, `scale::S`, `s::S2`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Tagged` has concrete type `Float64`
@@ -77,7 +77,7 @@ warning[concrete-field]: field `rate` of `Tagged` has concrete type `Float64`
    |           ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `R2 <: Number` to `Tagged` and declare `rate::R2`   [breaking]
+   = fix: add type parameter `R2 <: Real` to `Tagged` and declare `rate::R2`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
@@ -87,7 +87,7 @@ warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `R2 <: Number` to `Clock` and declare `rate::R2`, then add parameters to `new` calls of inner constructors   [manual]
+   = fix: add type parameter `R2 <: Real` to `Clock` and declare `rate::R2`, then add parameters to `new` calls of inner constructors   [manual]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Stopwatch` has concrete type `Float64`
@@ -97,7 +97,7 @@ warning[concrete-field]: field `rate` of `Stopwatch` has concrete type `Float64`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `R2 <: Number` to `Stopwatch` and declare `rate::R2`, then add parameters to `new` calls of inner constructors   [manual]
+   = fix: add type parameter `R2 <: Real` to `Stopwatch` and declare `rate::R2`, then add parameters to `new` calls of inner constructors   [manual]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Sample` has concrete type `Float64`
@@ -107,7 +107,7 @@ warning[concrete-field]: field `rate` of `Sample` has concrete type `Float64`
    |     ^^^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
+   = fix: add type parameters `R2 <: Real`, `F <: Integer` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `1count` of `Sample` has concrete type `Int`
@@ -117,7 +117,7 @@ warning[concrete-field]: field `1count` of `Sample` has concrete type `Int`
    |     ^^^^^^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `R2 <: Number`, `F <: Number` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
+   = fix: add type parameters `R2 <: Real`, `F <: Integer` to `Sample` and declare `var"rate"::R2`, `var"1count"::F`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `pair` of `Entry` has concrete type `Pair{Int, String}`
@@ -127,7 +127,7 @@ warning[concrete-field]: field `pair` of `Entry` has concrete type `Pair{Int, St
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `P <: Pair{<:Number, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
+   = fix: add type parameters `P <: Pair{<:Integer, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `kind` of `Entry` has concrete type `DataType`
@@ -137,7 +137,7 @@ warning[concrete-field]: field `kind` of `Entry` has concrete type `DataType`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `P <: Pair{<:Number, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
+   = fix: add type parameters `P <: Pair{<:Integer, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `users` of `Lazy` has concrete type `Union{Nothing, Vector{Int}}`
@@ -147,7 +147,7 @@ warning[concrete-field]: field `users` of `Lazy` has concrete type `Union{Nothin
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `U <: Union{Nothing, AbstractVector{<:Number}}` to `Lazy` and declare `users::U`, then build it with explicit parameters: later writes of `users` must fit type of first value   [manual]
+   = fix: add type parameter `U <: Union{Nothing, AbstractVector{<:Integer}}` to `Lazy` and declare `users::U`, then build it with explicit parameters: later writes of `users` must fit type of first value   [manual]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `ticks` of `Counter` has concrete type `Int`
@@ -157,6 +157,6 @@ warning[concrete-field]: field `ticks` of `Counter` has concrete type `Int`
    |             ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameter `T <: Number` to `Counter` and declare `ticks::T`   [breaking]
+   = fix: add type parameter `T <: Integer` to `Counter` and declare `ticks::T`   [breaking]
    = docs: corset explain concrete-field
 

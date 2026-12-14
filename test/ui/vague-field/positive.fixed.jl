@@ -4,7 +4,7 @@
 module VagueFieldPositive
 
 """Settings with abstract, missing and optional abstract field types."""
-mutable struct Settings{S <: Real, V <: AbstractVector{<:Number}, C <: Function, E, F <: Union{Nothing, Real}}
+mutable struct Settings{S <: Real, V <: AbstractVector{<:Real}, C <: Function, E, F <: Union{Nothing, Real}}
     scale::S
     values::V
     callback::C

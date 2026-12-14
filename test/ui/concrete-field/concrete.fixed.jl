@@ -6,8 +6,8 @@ module ConcreteFieldConcrete
 using ConcreteStructs: @concrete
 """Model with concrete number and container fields, flag and untyped field: fix marks it `@concrete`."""
 @concrete struct Model
-    rate <: Number
-    weights <: AbstractVector{<:Number}
+    rate <: Real
+    weights <: AbstractVector{<:Real}
     flag::Bool
     label
 end
@@ -15,7 +15,7 @@ end
 """Mutable struct with field of own parameter: parameter stays whole field type, so macro takes it."""
 @concrete mutable struct Counter{T}
     start::T
-    count <: Number
+    count <: Integer
 end
 
 """Clock with documented inner constructor: new parameter breaks its `new` call, so fix is manual."""
@@ -26,7 +26,7 @@ struct Clock
 end
 
 """Options under `Base.@kwdef`: macro call holds struct, so fix spells parameters."""
-Base.@kwdef struct Options{D <: Number}
+Base.@kwdef struct Options{D <: Integer}
     depth::D = 1
 end
 

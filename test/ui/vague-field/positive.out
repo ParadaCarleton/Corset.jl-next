@@ -5,7 +5,7 @@ warning[vague-field]: field `scale` of `Settings` has abstract type `Real`
   |     ^^^^^ reads of field have unknown type
   |
   = why: each read dispatches at run time; type parameter keeps field concrete per instance
-  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Real}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
   = docs: corset explain vague-field
   = note: warn from performance group, library preset
   = note: opt out with `# corset: allow vague-field -- <reason>`
@@ -17,7 +17,7 @@ warning[vague-field]: field `values` of `Settings` has abstract type `AbstractVe
   |     ^^^^^^ reads of field have unknown type
   |
   = why: each read dispatches at run time; type parameter keeps field concrete per instance
-  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Real}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
   = docs: corset explain vague-field
 
 warning[vague-field]: field `callback` of `Settings` has abstract type `Function`
@@ -27,7 +27,7 @@ warning[vague-field]: field `callback` of `Settings` has abstract type `Function
   |     ^^^^^^^^ reads of field have unknown type
   |
   = why: each read dispatches at run time; type parameter keeps field concrete per instance
-  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+  = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Real}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
   = docs: corset explain vague-field
 
 warning[vague-field]: field `extra` of `Settings` has no type
@@ -37,7 +37,7 @@ warning[vague-field]: field `extra` of `Settings` has no type
    |     ^^^^^ reads of field have unknown type
    |
    = why: each read dispatches at run time; type parameter keeps field concrete per instance
-   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Real}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
    = docs: corset explain vague-field
 
 warning[vague-field]: field `fallback` of `Settings` has abstract type `Union{Nothing, Real}`
@@ -47,6 +47,6 @@ warning[vague-field]: field `fallback` of `Settings` has abstract type `Union{No
    |     ^^^^^^^^ reads of field have unknown type
    |
    = why: each read dispatches at run time; type parameter keeps field concrete per instance
-   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Number}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
+   = fix: add type parameters `S <: Real`, `V <: AbstractVector{<:Real}`, `C <: Function`, `E`, `F <: Union{Nothing, Real}` to `Settings` and declare `scale::S`, `values::V`, `callback::C`, `extra::E`, `fallback::F`   [breaking]
    = docs: corset explain vague-field
 
