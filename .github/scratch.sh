@@ -18,6 +18,8 @@ grep -o -E 'fix: replace with .* after [a-z]+ [a-z]+ [a-z]+' "$out/fix-1.log" | 
 cp -R src src.pass1
 diff -ru src.orig src.pass1 > "$out/self-fix.diff"; echo "DIFF-LINES $(wc -l < "$out/self-fix.diff")"
 cp -R src.pass1 "$out/src.pass1"
+python3 .github/log_converters.py src
+export CONVERTER_LOG=$out/converters.log
 timeout 3600 julia --startup-file=no --check-bounds=yes --project=. -e 'using Corset' > "$out/load.log" 2>&1; loaded=$?; echo "LOAD-EXIT $loaded"
 grep -E -A3 'ERROR' "$out/load.log" | grep -v -E 'setenv|_KEY=' | cut -c1-250 | head -8
 if [ "$loaded" != 0 ]; then
@@ -32,10 +34,18 @@ grep -v -E 'setenv|_KEY=' "$out/fixed-tests.log" | grep -o -E 'no method matchin
 grep -v -E 'setenv|_KEY=' "$out/fixed-tests.log" | grep -A1 -E '^\s+Overall' | head -2
 grep -v -E 'setenv|_KEY=' "$out/fixed-tests.log" | grep -o -E '(Test Failed|Error During Test) at [^ ]+' | sort | uniq -c | sed 's/^/FAILED-AT /' | head -60
 rm -f LocalPreferences.toml test/LocalPreferences.toml
+unset CONVERTER_LOG
+touch "$out/converters.log"
+echo "CONVERTER-CALLS $(wc -l < "$out/converters.log")"
+sed -E 's/ AT .*//' "$out/converters.log" | sort | uniq -c | sort -rn | cut -c1-300 | sed 's/^/CONVERTED /' | head -60
+# Pass 2 runs on probe converters; restore plain fixed tree first.
+rm -rf src && cp -R src.pass1 src
 timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset fix src --tier breaking > "$out/fix-2.log" 2>&1
 echo "FIX-PASS 2 exit $? $(grep -o 'applied [0-9]* edits' "$out/fix-2.log" | tail -1)"
 grep -E '^ERROR|LoadError|error:|internal error' "$out/fix-2.log" | grep -v -E 'setenv|_KEY=' | cut -c1-250 | head -5
 diff -ru src.pass1 src > "$out/second-pass.diff" && echo "IDEMPOTENT yes" || echo "IDEMPOTENT no $(wc -l < "$out/second-pass.diff") lines"
+# Crash in pass 2 applies no edit, so empty diff proves nothing.
+grep -q 'internal error' "$out/fix-2.log" && echo "IDEMPOTENT unknown: pass 2 crashed"
 timeout 7200 julia --startup-file=no --threads=$threads --project=. -m Corset check src -D warnings > "$out/remaining.log" 2>&1; echo "CHECK-EXIT $?"
 grep -o -E '(warning|error)\[[a-z-]+\]' "$out/remaining.log" | sort | uniq -c | sort -rn | sed 's/^/REMAINING /' | head -20
 echo DONE
