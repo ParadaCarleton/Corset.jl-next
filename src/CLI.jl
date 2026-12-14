@@ -192,14 +192,24 @@ function write_report(out::IO, report::Report, format::String)::Nothing
 end
 
 """
-Arguments of `check` that runs after `fix` with `args`: command name changes, and `--tier` drops, since `check` rejects it.
+Arguments of `check` after `fix` with `args`. Drop every `--tier` option. Keep arguments after `--`.
 Command name comes before path, and no option value is `fix`.
 """
 function recheck_arguments(args::AbstractVector{String})::Vector{String}
-    checked = replace!(append!(String[], args), "fix" => "check"; count = 1)
-    at = findfirst(==("--tier"), checked)
-    isnothing(at) || deleteat!(checked, at:(at + 1))
-    return filter!(arg -> !startswith(arg, "--tier="), checked)
+    checked = String[]
+    index = firstindex(args)
+    while index <= lastindex(args)
+        arg = args[index]
+        arg == "--" && (append!(checked, @view(args[index:end])); break)
+        # ArgParse accepts `--tie` as abbreviation; `--ti` also matches `--timings`.
+        if arg in ("--tier", "--tie")
+            index += 2
+            continue
+        end
+        (startswith(arg, "--tier=") || startswith(arg, "--tie=")) || push!(checked, arg)
+        index += 1
+    end
+    return replace!(checked, "fix" => "check"; count = 1)
 end
 
 """Exit code of finished relaunched `process`; signal that ended it is internal error."""

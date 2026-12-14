@@ -136,6 +136,9 @@ end
     # Check after fix keeps every option but `--tier`, which `check` rejects.
     @test Corset.CLI.recheck_arguments(["fix", "src", "--tier", "safe", "-A", "x"]) == ["check", "src", "-A", "x"]
     @test Corset.CLI.recheck_arguments(["fix", "--tier=likely", "src"]) == ["check", "src"]
+    @test Corset.CLI.recheck_arguments(["fix", "--tier", "safe", "--tier=likely", "--tier", "breaking", "src"]) == ["check", "src"]
+    @test Corset.CLI.recheck_arguments(["fix", "--tier", "safe", "--", "--tier=source"]) == ["check", "--", "--tier=source"]
+    @test Corset.CLI.recheck_arguments(["fix", "--tie", "safe", "--tie=likely", "--timings", "src"]) == ["check", "--timings", "src"]
     findings = [
         sample_finding(1:1; fix = Fix("t", [edit(1, 1, "A")], Tier.safe)),
         sample_finding(5:7; fix = Fix("t", [edit(5, 7, "xyz")], Tier.breaking)),
