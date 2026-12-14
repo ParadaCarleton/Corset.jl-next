@@ -1,5 +1,5 @@
 # runic: off
-"""Package whose struct fields are type parameters, leaf types, `Any` written out, abstract (other rule), or private."""
+"""Package whose struct fields are type parameters, leaf types, `Any` written out, or abstract (other rule)."""
 module ConcreteFieldNegative
 
 """Model with parameter fields, optional parameter and tuple of parameters."""
@@ -28,21 +28,6 @@ struct Node
     flag::Bool
     color::Color
     rate::Real
-end
-
-# corset: private
-"""Cache that package code alone builds: concrete fields pass."""
-struct Cache
-    hits::Int
-    keys::Vector{String}
-end
-
-# corset: private
-module Internals
-"""Counter inside private module."""
-struct Counter
-    count::Int
-end
 end
 
 end

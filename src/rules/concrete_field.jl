@@ -8,8 +8,7 @@ Field passes when its type is type parameter, or concrete type that no wider typ
 `Nothing`, `Module`, `Some{Symbol}`, `Bool`, enum, and type with one value: `Type{Float64}`, `typeof(sin)`.
 `Union` and `Tuple` report when member is concrete and none is abstract: `Union{Nothing, Float64}`.
 Abstract or missing field type goes to `vague-field`.
-Struct under own-line `# corset: private` comment passes: package code alone builds it.
-Comment above `module` covers every struct inside.
+Private struct reports too: public function can pass caller value into it (`GPUArray` into internal `Array` field).
 
 ## Rationale
 Concrete field stores one type. Constructor converts other values to it or throws: `Float32` widens, `Dual` throws.

@@ -325,8 +325,6 @@ function field_issues(structs::AbstractVector{StructSite})::Vector{FieldIssue}
             annotated = kind_name(parent_of(node)) == "::"
             problem = field_problem(type, annotated)
             isnothing(problem) && continue
-            # Package code alone builds private struct, so concrete field rejects no caller value.
-            site.private && isa_variant(problem, FieldProblem.Concrete) && continue
             parameter = parameter_name(field, taken, body.name.module)
             push!(taken, parameter)
             push!(found, FieldIssue(site, field, node, type, annotated, problem, parameter))
