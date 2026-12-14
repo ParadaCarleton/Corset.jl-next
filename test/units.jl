@@ -364,6 +364,7 @@ end
         x.users = Int[]
         x.count += 1
         x.left, y.right = 1, 2
+        (x.middle, y.inner), x.outer = (1, 2), 3
         @atomic x.ticks = 1
         setproperty!(x, :label, "a")
         setfield!(x, name, 1)
@@ -372,7 +373,7 @@ end
     end
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    @test Facts.written_fields([file]) == Set([:users, :count, :left, :right, :ticks, :label])
+    @test Facts.written_fields([file]) == Set([:users, :count, :left, :right, :middle, :inner, :outer, :ticks, :label])
     fields = "    const label::String\n    users::Union{Nothing, Vector{Int}}"
     # Parameter of `users` would take `Nothing` from `Lazy("a", nothing)`, so later write of vector fails.
     written = growth_fix(GrowthCases.Lazy, fields; written = Set([:users])).fix

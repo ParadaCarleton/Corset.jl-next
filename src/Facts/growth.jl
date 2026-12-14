@@ -62,6 +62,20 @@ end
 """Functions that write field named by their second argument: `setproperty!(x, :name, value)`."""
 const FIELD_WRITERS = Set{Symbol}([:setproperty!, :setfield!, :modifyproperty!, :modifyfield!, :swapproperty!, :swapfield!, :replaceproperty!, :replacefield!, :setpropertyonce!, :setfieldonce!])
 
+"""Record property assignments in `target`. Descend into tuple destructuring."""
+function written_targets!(found::AbstractSet{Symbol}, target::SyntaxNode)::Nothing
+    kind = kind_name(target)
+    if kind == "tuple"
+        for part in children_of(target)
+            written_targets!(found, part)
+        end
+    elseif kind == "."
+        name = final_name(target)
+        isnothing(name) || push!(found, name)
+    end
+    return nothing
+end
+
 """
 Field names that code of `files` writes after construction: `x.users = value`, `x.count += 1`, `@atomic x.ticks = 1`,
 `setproperty!(x, :users, value)`. Names stand for fields of every struct. Computed field name of write call counts
@@ -71,13 +85,7 @@ function written_fields(files::AbstractVector{SyntaxFile})::Set{Symbol}
     found = Set{Symbol}()
     for file in files
         for kind in ("=", "op="), assignment in forms(file, kind)
-            target = first(children_of(assignment))
-            places = kind_name(target) == "tuple" ? children_of(target) : [target]
-            for place in places
-                kind_name(place) == "." || continue
-                name = final_name(place)
-                isnothing(name) || push!(found, something(name))
-            end
+            written_targets!(found, first(children_of(assignment)))
         end
         for call in forms(file, "call")
             parts = children_of(call)
