@@ -92,8 +92,8 @@ code uses it. `others` holds applicable edits of other code in module of import.
 name. `diagnostic` itself when none.
 """
 function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, others::ImportEdits, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
-    statement, used = UnusedImport.statement_node(file, imported), Set(first.(imported.uses))
-    unused = [path for path in UnusedImport.bound_paths(statement) if (name = UnusedImport.bound_name(file, path); name in imported.names && !(name in used))]
+    statement = UnusedImport.statement_node(file, imported)
+    unused = UnusedImport.unused_paths(file, statement, imported)
     kept = [path for path in unused if !names_bare(others, UnusedImport.bound_name(file, path))]
     length(kept) == length(unused) && return diagnostic
     fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)

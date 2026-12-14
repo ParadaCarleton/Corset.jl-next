@@ -87,6 +87,12 @@ end
     uncertain = (scoped = Edit[], uncertain = something(add.finding.fix).edits)
     @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, settings))
     @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], uncertain, sole, settings))
+    partial = Corset.Syntax.parse_file("partial.jl", "using .Boxes: IntBox, RealBox\n", Role.package)
+    partial_statement = Facts.span(partial, only(Facts.forms(partial, "using")))
+    partial_import = Facts.ExplicitImport(partial_statement, [:IntBox, :RealBox], [])
+    unused = Corset.Rules.UnusedImport.unused_finding(partial, partial_import, sole)
+    revived = engine.revived(Diagnostic(something(unused), Level.deny, "test"), partial_import, partial, uncertain, sole)
+    @test only(something(revived.finding.fix).edits).replacement == "using .Boxes: IntBox"
     safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
     @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, safe))
     rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
