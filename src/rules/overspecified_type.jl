@@ -563,14 +563,19 @@ end
 const CarriedFix = @NamedTuple{annotation::SyntaxNode, report::Report}
 
 """
-Edits that widen `annotation` as `report` holds: replacement, line that imports each root at module top, then
-definitions of wide aliases.
+Append edits for `annotation` to `edits`. Add replacement, root imports, then wide alias definitions.
 """
-function widening_edits(report::Report, annotation::SyntaxNode)::Vector{Edit}
+function widening_edits!(edits::AbstractVector{Edit}, report::Report, annotation::SyntaxNode)::Nothing
     file = report.file
-    # Fixes in same module insert same line at same byte: fix run applies it once.
-    inserted = Edit[something(module_top_insertion(file, span(file, annotation).first_byte, import_line(root))) for root in report.imports]
-    return [Edit(span(file, annotation), report.wider); inserted; [edit for alias in report.aliases for edit in alias.edits]]
+    location = span(file, annotation)
+    push!(edits, Edit(location, report.wider))
+    for root in report.imports
+        push!(edits, something(module_top_insertion(file, location.first_byte, import_line(root))))
+    end
+    for alias in report.aliases
+        append!(edits, alias.edits)
+    end
+    return nothing
 end
 
 """
@@ -589,8 +594,13 @@ function overspecified_finding(report::Report, annotation::SyntaxNode, blocker::
     defined = join(", define `$(alias.wider)` after `$(alias.name)`" for alias in report.aliases)
     widened = isempty(carried) ? "" : ", and widen callee annotations calls need"
     fix = if isnothing(blocker)
+        edits = Edit[]
+        widening_edits!(edits, report, annotation)
+        for other in carried
+            widening_edits!(edits, other.report, other.annotation)
+        end
         # Caller and callee in one module add same import: fix holds it once.
-        Fix("replace with `$wider`$added$defined$widened", unique!([widening_edits(report, annotation); Edit[edit for other in carried for edit in widening_edits(other.report, other.annotation)]]), Tier.likely)
+        Fix("replace with `$wider`$added$defined$widened", unique!(edits), Tier.likely)
     else
         manual_fix("replace with `$(report.plain)` after $blocker")
     end

@@ -1841,6 +1841,19 @@ end
     @test Corset.Facts.opened_parameters(String) === String && Corset.Facts.opened_parameters(Vector{Int}) === Vector{Int}
 end
 
+@testset "grouped widening keeps replacements and one shared import" begin
+    rule = Corset.Rules.OverspecifiedType
+    text = "caller(xs::Vector{Int}) = callee(xs)\ncallee(xs::Vector{Int}) = xs\n"
+    file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
+    caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
+    wider = "AbstractVector{<:Number}"
+    report = rule.Report(file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, [])
+    carried = rule.CarriedFix[(annotation = callee, report = report)]
+    fixed = something(rule.overspecified_finding(report, caller, nothing, carried).fix)
+    @test [edit.replacement for edit in fixed.edits] == [wider, "using Base: Base\n", wider]
+    @test Corset.Fixes.apply_edits(text, fixed.edits) == "using Base: Base\ncaller(xs::$wider) = callee(xs)\ncallee(xs::$wider) = xs\n"
+end
+
 @testset "type text names types through bindings module sees" begin
     text(type::Type, mod::Module)::String = Corset.Facts.type_text(type, mod)
     rule = Corset.Rules.OverspecifiedType
