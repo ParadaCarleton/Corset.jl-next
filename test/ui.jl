@@ -163,12 +163,12 @@ const FIELD_CASES = [(rule, case) for rule in string.(FIELD_RULES) for case in s
 Findings of `FIELD_RULES` in package `name` of `rule` after one fix pass, and root module of fixed copy: struct fix
 repairs code that names struct it grows, so fix needs no second pass.
 """
-function fixed_fields(rule::String, name::String)::Tuple{Vector{Corset.Facts.Finding}, Module}
+function fixed_fields(rule::AbstractString, name::AbstractString)::@NamedTuple{findings::Vector{Corset.Facts.Finding}, mod::Module}
     entries = [Corset.Rules.entry(field) for field in FIELD_RULES]
     directory = mktempdir()
     findings = Corset.Engine.run_rules(package_facts(joinpath(UI, rule, name), Stage.package), entries)
     facts = package_facts(fixed_package(joinpath(UI, rule, name), Corset.Fixes.applicable_edits(findings, Tier.breaking), directory), Stage.package)
-    return Corset.Engine.run_rules(facts, entries), first(facts.package.modules)
+    return (findings = Corset.Engine.run_rules(facts, entries), mod = first(facts.package.modules))
 end
 
 """Task of `fixed_fields` for each case of `FIELD_CASES`, in order. Tasks start now, beside case tasks."""
@@ -198,11 +198,11 @@ end
 end
 
 @testset "UI $(rule) $(name) fixes in one pass" for ((rule, name), task) in zip(FIELD_CASES, FIELD_TASKS)
-    findings, fixed = fetch(task)::Tuple{Vector{Corset.Facts.Finding}, Module}
-    @test !fixable(findings)
+    fixed = fetch(task)::@NamedTuple{findings::Vector{Corset.Facts.Finding}, mod::Module}
+    @test !fixable(fixed.findings)
     name == "growth" || continue
     # Repairs open code that names grown structs: values of grown types pass where source named old type.
-    call(function_name::Symbol, arguments...)::Any = Base.invokelatest(getglobal(fixed, function_name), arguments...)
+    call(function_name::Symbol, arguments...)::Any = Base.invokelatest(getglobal(fixed.mod, function_name), arguments...)
     leaf = call(:Leaf, "oak")
     @test call(:count_leaves, [leaf]) == 1
     @test call(:leaf_names, [call(:Holder, leaf)]) == ["oak"]
