@@ -494,14 +494,14 @@ end
 
 @testset "opt-out of field rule keeps struct and its holders out of growth" begin
     sprout, pot = (Base.unwrap_unionall(type).name for type in (GrowthCases.Sprout, GrowthCases.Pot))
-    function grown_with(comment::String, trailing::String)::Facts.Growth
+    function grown_with(comment::AbstractString, trailing::AbstractString)::Facts.Growth
         text = "module GrowthCases\n$(comment)struct Sprout\n    name::String$trailing\nend\nstruct Pot\n    sprout::Sprout\nend\nend\n"
         file = Corset.Syntax.parse_file("f.jl", text, Role.package)
         sites = [Facts.StructSite(type, file, node) for (type, node) in zip((GrowthCases.Sprout, GrowthCases.Pot), Facts.forms(file, "struct"))]
         return Facts.struct_growth(sites, NO_WRITES, Module[])
     end
     @test issetequal(grown_with("", "").grown, [sprout, pot])
-    for (comment, trailing) in (("# corset: allow concrete-field -- kept\n", ""), ("", "  # corset: allow vague-field -- kept"))
+    for (comment, trailing) in ((SubString("# corset: allow concrete-field -- kept\n", 1), ""), ("", "  # corset: allow vague-field -- kept"))
         growth = grown_with(comment, trailing)
         @test isempty(growth.grown)
         @test growth.blocked[sprout] == "opt-out covers code fix edits, so apply it by hand"
@@ -1488,7 +1488,11 @@ end
     unicode = Corset.Syntax.parse_file("unicode.jl", "x = 1 # corset: allow one-letter -- café", Role.package)
     comment = Facts.opt_out_text(unicode.text, only(unicode.comments))
     @test comment isa SubString && endswith(comment, "café")
-    @test only(unicode.opt_outs) isa Facts.OptOut
+    directive = only(unicode.opt_outs)::Facts.OptOut
+    bytes = directive.comment
+    narrow_bytes = [Int32(first(bytes)):Int32(last(bytes))]
+    from_view = only(Facts.opt_out_reads(SubString(unicode.text, 1), narrow_bytes, unicode.forms, unicode.leaves))::Facts.OptOut
+    @test from_view.rules == directive.rules && from_view.comment == directive.comment && from_view.scope == directive.scope
     nodes = Facts.indexed_nodes(unicode.forms, unicode.leaves)
     @test !(nodes isa AbstractVector) && collect(nodes) == Facts.all_nodes(unicode)
     report = Corset.Engine.check(joinpath(@__DIR__, "optout", "cases.jl"))

@@ -39,23 +39,24 @@ struct CodeLayout
 end
 
 """Layout of `text` with `comments` and both node indexes."""
-function CodeLayout(text::String, comments::AbstractVector{UnitRange{Int}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::CodeLayout
-    code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(text))
+function CodeLayout(text::AbstractString, comments::AbstractVector{<:AbstractUnitRange{<:Integer}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::CodeLayout
+    source = String(text)
+    code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(source))
     foreach(comment -> code[comment] .= false, comments)
     stops = Dict{Int, Int}()
     for node in indexed_nodes(forms, leaves)
         kind_name(node) == "toplevel" && continue
-        bytes = trimmed_bytes(text, node)
+        bytes = trimmed_bytes(source, node)
         stops[first(bytes)] = max(last(bytes), get(stops, first(bytes), last(bytes)))
     end
     return CodeLayout(code, stops)
 end
 
 """Whether bytes `range` hold code."""
-holds_code(layout::CodeLayout, range::UnitRange{<:Integer})::Bool = any(view(layout.code, range))
+holds_code(layout::CodeLayout, range::AbstractUnitRange{<:Integer})::Bool = any(view(layout.code, range))
 
 """Bytes of line holding byte `index`, newline excluded."""
-function line_bytes(text::String, index::Integer)::UnitRange{Int}
+function line_bytes(text::AbstractString, index::Integer)::UnitRange{Int}
     start = something(findprev(==(UInt8('\n')), codeunits(text), index), 0) + 1
     stop = something(findnext(==(UInt8('\n')), codeunits(text), index), ncodeunits(text) + 1) - 1
     return start:stop
@@ -75,7 +76,8 @@ opt_out_text(text::AbstractString, bytes::AbstractUnitRange{<:Integer})::SubStri
 Opt-out in comment `bytes` of `text`, problem, or `nothing` when comment does not address Corset. File with such
 comment has `layout`. Rule names stay unchecked: parse has no rule registry.
 """
-function read_opt_out(layout::Union{Nothing, CodeLayout}, text::String, bytes::UnitRange{Int})::Union{Nothing, OptOut, CommentProblem}
+function read_opt_out(layout::Union{Nothing, CodeLayout}, text::AbstractString, comment_bytes::AbstractUnitRange{<:Integer})::Union{Nothing, OptOut, CommentProblem}
+    bytes = Int(first(comment_bytes)):Int(last(comment_bytes))
     comment = opt_out_text(text, bytes)
     legacy = match(LEGACY_OPT_OUT, comment)
     isnothing(legacy) || return CommentProblem((
@@ -111,12 +113,13 @@ end
 Reads of `comments` in `text` that address Corset (`read_opt_out`), in comment order. Syntax stage calls it once per
 file with its kind index `forms` and `leaves`; layout gets built only for file with comment that addresses Corset.
 """
-function opt_out_reads(text::String, comments::AbstractVector{UnitRange{Int}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Vector{Union{OptOut, CommentProblem}}
-    addressed = any(bytes -> occursin(ADDRESSED, opt_out_text(text, bytes)), comments)
-    layout = addressed ? CodeLayout(text, comments, forms, leaves) : nothing
+function opt_out_reads(text::AbstractString, comments::AbstractVector{<:AbstractUnitRange{<:Integer}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Vector{Union{OptOut, CommentProblem}}
+    source = String(text)
+    addressed = any(bytes -> occursin(ADDRESSED, opt_out_text(source, bytes)), comments)
+    layout = addressed ? CodeLayout(source, comments, forms, leaves) : nothing
     reads = Union{OptOut, CommentProblem}[]
     for bytes in comments
-        read = read_opt_out(layout, text, bytes)
+        read = read_opt_out(layout, source, bytes)
         isnothing(read) || push!(reads, read)
     end
     return reads
