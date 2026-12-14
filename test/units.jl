@@ -1371,7 +1371,10 @@ f() = 1
     # Fix that edits code opt-out of its rule covers turns manual; fix of own code stays.
     guard = Corset.Syntax.parse_file("guard.jl", "f(x::Int) = x # corset: allow sample -- kept\ng(y::Int) = f(y)\n", Role.package)
     at(bytes::AbstractUnitRange{<:Integer}) = Span("guard.jl", first(bytes), last(bytes), Precision.exact)
-    widened(bytes::AbstractUnitRange{<:Integer}, edits::AbstractVector{<:Edit}) = Finding(:sample, :kind, Confidence.definite, "headline", Label(at(bytes), "primary"), Label[], "reason", Fix("widen", edits, Tier.likely))
+    function widened(bytes::AbstractUnitRange{<:Integer}, edits::AbstractVector{<:Edit})::Finding
+        fix = Fix("widen", convert(Vector{Edit}, edits), Tier.likely)
+        return Finding(:sample, :kind, Confidence.definite, "headline", Label(at(bytes), "primary"), Label[], "reason", fix)
+    end
     callee, caller = 6:8, Int32(51):Int32(53)
     findings = [widened(callee, [Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer"), Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer")])]
     guarded, guard_problems = Corset.OptOuts.apply(Facts.FactSet([guard], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), findings, Set([:sample]), Set([:sample]))
@@ -1379,7 +1382,8 @@ f() = 1
     @test isempty(guard_problems)
     # Replacement can cross into opted-out code from an earlier line.
     scope = Dict("guard.jl" => [Corset.OptOuts.OptOut([:sample], 1:1, callee)])
-    crossing = widened(caller, [Edit(at((first(callee) - 1):first(callee)), "Integer")])
+    crossing_edits = [Edit(at((first(callee) - 1):first(callee)), "Integer")]
+    crossing = widened(caller, view(crossing_edits, :))
     @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
 end
 
