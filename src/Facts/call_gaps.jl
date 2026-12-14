@@ -76,7 +76,7 @@ function body_frame(method::Method, @nospecialize(signature::Type), @nospecializ
     # part inside method signature with same values; else parameters stay variables of whole method signature.
     wide, narrow = (ccall(:jl_type_intersection_with_env, Any, (Any, Any), signature, bound)::Core.SimpleVector for bound in (planned, method.sig))
     values = narrow[2]::Core.SimpleVector
-    bound = wide[1] !== Union{} && narrow[1] !== Union{} && !any(value -> value isa TypeVar, values) && all(((a, b),) -> a == b, zip(wide[2]::Core.SimpleVector, values))
+    bound = wide[1] !== Union{} && narrow[1] !== Union{} && !any(value -> value isa TypeVar, values) && all(((a, b),) -> a === b || (a isa Type && b isa Type && a == b), zip(wide[2]::Core.SimpleVector, values))
     specific, parameters = bound ? (narrow[1], values) : (method.sig, Core.svec(variables...))
     # Argument types of `signature` replace those of instance.
     instance = Core.Compiler.specialize_method(method, specific, parameters)

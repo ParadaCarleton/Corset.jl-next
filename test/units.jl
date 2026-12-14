@@ -1401,6 +1401,7 @@ module GapCases
         return instances(T)[findfirst(value -> string(value) == name, instances(T))]
     end
     arity(xs::Vararg{Int, N}) where {N} = N == 0 ? 0 : "nonempty"
+    tagged(::Val{Tag}, name::String) where {Tag} = (Tag, name)
 end
 
 @testset "call gaps of widened body" begin
@@ -1445,6 +1446,10 @@ end
     arity_method = only(Base.methods(GapCases.arity))
     splat = Corset.Facts.BodyKey(arity_method, Tuple{typeof(GapCases.arity), Vararg{Float64}}, Tuple{typeof(GapCases.arity), Vararg{Number, N}} where {N})
     @test something(Corset.Facts.body_gaps!(cache, splat)).result == Union{Int, String}
+    # Value parameter (`Tag = missing`) binds by identity: `==` on `missing` gives no Bool.
+    tag_method = only(Base.methods(GapCases.tagged))
+    tag = Corset.Facts.BodyKey(tag_method, Tuple{typeof(GapCases.tagged), Val{missing}, AbstractString}, Tuple{typeof(GapCases.tagged), Val{Tag}, AbstractString} where {Tag})
+    @test something(Corset.Facts.body_gaps!(cache, tag)).result === Tuple{Missing, AbstractString}
 end
 
 module ReturnChains
