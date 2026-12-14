@@ -23,7 +23,7 @@ struct Box{L <: AbstractVector{Leaf}}
 end
 
 """Count of `leaves`: repair opens `Leaf`, so vector of grown leaves passes."""
-count_leaves(leaves::AbstractVector{Leaf})::Int = length(leaves)
+count_leaves(leaves::AbstractVector{Leaf}, offset::Integer = 0)::Int = length(leaves) + offset
 
 """Names of leaves `holders` hold: repair opens `Holder`, which grows with `Leaf`."""
 leaf_names(holders::AbstractVector{Holder})::Vector{String} = [holder.leaf.name for holder in holders]

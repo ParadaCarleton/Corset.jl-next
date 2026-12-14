@@ -262,9 +262,7 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         isnothing(parts) && continue
         mod, definition = site.method.module, something(site.node)
         variables = signature_variables(site.method.sig)
-        arguments = Base.IdSet{SyntaxNode}()
         for argument in parts.arguments, annotation in argument_annotations(argument)
-            push!(arguments, annotation)
             add!(mod, site.file, annotation, variables)
         end
         foreach(bound -> add!(mod, site.file, bound, variables), where_bounds(children_of(definition)[1]))
@@ -277,7 +275,7 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         visit_annotations(definition, 0) do node
             parts = children_of(node)
             annotation = last(parts)
-            (annotation in arguments || annotation in seen) && return nothing
+            annotation in seen && return nothing
             reads_annotation_local(site.file, annotation, bindings) && return nothing
             length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown, site.method.sig, package.world) && return nothing
             add!(mod, site.file, annotation, variables)

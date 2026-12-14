@@ -204,6 +204,7 @@ end
     call(function_name::Symbol, arguments...)::Any = Base.invokelatest(getglobal(fixed.mod, function_name), arguments...)
     leaf = call(:Leaf, "oak")
     @test call(:count_leaves, [leaf]) == 1
+    @test call(:count_leaves, [leaf], 2) == 3
     @test call(:leaf_names, [call(:Holder, leaf)]) == ["oak"]
     @test call(:first_name, call(:Basket, [leaf])) == "oak"
     @test call(:Box, [leaf]).items == [leaf]
