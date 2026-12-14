@@ -21,6 +21,16 @@ module GrowthCases
     struct Escaped
         var"sample value"::String
     end
+
+    module ConcreteStructs
+        macro concrete(definition)
+            return esc(definition)
+        end
+
+        struct Shadowed
+            name::String
+        end
+    end
 end
 
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
@@ -121,6 +131,16 @@ end
     issues = Facts.field_issues([site], grown)
     fix = Facts.struct_fix(issues, site, true, grown)
     @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
+end
+
+@testset "concrete fix checks macro package identity" begin
+    text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.ConcreteStructs.Shadowed, file, only(Facts.forms(file, "struct")))
+    grown = Base.IdSet{Core.TypeName}()
+    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
+    @test any(edit -> startswith(edit.replacement, "Shadowed{"), fix.edits)
+    @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin

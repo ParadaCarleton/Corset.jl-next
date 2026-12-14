@@ -398,7 +398,7 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
         imported = module_top_insertion(site.file, whole.first_byte, "using ConcreteStructs: @concrete")
         isnothing(imported) && return nothing
         push!(edits, imported)
-    elseif nameof(owner) !== :ConcreteStructs
+    elseif nameof(owner) !== :ConcreteStructs || Base.PkgId(owner).uuid != CONCRETE_STRUCTS
         return nothing
     end
     push!(edits, Edit(Span(whole.file, whole.first_byte, whole.first_byte - 1, Precision.exact), "@concrete "))
