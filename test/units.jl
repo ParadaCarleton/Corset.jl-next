@@ -250,6 +250,7 @@ end
     text = """
     function f(x)::Vector{Leaf}
         y::Vector{Leaf} = x
+        (left::Vector{Leaf}, tail) = (Any[], x)
         local z::Wrapper{Leaf}
         g(w::Vector{Leaf} = w) = w
         return (x::Vector{Leaf}, ((v::Vector{Leaf}) -> v))
@@ -258,7 +259,7 @@ end
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     converting = Dict(Facts.source(file, node) => Facts.converting_annotation(node) for node in Facts.forms(file, "::"))
     @test converting == Dict(
-        "f(x)::Vector{Leaf}" => true, "y::Vector{Leaf}" => true, "z::Wrapper{Leaf}" => true,
+        "f(x)::Vector{Leaf}" => true, "y::Vector{Leaf}" => true, "left::Vector{Leaf}" => true, "z::Wrapper{Leaf}" => true,
         "w::Vector{Leaf}" => false, "x::Vector{Leaf}" => false, "v::Vector{Leaf}" => false,
     )
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])

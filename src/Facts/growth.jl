@@ -156,12 +156,17 @@ Whether value at `::` node `node` converts to its type: result annotation, typed
 """
 function converting_annotation(node::SyntaxNode)::Bool
     chain, owner = node, parent_of(node)
+    destructured = false
+    while !isnothing(owner) && kind_name(owner) in ("tuple", "parameters")
+        destructured = true
+        chain, owner = owner, parent_of(owner)
+    end
     while !isnothing(owner) && kind_name(owner) == "where" && children_of(owner)[1] === chain
         chain, owner = owner, parent_of(owner)
     end
     isnothing(owner) && return false
     kind_name(owner) in ("local", "global") && return true
-    kind_name(owner) == "function" && return children_of(owner)[1] === chain
+    kind_name(owner) == "function" && return !destructured && children_of(owner)[1] === chain
     kind_name(owner) == "=" && children_of(owner)[1] === chain || return false
     holder = parent_of(owner)
     return isnothing(holder) || !(kind_name(holder) in ("call", "parameters", "tuple"))
