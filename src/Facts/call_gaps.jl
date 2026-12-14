@@ -1,10 +1,17 @@
 # Calls that lose their method when package method body takes wider argument types (`overspecified-type` fix check).
 
-"""Method and argument tuple type (`signature`, callee type first) whose body `call_gaps!` infers."""
+"""
+Method and argument tuple type (`signature`, callee type first) whose body `call_gaps!` infers. Static parameters bind
+where `signature` meets `planned`: method signature, or wider one that fix plans (`body_frame`).
+"""
 struct BodyKey
     method::Method
     signature::Type
+    planned::Type
 end
+
+"""`BodyKey` of `method` body on `signature`; static parameters bind against method signature."""
+BodyKey(method::Method, @nospecialize(signature::Type))::BodyKey = BodyKey(method, signature, method.sig)
 
 """
 Call in package method body that lacks method for some of its argument types. `method` holds it at `statement`.
@@ -56,21 +63,22 @@ end
 """
 Frame of `method` body inferred on argument types of `signature` in `world`; `signature` can be wider than method
 signature. No optimizer runs: statements keep lowered order. `nothing` when inference gives no frame.
-Static parameters take values `signature` gives them where it meets method signature, as Julia call does.
+Static parameters take values `signature` gives them where it meets `planned` signature, as Julia call does.
 """
-function body_frame(method::Method, @nospecialize(signature::Type), world::UInt)::Union{Nothing, Core.Compiler.InferenceState}
+function body_frame(method::Method, @nospecialize(signature::Type), @nospecialize(planned::Type), world::UInt)::Union{Nothing, Core.Compiler.InferenceState}
     variables = Any[]
     body = method.sig
     while body isa UnionAll
         push!(variables, body.var)
         body = body.body
     end
-    # Fix never widens annotation that names static parameter, so values from narrower part hold for wider body.
-    met = ccall(:jl_type_intersection_with_env, Any, (Any, Any), signature, method.sig)::Core.SimpleVector
-    # Parameter that call leaves free can name variable outside `signature`: whole method signature keeps its own.
-    bound = met[1] !== Union{} && !any(value -> value isa TypeVar, met[2]::Core.SimpleVector)
-    specific, parameters = bound ? (met[1], met[2]::Core.SimpleVector) : (method.sig, Core.svec(variables...))
-    # Instance of part of `signature` that method signature holds; argument types of `signature` replace its own.
+    # Widened argument can bind parameter (`Vararg{T, N}` keeps `N`): values come from planned signature. Instance needs
+    # part inside method signature with same values; else parameters stay variables of whole method signature.
+    wide, narrow = (ccall(:jl_type_intersection_with_env, Any, (Any, Any), signature, bound)::Core.SimpleVector for bound in (planned, method.sig))
+    values = narrow[2]::Core.SimpleVector
+    bound = wide[1] !== Union{} && narrow[1] !== Union{} && !any(value -> value isa TypeVar, values) && all(((a, b),) -> a == b, zip(wide[2]::Core.SimpleVector, values))
+    specific, parameters = bound ? (narrow[1], values) : (method.sig, Core.svec(variables...))
+    # Argument types of `signature` replace those of instance.
     instance = Core.Compiler.specialize_method(method, specific, parameters)
     result = Core.Compiler.InferenceResult(instance, Core.Compiler.most_general_argtypes(method, signature), nothing)
     interp = Interpreter(world)
@@ -149,7 +157,7 @@ end
 """Gaps and package callees of body `key` (`BodyGaps`), inferred once per `cache`; `nothing` without frame."""
 function body_gaps!(cache::GapCache, key::BodyKey)::Union{Nothing, BodyGaps}
     haskey(cache.bodies, key) && return cache.bodies[key]
-    frame = body_frame(key.method, key.signature, cache.world)
+    frame = body_frame(key.method, key.signature, key.planned, cache.world)
     found = isnothing(frame) ? nothing : frame_gaps(frame, key.method, cache.modules)
     cache.bodies[key] = found
     return found
@@ -163,7 +171,8 @@ follows counts as covered.
 """
 function call_gaps!(cache::GapCache, method::Method, @nospecialize(signature::Type), known::AbstractDict{BodyKey, BodyGaps})::Union{Nothing, Dict{BodyKey, BodyGaps}}
     found = Dict{BodyKey, BodyGaps}()
-    pending = [BodyKey(method, signature)]
+    # Root body runs on signature fix plans.
+    pending = [BodyKey(method, signature, signature)]
     while !isempty(pending)
         key = pop!(pending)
         (haskey(found, key) || haskey(known, key)) && continue

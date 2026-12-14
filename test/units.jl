@@ -1400,6 +1400,7 @@ module GapCases
     function parsed(::Type{T}, name::String)::T where {T <: Enum}
         return instances(T)[findfirst(value -> string(value) == name, instances(T))]
     end
+    arity(xs::Vararg{Int, N}) where {N} = N == 0 ? 0 : "nonempty"
 end
 
 @testset "call gaps of widened body" begin
@@ -1434,11 +1435,16 @@ end
     @test only(gaps(GapCases.pair_float, Tuple{typeof(GapCases.pair_float), Number, Integer})).ambiguous
     @test !only(found).ambiguous
     # Type argument binds static parameter `T` in widened body too, as call binds it.
-    parsed = Corset.Facts.BodyKey(only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{GapCases.Fruit}, AbstractString})
+    parse_method, widened_parse = only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{T}, AbstractString} where {T <: Enum}
+    parsed = Corset.Facts.BodyKey(parse_method, Tuple{typeof(GapCases.parsed), Type{GapCases.Fruit}, AbstractString}, widened_parse)
     @test something(Corset.Facts.body_gaps!(cache, parsed)).result === GapCases.Fruit
     # Signature that leaves `T` free infers on method signature: result is bound of `T`.
-    free = Corset.Facts.BodyKey(only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{<:Enum}, AbstractString})
+    free = Corset.Facts.BodyKey(parse_method, Tuple{typeof(GapCases.parsed), Type{<:Enum}, AbstractString}, widened_parse)
     @test something(Corset.Facts.body_gaps!(cache, free)).result === Enum
+    # Widened `Vararg{Int, N}` keeps `N`: splat of unknown length meets old signature at `N = 0` only, so `N` stays free.
+    arity_method = only(Base.methods(GapCases.arity))
+    splat = Corset.Facts.BodyKey(arity_method, Tuple{typeof(GapCases.arity), Vararg{Float64}}, Tuple{typeof(GapCases.arity), Vararg{Number, N}} where {N})
+    @test something(Corset.Facts.body_gaps!(cache, splat)).result == Union{Int, String}
 end
 
 module ReturnChains

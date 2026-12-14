@@ -386,9 +386,10 @@ function body_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned
     for gap in body.gaps, method in gap.matched
         edits = get(planned.edits, method, NO_EDITS)
         (gap.returned && !isempty(edits)) || continue
-        part = typeintersect(gap.call, edited(method.sig, edits))
+        signature = edited(method.sig, edits)
+        part = typeintersect(gap.call, signature)
         part === Union{} && continue
-        inner = widened_result!(cache, method, part, planned, seen)
+        inner = widened_result!(cache, method, part, signature, planned, seen)
         isnothing(inner.type) && return UNINFERRED
         extra, whole = Union{extra, inner.type}, whole && inner.whole
     end
@@ -403,12 +404,12 @@ function body_extra!(cache::Facts.GapCache, key::Facts.BodyKey, planned::Planned
 end
 
 """
-Type widened `method` returns on argument types `part` once `planned` fixes apply (`widened_extra!`); `nothing` when
-Corset cannot infer it. Intersection that splits into several tuples has no single body.
+Type widened `method` returns on argument types `part` of its widened `signature` once `planned` fixes apply
+(`widened_extra!`); `nothing` when Corset cannot infer it. Intersection that splits into several tuples has no single body.
 """
-function widened_result!(cache::Facts.GapCache, method::Method, @nospecialize(part::Type), planned::Planned, seen::Set{Facts.BodyKey})::Walked
+function widened_result!(cache::Facts.GapCache, method::Method, @nospecialize(part::Type), @nospecialize(signature::Type), planned::Planned, seen::Set{Facts.BodyKey})::Walked
     part isa Union && return UNINFERRED
-    key = Facts.BodyKey(method, part)
+    key = Facts.BodyKey(method, part, signature)
     body = Facts.body_gaps!(cache, key)
     isnothing(body) && return UNINFERRED
     extra = widened_extra!(cache, key, planned, seen)
@@ -429,7 +430,7 @@ function covered!(cache::Facts.GapCache, gap::Facts.CallGap, planned::Planned)::
     for (method, signature) in zip(gap.matched, widened)
         part = typeintersect(gap.call, signature)
         part === Union{} && continue
-        result = widened_result!(cache, method, part, planned, Set{Facts.BodyKey}()).type
+        result = widened_result!(cache, method, part, signature, planned, Set{Facts.BodyKey}()).type
         (!isnothing(result) && result <: gap.result) || return false
     end
     return true
