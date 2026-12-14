@@ -32,6 +32,12 @@ const EXIT_INTERNAL = 101
 """Relaunched `fix` edited files of loaded package; relaunching process checks them in fresh process. Never user-facing."""
 const EXIT_RECHECK = 3
 
+"""
+Most rounds of one `fix`, as `cargo fix` runs. Fix of one rule can expose finding of another: struct fix lets
+`overspecified-type` widen argument that code stores in grown field. Next round fixes it.
+"""
+const FIX_ROUNDS = 4
+
 """Bad command line that ArgParse cannot catch, such as path that does not exist."""
 struct UsageError <: Exception
     message::String
@@ -271,8 +277,14 @@ function run_command(command::String, path::String, options::AbstractDict{String
         isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
         timed(() -> Launch.build_images(env, target, err), timings, "package images")
         code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
+        # Fix edited package, so its image is stale again. Round that applies no edit reports.
+        for _ in 2:FIX_ROUNDS
+            code == EXIT_RECHECK || return code
+            timed(() -> Launch.build_images(env, target, err), timings, "package images")
+            code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
+        end
         code == EXIT_RECHECK || return code
-        # Fix edited package, so its image is stale again.
+        println(err, "corset: fixes still apply after ", FIX_ROUNDS, " rounds; run `corset fix` again")
         timed(() -> Launch.build_images(env, target, err), timings, "package images")
         return exit_code(timed(() -> Launch.supervise(env, recheck_arguments(args), cache, out, err, Launch.CRASHES), timings, "check process"))
     end

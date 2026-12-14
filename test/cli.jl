@@ -659,6 +659,47 @@ end
     end
 end
 
+@testset "fix runs rounds until round applies no edit" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do scratch
+        Scratch.with_scratch_directory(scratch) do
+            mktempdir(@__DIR__; prefix = ".jl_") do root
+                uuid = Base.UUID(rand(UInt128))
+                write(joinpath(root, "Project.toml"), "name = \"GrowSample\"\nuuid = \"$uuid\"\n\n[preferences.Corset]\nkind = \"library\"\n")
+                source = joinpath(mkpath(joinpath(root, "src")), "GrowSample.jl")
+                write(
+                    source, """
+                    \"\"\"Records with call lists.\"\"\"
+                    module GrowSample
+                    \"\"\"Call summary.\"\"\"
+                    struct Summary
+                        count::Int
+                    end
+                    \"\"\"Calls keyed by statement.\"\"\"
+                    const Calls = Vector{Pair{Int, Summary}}
+                    \"\"\"Record with calls and size.\"\"\"
+                    struct Verdict
+                        calls::Calls
+                        size::Int
+                    end
+                    \"\"\"Record of `calls` with size one.\"\"\"
+                    direct(calls::Calls)::Verdict = Verdict(calls, 1)
+                    end
+                    """,
+                )
+                err = IOBuffer()
+                code = Corset.CLI.execute(["fix", root, "--tier", "breaking"], IOBuffer(), err; launch = true, cache = Corset.Cache.directory())
+                applied = [parse(Int, only(match.captures)) for match in eachmatch(r"corset: applied (\d+) edits", String(take!(err)))]
+                # Round one grows structs; `direct` stores `calls` in grown field, so round two widens it; round three applies none.
+                @test code in (Corset.CLI.EXIT_PASS, Corset.CLI.EXIT_FAIL)
+                @test length(applied) == 3 && all(>(0), applied[1:2]) && last(applied) == 0
+                fixed = read(source, String)
+                @test occursin("direct(calls::AbstractCalls)", fixed)
+                @test occursin("const AbstractCalls = AbstractVector{<:Pair{<:Number, <:Summary}}", fixed)
+            end
+        end
+    end
+end
+
 @testset "relaunch" begin
     # Packages sit off test load path, so only relaunched process can load them.
     mktempdir(@__DIR__; prefix = ".jl_") do scratch
