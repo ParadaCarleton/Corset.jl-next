@@ -1,4 +1,4 @@
-# Print each Corset method instance that loading file ARGS[1] invalidates, then count of all invalidated instances.
+# Print invalidated native Corset instances, then count all invalidated native instances.
 # Instance whose invalidated callee lies outside Corset names it after `<-`: barrier on that call cuts chain.
 using Corset: Corset
 using SnoopCompileCore: @snoop_invalidations
@@ -17,9 +17,9 @@ for (index, entry) in enumerate(log)
     latest[depth] = entry
     haskey(latest, depth - Int32(1)) && !haskey(callees, entry) && (callees[entry] = latest[depth - Int32(1)])
 end
-instances = unique(entry for entry in [log; invalidations.logmeths] if entry isa Core.MethodInstance)
+instances = unique(entry for entry in [log; invalidations.logmeths] if entry isa Core.MethodInstance && native(entry))
 for instance in instances
-    (corset(instance) && native(instance)) || continue
+    corset(instance) || continue
     callee = get(callees, instance, nothing)
     println(instance, isnothing(callee) || corset(callee) ? "" : "  <- $callee")
 end
