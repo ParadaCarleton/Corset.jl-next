@@ -1,5 +1,5 @@
 #!/bin/bash
-# overspecified-type: bless UI snapshots, then UI, registry, units, perf and invalidation tests with CI flags.
+# Type rules: bless UI snapshots, then UI, registry, units, perf and invalidation tests with CI flags.
 # Run directory is read-only: work in /tmp copy, write logs and blessed snapshots to out/.
 set -u
 threads=${OMP_NUM_THREADS:?}
@@ -11,7 +11,7 @@ timeout 3600 julia --startup-file=no --check-bounds=yes --project=test -e 'using
 grep -E 'ERROR' "$out/load.log" | head -5
 timeout 1800 julia --startup-file=no --project=test test/fixtures/invalidation/probe.jl "$PWD/test/fixtures/invalidation/Invalidator.jl" > "$out/probe.txt" 2>&1; echo "PROBE-EXIT $? $(wc -l < "$out/probe.txt")"
 CORSET_BLESS=1 timeout 3600 julia --startup-file=no --threads=$threads --check-bounds=yes --project=test test/runtests.jl ui.jl > "$out/bless.log" 2>&1; echo "BLESS-EXIT $?"
-mkdir -p "$out/blessed" && cp -R test/ui/overspecified-type "$out/blessed/"
+mkdir -p "$out/blessed" && cp -R test/ui "$out/blessed/"
 git status --porcelain test/ui > "$out/blessed.txt" 2>&1; echo "BLESSED-FILES $(wc -l < "$out/blessed.txt")"
 timeout 3600 julia --startup-file=no --threads=$threads --check-bounds=yes --project=test test/runtests.jl ui.jl registry.jl units.jl perf.jl invalidation.jl > "$out/tests.log" 2>&1; echo "TESTS-EXIT $?"
 grep -E -A1 'Overall' "$out/tests.log" | head -3
