@@ -11,7 +11,7 @@ Problems always fail run, as rustc fails on unfulfilled `#[expect]` under `-D wa
 """
 module OptOuts
 
-using ..Facts: Facts, SyntaxFile, FactSet, Finding, Label, Span, Precision, Confidence, Tier
+using ..Facts: Facts, SyntaxFile, FactSet, Finding, Fix, Label, Span, Precision, Confidence, Tier
 
 """Rule name problems report under."""
 const NAME = Symbol("opt-out")
