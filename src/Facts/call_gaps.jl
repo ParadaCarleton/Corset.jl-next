@@ -56,6 +56,7 @@ end
 """
 Frame of `method` body inferred on argument types of `signature` in `world`; `signature` can be wider than method
 signature. No optimizer runs: statements keep lowered order. `nothing` when inference gives no frame.
+Static parameters take values `signature` gives them where it meets method signature, as Julia call does.
 """
 function body_frame(method::Method, @nospecialize(signature::Type), world::UInt)::Union{Nothing, Core.Compiler.InferenceState}
     variables = Any[]
@@ -64,8 +65,11 @@ function body_frame(method::Method, @nospecialize(signature::Type), world::UInt)
         push!(variables, body.var)
         body = body.body
     end
-    # Instance of method signature itself; argument types of `signature` replace its own.
-    instance = Core.Compiler.specialize_method(method, method.sig, Core.svec(variables...))
+    # Fix never widens annotation that names static parameter, so values from narrower part hold for wider body.
+    met = ccall(:jl_type_intersection_with_env, Any, (Any, Any), signature, method.sig)::Core.SimpleVector
+    specific, parameters = met[1] === Union{} ? (method.sig, Core.svec(variables...)) : (met[1], met[2]::Core.SimpleVector)
+    # Instance of part of `signature` that method signature holds; argument types of `signature` replace its own.
+    instance = Core.Compiler.specialize_method(method, specific, parameters)
     result = Core.Compiler.InferenceResult(instance, Core.Compiler.most_general_argtypes(method, signature), nothing)
     interp = Interpreter(world)
     # Barriers: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
