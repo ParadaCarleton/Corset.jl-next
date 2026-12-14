@@ -8,6 +8,8 @@ counts. Fix widens each one to topmost abstract supertype below `Any`, and each 
 `<:` parameter: `Vector{Float64}` becomes `AbstractVector{<:Number}`, `Union{Int32, Int64}` becomes `Number`.
 Concrete type passes when no wider type of same shape replaces it: `Symbol`, `Nothing`, `Some{Symbol}`, and type with
 one value: `Type{Float64}`, `Val{3}`, `typeof(sum)`. `Bool` and enums pass.
+Parameter with `where` variable alone, in `Union` member or in `Tuple` stays exact: `AbstractVector{Union{Nothing, T}}`
+passes. Opened, `T` gets lower bound alone, and Julia finds no method for element of `UnionAll` type.
 Private method counts: public `f(x) = _f(x)` with `_f(x::Vector)` rejects every other vector.
 Method passes when other method of same function covers its signature: it is fast path beside generic method.
 Fix is `likely` when method as fix widens it and each other method of function, before and after own fix, are disjoint

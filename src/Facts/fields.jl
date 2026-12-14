@@ -40,7 +40,8 @@ end
 
 """
 Most generic type of same shape as `type`. Each concrete type becomes topmost abstract supertype below `Any`.
-Changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`).
+Changed or abstract parameter of invariant type becomes `<:` parameter (`abstract_parameter`). Parameter with type
+variable at covariant place stays exact (`covariant_variable`).
 Leaf type (concrete, supertype `Any` alone) stays, and so does type with one value (`Type{X}`, `Val{3}`, `typeof(sum)`).
 `Bool`, `Enum` and type variable stay. `Tuple` parameters widen in place.
 With `keep_name`, each type keeps its name and only parameters widen: `Vector{Float64}` becomes `Vector{<:Number}`.
@@ -70,6 +71,7 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_pa
     keep_parameters && return top
     variables = TypeVar[]
     parameters = map(top.parameters) do parameter
+        covariant_variable(parameter) && return parameter
         bound = widened_type(parameter)
         # Value parameter stays as is (`NaN` differs from itself under `==`); type parameter compares as type.
         (bound === parameter || (parameter isa Type && bound == parameter)) && !abstract_parameter(parameter) && return parameter
@@ -85,7 +87,21 @@ end
 Whether `parameter` is abstract type other than `Any` and `Union{}`: invariant parameter rejects its subtypes
 (`Vector{Real}` holds no `Vector{Float64}`).
 """
-abstract_parameter(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
+abstract_parameter(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter !== Any && parameter !== Union{} && !isconcretetype(parameter) && !covariant_variable(parameter)
+
+"""
+Whether `type` names free type variable at covariant place: alone, in `Union` member, or in `Tuple` parameter.
+Opened parameter (`<:Union{Nothing, T}`) gives such variable lower bound alone. Julia then finds no method for element
+of `UnionAll` type, or leaves variable unbound (`AbstractVector{<:T}`). Invariant type pins variable (`Vector{T}`).
+Variables of `UnionAll` inside `type` are not free (`own`).
+"""
+function covariant_variable(@nospecialize(type::Any), own::Vector{TypeVar} = TypeVar[])::Bool
+    type isa TypeVar && return !any(variable -> variable === type, own)
+    Base.isvarargtype(type) && return covariant_variable(type.T, own)
+    type isa Union && return covariant_variable(type.a, own) || covariant_variable(type.b, own)
+    type isa UnionAll && return covariant_variable(type.body, [own; type.var])
+    return type isa DataType && type <: Tuple && any(parameter -> covariant_variable(parameter, own), type.parameters)
+end
 
 """
 `type` with each abstract parameter of invariant type opened (`AbstractVector{<:Real}`), as `invariant-parameter` fix

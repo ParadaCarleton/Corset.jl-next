@@ -1934,6 +1934,22 @@ end
     @test Corset.Facts.widened_type(Linked{Int, Vector{Int}}) == (Linked{T, <:AbstractVector{T}} where {T <: Number})
 end
 
+@testset "widened type keeps parameter with type variable at covariant place" begin
+    T = TypeVar(:T)
+    @test Corset.Facts.widened_type(AbstractVector{Union{Nothing, T}}) == AbstractVector{Union{Nothing, T}}
+    @test Corset.Facts.widened_type(Vector{Union{Float64, T}}) == AbstractVector{Union{Float64, T}}
+    @test Corset.Facts.widened_type(Vector{Tuple{T, Float64}}) == AbstractVector{Tuple{T, Float64}}
+    # Invariant type pins variable, so its parameter still widens.
+    @test Corset.Facts.widened_type(Vector{Vector{T}}) == AbstractVector{<:AbstractVector{T}}
+    # Own variable of `UnionAll` is not free.
+    @test !Corset.Facts.covariant_variable(Tuple{S, Int} where {S})
+    @test !Corset.Facts.abstract_parameter(Union{Nothing, T}) && Corset.Facts.abstract_parameter(Union{Nothing, Int})
+    # Element of `UnionAll` type: opened parameter finds no method, exact one does.
+    element = Union{Nothing, Some}
+    @test !(Vector{element} <: (AbstractVector{<:Union{Nothing, X}} where {X}))
+    @test Vector{element} <: UnionAll(T, Corset.Facts.widened_type(AbstractVector{Union{Nothing, T}}))
+end
+
 @testset "widened type keeps type names" begin
     wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_name = true)
     @test wide(Vector{Float64}) == Vector{<:Number} && wide(Union{Nothing, Vector{Int}}) == Union{Nothing, Vector{<:Number}}
