@@ -687,11 +687,13 @@ end
                     """,
                 )
                 err = IOBuffer()
-                code = Corset.CLI.execute(["fix", root, "--tier", "breaking"], IOBuffer(), err; launch = true, cache = Corset.Cache.directory())
-                applied = [parse(Int, only(match.captures)) for match in eachmatch(r"corset: applied (\d+) edits", String(take!(err)))]
+                code = Corset.CLI.execute(["fix", root, "--tier", "breaking", "--no-cache", "--timings"], IOBuffer(), err; launch = true, cache = Corset.Cache.directory())
+                printed = String(take!(err))
+                applied = [parse(Int, only(match.captures)) for match in eachmatch(r"corset: applied (\d+) edits", printed)]
                 # Round one grows structs; `direct` stores `calls` in grown field, so round two widens it; round three applies none.
                 @test code in (Corset.CLI.EXIT_PASS, Corset.CLI.EXIT_FAIL)
                 @test length(applied) == 3 && all(>(0), applied[1:2]) && last(applied) == 0
+                @test count(==("rules"), timing_rows(printed)) == length(applied)
                 fixed = read(source, String)
                 @test occursin("direct(calls::AbstractCalls)", fixed)
                 @test occursin("const AbstractCalls = AbstractVector{<:Pair{<:Number, <:Summary}}", fixed)

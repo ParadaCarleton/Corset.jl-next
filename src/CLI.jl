@@ -267,7 +267,11 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
         return EXIT_PASS
     end
     isnothing(output) || check_output(output, analyzed)
-    report = Engine.report(settings, analyzed)
+    return finish_report(Engine.report(settings, analyzed), out, err, format, output)
+end
+
+"""Write completed `report` and warnings. Return exit code for its findings."""
+function finish_report(report::Report, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
     if isnothing(output)
         write_report(out, report, format)
     else
@@ -300,10 +304,11 @@ function run_command(command::String, path::String, options::AbstractDict{String
     # Method store makes rerun after edit fast; first run of path has none.
     isnothing(cache) || !Cache.cold(cache, Engine.method_entry(realpath(path))) || println(err, "corset: no cached analysis of ", path, "; first run can be slow, later runs reuse it")
     if command == "fix"
-        count, stale = Engine.fix!(path; flags, cache, journal, timings)
-        println(err, "corset: applied ", count, " edits")
+        fixed = Engine.fix!(path; flags, cache, journal, timings)
+        println(err, "corset: applied ", fixed.count, " edits")
+        fixed.count == 0 && return finish_report(fixed.report, out, err, options["format"], output)
         # Process loaded package before edits, so its methods are stale; only relaunched child gets here.
-        if stale
+        if fixed.stale
             launch && error("fix loaded package without relaunch")
             return EXIT_RECHECK
         end

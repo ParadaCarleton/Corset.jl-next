@@ -566,19 +566,19 @@ end
 baseline(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing)::Int = baseline(analysis(path, flags, cache, nothing, nothing)...)
 
 """
-Apply fixes of reported findings under `path` up to fix tier. Return number of edits applied, and whether check of
-edited files needs fresh process: run loaded package, whose methods keep code from before edits. `cache`, `journal`,
-`timings` as in `check`.
+Apply fixes of reported findings under `path` up to fix tier. Return edit count, report before edits, and whether
+report of edited files needs fresh process. `cache`, `journal`, `timings` as in `check`.
 """
-function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::Tuple{Int, Bool}
-    _, settings, sources = inputs(path, flags)
-    report = check(path; flags, cache, journal, timings)
-    edits = Fixes.applicable_edits(Finding[diagnostic.finding for diagnostic in report.diagnostics], report.settings.tier)
+function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::@NamedTuple{count::Int, stale::Bool, report::Report}
+    found = timed(() -> inputs(path, flags), timings, "discovery")
+    settings, analyzed = analysis(found, flags, cache, journal, timings)
+    before = report(settings, analyzed)
+    edits = Fixes.applicable_edits(Finding[diagnostic.finding for diagnostic in before.diagnostics], settings.tier)
     # Fix may span files; edit in unread file throws `KeyError` before any write.
     files = unique(edit.span.file for edit in edits)
-    fixed = Dict(file => Fixes.apply_edits(report.sources[file], filter(edit -> edit.span.file == file, edits)) for file in files)
+    fixed = Dict(file => Fixes.apply_edits(before.sources[file], filter(edit -> edit.span.file == file, edits)) for file in files)
     foreach(((file, text),) -> write(file, text), fixed)
-    return length(edits), !isempty(edits) && loads(sources.project, settings)
+    return (count = length(edits), stale = !isempty(edits) && loads(last(found).project, settings), report = before)
 end
 
 end
