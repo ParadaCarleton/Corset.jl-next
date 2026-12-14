@@ -32,7 +32,8 @@ end
 Rule reads `struct` forms that package code loads; struct from macro without `struct` form passes.
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
-stores `Int`), and code that names `Model{...}` breaks.
+stores `Int`), and code that names `Model{...}` breaks. Struct without parameters keeps converting constructor:
+`Model(weights::Any)::Model = Model(Base.convert(Vector{Float64}, weights))` keeps `Model(Any[])` and `Model([1])`.
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
 parameters. Bound that module cannot name makes fix manual too.
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose

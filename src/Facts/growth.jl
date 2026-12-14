@@ -186,22 +186,34 @@ end
 """NamedTuple type name: alias of it gets repair unit (`alias_units`)."""
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
+"""Callee names of calls in `files`: alias that code calls builds its values, so they match alias as it is."""
+function called_names(files::AbstractVector{SyntaxFile})::Set{String}
+    called = Set{String}()
+    for file in files, kind in ("call", "dotcall"), call in forms(file, kind)
+        callee = children_of(call)[1]
+        kind_name(callee) == "Identifier" && push!(called, source(file, callee))
+    end
+    return called
+end
+
 """
 Repair unit of each NamedTuple alias definition in package `files` whose value names `grown` struct. Code builds its
 values from literals with concrete field types, so definition opens to `NamedTuple{names, <:Tuple{…}}`. Other alias
-stays: code builds its values through alias (`Calls()`), and those still match it.
+stays: code builds its values through alias (`Calls()`), and those still match it. So does NamedTuple alias that code
+calls (`Pick((leaf, 1))`): opened alias has no constructor. Definition must lie in module of alias (`load_key`).
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
+    called, places = called_names(files), wide_aliases(files)
     for mod in package.modules, name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
         value = getglobal(mod, name)
-        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown)) || continue
+        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown) && !(String(name) in called)) || continue
         opened = opened_grown(value, grown)
         text = enclosed_text(opened, mod)
         writable(text, opened, mod, Dict{Symbol, TypeVar}()) || continue
         for file in files, node in forms(file, "const")
-            (node in seen || !defines_alias(mod, file, node, name, value)) && continue
+            (node in seen || !defines_alias(mod, file, node, name, value) || isnothing(load_key(places, mod, file, node, false))) && continue
             push!(seen, node)
             definition = children_of(only(children_of(node)))[2]
             push!(units, (edits = [Edit(span(file, definition), text)], names = grown_names!(Core.TypeName[], value, grown)))

@@ -31,6 +31,11 @@ module GrowthCases
         @atomic name::String
     end
 
+    """Struct whose field name shadows name of its field type."""
+    struct Shadowing
+        Leaf::Vector{Leaf}
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -195,16 +200,32 @@ end
     end
 end
 
-@testset "concrete fix preserves const and atomic declarations" begin
+"""Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text."""
+function growth_fix(type::Type, fields::String)::@NamedTuple{fix::Facts.Fix, text::String}
     grown = Base.IdSet{Core.TypeName}()
-    for (type, fields) in ((GrowthCases.ConstField, "    const flag::Bool\n    name::String"), (GrowthCases.AtomicField, "    @atomic name::String"))
-        text = "module GrowthCases\nmutable struct $(nameof(type))\n$fields\nend\nend\n"
-        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-        site = Facts.StructSite(type, file, only(Facts.forms(file, "struct")))
-        fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
-        @test any(edit -> startswith(edit.replacement, "$(nameof(type)){"), fix.edits)
-        @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
-    end
+    text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(type, file, only(Facts.forms(file, "struct")))
+    return (fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown), text = text)
+end
+
+@testset "concrete fix keeps const fields and leaves atomic declarations" begin
+    # Macro takes `const` field; it leaves `@atomic` declaration as is, so atomic struct gets explicit parameters.
+    @test any(edit -> edit.replacement == "@concrete ", growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String").fix.edits)
+    atomic = growth_fix(GrowthCases.AtomicField, "    @atomic name::String").fix
+    @test any(edit -> startswith(edit.replacement, "AtomicField{"), atomic.edits)
+    @test all(edit -> !occursin("@concrete", edit.replacement), atomic.edits)
+end
+
+@testset "struct fix keeps converting constructor" begin
+    fixed = growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String")
+    line = "ConstField(flag::Any, name::Any)::ConstField = ConstField(Base.convert(Bool, flag), Base.convert(String, name))"
+    @test occursin("end\n\n$line\n\nend", Corset.Fixes.apply_edits(fixed.text, fixed.fix.edits))
+    @test endswith(fixed.fix.text, "and add constructor that converts arguments to old field types")
+    # Argument named `Leaf` would shadow type it converts to, so fix is manual.
+    shadowing = growth_fix(GrowthCases.Shadowing, "    Leaf::Vector{Leaf}").fix
+    @test isempty(shadowing.edits)
+    @test endswith(shadowing.text, "then add constructor that converts arguments to old field types")
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin

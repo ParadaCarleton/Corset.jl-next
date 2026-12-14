@@ -34,6 +34,18 @@ const Pick = @NamedTuple{leaf::Leaf, count::Int}
 """Name of leaf of `pick`: alias argument takes literal with grown leaf."""
 pick_name(pick::Pick)::String = pick.leaf.name
 
+"""Ranked leaf: code calls alias, so alias stays and values it builds still match."""
+const Ranked = @NamedTuple{leaf::Leaf, rank::Int}
+
+"""Ranked `leaf` at first rank: call of alias builds value of alias type."""
+first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
+
+"""Weighed leaf: converting constructor keeps `Weighed(leaf, 1)` working for `Float64` field."""
+struct Weighed
+    leaf::Leaf
+    weight::Float64
+end
+
 """Name of first leaf of `basket`: argument names `Basket` alone, which needs no repair."""
 first_name(basket::Basket)::String = first(basket.leaves).name
 

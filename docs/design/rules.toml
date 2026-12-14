@@ -77,12 +77,12 @@ note = "Abstract or `Any` inferred type: real dispatch cost. Kinds: local, resul
 [[rule]]
 name = "vague-field"
 footguns = [18]
-note = "Abstract or missing field type reports; type parameter and `Any` written out pass. Fix `breaking`, one per struct: type parameter bounded by declared type; manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`)."
+note = "Abstract or missing field type reports; type parameter and `Any` written out pass. Fix `breaking`, one per struct: type parameter bounded by declared type. Fix is manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`). Struct without parameters keeps converting constructor: `::Any` arguments convert to old field types."
 
 [[rule]]
 name = "concrete-field"
 footguns = [119]
-note = "Every concrete field type reports, no list. Concrete type with no wider type of same shape passes (`Symbol`, `Some{Symbol}`); `Bool` and enums pass. Fix `breaking`, one per struct: type parameter, or ConcreteStructs.jl `@concrete` with `field <: bound` when package depends on it; bound widens to topmost abstract supertype below `Any`; manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`)."
+note = "Every concrete field type reports, no list. Concrete type with no wider type of same shape passes (`Symbol`, `Some{Symbol}`); `Bool` and enums pass. Fix `breaking`, one per struct: type parameter, or ConcreteStructs.jl `@concrete` with `field <: bound` when package depends on it. Bound widens to topmost abstract supertype below `Any`. Fix is manual with inner constructor. Fix repairs package code that names grown struct: holder structs grow too, invariant parameters open (`Vector{<:Leaf}`). Struct without parameters keeps converting constructor: `::Any` arguments convert to old field types."
 
 [[rule]]
 name = "ad-hoc-union"

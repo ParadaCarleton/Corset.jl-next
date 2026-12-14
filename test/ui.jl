@@ -208,6 +208,10 @@ end
     @test call(:first_name, call(:Basket, [leaf])) == "oak"
     @test call(:Box, [leaf]).items == [leaf]
     @test call(:pick_name, (leaf = leaf, count = 1)) == "oak"
+    @test call(:first_rank, leaf).rank == 1
+    # Converting constructor keeps old calls: empty untyped vector, integer for float field.
+    @test isempty(call(:Basket, Any[]).leaves)
+    @test call(:Weighed, leaf, 1).weight === 1.0
 end
 
 @testset "include that import rules cannot follow" begin
