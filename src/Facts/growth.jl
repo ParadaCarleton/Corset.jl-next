@@ -168,6 +168,23 @@ function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites
     error("struct growth of $(length(structs)) structs reached no fixed point")
 end
 
+"""
+Field types that default constructor of each struct `growth` grows stores once struct fix applies: bound of fixed
+field (`bound_type`), `Any` for fixed field without bound, declared type for other fields. Argument uses read them,
+so widening of argument that grown field stores fits new bound in same pass.
+"""
+function grown_stores(growth::Growth)::FieldStores
+    found = FieldStores()
+    for issue in growth.issues
+        body = Base.unwrap_unionall(issue.site.type)
+        body.name in growth.grown || continue
+        types = get!(() -> collect(Any, fieldtypes(body)), found, body.name)
+        bound = bound_type(issue, growth.grown)
+        types[Base.fieldindex(body, issue.field)] = isnothing(bound) ? Any : bound
+    end
+    return found
+end
+
 """Names `where` clauses bind in method signature `signature`, outermost first."""
 function signature_variables(@nospecialize(signature::Type))::Dict{Symbol, TypeVar}
     variables = Dict{Symbol, TypeVar}()

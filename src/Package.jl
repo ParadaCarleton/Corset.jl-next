@@ -8,7 +8,7 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
-using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, FieldName, field_issues, struct_growth, written_fields, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, FieldName, field_issues, struct_growth, grown_stores, FieldStores, written_fields, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 using Random: AbstractRNG
@@ -666,9 +666,11 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
         site.method in sited && error("keyword body $(site.method) has site of its own")
     end
     structs = struct_sites(sites, files, modules)
+    # Argument uses read grown field types: widened argument must fit field once struct fix applies.
+    growth = struct_growth(structs, written_fields(files), modules)
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), struct_growth(structs, written_fields(files), modules), probed(filter(body -> first(body) in sited, bodies)),
-        argument_uses(bodies, Set(modules)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), structs, field_issues(structs, Base.IdSet{Core.TypeName}()), growth, probed(filter(body -> first(body) in sited, bodies)),
+        argument_uses(bodies, Set(modules), grown_stores(growth)),
     )
 end
 

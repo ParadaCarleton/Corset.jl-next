@@ -205,18 +205,21 @@ end
 
 """
 Uses that struct `type` gives values `new` or default constructor stores into its fields, by field: declared field
-type, or `nothing` for field typed by parameter. Closure and other module's type give `nothing`.
+type, or `nothing` for field typed by parameter. Struct that fix grows stores types of `stores` (`Facts.grown_stores`).
+Closure and other module's type give `nothing`.
 """
-function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Union{Nothing, Vector{Union{Nothing, ArgumentUse}}}
+function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module}, stores::FieldStores)::Union{Nothing, Vector{Union{Nothing, ArgumentUse}}}
     wrapper = Base.unwrap_unionall(type)
     wrapper isa DataType || return nothing
     (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
-    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], FieldName[], false) for field in fieldtypes(wrapper)]
+    grown = get(stores, wrapper.name, nothing)
+    types = isnothing(grown) ? collect(Any, fieldtypes(wrapper)) : grown
+    return Union{Nothing, ArgumentUse}[Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field], Symbol[], FieldName[], false) for field in types]
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
-function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module})::Nothing
-    fields = field_uses(type, modules)
+function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module}, stores::FieldStores)::Nothing
+    fields = field_uses(type, modules, stores)
     (isnothing(fields) || length(fields) != length(held)) && return nothing
     for (use, reached) in zip(fields, held), origin in reached
         isnothing(use) || push!(fixed, (origin, use))
@@ -285,14 +288,14 @@ Steps of `method` with lowered `code`, `locals` and closure fields `captured` fo
 operand origins, and links from origin to entry `key` of other methods. `targets!` gives package methods callee value
 can run.
 """
-function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, captured::AbstractDict{Symbol, Type}, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
+function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, captured::AbstractDict{Symbol, Type}, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module}, stores::FieldStores)::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
     fixed, links = Tuple{Origin, ArgumentUse}[], Tuple{Origin, Vector{Method}, Int}[]
     nargs = Int(method.nargs)
     for (index, callee, head, operands) in lowered_calls(code)
         held = Vector{Origin}[origins(code, nargs, locals, operand) for operand in operands]
         types = Type[operand_type(code, method, operand, origins, captured) for (operand, origins) in zip(operands, held)]
         callee === Core.kwcall && length(operands) >= 2 && ((callee, head, operands, held, types) = (lowered_value(code, operands[2]), operands[2], operands[3:end], held[3:end], types[3:end]))
-        push_field_uses!(fixed, callee, held, modules)
+        push_field_uses!(fixed, callee, held, modules, stores)
         # Property read (`x.name`) needs type that has property: wider type need not.
         if (callee === getproperty || callee === getfield) && length(operands) >= 2
             read = read_fields(callee, constant_value(code, locals, operands[2]), types[1])
@@ -329,7 +332,7 @@ function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, c
         built isa Expr || continue
         built.head === :new || continue
         type, held = built_type(code, built.args[1]), Vector{Origin}[origins(code, nargs, locals, operand) for operand in built.args[2:end]]
-        push_field_uses!(fixed, type, held, modules)
+        push_field_uses!(fixed, type, held, modules, stores)
         name = closure_name(type, closures)
         isnothing(name) && continue
         names = fieldnames(Base.unwrap_unionall(type))
@@ -345,7 +348,7 @@ Argument uses of lowered `bodies` (`lowered_bodies`) of package `modules` that n
 (`ArgumentUse`), by method and position. Passes repeat until no use grows: each joins stores of package callee
 arguments, including keyword bodies (`Core.kwcall`), and of closure fields into operands that reach them.
 """
-function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, modules::AbstractSet{Module})::IdDict{Method, Dict{Int, ArgumentUse}}
+function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, modules::AbstractSet{Module}, stores::FieldStores)::IdDict{Method, Dict{Int, ArgumentUse}}
     exact, inexact_keys, inexact_methods, closures = IdDict{Type, Vector{Method}}(), Type[], Method[], IdDict{Core.TypeName, Vector{Method}}()
     for (method, _, key) in bodies
         if isconcretetype(key)
@@ -365,7 +368,7 @@ function argument_uses(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any
     for (index, (method, code, key)) in pairs(bodies)
         name = closure_name(key, closures)
         fields = isnothing(name) || !haskey(sites, name) ? NO_CAPTURES : capture_types!(captured, name, sites, bodies, locals, closures)
-        fixed, own = use_steps!(code, method, locals[index], fields, targets, closures, modules)
+        fixed, own = use_steps!(code, method, locals[index], fields, targets, closures, modules, stores)
         foreach(((found, use),) -> record!(uses[method], found, use), fixed)
         append!(links, [(uses[method], found, callees, key) for (found, callees, key) in own])
     end

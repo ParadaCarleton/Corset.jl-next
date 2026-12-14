@@ -59,6 +59,9 @@ excluded by opt-outs or alias conflicts (`opted_out`, `alias_conflicts`).
 """
 const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::FieldWrites, blocked::IdDict{Core.TypeName, String}}
 
+"""Field types default constructor of each grown struct stores once struct fix applies, by type name (`grown_stores`)."""
+const FieldStores = IdDict{Core.TypeName, Vector{Any}}
+
 """
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
 field, or converts it (`convert`, result annotation), to type in `stored`; or reads property of argument named in

@@ -1810,7 +1810,7 @@ module UseCases
 end
 
 @testset "argument uses" begin
-    uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]))
+    uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]), Facts.FieldStores())
     use(f::Function, position::Integer) = get(get(uses, only(Base.methods(f)), Dict{Int, Facts.ArgumentUse}()), position, nothing)
     stored(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.stored
     entry, boxed = Any[Union{Int, Set{Int}}], Any[Set{Int}]
