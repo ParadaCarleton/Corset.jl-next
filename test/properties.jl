@@ -18,7 +18,7 @@ const SANDBOX = Module(:Sandbox)
 findings_of(text::String)::Vector{Finding} = Corset.Engine.run_rules(FactSet([Corset.Syntax.parse_file(PROGRAM, text, Role.package)], [PROGRAM], Corset.Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing))
 
 """Edits one fix run applies to `findings` at `tier`."""
-edits_of(findings::Vector{Finding}, tier::Tier.T)::Vector{Corset.Facts.Edit} = Corset.Fixes.applicable_edits(findings, tier)
+edits_of(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Corset.Facts.Edit} = Corset.Fixes.applicable_edits(findings, tier)
 
 """`text` after one fix run at `tier`."""
 fixed_once(text::String, tier::Tier.T)::String = Corset.Fixes.apply_edits(text, edits_of(findings_of(text), tier))
@@ -332,7 +332,7 @@ end
         edits = edits_of(before, tier)
         after = findings_of(Corset.Fixes.apply_edits(text, edits))
         applied = filter(finding -> !isnothing(finding.fix) && !isempty(finding.fix.edits) && all(in(edits), finding.fix.edits), before)
-        tally(findings::Vector{Finding}, rule::Symbol)::Int = count(finding -> finding.rule == rule, findings)
+        tally(findings::AbstractVector{<:Finding}, rule::Symbol)::Int = count(finding -> finding.rule == rule, findings)
         return all(tally(after, rule) <= tally(before, rule) - tally(applied, rule) for rule in setdiff([entry.name for entry in Corset.Rules.REGISTRY], TEXT_MATCH_RULES))
     end
 

@@ -68,7 +68,7 @@ case_file(case::String)::String = isdir(case) ? first(Corset.Discovery.discover(
 Fixed text of every file `edits` change, from `sources`: file case gives its text; package case gives each file under
 `# ==> <path>` line, path relative to `root`, in path order. No edit gives empty text.
 """
-function fixed_text(edits::Vector{Corset.Facts.Edit}, sources::Dict{String, String}, root::String, package::Bool)::String
+function fixed_text(edits::AbstractVector{<:Corset.Facts.Edit}, sources::Dict{String, String}, root::String, package::Bool)::String
     files = sort!(unique(edit.span.file for edit in edits))
     fixed = [Corset.Fixes.apply_edits(sources[file], filter(edit -> edit.span.file == file, edits)) for file in files]
     package || return isempty(fixed) ? "" : only(fixed)
@@ -98,7 +98,7 @@ end
 Copy of package `case` in `directory` with `edits` applied, renamed `<name>Fixed` with new uuid, so it loads beside
 original and earlier copies. Copy keeps name of `case` when `case` is copy already. Returns path of copy.
 """
-function fixed_package(case::String, edits::Vector{Corset.Facts.Edit}, directory::String)::String
+function fixed_package(case::String, edits::AbstractVector{<:Corset.Facts.Edit}, directory::String)::String
     project = TOML.parsefile(joinpath(case, "Project.toml"))
     name = project["name"]
     copy = joinpath(directory, "$(name)Fixed$(length(readdir(directory)))")
@@ -131,7 +131,7 @@ const INFERENCE_CASES = [
 ]
 
 """Whether `found` holds finding with fix of tier above manual."""
-fixable(found::Vector{Corset.Facts.Finding})::Bool = any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
+fixable(found::AbstractVector{<:Corset.Facts.Finding})::Bool = any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
 
 """
 Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
@@ -162,7 +162,7 @@ const FIELD_CASES = [(rule, case) for rule in string.(FIELD_RULES) for case in s
 """
 Findings of `FIELD_RULES` in package `name` of `rule` after one fix pass. Return root module of fixed copy too.
 """
-function fixed_fields(rule::AbstractString, name::AbstractString)::@NamedTuple{findings::Vector{Corset.Facts.Finding}, mod::Module}
+function fixed_fields(rule::AbstractString, name::AbstractString)::@NamedTuple{findings::AbstractVector{<:Corset.Facts.Finding}, mod::Module}
     entries = [Corset.Rules.entry(field) for field in FIELD_RULES]
     directory = mktempdir()
     findings = Corset.Engine.run_rules(package_facts(joinpath(UI, rule, name), Stage.package), entries)
@@ -197,7 +197,7 @@ end
 end
 
 @testset "UI $(rule) $(name) fixes in one pass" for ((rule, name), task) in zip(FIELD_CASES, FIELD_TASKS)
-    fixed = fetch(task)::@NamedTuple{findings::Vector{Corset.Facts.Finding}, mod::Module}
+    fixed = fetch(task)::@NamedTuple{findings::AbstractVector{<:Corset.Facts.Finding}, mod::Module}
     @test !fixable(fixed.findings)
     name == "growth" || continue
     # Repairs open code that names grown structs: values of grown types pass where source named old type.

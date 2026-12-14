@@ -41,7 +41,7 @@ global_place(name::Symbol)::Place.Type = Place.At(Root.Global(GlobalRef(CASES, n
 const ELSEWHERE = Place.At(Root.Elsewhere(), Step.Type[])
 
 """Place, coverage, kind and confidence of each of `accesses`."""
-shape(accesses::Vector{Access})::Vector{Tuple{Place.Type, Bool, EffectKind.T, Confidence.T}} = [(access.place, access.below, access.kind, access.confidence) for access in accesses]
+shape(accesses::AbstractVector{<:Access})::Vector{Tuple{Place.Type, Bool, EffectKind.T, Confidence.T}} = [(access.place, access.below, access.kind, access.confidence) for access in accesses]
 
 const DEFINITE, POSSIBLE, MEMORY = Confidence.definite, Confidence.possible, EffectKind.memory
 

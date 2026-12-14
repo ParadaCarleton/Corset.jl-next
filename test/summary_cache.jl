@@ -454,8 +454,8 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
-            uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
+            stage(package::Facts.PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
+            uncached(package::Facts.PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
             _, _, units, runtime = stage(package, files, nothing)
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())

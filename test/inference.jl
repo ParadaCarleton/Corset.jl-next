@@ -477,8 +477,8 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE); tally = true), nothing)
         @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE); tally = true), nothing)
-        refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
+        run_on(files::AbstractVector{<:SyntaxFile}, store::Union{Nothing, Vector{UInt8}}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, isnothing(store) ? nothing : StoreRequest(store, false, realpath(CASE); tally = true), nothing)
+        refreshed(files::AbstractVector{<:SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).
         edited(change::Function) = [basename(file.path) == "callees.jl" ? Corset.Syntax.parse_file(file.path, change(file.text), file.role) : file for file in FILES]

@@ -178,7 +178,7 @@ end
     span(first_byte::Int)::Facts.Span = Facts.Span("case.jl", first_byte, first_byte, Facts.Precision.line)
     event(path::ArrayPath.T)::Facts.ArrayEvent = Facts.ArrayEvent(span(5), READ, WHOLE, Int[], path, :sum, 1, nothing, false, 2)
     write = Facts.ArrayEvent(span(3), WRITE, ELEMENT, [1], SURE, :setindex!, 1, nothing, false, 1)
-    life(dimensions::Vector{Int}, events::Vector{Facts.ArrayEvent}, rebind::Union{Nothing, Facts.Rebind})::ArrayLife =
+    life(dimensions::Vector{Int}, events::AbstractVector{<:Facts.ArrayEvent}, rebind::Union{Nothing, Facts.Rebind})::ArrayLife =
         ArrayLife(span(1), 1, AllocationKind.filled, nothing, dimensions, events, rebind)
     merged = Corset.Lifecycle.merged_array([life([2], [event(SURE)], Facts.Rebind(span(9), true, true, false)), life([3], [event(LOOP), write], Facts.Rebind(span(9), false, true, true))])
     # Each event once with its worst path, in statement order; event that one unit lacks is `branch` at best.
@@ -234,7 +234,7 @@ end
     site(name::Symbol)::Facts.MethodSite = only(site for site in PACKAGE.methods if site.method.name == name)
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) && Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
-    scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
+    scratch(unproven::AbstractVector{<:Facts.MethodSite})::Vector{Facts.FieldKey} = Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
     @test scratch(Facts.MethodSite[]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Staged", :staged), key("Work", :buffer)]
     @test scratch([site(:staged_read), site(:scratch_sum)]) == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners)]
     # Unproven method that can reach struct through argument fails its fields, named or not.
