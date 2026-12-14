@@ -12,8 +12,6 @@ struct Model{R2 <: Number, C <: Number, L <: AbstractString, W <: AbstractVector
     fallback::F
 end
 
-Model(rate::Any, count::Any, label::Any, weights::Any, fallback::Any)::Model = Model(Base.convert(Float64, rate), Base.convert(Int, count), Base.convert(String, label), Base.convert(Vector{Float64}, weights), Base.convert(Union{Nothing, Float64}, fallback))
-
 """Holder whose container field wraps type parameter; abstract `scale` takes `S`, so field `s` takes `S2`."""
 mutable struct Holder{T, I <: AbstractArray{T, 1}, S <: Real, S2 <: AbstractDict{<:AbstractString, <:Number}}
     items::I
@@ -29,8 +27,6 @@ mutable struct Tagged{R2 <: Number}
     name::R
     const rate::R2
 end
-
-Tagged(name::Any, rate::Any)::Tagged = Tagged(Base.convert(R, name), Base.convert(Float64, rate))
 
 """Clock whose inner constructor checks rate: new parameter breaks `new`, so fix is manual."""
 struct Clock
@@ -51,15 +47,11 @@ struct Sample{R2 <: Number, F <: Number}
     var"1count"::F
 end
 
-Sample(var"rate"::Any, var"1count"::Any)::Sample = Sample(Base.convert(Float64, var"rate"), Base.convert(Int, var"1count"))
-
 """Struct whose `Pair` field has concrete parameters, and field of `DataType`, which widens to `Type`."""
 struct Entry{P <: Pair{<:Number, <:AbstractString}, K <: Type}
     pair::P
     kind::K
 end
-
-Entry(pair::Any, kind::Any)::Entry = Entry(Base.convert(Pair{Int, String}, pair), Base.convert(DataType, kind))
 
 """Lazy list of users. Later writes replace `nothing` with vector."""
 mutable struct Lazy
@@ -76,7 +68,5 @@ end
 mutable struct Counter{T <: Number}
     @atomic ticks::T
 end
-
-Counter(ticks::Any)::Counter = Counter(Base.convert(Int, ticks))
 
 end

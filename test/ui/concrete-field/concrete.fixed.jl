@@ -12,8 +12,6 @@ using ConcreteStructs: @concrete
     label
 end
 
-Model(rate::Any, weights::Any, flag::Any, label::Any)::Model = Model(Base.convert(Float64, rate), Base.convert(Vector{Float64}, weights), Base.convert(Bool, flag), label)
-
 """Mutable struct with field of own parameter: parameter stays whole field type, so macro takes it."""
 @concrete mutable struct Counter{T}
     start::T
@@ -28,8 +26,8 @@ struct Clock
 end
 
 """Options under `Base.@kwdef`: macro call holds struct, so fix spells parameters."""
-Base.@kwdef struct Options
-    depth::Int = 1
+Base.@kwdef struct Options{D <: Number}
+    depth::D = 1
 end
 
 end

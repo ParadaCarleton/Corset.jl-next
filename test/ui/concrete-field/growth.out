@@ -5,7 +5,7 @@ warning[concrete-field]: field `name` of `Leaf` has concrete type `String`
   |     ^^^^ stores only this type
   |
   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-  = fix: mark `Leaf` `@concrete` (ConcreteStructs.jl) and declare `name <: AbstractString`, and add constructor that converts arguments to old field types; repair package code that names `Leaf`   [breaking]
+  = fix: mark `Leaf` `@concrete` (ConcreteStructs.jl) and declare `name <: AbstractString`; repair package code that names `Leaf`   [breaking]
   = docs: corset explain concrete-field
   = note: warn from composability group, library preset
   = note: opt out with `# corset: allow concrete-field -- <reason>`
@@ -17,7 +17,7 @@ warning[concrete-field]: field `leaves` of `Basket` has concrete type `Vector{Le
    |     ^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: mark `Basket` `@concrete` (ConcreteStructs.jl) and declare `leaves <: AbstractVector{<:Leaf}`, and add constructor that converts arguments to old field types   [breaking]
+   = fix: mark `Basket` `@concrete` (ConcreteStructs.jl) and declare `leaves <: AbstractVector{<:Leaf}`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `name` of `Seed` has concrete type `String`
@@ -27,7 +27,7 @@ warning[concrete-field]: field `name` of `Seed` has concrete type `String`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: mark `Seed` `@concrete` (ConcreteStructs.jl) and declare `name <: AbstractString`, and add constructor that converts arguments to old field types, then repair aliases `LooseRows`, `Rows` by hand: they name other old types but open to one type   [manual]
+   = fix: mark `Seed` `@concrete` (ConcreteStructs.jl) and declare `name <: AbstractString`, then repair aliases `LooseRows`, `Rows` by hand: they name other old types but open to one type   [manual]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `weight` of `Weighed` has concrete type `Float64`
@@ -37,6 +37,6 @@ warning[concrete-field]: field `weight` of `Weighed` has concrete type `Float64`
    |     ^^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: mark `Weighed` `@concrete` (ConcreteStructs.jl) and declare `leaf <: Leaf`, `weight <: Number`, and add constructor that converts arguments to old field types   [breaking]
+   = fix: mark `Weighed` `@concrete` (ConcreteStructs.jl) and declare `leaf <: Leaf`, `weight <: Number`   [breaking]
    = docs: corset explain concrete-field
 

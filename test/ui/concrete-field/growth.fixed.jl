@@ -9,21 +9,15 @@ using ConcreteStructs: @concrete
     name <: AbstractString
 end
 
-Leaf(name::Any)::Leaf = Leaf(Base.convert(String, name))
-
 """Holder of one leaf: field turns abstract once `Leaf` grows, so repair gives it parameter too."""
 @concrete struct Holder
     leaf <: Leaf
 end
 
-Holder(leaf::Any)::Holder = Holder(Base.convert(Leaf, leaf))
-
 """Basket of leaves: bound opens `Leaf`."""
 @concrete struct Basket
     leaves <: AbstractVector{<:Leaf}
 end
-
-Basket(leaves::Any)::Basket = Basket(Base.convert(Vector{Leaf}, leaves))
 
 """Box whose header bound names `Leaf`: repair opens it."""
 struct Box{L <: AbstractVector{<:Leaf}}
@@ -108,8 +102,6 @@ parcel(leaf::Leaf)::LeafParcel = LeafParcel(leaf)
     leaf <: Leaf
     weight <: Number
 end
-
-Weighed(leaf::Any, weight::Any)::Weighed = Weighed(Base.convert(Leaf, leaf), Base.convert(Float64, weight))
 
 """Wrapper with no `convert` between its parameterizations."""
 struct Wrapper{T}
