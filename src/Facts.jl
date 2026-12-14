@@ -54,6 +54,7 @@ starts iteration (`effects.md`, Facts). `default_rng` on argument: caller passed
 """
 @enumx EffectKind memory io default_rng rng_argument task_local scoped_read synchronization lazy_init audited iteration
 
+# corset: allow concrete-field -- spans are dictionary keys: parameters would make spans with equal text differ by type
 """Byte range `first_byte:last_byte` of `file`, 1-based and inclusive."""
 struct Span
     file::String
