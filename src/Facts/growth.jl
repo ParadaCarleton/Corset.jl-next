@@ -464,24 +464,39 @@ function alias_conflicts(modules::AbstractVector{Module}, grown::Base.IdSet{Core
     return blocked
 end
 
-"""Whether type syntax names an opened alias. Include quoted member names in qualified paths."""
-function reads_opened_alias(@nospecialize(expression::Any), opened::AbstractSet{Symbol})::Bool
-    expression isa Symbol && return expression in opened
+"""Whether type syntax names one of `aliases`. Include quoted member names in qualified paths."""
+function reads_alias(@nospecialize(expression::Any), aliases::AbstractSet{Symbol})::Bool
+    expression isa Symbol && return expression in aliases
     expression isa Expr || return false
     if expression.head === :. && length(expression.args) == 2
         member = last(expression.args)
-        member isa QuoteNode && member.value isa Symbol && member.value in opened && return true
+        member isa QuoteNode && member.value isa Symbol && member.value in aliases && return true
     end
-    return any(argument -> reads_opened_alias(argument, opened), expression.args)
+    return any(argument -> reads_alias(argument, aliases), expression.args)
 end
 
 """
-Print `type` in `mod` with `enclosed_text`. Switch to full names when text refers to alias scheduled to open.
-Keep Base aliases in other cases.
+Names of type aliases that package `modules` define: constant bound to type of other name. Imported names stay out.
 """
-function unaliased_text(@nospecialize(type::Any), mod::Module, opened::AbstractSet{Symbol})::String
+function package_alias_names(modules::AbstractVector{Module})::Set{Symbol}
+    found = Set{Symbol}()
+    for mod in modules, name in names(mod; all = true)
+        (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
+        bound = getglobal(mod, name)
+        bound isa Type || continue
+        body = Base.unwrap_unionall(bound)
+        (body isa DataType && body.name.name === name) || push!(found, name)
+    end
+    return found
+end
+
+"""
+Print `type` in `mod` with `enclosed_text`. Print full names when text reads package alias of `aliases`
+(`package_alias_names`). Package alias can open, or load after text that names it. Keep Base aliases.
+"""
+function unaliased_text(@nospecialize(type::Any), mod::Module, aliases::AbstractSet{Symbol})::String
     text = enclosed_text(type, mod)
-    return reads_opened_alias(Meta.parse(text; raise = false), opened) ? enclosed_text(type, mod; aliases = false) : text
+    return reads_alias(Meta.parse(text; raise = false), aliases) ? enclosed_text(type, mod; aliases = false) : text
 end
 
 """
@@ -500,11 +515,11 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
     isempty(candidates) && return (units = units, blocked = blocked)
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
-    seen, opened_names = Base.IdSet{SyntaxNode}(), Set{Symbol}(candidate.name for candidate in candidates)
+    seen, aliases = Base.IdSet{SyntaxNode}(), package_alias_names(package.modules)
     sites = @NamedTuple{candidate::Int, file::SyntaxFile, node::SyntaxNode, order::Vector{Int}, text::String, builder::String}[]
     for (index, candidate) in enumerate(candidates)
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
-        text, closed = unaliased_text(candidate.opened, mod, opened_names), unaliased_text(aliased_type, mod, opened_names)
+        text, closed = unaliased_text(candidate.opened, mod, aliases), unaliased_text(aliased_type, mod, aliases)
         type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
         (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")

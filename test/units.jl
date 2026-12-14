@@ -454,16 +454,34 @@ end
     @test fix.tier == Tier.manual && isempty(fix.edits)
 end
 
-@testset "alias repair prints full names only around opened aliases" begin
-    @test Facts.unaliased_text(Vector{GrowthCases.Leaf}, GrowthCases, Set([:LeafCrate])) == "Vector{Leaf}"
+"""Exported alias `Open` defined after `Closed`: Julia prints `Crate{<:Leaf}` as `Open`."""
+module LateAlias
+    struct Leaf
+        name::String
+    end
+    struct Crate{T}
+        item::T
+    end
+    const Closed = Crate{Leaf}
+    export Open
+    const Open = Crate{<:Leaf}
+end
+
+@testset "alias repair prints package aliases in full" begin
+    aliases = Facts.package_alias_names([GrowthCases])
+    @test :LeafCrate in aliases && :Leaves in aliases
+    @test !(:Leaf in aliases) && !(:Crate in aliases)
+    @test Facts.unaliased_text(Vector{GrowthCases.Leaf}, GrowthCases, aliases) == "Vector{Leaf}"
     @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set{Symbol}()) == "LeafCrate"
     # Opened alias would stand for opened type, so text names old type in full.
-    @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set([:LeafCrate])) == "Crate{Leaf}"
+    @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, aliases) == "Crate{Leaf}"
     nested = Some{GrowthCases.Crate{GrowthCases.Leaf}}
-    opened = Set([:LeafCrate])
-    @test Facts.reads_opened_alias(Meta.parse("Some{GrowthCases.LeafCrate}"), opened)
-    @test !Facts.reads_opened_alias(Meta.parse("Val{:LeafCrate}"), opened)
-    @test Facts.unaliased_text(nested, @__MODULE__, opened) == Facts.enclosed_text(nested, @__MODULE__; aliases = false)
+    @test Facts.reads_alias(Meta.parse("Some{GrowthCases.LeafCrate}"), aliases)
+    @test !Facts.reads_alias(Meta.parse("Val{:LeafCrate}"), aliases)
+    @test Facts.unaliased_text(nested, @__MODULE__, aliases) == Facts.enclosed_text(nested, @__MODULE__; aliases = false)
+    # Opened `Closed` printed as `Open` would read `Open` before its definition loads.
+    @test Facts.enclosed_text(LateAlias.Crate{<:LateAlias.Leaf}, LateAlias) == "Open"
+    @test Facts.unaliased_text(LateAlias.Crate{<:LateAlias.Leaf}, LateAlias, Facts.package_alias_names([LateAlias])) == "Crate{<:Leaf}"
 end
 
 @testset "aliases that need two methods of one signature block growth" begin
