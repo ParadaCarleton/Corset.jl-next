@@ -418,3 +418,142 @@ function struct_fixes(issues::AbstractVector{FieldIssue})::IdDict{SyntaxNode, Fi
     end
     return IdDict{SyntaxNode, Fix}(node => struct_fix(chosen, first(chosen).site) for (node, chosen) in groups)
 end
+
+"""
+Alias that fix defines beside package type alias `name` (`wide_alias!`): `wider` name for `type`, its widened type,
+parsed text that stands for it before definition loads (`expression`), and `edits` that define it and aliases its
+text names.
+"""
+const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}}
+
+"""Memo of `wide_alias!` by module and alias name; `nothing`: alias gets no wide alias."""
+const WideAliases = Dict{Tuple{Module, Symbol}, Union{Nothing, WideAlias}}
+
+"""Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
+const AliasName = @NamedTuple{text::String, type::Any, wide::Union{Nothing, WideAlias}}
+
+"""Whether constant binding `name` of `mod` holds type under other name: alias (`const Counts = Dict{Symbol, Int}`)."""
+function type_alias(mod::Module, name::Symbol)::Bool
+    (isdefinedglobal(mod, name) && isconst(mod, name)) || return false
+    type = getglobal(mod, name)
+    type isa Type || return false
+    body = Base.unwrap_unionall(type)
+    return !(body isa DataType && body.name.wrapper === type && body.name.name === name)
+end
+
+"""Identifier nodes inside `node` outside dotted names, in source order."""
+function bare_names(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNode}
+    kind_name(node) == "." && return SyntaxNode[]
+    kind_name(node) == "Identifier" && return SyntaxNode[node]
+    return reduce(vcat, (bare_names(child) for child in children_of(node)); init = SyntaxNode[])
+end
+
+"""`expression` with name of each of `aliases` replaced by its `expression`: text holds before fix defines them."""
+function inlined_aliases(expression::Any, aliases::AbstractVector{WideAlias})::Any
+    if expression isa Symbol
+        index = findfirst(alias -> alias.wider === expression, aliases)
+        return isnothing(index) ? expression : aliases[index].expression
+    end
+    expression isa Expr || return expression
+    return Expr(expression.head, Any[inlined_aliases(argument, aliases) for argument in expression.args]...)
+end
+
+"""Whether type `text` names `type` in `mod` with method `variables`, once fix defines `aliases` and imports `roots`."""
+function names_type(mod::Module, text::AbstractString, type::Any, aliases::AbstractVector{WideAlias}, roots::AbstractVector{Module}, variables::AbstractDict{Symbol, TypeVar})::Bool
+    named = Dict{Symbol, Module}(nameof(root) => root for root in roots)
+    value = annotation_value(mod, imported_names(inlined_aliases(Meta.parse(text; raise = false), aliases), named), variables)
+    return !isnothing(value) && something(value) == type
+end
+
+"""
+Names for alias parts of type text in `mod`: each bare identifier of `node` in `file` that holds alias. With `planned`,
+package alias that `mod` defines adds its wide alias (`wide_alias!`). Code loads aliases `node` names before `node`.
+"""
+function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}; planned::Bool)::Vector{AliasName}
+    found = AliasName[]
+    for leaf in bare_names(node)
+        name = Symbol(source(file, leaf))
+        type_alias(mod, name) || continue
+        push!(found, (text = String(name), type = getglobal(mod, name), wide = nothing))
+        (planned && binding_owner(mod, name) === mod) || continue
+        wide = wide_alias!(aliases, files, mod, name)
+        isnothing(wide) || push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
+    end
+    return found
+end
+
+"""
+`naming` of `type` in `mod` with alias `names` in place of type text they stand for, longest text first. Each name
+stays only when text still names `type` (`names_type`). Imports keep roots that text names; `aliases` lists wide aliases.
+"""
+function aliased_naming(naming::Naming, type::Any, mod::Module, names::AbstractVector{AliasName}, variables::AbstractDict{Symbol, TypeVar})::@NamedTuple{text::String, imports::Vector{Module}, aliases::Vector{WideAlias}}
+    text, used = naming.text, WideAlias[]
+    shown = [(name, type_text(name.type, mod)) for name in names]
+    for (name, printed) in sort(shown; by = pair -> -length(last(pair)))
+        printed == name.text && continue
+        # Name boundary on each side; following `{` would make text head of other type.
+        replaced = replace(text, Regex("(?<![\\w!.\"])\\Q$printed\\E(?![\\w!{])") => name.text)
+        replaced == text && continue
+        candidate = isnothing(name.wide) ? used : WideAlias[used; something(name.wide)]
+        names_type(mod, replaced, type, candidate, naming.imports, variables) || continue
+        text, used = replaced, candidate
+    end
+    imports = Module[root for root in naming.imports if occursin(Regex("(?<![\\w.])\\Q$(nameof(root))\\E\\."), text)]
+    return (text = text, imports = imports, aliases = unique(used))
+end
+
+"""Whether `const` form `node` of `file` binds `name` to `type` as `mod` reads its text."""
+function defines_alias(mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, name::Symbol, type::Any)::Bool
+    parts = children_of(node)
+    (length(parts) == 1 && kind_name(only(parts)) == "=") || return false
+    assignment = only(parts)
+    target, definition = children_of(assignment)
+    (kind_name(target) == "Identifier" && source(file, target) == String(name)) || return false
+    value = annotation_value(mod, Meta.parse(source(file, definition); raise = false), Dict{Symbol, TypeVar}())
+    return !isnothing(value) && something(value) == type
+end
+
+"""
+Insertion of `lines` on new lines after statement `node` of `file`, with its indent and blank line first; blank line
+follows when code follows. `nothing` when other code shares line of statement.
+"""
+function insertion_after(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, lines::AbstractVector{String})::Union{Nothing, Edit}
+    whole, bytes = span(file, node), codeunits(file.text)
+    start = line_start(file, whole.first_byte)
+    indent = String(bytes[start:(whole.first_byte - 1)])
+    isempty(strip(indent)) || return nothing
+    stop = something(findnext(==(UInt8('\n')), bytes, whole.last_byte + 1), length(bytes) + 1)
+    rest = strip(String(bytes[(whole.last_byte + 1):(stop - 1)]))
+    (isempty(rest) || startswith(rest, "#")) || return nothing
+    after = stop < length(bytes) && bytes[stop + 1] != UInt8('\n') ? "\n" : ""
+    return Edit(Span(file.path, stop, stop - 1, Precision.exact), "\n" * join(("\n$indent$line" for line in lines)) * after)
+end
+
+"""
+Wide alias of package alias `name` that `mod` defines: `Abstract` name for `widened_type` of its type. Fix defines it
+after one `const` definition that `files` hold. `nothing` when type stays, name is taken, Corset finds no single
+definition, or text needs import.
+"""
+function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, name::Symbol)::Union{Nothing, WideAlias}
+    key = (mod, name)
+    haskey(aliases, key) && return aliases[key]
+    aliases[key] = nothing
+    type = getglobal(mod, name)
+    wide, wider = widened_type(type), Symbol("Abstract", name)
+    (wide == type || isdefinedglobal(mod, wider)) && return nothing
+    sites = [(file, node) for file in files for node in forms(file, "const") if defines_alias(mod, file, node, name, type)]
+    length(sites) == 1 || return nothing
+    (file, node) = only(sites)
+    naming = type_naming(wide, mod, NO_IMPORTS)
+    # Definition names only aliases that load before it.
+    definition = children_of(only(children_of(node)))[2]
+    named = aliased_naming(naming, wide, mod, alias_names!(aliases, files, mod, file, definition; planned = true), Dict{Symbol, TypeVar}())
+    names_type(mod, named.text, wide, named.aliases, Module[], Dict{Symbol, TypeVar}()) || return nothing
+    insertion = insertion_after(file, node, ["\"\"\"Wide form of `$name` for argument annotations.\"\"\"", "const $wider = $(named.text)"])
+    isnothing(insertion) && return nothing
+    edits = unique!(Edit[insertion; [edit for alias in named.aliases for edit in alias.edits]])
+    expression = inlined_aliases(Meta.parse(named.text; raise = false), named.aliases)
+    found = (name = name, wider = wider, type = wide, expression = expression, edits = edits)
+    aliases[key] = found
+    return found
+end

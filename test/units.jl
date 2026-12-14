@@ -1305,6 +1305,44 @@ end
     @test text(Corset.Facts.Place.Type, Corset.Interpreters) == sprint(show, Corset.Facts.Place.Type; context = :module => Corset.Interpreters)
 end
 
+"""Package aliases for `wide_alias!`: text of module `AliasCases`, as parsed file holds it."""
+const ALIAS_TEXT = """
+const Tally = Dict{Symbol, Int}
+const Tallies = Vector{Tally}
+const Taken = Vector{Int}
+const AbstractTaken = 1
+total(counts::Tally, groups::Vector{Tally}) = 0
+"""
+
+module AliasCases end
+Base.include_string(AliasCases, ALIAS_TEXT)
+
+@testset "type naming names package aliases" begin
+    file, none = Corset.Syntax.parse_file("aliases.jl", ALIAS_TEXT, Role.package), Dict{Symbol, TypeVar}()
+    memo = Corset.Facts.WideAliases()
+    wide(name::Symbol)::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(memo, [file], AliasCases, name)
+    tally = something(wide(:Tally))
+    @test tally.wider === :AbstractTally
+    @test tally.type == AbstractDict{Symbol, <:Number}
+    # Definition goes on new lines after alias: blank line, docstring, `const`, blank line before next code.
+    @test only(tally.edits).replacement == "\n\n\"\"\"Wide form of `Tally` for argument annotations.\"\"\"\nconst AbstractTally = AbstractDict{Symbol, <:Number}\n"
+    # `Tallies` definition names `Tally`, so its wide alias names `AbstractTally` and carries its definition too.
+    tallies = something(wide(:Tallies))
+    @test occursin("const AbstractTallies = AbstractVector{<:AbstractTally}", first(tallies.edits).replacement)
+    @test length(tallies.edits) == 2
+    # Name `AbstractTaken` is taken.
+    @test isnothing(wide(:Taken))
+    groups = Corset.Facts.children_of(Corset.Facts.forms(file, "::")[2])[2]
+    function named(type::Type, planned::Bool)::String
+        names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups; planned)
+        return Corset.Facts.aliased_naming(Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS), type, AliasCases, names, none).text
+    end
+    # Widened element takes wide alias; kept element keeps alias name.
+    @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
+    @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
+    @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
+end
+
 module ShadowedAny
     const Any = Int
 end
