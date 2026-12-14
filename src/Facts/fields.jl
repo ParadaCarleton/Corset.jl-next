@@ -420,13 +420,30 @@ function struct_fixes(issues::AbstractVector{FieldIssue})::IdDict{SyntaxNode, Fi
 end
 
 """
-Wide alias `wider` for the widened `type` of package alias `name`. `file` and `definition` locate the original alias.
+Wide alias `wider` for the widened `type` of package alias `name`.
 `expression` represents the widened type before the definition loads. `edits` define the alias and its dependencies.
 """
-const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}, file::SyntaxFile, definition::SyntaxNode}
+const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}}
 
-"""Memo of `wide_alias!` by module and alias name; `nothing`: alias gets no wide alias."""
-const WideAliases = Dict{@NamedTuple{owner::Module, name::Symbol}, Union{Nothing, WideAlias}}
+"""Plain `include(path)` call: `file` and `call` node that run file at path in module around call."""
+const IncludeSite = @NamedTuple{file::SyntaxFile, call::SyntaxNode}
+
+"""
+Memo of `wide_alias!` over package `files`: answer by module and alias name (`found`; `nothing`: no wide alias).
+`includes` lists include sites of each file path.
+"""
+const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{@NamedTuple{owner::Module, name::Symbol}, Union{Nothing, WideAlias}}, includes::Dict{String, Vector{IncludeSite}}}
+
+"""Empty `WideAliases` of `files`. Include with module or mapping argument runs file elsewhere, so it lists no site."""
+function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
+    includes = Dict{String, Vector{IncludeSite}}()
+    for file in files, call in include_calls(file)
+        target = include_target(file, call)
+        (isnothing(target) || length(children_of(call)) != 2) && continue
+        push!(get!(Vector{IncludeSite}, includes, target), (file = file, call = call))
+    end
+    return (files = collect(files), found = Dict{@NamedTuple{owner::Module, name::Symbol}, Union{Nothing, WideAlias}}(), includes = includes)
+end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
 const AliasName = @NamedTuple{text::String, type::Any, wide::Union{Nothing, WideAlias}}
@@ -464,34 +481,40 @@ function names_type(mod::Module, text::AbstractString, type::Any, aliases::Abstr
     return !isnothing(value) && something(value) == type
 end
 
-"""Module body around `node`, or the file tree for code outside module forms."""
-function alias_body(file::SyntaxFile, node::SyntaxNode)::SyntaxNode
+"""Whether `module` form `form` of `file` made `mod`: file, line and name match `Base.moduleloc`."""
+function makes_module(mod::Module, file::SyntaxFile, form::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
+    location = Base.moduleloc(mod)
+    string(location.file) == file.path || return false
+    line = searchsortedlast(file.starts, first(trimmed_bytes(file.text, form)))
+    return line == location.line && source(file, children_of(form)[1]) == string(nameof(mod))
+end
+
+"""
+Whether `node` of `file` runs in body of `mod`. Innermost `module` form around it must make `mod`; at file top, each
+include of file must run in `mod`. File without include runs outside package. `seen` holds include path: cycle fails.
+"""
+function runs_in(aliases::WideAliases, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, seen::AbstractVector{String})::Bool
     for owner in ancestors(node)
-        kind_name(owner) == "module" && return last(children_of(owner))
+        kind_name(owner) == "module" && return makes_module(mod, file, owner)
     end
-    return file.tree
-end
-
-"""Whether the new alias loads first in the same file and module body as `node`."""
-function alias_precedes(wide::WideAlias, file::SyntaxFile, node::SyntaxNode)::Bool
-    wide.file === file || return false
-    owner = parent_of(wide.definition)
-    !isnothing(owner) && kind_name(owner) == "doc" && (owner = parent_of(owner))
-    return owner === alias_body(file, node) && first(wide.edits).span.first_byte < span(file, node).first_byte
+    sites = get(aliases.includes, file.path, IncludeSite[])
+    (isempty(sites) || file.path in seen) && return false
+    return all(site -> runs_in(aliases, mod, site.file, site.call, String[seen; file.path]), sites)
 end
 
 """
-Collect aliases named by `node` in `file`. Include planned wide aliases if their definitions precede use in the same file and module.
+Aliases that bare names of `node` in `file` hold in `mod`, plus wide alias of each package alias `mod` defines
+(`wide_alias!`). Wide alias loads right after its alias, so code that names alias loads after both.
 """
-function alias_names!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{AliasName}
+function alias_names!(aliases::WideAliases, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{AliasName}
     found = AliasName[]
     for leaf in bare_names(node)
         name = Symbol(source(file, leaf))
         type_alias(mod, name) || continue
         push!(found, (text = String(name), type = getglobal(mod, name), wide = nothing))
         binding_owner(mod, name) === mod || continue
-        wide = wide_alias!(aliases, files, mod, name)
-        !isnothing(wide) && alias_precedes(wide, file, node) && push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
+        wide = wide_alias!(aliases, mod, name)
+        isnothing(wide) || push!(found, (text = String(wide.wider), type = wide.type, wide = wide))
     end
     return found
 end
@@ -546,30 +569,30 @@ end
 
 """
 Wide alias of package alias `name` that `mod` defines: `Abstract` name for `widened_type` of its type. Fix defines it
-after one `const` definition that `files` hold. `nothing` when type stays, name is taken, Corset finds no single
-definition, or text needs import.
+after sole `const` definition in package files that runs in `mod` (`runs_in`). `nothing` when type stays, name is
+taken, Corset finds no such definition, or text needs import.
 """
-function wide_alias!(aliases::WideAliases, files::AbstractVector{SyntaxFile}, mod::Module, name::Symbol)::Union{Nothing, WideAlias}
+function wide_alias!(aliases::WideAliases, mod::Module, name::Symbol)::Union{Nothing, WideAlias}
     key = (owner = mod, name = name)
-    haskey(aliases, key) && return aliases[key]
-    aliases[key] = nothing
+    haskey(aliases.found, key) && return aliases.found[key]
+    aliases.found[key] = nothing
     type = getglobal(mod, name)
     wide, wider = widened_type(type), Symbol("Abstract", name)
     (wide == type || isdefinedglobal(mod, wider)) && return nothing
-    sites = [(file = file, definition = node) for file in files for node in forms(file, "const") if defines_alias(mod, file, node, name, type)]
+    sites = [(file = file, definition = node) for file in aliases.files for node in forms(file, "const") if defines_alias(mod, file, node, name, type) && runs_in(aliases, mod, file, node, String[])]
     length(sites) == 1 || return nothing
     site = only(sites)
     file, node = site.file, site.definition
     naming = type_naming(wide, mod, NO_IMPORTS)
     # Definition names only aliases that load before it.
     definition = children_of(only(children_of(node)))[2]
-    named = aliased_naming(naming, wide, mod, alias_names!(aliases, files, mod, file, definition), Dict{Symbol, TypeVar}())
+    named = aliased_naming(naming, wide, mod, alias_names!(aliases, mod, file, definition), Dict{Symbol, TypeVar}())
     names_type(mod, named.text, wide, named.aliases, Module[], Dict{Symbol, TypeVar}()) || return nothing
     insertion = insertion_after(file, node, ["\"\"\"Wide form of `$name` for argument annotations.\"\"\"", "const $wider = $(named.text)"])
     isnothing(insertion) && return nothing
     edits = unique!(Edit[insertion; [edit for alias in named.aliases for edit in alias.edits]])
     expression = inlined_aliases(Meta.parse(named.text; raise = false), named.aliases)
-    found = (name = name, wider = wider, type = wide, expression = expression, edits = edits, file = file, definition = node)
-    aliases[key] = found
+    found = (name = name, wider = wider, type = wide, expression = expression, edits = edits)
+    aliases.found[key] = found
     return found
 end
