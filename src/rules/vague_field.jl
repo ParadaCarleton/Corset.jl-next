@@ -37,6 +37,7 @@ stores `Int`), and code that names `Model{...}` breaks. Struct without parameter
 Fix is manual for struct with inner constructor, or macro call in body that can write one: `new` calls need new
 parameters. Unresolvable bounds and writes to mutable fields can also require manual fixes.
 Mutable field parameters take their type from first value. For example, `Reaches(nothing)` can make `r.users = Dict()` fail.
+Write with run-time field name, as `setfield!(x, name, value)`, counts as write of every field.
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.

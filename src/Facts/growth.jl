@@ -77,11 +77,11 @@ function written_targets!(found::AbstractSet{FieldName}, target::SyntaxNode)::No
 end
 
 """
-Selectors of fields written after construction in `files`. Count literal names and positions.
-Each selector applies to every struct with matching field.
+Field writes after construction in `files` (`FieldWrites`). Literal names and positions count as selectors.
+Write call with other selector, as variable or `QuoteNode(:name)`, counts as computed.
 """
-function written_fields(files::AbstractVector{SyntaxFile})::Set{FieldName}
-    found = Set{FieldName}()
+function written_fields(files::AbstractVector{SyntaxFile})::FieldWrites
+    found, computed = Set{FieldName}(), false
     for file in files
         for kind in ("=", "op="), assignment in forms(file, kind)
             written_targets!(found, first(children_of(assignment)))
@@ -106,25 +106,26 @@ function written_fields(files::AbstractVector{SyntaxFile})::Set{FieldName}
             (length(parts) >= 3 && final_name(parts[1]) in FIELD_WRITERS) || continue
             selector = parts[3]
             kind = kind_name(selector)
+            quoted = kind == "quote" && length(children_of(selector)) == 1 ? only(children_of(selector)) : nothing
+            name = !isnothing(quoted) && kind_name(quoted) in ("Identifier", "var") ? final_name(quoted) : nothing
             if kind == "Integer" && selector.val isa Int
                 push!(found, selector.val)
-            elseif kind == "quote" && length(children_of(selector)) == 1
-                quoted = only(children_of(selector))
-                kind_name(quoted) in ("Identifier", "var") || continue
-                name = final_name(quoted)
-                isnothing(name) || push!(found, name)
+            elseif !isnothing(name)
+                push!(found, something(name))
+            else
+                computed = true
             end
         end
     end
-    return found
+    return (selectors = found, computed = computed)
 end
 
 """
 `Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
 (`manual_reason`). Field that names grown struct then turns abstract, so its struct grows too, until no struct joins.
-`written`: field selectors from writes after construction (`written_fields`).
+`written`: field writes after construction (`written_fields`).
 """
-function struct_growth(structs::AbstractVector{StructSite}, written::AbstractSet{<:FieldName})::Growth
+function struct_growth(structs::AbstractVector{StructSite}, written::FieldWrites)::Growth
     grown = Base.IdSet{Core.TypeName}()
     converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct, so rounds stop by struct count.
