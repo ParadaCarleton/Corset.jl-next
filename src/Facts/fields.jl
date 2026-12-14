@@ -3,6 +3,16 @@
 """Whether struct body `statement` is `@atomic` field declaration: macro writes no constructor."""
 atomic_field(statement::SyntaxNode)::Bool = kind_name(statement) == "macrocall" && leaf_value(children_of(statement)[1]) == "@atomic"
 
+"""Whether macro wrappers of `definition` include `@concrete`, as written."""
+function concrete_field_syntax(definition::SyntaxNode)::Bool
+    wrapper = parent_of(definition)
+    while !isnothing(wrapper) && kind_name(wrapper) == "macrocall"
+        final_name(first(children_of(wrapper))) === Symbol("@concrete") && return true
+        wrapper = parent_of(wrapper)
+    end
+    return false
+end
+
 """
 Field name nodes of struct definition `definition`, `const`, `@atomic` and `@concrete` (`x <: T`) fields included; inner
 constructors skipped.
@@ -16,7 +26,10 @@ function struct_fields(definition::JS.TreeNode{<:JS.AbstractSyntaxData}, named::
         field = kind_name(field) == "const" ? children_of(field)[1] : field
         field = atomic_field(field) ? children_of(field)[end] : field
         node = kind_name(field) == "=" ? children_of(field)[1] : field
-        node = kind_name(node) in ("::", "<:") ? children_of(node)[1] : node
+        kind = kind_name(node)
+        if kind == "::" || (kind == "<:" && length(children_of(node)) == 2 && concrete_field_syntax(definition))
+            node = first(children_of(node))
+        end
         isnothing(named(node)) || push!(names, node)
     end
     return names

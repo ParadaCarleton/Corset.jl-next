@@ -230,6 +230,26 @@ end
     @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
 end
 
+@testset "bounded field syntax belongs to concrete structs" begin
+    text = """
+    struct Checked
+        Int <: Number
+        count::Int
+    end
+    @concrete struct Bounded
+        count <: Integer
+    end
+    ConcreteStructs.@concrete Base.@kwdef struct Qualified
+        count <: Integer = 0
+    end
+    """
+    file = Corset.Syntax.parse_file("fields.jl", text, Role.package)
+    for definition in Facts.forms(file, "struct")
+        @test Facts.identifier_name.(Facts.struct_fields(definition)) == ["count"]
+    end
+    @test length(Facts.forms(file, "struct")) == 3
+end
+
 @testset "growth repairs open Vararg element containers" begin
     text = "f(groups::Vararg{Vector{Leaf}}) = length(groups)\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
