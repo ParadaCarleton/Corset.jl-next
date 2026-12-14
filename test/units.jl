@@ -122,8 +122,14 @@ end
     # Included file runs in module around its include call.
     parts = [Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (("/p/main.jl", "module Main2\ninclude(\"part.jl\")\nend\n"), ("/p/part.jl", "f() = 1\n"))]
     includes = Facts.include_sites(parts)
-    @test Facts.module_scope(includes, parts[2], 1) == (path = "/p/main.jl", first_byte = 1)
-    @test isnothing(Facts.module_scope(includes, parts[1], length(parts[1].text)))
+    standard = Base.include_string(@__MODULE__, "module Main2\nend\n", "/p/main.jl")
+    @test Facts.module_scope(includes, [standard], parts[2], 1) == (path = "/p/main.jl", first_byte = 1)
+    @test isnothing(Facts.module_scope(includes, [standard], parts[1], length(parts[1].text)))
+    custom = Base.include_string(@__MODULE__, "baremodule CustomScopeInclude\ninclude(path) = path\nend\n", "/p/custom.jl")
+    custom_file = Corset.Syntax.parse_file("/p/custom.jl", "baremodule CustomScopeInclude\ninclude(path) = path\ninclude(\"part.jl\")\nend\n", Role.package)
+    @test isnothing(Facts.module_scope(Facts.include_sites([custom_file, parts[2]]), [custom], parts[2], 1))
+    local_include = Corset.Syntax.parse_file("/p/main.jl", "module Main2\nlet include = identity\ninclude(\"part.jl\")\nend\nend\n", Role.package)
+    @test isnothing(Facts.module_scope(Facts.include_sites([local_include, parts[2]]), [standard], parts[2], 1))
     # An unindexed include may still run the other file in the import's module.
     qualified_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nBase.include(@__MODULE__, \"part.jl\")\nend\n"
     qualified = Corset.Syntax.parse_file("f.jl", qualified_code, Role.package)

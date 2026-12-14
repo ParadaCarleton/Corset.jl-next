@@ -472,18 +472,28 @@ Module that code runs in: path and first byte of the enclosing `module` form.
 const ModuleScope = @NamedTuple{path::String, first_byte::Int}
 
 """
-`ModuleScope` of code at `byte` of `file`; top level of included file runs in module around its include call (`includes`).
-`nothing` when the enclosing module is unknown, the file has several include sites, or the include path cycles.
+Find the enclosing module at `byte` of `file`. Follow include sites through ordinary top-level forms with a verified module-local loader.
+Return `nothing` for unknown or ambiguous load paths.
 """
-function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
+function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, modules::AbstractVector{Module}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
     holder, at = file, byte
     # Include path longer than include site count repeats file: cycle.
-    for _ in 0:sum(length, values(includes); init = 0)
+    for depth in 0:sum(length, values(includes); init = 0)
         holders = filter(node -> span(holder, node).first_byte <= at <= span(holder, node).last_byte, forms(holder, "module"))
-        isempty(holders) || return (path = holder.path, first_byte = span(holder, last(holders)).first_byte)
+        if !isempty(holders)
+            form = last(holders)
+            depth == 0 || any(mod -> makes_module(mod, holder, form) && includes_into(mod), modules) || return nothing
+            return (path = holder.path, first_byte = span(holder, form).first_byte)
+        end
         sites = get(includes, holder.path, IncludeSite[])
         length(sites) == 1 || return nothing
-        holder, at = only(sites).file, span(only(sites).file, only(sites).call).first_byte
+        site = only(sites)
+        for owner in ancestors(site.call)
+            kind = kind_name(owner)
+            kind == "module" && break
+            kind in STRAIGHT_FORMS || return nothing
+        end
+        holder, at = site.file, span(site.file, site.call).first_byte
     end
     return nothing
 end
@@ -539,7 +549,7 @@ end
 
 """Whether bare `include` in `mod` is one Julia binds there: it runs file in `mod`. `baremodule` can bind other one."""
 function includes_into(mod::Module)::Bool
-    isdefinedglobal(mod, :include) || return false
+    (isdefinedglobal(mod, :include) && isconst(mod, :include)) || return false
     bound = getglobal(mod, :include)
     bound isa Base.IncludeInto && bound.m === mod || return false
     matched = Base._which(Tuple{Base.IncludeInto, String}; raise = false)

@@ -166,6 +166,7 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
     applicable = Int[index for (index, diagnostic) in enumerate(leveled) if applies(diagnostic)]
     isempty(applicable) && return leveled
     files, sole, includes = Dict(file.path => file for file in facts.files), UnusedImport.sole_loaders(facts.files), Facts.include_sites(facts.files)
+    modules = isnothing(facts.package) ? Module[] : facts.package.modules
     function scope(span::Span)::Union{Nothing, Facts.ModuleScope}
         (span.first_byte <= span.last_byte && haskey(files, span.file)) || return nothing
         file = files[span.file]
@@ -173,7 +174,7 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
             body = Facts.span(file, form)
             return span.first_byte <= body.first_byte <= span.last_byte || span.first_byte <= body.last_byte <= span.last_byte
         end && return nothing
-        return Facts.module_scope(includes, file, span.first_byte)
+        return Facts.module_scope(includes, modules, file, span.first_byte)
     end
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
     written = @NamedTuple{edit::Edit, scope::Union{Nothing, Facts.ModuleScope}}[
