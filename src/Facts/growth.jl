@@ -172,7 +172,7 @@ function converting_annotation(node::SyntaxNode)::Bool
     return isnothing(holder) || !(kind_name(holder) in ("call", "parameters", "tuple"))
 end
 
-"""Whether `type` keeps conversion from its grown form in `world`. Check element conversions for Base containers."""
+"""Whether `convert` method in `world` takes grown form of `type`. Check elements of Base containers too."""
 function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeName}, @nospecialize(declared::Type), world::UInt)::Bool
     opened = opened_grown(type, grown)
     opened == type && return true
@@ -195,8 +195,8 @@ function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeN
 end
 
 """
-Whether to keep the old type of converting annotation `node`. Retain types Corset cannot resolve.
-Bind static parameters from `declared`. Check conversions in `world`, including conversions of tuple and array elements.
+Whether converting annotation `node` keeps old type. Type that Corset cannot resolve stays.
+Bind static parameters from `declared`. Look up `convert` in `world`, for tuple and array elements too.
 """
 function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName}, @nospecialize(declared::Type), world::UInt)::Bool
     value = annotation_value(mod, Meta.parse(source(file, node); raise = false), variables)
@@ -206,7 +206,7 @@ function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variabl
     return converts_opened(type, grown, declared, world)
 end
 
-"""Visit annotation forms in `node`. Skip macro arguments and quoted data. Visit interpolation that runs here."""
+"""Visit annotation forms in `node`. Skip macro arguments and quoted code; visit interpolation, which runs here."""
 function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing where {F}
     kind = kind_name(node)
     kind == "macrocall" && return nothing
@@ -219,7 +219,7 @@ function visit_annotations(visit::F, node::SyntaxNode, quotes::Integer)::Nothing
     return nothing
 end
 
-"""Names bound within each function in `file`. Include local bindings and static parameters of nested definitions."""
+"""Names bound in each function of `file`: local bindings, and static parameters of nested definitions."""
 function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
     found = IdDict{SyntaxNode, Set{Symbol}}()
     for binding in file.bindings
@@ -250,7 +250,7 @@ function annotation_locals(file::SyntaxFile)::IdDict{SyntaxNode, Set{Symbol}}
     return found
 end
 
-"""Whether type syntax at `node` can read a local binding instead of a module binding."""
+"""Whether type syntax at `node` can read local binding in place of module binding."""
 function reads_annotation_local(file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{Symbol})::Bool
     isempty(locals) && return false
     return any(in(locals), type_identifiers(Meta.parse(source(file, node); raise = false)))
@@ -258,8 +258,9 @@ end
 
 """
 Build repair units for invariant parameters naming `grown` structs. Check argument, bound, and body annotations.
-Keep result and local annotations when the old type converts the grown value. Open type assertions when their bindings are known.
-Each unit holds `<:` insertions and the grown names they cover.
+Result annotation and typed local keep old type when `convert` takes grown value (`converts_grown`). Type assertion
+opens, unless local binding shadows its type name.
+Each unit holds `<:` insertions and grown names they cover.
 """
 function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]

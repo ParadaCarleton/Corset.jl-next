@@ -39,10 +39,11 @@ parameters. Bound that module cannot name makes fix manual too.
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.
-Skip repairs when another fix overlaps them. Keep result and local annotations when their old type converts grown
-values. Open other annotations and type assertions when their bindings are known. Keep macro arguments and quoted data.
-An `isa` check keeps its original type and can miss grown instances. Open NamedTuple aliases used only in dispatch.
-An opted-out holder keeps its declared field types. Its constructor can copy a vector, so later writes miss the holder.
+Repair that other fix overlaps drops. Result annotation and typed local keep old type when `convert` method takes
+grown value: method lookup only, so package `convert` that throws breaks fixed code. Other annotation and type assertion
+open, unless local binding shadows its type name. Macro arguments and quoted code stay. `isa` check keeps old type and
+misses grown instances. NamedTuple alias opens when code uses it only in dispatch. Holder that opt-out covers keeps
+declared field types: its constructor can copy vector, so later writes miss holder.
 """
 module VagueField
 
