@@ -3,7 +3,7 @@
 module Engine
 
 using Salsa: Salsa
-using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts, ExplicitImport, SyntaxFile, Span, Edit, Fix, Label, Tier, Role
+using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts, ExplicitImport, SyntaxFile, Span, Edit, Fix, Label, Tier
 using ..Rules: REGISTRY, entry
 using ..Rules.UnusedImport: UnusedImport
 using ..Rules.MisplacedImport: MisplacedImport
@@ -84,7 +84,7 @@ end
 `unused-import` diagnostic of `imported` in `file` whose fix keeps each name that applicable fix of other code in
 `leveled` names bare: fixed code uses it. Fix is `nothing` when it keeps every name. `diagnostic` itself when none.
 """
-function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{Tuple{Role.T, String}})::Diagnostic
+function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
     statement, used = UnusedImport.statement_node(file, imported), Set(first.(imported.uses))
     unused = [path for path in UnusedImport.bound_paths(statement) if (name = UnusedImport.bound_name(file, path); name in imported.names && !(name in used))]
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
@@ -107,12 +107,13 @@ Import fix of `imported` in `file` once fixes of `leveled` at `applicable` apply
 removal as `unused-import` gives. Fixes leave names in one other file only: move as `misplaced-import` gives.
 `nothing` when fixes drop no use, another fix edits the statement, or the import fix is disabled or above the selected tier.
 """
-function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{Tuple{Role.T, String}}, settings::Settings)::Union{Nothing, FollowUp}
+function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{UnusedImport.PackageLoad}, settings::Settings)::Union{Nothing, FollowUp}
     edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
-    dropped, kept = Dict{Symbol, Vector{Int}}(), Tuple{Symbol, Span}[]
+    dropped = Dict{Symbol, Vector{Int}}()
+    kept = @NamedTuple{name::Symbol, span::Span}[]
     for (name, use) in imported.uses
         index = findfirst(index -> any(edit -> drops_use(edit, name, use), edits(index)), applicable)
-        isnothing(index) ? push!(kept, (name, use)) : push!(get!(Vector{Int}, dropped, name), applicable[index])
+        isnothing(index) ? push!(kept, (name = name, span = use)) : push!(get!(Vector{Int}, dropped, name), applicable[index])
     end
     isempty(dropped) && return nothing
     whole = imported.statement
@@ -123,7 +124,7 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
             return any(edit -> names_bare(edit, name), edits(index))
         end
     end
-    gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> first(item) == name, kept) && !introduced(name)])
+    gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> item.name == name, kept) && !introduced(name)])
     named = join(("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", ")
     if !isempty(gone)
         enabled(settings, entry(UnusedImport.NAME)) || return nothing
@@ -133,10 +134,10 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
         contributors = Int[index for name in gone for index in dropped[name]]
     else
         any(introduced, imported.names) && return nothing
-        users = unique(use.file for (_, use) in kept)
+        users = unique(use.span.file for use in kept)
         (length(users) == 1 && only(users) != whole.file && enabled(settings, entry(MisplacedImport.NAME))) || return nothing
         target = files[only(users)]
-        fix, rule, reason = MisplacedImport.move_fix(file, whole, target, last(first(kept))), MisplacedImport.NAME, "fix leaves $named used only in `$(basename(target.path))`"
+        fix, rule, reason = MisplacedImport.move_fix(file, whole, target, first(kept).span), MisplacedImport.NAME, "fix leaves $named used only in `$(basename(target.path))`"
         contributors = Int[index for indices in values(dropped) for index in indices]
     end
     Fixes.applies(fix, settings.tier) || return nothing

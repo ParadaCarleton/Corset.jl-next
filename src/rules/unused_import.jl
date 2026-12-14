@@ -79,17 +79,20 @@ end
 """Manual fix that removes import, unless loading `packages` has intended effect."""
 load_fix(packages::AbstractVector{<:AbstractString})::Fix = manual_fix("remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect")
 
+"""Package load tracked by file role and package name."""
+const PackageLoad = @NamedTuple{role::Role.T, package::String}
+
 """
 Fix removing `unused` paths of `statement`: rewrite with kept paths, or delete lines of statement with none kept.
 Manual when unused path binds package, or when deleted statement is only import of file role that loads package in
 `sole`: load effects may be intended.
 """
-function removal_fix(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, unused::AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, sole::AbstractSet{<:Tuple{Role.T, AbstractString}})::Fix
+function removal_fix(file::SyntaxFile, statement::JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}, unused::AbstractVector{<:JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}, sole::AbstractSet{PackageLoad})::Fix
     loads = [source(file, path) for path in unused if binds_package(file, statement, path)]
     isempty(loads) || return load_fix(loads)
     kept = [path for path in bound_paths(statement) if !any(node -> node === path, unused)]
     if isempty(kept)
-        dropped = filter(package -> (file.role, package) in sole, loaded_packages(file, statement))
+        dropped = filter(package -> (role = file.role, package = package) in sole, loaded_packages(file, statement))
         isempty(dropped) || return load_fix(dropped)
         lines = owned_lines(file, span(file, statement))
         isnothing(lines) && return manual_fix("remove import")
@@ -105,20 +108,21 @@ statement_node(file::SyntaxFile, imported::ExplicitImport)::SyntaxNode =
     only(node for kind in ("using", "import") for node in forms(file, kind) if span(file, node) == imported.statement)
 
 """Packages that only one import of `files` loads, with file role: package code and scripts count apart."""
-function sole_loaders(files::AbstractVector{SyntaxFile})::Set{Tuple{Role.T, String}}
-    counts = Dict{Tuple{Role.T, String}, Int}()
+function sole_loaders(files::AbstractVector{SyntaxFile})::Set{PackageLoad}
+    counts = Dict{PackageLoad, Int}()
     for file in files, kind in ("using", "import"), statement in forms(file, kind), package in loaded_packages(file, statement)
-        counts[(file.role, package)] = get(counts, (file.role, package), 0) + 1
+        key = (role = file.role, package = package)
+        counts[key] = get(counts, key, 0) + 1
     end
     # Julia loads `Base` and `Core` before any package.
-    return Set(key for (key, count) in counts if count == 1 && !(last(key) in ("Base", "Core")))
+    return Set(key for (key, count) in counts if count == 1 && !(key.package in ("Base", "Core")))
 end
 
 """
 Finding for `imported` statement of `file` with names its module never uses; `nothing` when all are used. `sole` holds
 packages only one import of file role loads.
 """
-function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{<:Tuple{Role.T, AbstractString}})::Union{Nothing, Finding}
+function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{PackageLoad})::Union{Nothing, Finding}
     statement = statement_node(file, imported)
     used = Set(first.(imported.uses))
     # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
