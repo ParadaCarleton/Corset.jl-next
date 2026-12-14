@@ -1351,22 +1351,25 @@ end
     @test text(Corset.Facts.Place.Type, Corset.Interpreters) == sprint(show, Corset.Facts.Place.Type; context = :module => Corset.Interpreters)
 end
 
-"""Package aliases for `wide_alias!`: text of module `AliasCases`, as parsed file holds it."""
+"""Package aliases for `wide_alias!`: module `AliasCases` that file `aliases.jl` holds."""
 const ALIAS_TEXT = """
+module AliasCases
 const Tally = Dict{Symbol, Int}
 const Tallies = Vector{Tally}
 const Taken = Vector{Int}
 const AbstractTaken = 1
 total(counts::Tally, groups::Vector{Tally}) = 0
+end
 """
 
-module AliasCases end
-Base.include_string(AliasCases, ALIAS_TEXT)
+Base.include_string(@__MODULE__, ALIAS_TEXT, "aliases.jl")
 
 @testset "type naming names package aliases" begin
-    file, none = Corset.Syntax.parse_file("aliases.jl", ALIAS_TEXT, Role.package), Dict{Symbol, TypeVar}()
-    memo = Corset.Facts.WideAliases()
-    wide(name::Symbol)::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(memo, [file], AliasCases, name)
+    alias_file(path::String, text::String)::Facts.SyntaxFile = Corset.Syntax.parse_file(path, text, Role.package)
+    wide_in(files::Vector{Facts.SyntaxFile})::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(Corset.Facts.wide_aliases(files), AliasCases, :Tally)
+    file, none = alias_file("aliases.jl", ALIAS_TEXT), Dict{Symbol, TypeVar}()
+    memo = Corset.Facts.wide_aliases([file])
+    wide(name::Symbol)::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(memo, AliasCases, name)
     tally = something(wide(:Tally))
     @test tally.wider === :AbstractTally
     @test tally.type == AbstractDict{Symbol, <:Number}
@@ -1378,12 +1381,27 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     @test length(tallies.edits) == 2
     # Name `AbstractTaken` is taken.
     @test isnothing(wide(:Taken))
-    commented = Corset.Syntax.parse_file("commented-alias.jl", "const Tally = Dict{Symbol, Int} #= note\n=#\ntotal(counts::Tally) = 0\n", Role.package)
-    @test isnothing(Corset.Facts.wide_alias!(Corset.Facts.WideAliases(), [commented], AliasCases, :Tally))
-    unicode = Corset.Syntax.parse_file("unicode-alias.jl", "const Tally = Dict{Symbol, Int} # café\n", Role.package)
-    @test !isnothing(Corset.Facts.wide_alias!(Corset.Facts.WideAliases(), [unicode], AliasCases, :Tally))
+    # Block comment after alias would swallow definition; Unicode line comment does not.
+    @test isnothing(wide_in([alias_file("aliases.jl", "module AliasCases\nconst Tally = Dict{Symbol, Int} #= note\n=#\nend\n")]))
+    @test !isnothing(wide_in([alias_file("aliases.jl", "module AliasCases\nconst Tally = Dict{Symbol, Int} # café\nend\n")]))
+    # Alias in other file runs in module of its plain `include`; include with mapping argument or in other module does not.
+    inner = alias_file("inner.jl", "const Tally = Dict{Symbol, Int}\n")
+    for (outer, found) in (("include(\"inner.jl\")", true), ("include(identity, \"inner.jl\")", false), ("module Neighbor\ninclude(\"inner.jl\")\nend", false))
+        @test !isnothing(wide_in([alias_file("aliases.jl", "module AliasCases\n$outer\nend\n"), inner])) == found
+    end
+    # File without include runs outside package; `module` form of other name makes other module.
+    @test isnothing(wide_in([inner]))
+    @test isnothing(wide_in([alias_file("aliases.jl", "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\n")]))
+    # Definition that `if` can skip gives no wide alias, nor does include that `if` can skip.
+    @test isnothing(wide_in([alias_file("aliases.jl", "module AliasCases\nif false\nconst Tally = Dict{Symbol, Int}\nend\nend\n")]))
+    @test isnothing(wide_in([alias_file("aliases.jl", "module AliasCases\nif flag\ninclude(\"inner.jl\")\nend\nend\n"), inner]))
+    # Code that loads before alias definition keeps alias name alone.
+    ordered = alias_file("aliases.jl", "module AliasCases\nf(x::Tally) = 0\nconst Tally = Dict{Symbol, Int}\ng(x::Tally) = 0\nend\n")
+    ordered_memo = Corset.Facts.wide_aliases([ordered])
+    uses = [Corset.Facts.children_of(form)[2] for form in Corset.Facts.forms(ordered, "::")]
+    @test [length(Corset.Facts.alias_names!(ordered_memo, AliasCases, ordered, use)) for use in uses] == [1, 2]
     groups = Corset.Facts.children_of(Corset.Facts.forms(file, "::")[2])[2]
-    names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups)
+    names = Corset.Facts.alias_names!(memo, AliasCases, file, groups)
     function named(type::Type, planned::Bool)::String
         available = planned ? names : filter(alias -> isnothing(alias.wide), names)
         return Corset.Facts.aliased_naming(Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS), type, AliasCases, available, none).text
@@ -1392,19 +1410,11 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
     @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
+    # Method type variable of same name shadows wide alias.
     shadowed = Dict(:AbstractTally => TypeVar(:AbstractTally))
     wider = AbstractVector{<:AbstractDict{Symbol, <:Number}}
     original = Corset.Facts.type_naming(wider, AliasCases, Corset.Facts.NO_IMPORTS)
     @test Corset.Facts.aliased_naming(original, wider, AliasCases, names, shadowed).text == original.text
-    for source in (
-            "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\ntotal(counts::Tally) = 0\n",
-            "total(counts::Tally) = 0\nconst Tally = Dict{Symbol, Int}\n",
-        )
-        scope = Corset.Syntax.parse_file("alias-scope.jl", source, Role.package)
-        annotation = Corset.Facts.children_of(only(Corset.Facts.forms(scope, "::")))[2]
-        local_names = Corset.Facts.alias_names!(Corset.Facts.WideAliases(), [scope], AliasCases, scope, annotation)
-        @test only(local_names).text == "Tally" && isnothing(only(local_names).wide)
-    end
 end
 
 module ShadowedAny
