@@ -210,6 +210,9 @@ end
     @test call(:Box, [leaf]).items == [leaf]
     @test call(:pick_name, (leaf = leaf, count = 1)) == "oak"
     @test call(:first_rank, leaf).rank == 1
+    @test call(:leaf_count, [leaf]) == 1
+    empty_leaves = call(:no_leaves)
+    @test isempty(empty_leaves) && eltype(empty_leaves) === getglobal(fixed.mod, :Leaf)
     # Converting constructor keeps old call with empty untyped vector; widened bound keeps integer as integer.
     @test isempty(call(:Basket, Any[]).leaves)
     @test call(:Weighed, leaf, 1).weight === 1
