@@ -438,12 +438,33 @@ function exit_value(code::Core.CodeInfo, @nospecialize(statement::Any), paramete
     return call.args[STORES[callee.val]], argument_type(code, target, parameters), callee.val => call
 end
 
+"""Whether each variant of dictionary `target` fixes concrete stored value type."""
+function dictionary_converts(@nospecialize(target::Type{<:AbstractDict}))::Bool
+    target === Union{} && return false
+    target isa DataType && return isconcretetype(valtype(target))
+    body = Base.unwrap_unionall(target)
+    if body isa Union
+        return dictionary_converts(Base.rewrap_unionall(body.a, target)) && dictionary_converts(Base.rewrap_unionall(body.b, target))
+    end
+    while body.name !== Base.typename(AbstractDict)
+        body = supertype(body)
+    end
+    stored = body.parameters[2]
+    while stored isa TypeVar
+        stored = stored.ub
+    end
+    return isconcretetype(stored)
+end
+
 """Whether store of `exit_value` converts value: concrete global, field, dictionary value or element type."""
 function converts(code::Core.CodeInfo, @nospecialize(target::Any), @nospecialize(store::Any), parameters::AbstractVector{CC.VarState})::Bool
     isnothing(store) && return isconcretetype(target)
     callee, call = store
     # Identity test: `in` compares with `==`, which gives `missing` for `missing` callee.
-    callee === setfield! || callee === setproperty! || return isconcretetype(target <: AbstractDict ? valtype(target) : eltype(target))
+    if !(callee === setfield! || callee === setproperty!)
+        target <: AbstractDict && return dictionary_converts(target)
+        return isconcretetype(eltype(target))
+    end
     field = code_argextype(call.args[3], code, parameters)
     field isa Core.Const || return false
     target isa DataType || return false
