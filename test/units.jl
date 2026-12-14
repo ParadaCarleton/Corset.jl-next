@@ -146,6 +146,8 @@ end
     @test Facts.isa_variant(something(Facts.grown_problem(GrowthCases.Leaf, true, grown)), Facts.FieldProblem.Concrete)
     @test Facts.isa_variant(something(Facts.grown_problem(Union{Nothing, GrowthCases.Leaf}, true, grown)), Facts.FieldProblem.Concrete)
     @test isnothing(Facts.grown_problem(Type{GrowthCases.Leaf}, true, grown))
+    @test isnothing(Facts.grown_problem(TypeVar(:Field), false, grown))
+    @test Facts.isa_variant(something(Facts.grown_problem(Any, false, grown)), Facts.FieldProblem.Vague)
     @test isnothing(Facts.grown_problem(GrowthCases.Leaf, true, Base.IdSet{Core.TypeName}()))
 end
 

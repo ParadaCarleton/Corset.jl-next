@@ -281,8 +281,8 @@ Problem with declared field `type`: `nothing` when it passes. Missing annotation
 nothing wider keeps its shape: `Symbol`, `Type{Float64}`, `Some{Symbol}`.
 """
 function field_problem(type::Any, annotated::Bool)::Union{Nothing, FieldProblem.Type}
-    annotated || return FieldProblem.Vague()
     type isa TypeVar && return nothing
+    annotated || return FieldProblem.Vague()
     type === Any && return nothing
     type isa Union && return worst_problem(Union{Nothing, FieldProblem.Type}[field_problem(member, true) for member in Base.uniontypes(type)])
     # `Type`, `Type{<:X}` and `Type{C}` hold type value: parameter for it makes one struct type per value it holds.
