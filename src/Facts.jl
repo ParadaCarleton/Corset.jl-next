@@ -942,7 +942,7 @@ replace_fix(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, replac
 """First byte of line of `file` that holds `byte`."""
 line_start(file::SyntaxFile, byte::Integer)::Int = something(findprev(==(UInt8('\n')), codeunits(file.text), byte - 1), 0) + 1
 
-"""Innermost module form covering `byte` of `file`, or `nothing` for file top level."""
+"""Innermost `module` form of `file` around `byte`; `nothing` at top level of file."""
 function enclosing_module(file::SyntaxFile, byte::Integer)::Union{Nothing, SyntaxNode}
     for node in Iterators.reverse(forms(file, "module"))
         whole = span(file, node)

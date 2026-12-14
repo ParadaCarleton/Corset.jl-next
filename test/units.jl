@@ -160,6 +160,14 @@ end
         added = Diagnostic(sample_finding(edited.first_byte:edited.first_byte; fix = Fix("use alias", [Edit(edited, "const saved = IntBox\n")], Tier.safe)), Level.deny, "test")
         @test first(engine.import_follow_ups(boundary_facts, [widen, added], settings)) === widen
     end
+    # Insertion runs in module around byte before it: inside `Other`, name binds there; just after `end`, place is unknown.
+    other_at = first(something(findfirst("g(x::Any)", nested_code)))
+    inner_end = Facts.span(nested, first(Facts.forms(nested, "module"))).last_byte
+    for (at, removed) in ((other_at, true), (inner_end + 1, false))
+        inserted = Diagnostic(sample_finding(at:at; fix = Fix("define", [Edit(Span(nested.path, at, at - 1, Precision.exact), "const saved = IntBox\n")], Tier.safe)), Level.deny, "test")
+        result = first(engine.import_follow_ups(nested_facts, [widen, inserted], settings))
+        @test (result !== widen) == removed
+    end
     # Evaluation in another module can make an edit use its imports.
     evaluated_code = replace(nested_code, "g(x::Any)" => "using ..Inner: Inner\n@eval Inner g(x::Any)")
     evaluated = Corset.Syntax.parse_file("f.jl", evaluated_code, Role.package)

@@ -453,7 +453,8 @@ function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
 end
 
 """
-Index bare `include(path)` calls by target path. Exclude targets with another known call through a different include form.
+Bare `include(path)` calls of `files` by target path: each runs target file in module around call. Target that other
+include form also loads (`Base.include`, Revise `includet`, module or mapping argument) leaves index: its module is unknown.
 """
 function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{IncludeSite}}
     includes, uncertain = Dict{String, Vector{IncludeSite}}(), Set{String}()
@@ -472,14 +473,13 @@ function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{I
     return includes
 end
 
-"""
-Module that code runs in: path and first byte of the enclosing `module` form.
-"""
+"""Module that code runs in: path of file and first byte of innermost `module` form around code."""
 const ModuleScope = @NamedTuple{path::String, first_byte::Int}
 
 """
-Find the enclosing module at `byte` of `file`. Follow include sites through ordinary top-level forms with a verified module-local loader.
-Return `nothing` for unknown or ambiguous load paths.
+`ModuleScope` of code at `byte` of `file`. Top level of included file runs in module around its include call
+(`includes`) when call sits in plain top-level forms and package module there binds Julia `include` (`includes_into`).
+`nothing` for unknown or several load paths, and for top level of file that no include loads.
 """
 function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, modules::AbstractVector{Module}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
     holder, at = file, byte

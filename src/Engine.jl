@@ -80,10 +80,10 @@ function drops_use(edit::Edit, name::Symbol, use::Span)::Bool
     return covers && !names_bare(edit, name)
 end
 
-"""Edits for an import's module, with edits whose module is unknown."""
+"""Applicable edits in module of import (`scoped`), and edits Corset cannot place in any module (`uncertain`)."""
 const ImportEdits = @NamedTuple{scoped::Vector{Edit}, uncertain::Vector{Edit}}
 
-"""Whether any replacement in `edits` names `name` bare."""
+"""Whether replacement of edit in `edits` names `name` bare."""
 names_bare(edits::ImportEdits, name::Symbol)::Bool = any(edit -> names_bare(edit, name), edits.scoped) || any(edit -> names_bare(edit, name), edits.uncertain)
 
 """
@@ -174,18 +174,22 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
     files, sole, includes = Dict(file.path => file for file in facts.files), UnusedImport.sole_loaders(facts.files), Facts.include_sites(facts.files)
     modules = isnothing(facts.package) ? Module[] : facts.package.modules
     function scope(span::Span)::Union{Nothing, Facts.ModuleScope}
-        (span.first_byte <= span.last_byte && haskey(files, span.file)) || return nothing
-        file = files[span.file]
+        haskey(files, span.file) || return nothing
+        file, inserted = files[span.file], span.first_byte > span.last_byte
+        # Insertion text lands after byte before its own: it runs in module around that byte.
+        first_byte, last_byte = inserted ? (span.first_byte - 1, span.first_byte - 1) : (span.first_byte, span.last_byte)
+        # Edit that crosses `module` form, or insertion just after its `end`, has no single module.
         crosses_module = any(Facts.forms(file, "module")) do form
             body = Facts.span(file, form)
-            return span.first_byte <= body.first_byte <= span.last_byte || span.first_byte <= body.last_byte <= span.last_byte
+            inserted && return body.last_byte == first_byte
+            return first_byte <= body.first_byte <= last_byte || first_byte <= body.last_byte <= last_byte
         end
         crosses_module && return nothing
         for kind in ("macrocall", "quote"), form in Facts.forms(file, kind)
             body = Facts.span(file, form)
-            body.first_byte <= span.last_byte && span.first_byte <= body.last_byte && return nothing
+            body.first_byte <= last_byte && first_byte <= body.last_byte && return nothing
         end
-        return Facts.module_scope(includes, modules, file, span.first_byte)
+        return Facts.module_scope(includes, modules, file, first_byte)
     end
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
     written, by_scope = Edit[], Dict{Union{Nothing, Facts.ModuleScope}, Vector{Edit}}()
