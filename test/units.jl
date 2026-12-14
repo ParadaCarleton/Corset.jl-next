@@ -262,7 +262,7 @@ end
 end
 
 """Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text."""
-function growth_fix(type::Type, fields::String)::@NamedTuple{fix::Facts.Fix, text::String}
+function growth_fix(type::Type, fields::AbstractString)::@NamedTuple{fix::Facts.Fix, text::String}
     grown = Base.IdSet{Core.TypeName}()
     text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
@@ -273,7 +273,7 @@ end
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
     # Macro takes `const` field; it leaves `@atomic` declaration as is, so atomic struct gets explicit parameters.
     @test any(edit -> edit.replacement == "@concrete ", growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String").fix.edits)
-    atomic = growth_fix(GrowthCases.AtomicField, "    @atomic name::String").fix
+    atomic = growth_fix(GrowthCases.AtomicField, SubString("    @atomic name::String")).fix
     @test any(edit -> startswith(edit.replacement, "AtomicField{"), atomic.edits)
     @test all(edit -> !occursin("@concrete", edit.replacement), atomic.edits)
 end
