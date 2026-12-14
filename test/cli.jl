@@ -673,7 +673,7 @@ end
                     return code, String(take!(out)), read(path, String)
                 end
             end
-            box = "\"\"\"Package only relaunched process loads.\"\"\"\nmodule Relaunched\n\"\"\"Number in box.\"\"\"\nstruct Box\n    number::Int\nend\nlength(box::Box)::Int = box.number\nend\n"
+            box = "\"\"\"Package only relaunched process loads.\"\"\"\nmodule Relaunched\n\"\"\"Number in box.\"\"\"\nstruct Box{T <: Integer}\n    number::T\nend\nlength(box::Box)::Int = box.number\nend\n"
             mktempdir(@__DIR__; prefix = ".jl_") do root
                 uuid, helper = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
                 files = [
