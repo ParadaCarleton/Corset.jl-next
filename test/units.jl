@@ -40,6 +40,12 @@ module GrowthCases
         var"Base"::Vector{Leaf}
     end
 
+    field_type() = Vector{Leaf}
+
+    struct ComputedField
+        items::field_type()
+    end
+
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -248,6 +254,12 @@ end
     escaped_base = growth_fix(GrowthCases.EscapedBase, "    var\"Base\"::Vector{Leaf}").fix
     @test escaped_base.tier == Tier.manual
     @test isempty(escaped_base.edits)
+end
+
+@testset "converting constructor does not replay computed field types" begin
+    computed = growth_fix(GrowthCases.ComputedField, "    items::field_type()").fix
+    @test computed.tier == Tier.manual
+    @test isempty(computed.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin

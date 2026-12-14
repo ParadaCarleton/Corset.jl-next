@@ -454,7 +454,7 @@ needs_converter(site::StructSite)::Bool = site.type isa DataType && isempty(site
 """
 Constructor that keeps conversion of fixed struct `site`, as insertion after struct: `::Any` arguments convert to
 declared field types, then call new constructor. Converted values meet new bounds, so call never recurses.
-`nothing` when Corset cannot write it: field name shadows name it uses, or code shares struct line.
+Return `nothing` when field types cannot be read from stable bindings, names conflict, or code shares struct line.
 """
 function converting_constructor(site::StructSite)::Union{Nothing, Edit}
     declarations = field_declarations(site)
@@ -463,8 +463,14 @@ function converting_constructor(site::StructSite)::Union{Nothing, Edit}
     # Argument takes field name, so it must not shadow name that constructor reads.
     arguments = fieldnames(site.type)
     used = Set{Symbol}([:Base, nameof(site.type)])
-    for declaration in declarations
-        isnothing(declaration.type) || union!(used, type_identifiers(Meta.parse(declaration.type; raise = false)))
+    mod = parentmodule(site.type)
+    variables = Dict{Symbol, TypeVar}()
+    for (declaration, type) in zip(declarations, fieldtypes(site.type))
+        isnothing(declaration.type) && continue
+        expression = Meta.parse(declaration.type; raise = false)
+        resolved = annotation_value(mod, expression, variables)
+        (!isnothing(resolved) && something(resolved) == type) || return nothing
+        union!(used, type_identifiers(expression))
     end
     isdisjoint(arguments, used) || return nothing
     signature = join(("$(declaration.name)::Any" for declaration in declarations), ", ")
