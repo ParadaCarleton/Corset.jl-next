@@ -98,11 +98,14 @@ function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::
     parts = children_of(node)
     kind_name(node) == "<:" && length(parts) == 1 && return opening_edits!(edits, names, mod, file, parts[1], variables, grown)
     kind_name(node) == "curly" || return nothing
-    head = resolve_type(mod, file, parts[1])
-    (isnothing(head) || head === Type || head === Val) && return nothing
+    resolved = annotation_value(mod, Meta.parse(source(file, parts[1]); raise = false), variables)
+    isnothing(resolved) && return nothing
+    head = something(resolved)
+    (head === Type || head === Val) && return nothing
+    invariant = head isa Type && invariant_head(head)
     for parameter in parts[2:end]
         opening_edits!(edits, names, mod, file, parameter, variables, grown)
-        invariant_head(head) || continue
+        invariant || continue
         kind_name(parameter) == "<:" && continue
         kind_name(parameter) == "Identifier" && haskey(variables, Symbol(identifier_name(parameter))) && continue
         value = annotation_value(mod, Meta.parse(source(file, parameter); raise = false), variables)

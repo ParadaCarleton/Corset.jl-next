@@ -150,6 +150,17 @@ end
     @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
 end
 
+@testset "growth repairs open Vararg element containers" begin
+    text = "f(groups::Vararg{Vector{Leaf}}) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "="))
+    argument = only(something(Facts.signature(definition)).arguments)
+    edits, names = Edit[], Core.TypeName[]
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    Facts.opening_edits!(edits, names, GrowthCases, file, only(Facts.argument_annotations(argument)), Dict{Symbol, TypeVar}(), grown)
+    @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Leaf}" => "Vector{<:Leaf}")
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
