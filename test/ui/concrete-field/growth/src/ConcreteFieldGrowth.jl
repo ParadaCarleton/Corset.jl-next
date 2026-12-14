@@ -41,13 +41,13 @@ const Ranked = @NamedTuple{leaf::Leaf, rank::Int}
 first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 
 """Leaves in order. Opened alias accepts vectors of grown leaves."""
-const Leaves = Vector{Leaf}
+const arguments = Vector{Leaf}
 
 """Empty vector from alias constructor."""
-no_leaves()::Leaves = Leaves()
+no_leaves()::arguments = arguments()
 
 """Count of `leaves`, including vectors of grown leaves."""
-leaf_count(leaves::Leaves)::Int = length(leaves)
+leaf_count(leaves::arguments)::Int = length(leaves)
 
 """Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""
 struct Weighed

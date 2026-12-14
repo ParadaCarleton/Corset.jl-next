@@ -415,13 +415,19 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         writable(text, candidate.opened, mod, no_variables) || continue
         builder = nothing
         if name in called
-            # Method arguments must not shadow names that old type text reads.
+            # Keep forwarding arguments distinct from names in both type expressions.
             closed = enclosed_text(value, mod)
             type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
             (writable(closed, value, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
-            isdisjoint((:arguments, :keywords), type_identifiers(Meta.parse(closed; raise = false))) || continue
+            used = Set(type_identifiers(Meta.parse(closed; raise = false)))
+            push!(used, name)
+            function unshadowed(stem::Symbol)::Symbol
+                stem in used || return stem
+                return first(option for option in (Symbol(stem, index) for index in Iterators.countfrom(2)) if option ∉ used)
+            end
+            arguments, keywords = unshadowed(:arguments), unshadowed(:keywords)
             alias = name_text(name)
-            builder = "(::$type_word{$alias})(arguments...; keywords...)::$alias = ($closed)(arguments...; keywords...)"
+            builder = "(::$type_word{$alias})($arguments...; $keywords...)::$alias = ($closed)($arguments...; $keywords...)"
         end
         for file in files, node in forms(file, "const")
             (node in seen || !defines_alias(mod, file, node, name, value) || isnothing(load_key(places, mod, file, node, false))) && continue
