@@ -15,10 +15,10 @@ for path in pathlib.Path(sys.argv[1]).rglob('*.jl'):
         names = [part.rsplit('::', 1)[0] for part in signature.split(', ')]
         given = '(' + ', '.join(names) + ',)'
         report = (f'Base.open(io -> Base.println(io, "CONVERTER {owner} ", [(i, Base.typeof(o)) for (i, (o, c)) in '
-                  f'Base.enumerate(Base.zip({given}, converted)) if o !== c], " AT ", Base.join(Base.string.(frames[1:Base.min(8, '
-                  f'Base.length(frames))]), " <- ")), Base.get(Base.ENV, "CONVERTER_LOG", "/dev/null"), "a")')
-        lines[index] = (f'{owner}({signature})::{owner} = (local converted = ({values},); local frames = Base.stacktrace(); '
-                        f'{report}; {owner}(converted...))')
+                  f'Base.enumerate(Base.zip({given}, var"#probe_converted")) if o !== c], " AT ", Base.join(Base.string.(var"#probe_frames"[1:Base.min(8, '
+                  f'Base.length(var"#probe_frames"))]), " <- ")), Base.get(Base.ENV, "CONVERTER_LOG", "/dev/null"), "a")')
+        lines[index] = (f'{owner}({signature})::{owner} = (local var"#probe_converted" = ({values},); local var"#probe_frames" = Base.stacktrace(); '
+                        f'{report}; {owner}(var"#probe_converted"...))')
         count += 1
     path.write_text('\n'.join(lines))
 print(f'CONVERTERS-LOGGED {count}')
