@@ -129,8 +129,8 @@ end
             end
             \"\"\"Box of integer.\"\"\"
             const IntBox = Box{Int}
-            \"\"\"Box of number.\"\"\"
-            const NumberBox = Box{<:Number}
+            \"\"\"Box of integer of any type.\"\"\"
+            const IntegerBox = Box{<:Integer}
             end
             \"\"\"Code that opens boxes.\"\"\"
             module Unboxing
@@ -148,7 +148,7 @@ end
             @test code == Corset.CLI.EXIT_RECHECK && occursin("corset: applied ", err)
             fixed = read(source, String)
             @test occursin("using ..Boxes: Boxes\n", fixed)
-            @test occursin("unbox(box::Boxes.NumberBox)::Number", fixed)
+            @test occursin("unbox(box::Boxes.IntegerBox)::Number", fixed)
             # One pass reaches fixed point.
             @test occursin("applied 0 edits", corset("fix", root, "--tier", "breaking")[3])
         finally
@@ -699,7 +699,7 @@ end
                 @test !occursin("error[parse-error]", report)
                 fixed = read(source, String)
                 @test occursin("direct(calls::AbstractCalls)", fixed)
-                @test occursin("const AbstractCalls = AbstractVector{<:Pair{<:Number, <:Summary}}", fixed)
+                @test occursin("const AbstractCalls = AbstractVector{<:Pair{<:Integer, <:Summary}}", fixed)
             end
         end
     end

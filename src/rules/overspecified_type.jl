@@ -5,7 +5,8 @@
 Reports argument annotation of package function or constructor of package type, private included, when it holds
 concrete type anywhere inside: `Float64`, `Int`, `String`, `Vector`, `Dict{Symbol, Int}`. Every concrete type
 counts. Fix widens each one to topmost abstract supertype below `Any`, and each changed parameter of invariant type to
-`<:` parameter: `Vector{Float64}` becomes `AbstractVector{<:Number}`, `Union{Int32, Int64}` becomes `Number`.
+`<:` parameter. Integer widens to `Integer` and other real number to `Real` (`widening_family`): `Vector{Float64}`
+becomes `AbstractVector{<:Real}`, `Union{Int32, Int64}` becomes `Integer`.
 Concrete type passes when no wider type of same shape replaces it: `Symbol`, `Nothing`, `Some{Symbol}`, and type with
 one value: `Type{Float64}`, `Val{3}`, `typeof(sum)`. `Bool` and enums pass.
 Parameter with `where` variable alone, in `Union` member or in `Tuple` stays exact: `AbstractVector{Union{Nothing, T}}`
@@ -29,8 +30,8 @@ becomes `AbstractVector{Float64}`. Argument stored into struct field, or convert
 passes when its widened type does not fit target type: conversion copies it, and `Union` target converts no member.
 Number target converts by value. Uses count through local, `for` loop, closure
 capture, keyword call and package callee whose parameter type can take argument (`PackageFacts.uses`).
-Fix keeps calls in the body and in reachable package code. `IOBuffer(bytes)` loses its method under `AbstractVector{<:Number}`.
-The fix then tries `AbstractVector{UInt8}`, followed by `Vector{<:Number}`. The argument passes if all options fail.
+Fix keeps calls in the body and in reachable package code. `IOBuffer(bytes)` loses its method under `AbstractVector{<:Integer}`.
+The fix then tries `AbstractVector{UInt8}`, followed by `Vector{<:Integer}`. The argument passes if all options fail.
 Call that finds two methods equally specific (ambiguous) loses its method too.
 Another fix can provide a method for the call. Its result must fit the inferred type unless the caller returns it directly.
 Check the wider result in any caller that consumes it. Carry the other method's edit in the fix to keep the call.
@@ -47,7 +48,7 @@ scale(values::Vector{Float64}, factor::Float64)::Vector{Float64} = values .* fac
 
 ## Alternative
 ```julia
-scale(values::AbstractVector{<:Number}, factor::Number)::AbstractVector{<:Number} = values .* factor
+scale(values::AbstractVector{<:Real}, factor::Real)::AbstractVector{<:Real} = values .* factor
 ```
 
 ## Limitations
