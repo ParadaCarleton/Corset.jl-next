@@ -242,6 +242,8 @@ end
         # Dictionary converts value to its value type.
         @test reported(cases.keyed!, Dict{Symbol, Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
         @test reported(cases.keyed!, Dict{Symbol, Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        # Opened dictionary has no value type to convert to.
+        @test reported(cases.keyed!, Dict{Symbol, <:Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
         # Abstract field keeps stored value; concrete field converts it, so only intermediate widens.
         @test reported(cases.held!, cases.Holder, F) == [(Weak.literal, 2.0, Exit.stored), (Weak.literal, 2.0, Exit.intermediate)]
         @test scan(cases.global_store, F) == ([(Weak.literal, 2.0, Exit.stored, Float64, F), (Weak.literal, 2.0, Exit.intermediate, Float64, F)], false)

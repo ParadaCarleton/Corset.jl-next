@@ -443,7 +443,11 @@ function converts(code::Core.CodeInfo, @nospecialize(target::Any), @nospecialize
     isnothing(store) && return isconcretetype(target)
     callee, call = store
     # Identity test: `in` compares with `==`, which gives `missing` for `missing` callee.
-    callee === setfield! || callee === setproperty! || return isconcretetype(target <: AbstractDict ? valtype(target) : eltype(target))
+    if !(callee === setfield! || callee === setproperty!)
+        # Opened dictionary (`Dict{Symbol, <:Real}`) has no value type, and `valtype` no method for it.
+        target <: AbstractDict && return target isa DataType && isconcretetype(valtype(target))
+        return isconcretetype(eltype(target))
+    end
     field = code_argextype(call.args[3], code, parameters)
     field isa Core.Const || return false
     target isa DataType || return false
