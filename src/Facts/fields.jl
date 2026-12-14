@@ -403,7 +403,7 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
     end
     push!(edits, Edit(Span(whole.file, whole.first_byte, whole.first_byte - 1, Precision.exact), "@concrete "))
     for (issue, bound) in zip(chosen, bounds)
-        isnothing(bound) || push!(edits, Edit(span(site.file, parent_of(issue.node)), "$(issue.field) <: $bound"))
+        isnothing(bound) || push!(edits, Edit(span(site.file, parent_of(issue.node)), "$(source(site.file, issue.node)) <: $bound"))
     end
     return edits
 end
@@ -427,7 +427,7 @@ function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concre
     isnothing(reason) || return manual_fix("$text, $reason")
     macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
     if !isnothing(macro_edits)
-        fields = join(("`$(issue.field)$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
+        fields = join(("`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
         return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields", macro_edits, Tier.breaking)
     end
     header = children_of(site.node)[1]

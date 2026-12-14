@@ -17,6 +17,10 @@ module GrowthCases
     struct Leaf
         name::String
     end
+
+    struct Escaped
+        var"sample value"::String
+    end
 end
 
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
@@ -107,6 +111,16 @@ end
     @test Facts.isa_variant(something(Facts.grown_problem(Union{Nothing, GrowthCases.Leaf}, true, grown)), Facts.FieldProblem.Concrete)
     @test isnothing(Facts.grown_problem(Type{GrowthCases.Leaf}, true, grown))
     @test isnothing(Facts.grown_problem(GrowthCases.Leaf, true, Base.IdSet{Core.TypeName}()))
+end
+
+@testset "concrete fix preserves escaped field name" begin
+    text = "module GrowthCases\nstruct Escaped\n    var\"sample value\"::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Escaped, file, only(Facts.forms(file, "struct")))
+    grown = Base.IdSet{Core.TypeName}()
+    issues = Facts.field_issues([site], grown)
+    fix = Facts.struct_fix(issues, site, true, grown)
+    @test any(edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
