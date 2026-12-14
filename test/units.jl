@@ -172,6 +172,17 @@ end
     @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Leaf}" => "Vector{<:Leaf}")
 end
 
+@testset "growth repairs open containers inside inline where clauses" begin
+    text = "f(groups::Vector{Tuple{Leaf, T}} where T) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "="))
+    argument = only(something(Facts.signature(definition)).arguments)
+    edits, names = Edit[], Core.TypeName[]
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    Facts.opening_edits!(edits, names, GrowthCases, file, only(Facts.argument_annotations(argument)), Dict{Symbol, TypeVar}(), grown)
+    @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Tuple" => "Vector{<:Tuple")
+end
+
 @testset "concrete fix checks macro package identity" begin
     text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)

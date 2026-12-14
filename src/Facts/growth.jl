@@ -95,8 +95,22 @@ Open nested parameters from inside out. Skip bounds and `where` variables. Add g
 """
 function opening_edits!(edits::Vector{Edit}, names::Vector{Core.TypeName}, mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Nothing
     parts = children_of(node)
-    kind_name(node) == "<:" && length(parts) == 1 && return opening_edits!(edits, names, mod, file, parts[1], variables, grown)
-    kind_name(node) == "curly" || return nothing
+    kind = kind_name(node)
+    kind == "<:" && length(parts) == 1 && return opening_edits!(edits, names, mod, file, parts[1], variables, grown)
+    if kind == "where"
+        resolved = annotation_value(mod, Meta.parse(source(file, node); raise = false), variables)
+        isnothing(resolved) && return nothing
+        inner = merge(variables, signature_variables(something(resolved)))
+        body = node
+        while kind_name(body) == "where"
+            body = children_of(body)[1]
+        end
+        for bound in where_bounds(node)
+            opening_edits!(edits, names, mod, file, bound, inner, grown)
+        end
+        return opening_edits!(edits, names, mod, file, body, inner, grown)
+    end
+    kind == "curly" || return nothing
     resolved = annotation_value(mod, Meta.parse(source(file, parts[1]); raise = false), variables)
     isnothing(resolved) && return nothing
     head = something(resolved)
