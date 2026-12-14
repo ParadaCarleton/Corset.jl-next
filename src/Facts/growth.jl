@@ -77,7 +77,8 @@ function struct_growth(structs::AbstractVector{StructSite})::Growth
             end
             isnothing(manual_reason(chosen, site, grown; can_convert)) && push!(joined, Base.unwrap_unionall(site.type).name)
         end
-        all(name -> name in grown, joined) && length(joined) == length(grown) && return (grown = grown, issues = issues)
+        # Closure over `grown` would box it: loop reassigns it.
+        issetequal(joined, grown) && return (grown = grown, issues = issues)
         grown = joined
     end
     error("struct growth of $(length(structs)) structs reached no fixed point")

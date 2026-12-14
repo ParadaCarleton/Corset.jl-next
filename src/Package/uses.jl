@@ -307,7 +307,8 @@ function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, c
             end
         end
         # `!` function writes container operand: its parameters must stay exact (`push!(v, 1.5)`).
-        if callee isa Function && endswith(String(nameof(callee)), "!")
+        # `nameof(::Function)` infers `Any`: two methods match.
+        if callee isa Function && endswith(String(nameof(callee)::Symbol), "!")
             for position in written_operands(types), origin in held[position]
                 push!(fixed, (origin, ArgumentUse(Any[], Symbol[], FieldName[], true)))
             end

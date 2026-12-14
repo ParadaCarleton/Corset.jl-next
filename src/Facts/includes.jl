@@ -47,6 +47,9 @@ function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{I
     return includes
 end
 
+"""Whether package module of `modules` comes from `form` of `file` and binds Julia `include` (`includes_into`)."""
+included_module(modules::AbstractVector{Module}, file::SyntaxFile, form::SyntaxNode)::Bool = any(mod -> makes_module(mod, file, form) && includes_into(mod), modules)
+
 """Module that code runs in: path of file and first byte of innermost `module` form around code."""
 const ModuleScope = @NamedTuple{path::String, first_byte::Int}
 
@@ -61,7 +64,7 @@ function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, modul
     for depth in 0:length(includes)
         form = enclosing_module(holder, at)
         if !isnothing(form)
-            depth == 0 || any(mod -> makes_module(mod, holder, form) && includes_into(mod), modules) || return nothing
+            depth == 0 || included_module(modules, holder, form) || return nothing
             return (path = holder.path, first_byte = span(holder, form).first_byte)
         end
         sites = get(includes, holder.path, IncludeSite[])
