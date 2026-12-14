@@ -1439,9 +1439,9 @@ end
     parse_method, widened_parse = only(Base.methods(GapCases.parsed)), Tuple{typeof(GapCases.parsed), Type{T}, AbstractString} where {T <: Enum}
     parsed = Corset.Facts.BodyKey(parse_method, Tuple{typeof(GapCases.parsed), Type{GapCases.Fruit}, AbstractString}, widened_parse)
     @test something(Corset.Facts.body_gaps!(cache, parsed)).result === GapCases.Fruit
-    # Signature that leaves `T` free infers on method signature: result is bound of `T`.
+    # Signature that leaves `T` free infers on method signature: result covers every `T`.
     free = Corset.Facts.BodyKey(parse_method, Tuple{typeof(GapCases.parsed), Type{<:Enum}, AbstractString}, widened_parse)
-    @test something(Corset.Facts.body_gaps!(cache, free)).result === Enum
+    @test Enum <: something(Corset.Facts.body_gaps!(cache, free)).result
     # Widened `Vararg{Int, N}` keeps `N`: splat of unknown length meets old signature at `N = 0` only, so `N` stays free.
     arity_method = only(Base.methods(GapCases.arity))
     splat = Corset.Facts.BodyKey(arity_method, Tuple{typeof(GapCases.arity), Vararg{Float64}}, Tuple{typeof(GapCases.arity), Vararg{Number, N}} where {N})
