@@ -56,15 +56,19 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
     problems = Finding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files, read in file.opt_outs
-        if !(read isa OptOut)
-            push!(problems, problem(file, read.bytes, read.kind, read.message, read.why, read.fix))
+        unknown = isnothing(read.rules) ? nothing : filter(∉(known), read.rules)
+        if isnothing(unknown) || isempty(unknown)
+            if read isa OptOut
+                push!(optouts[file.path], read)
+            else
+                push!(problems, problem(file, read.bytes, read.kind, read.message, read.why, read.fix))
+            end
             continue
         end
-        unknown = filter(∉(known), read.rules)
-        isempty(unknown) && (push!(optouts[file.path], read); continue)
+        bytes = read isa OptOut ? read.comment : read.bytes
         push!(
             problems, problem(
-                file, read.comment, :unknown_rule, "opt-out names no rule: `$(join(unknown, "`, `"))`",
+                file, bytes, :unknown_rule, "opt-out names no rule: `$(join(unknown, "`, `"))`",
                 "misspelled rule name suppresses nothing", "use rule name that `corset explain` lists",
             )
         )

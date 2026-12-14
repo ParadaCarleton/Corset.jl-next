@@ -1505,6 +1505,10 @@ end
     bare = Facts.FactSet([file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
     kept, problems = Corset.OptOuts.apply(bare, Finding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")]))
     @test isempty(kept) && [problem.kind for problem in problems] == [:unused]
+    misplaced = Corset.Syntax.parse_file("late.jl", "x = 1\n# corset: allow-file one-letter, unknown -- reason\n", Role.package)
+    bare_late = Facts.FactSet([misplaced], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
+    known = Set([Symbol("one-letter")])
+    @test only(last(Corset.OptOuts.apply(bare_late, Finding[], known, known))).kind === :unknown_rule
     # Opt-out of rule whose stage did not run suppresses nothing, but is not unused: run did not check it.
     hidden = Corset.Syntax.parse_file("hidden.jl", "# corset: allow hidden-input -- reads global
 f() = 1

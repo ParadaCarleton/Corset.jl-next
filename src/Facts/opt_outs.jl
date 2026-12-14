@@ -10,8 +10,8 @@ struct OptOut
     scope::UnitRange{Int}
 end
 
-"""Bad comment that addresses Corset: comment bytes, problem kind, message, reason and fix text of its finding."""
-const CommentProblem = @NamedTuple{bytes::UnitRange{Int}, kind::Symbol, message::String, why::String, fix::String}
+"""Problem with Corset comment. `rules` holds names from misplaced directive."""
+const CommentProblem = @NamedTuple{bytes::UnitRange{Int}, kind::Symbol, message::String, why::String, fix::String, rules::Union{Nothing, Vector{Symbol}}}
 
 """
 Old opt-out form: `# lint: <rule>` covered own line, `<rule>-file` whole file, `<rule>-begin` … `<rule>-end` lines
@@ -75,28 +75,28 @@ comment has `layout`. Rule names stay unchecked: parse has no rule registry.
 function read_opt_out(layout::Union{Nothing, CodeLayout}, text::String, bytes::UnitRange{Int})::Union{Nothing, OptOut, CommentProblem}
     comment = String(codeunits(text)[bytes])
     legacy = match(LEGACY_OPT_OUT, comment)
-    isnothing(legacy) || return (
+    isnothing(legacy) || return CommentProblem((
         bytes = bytes, kind = :legacy, message = "old `# lint:` opt-out form", why = "Corset reads no `# lint:` comment, so finding it names still reports",
-        fix = LEGACY_OPT_OUT_FIX[something(legacy[:form], "line")],
-    )
+        fix = LEGACY_OPT_OUT_FIX[something(legacy[:form], "line")], rules = nothing,
+    ))
     # Rest of comment that addresses Corset must follow `OPT_OUT_GRAMMAR`.
     occursin(ADDRESSED, comment) || return nothing
     parsed = match(OPT_OUT_GRAMMAR, comment)
-    isnothing(parsed) && return (
+    isnothing(parsed) && return CommentProblem((
         bytes = bytes, kind = :malformed, message = "malformed opt-out comment", why = "Corset cannot tell which rule comment allows",
-        fix = "write `# corset: allow <rule> -- <reason>`",
-    )
-    isempty(strip(something(parsed[:reason], ""))) && return (
+        fix = "write `# corset: allow <rule> -- <reason>`", rules = nothing,
+    ))
+    isempty(strip(something(parsed[:reason], ""))) && return CommentProblem((
         bytes = bytes, kind = :no_reason, message = "opt-out gives no reason", why = "reason tells later readers why finding does not apply",
-        fix = "add reason after `--`",
-    )
+        fix = "add reason after `--`", rules = nothing,
+    ))
     rules = Symbol.(split(parsed[:rules], r"\s*,\s*"))
     code = something(layout)
     if parsed[:form] == "allow-file"
-        holds_code(code, 1:(first(bytes) - 1)) && return (
+        holds_code(code, 1:(first(bytes) - 1)) && return CommentProblem((
             bytes = bytes, kind = :late_file, message = "`allow-file` after code", why = "file-wide opt-out must open file, so reader sees it first",
-            fix = "move comment above first code line",
-        )
+            fix = "move comment above first code line", rules = rules,
+        ))
         return OptOut(rules, bytes, 1:ncodeunits(text))
     end
     line = line_bytes(text, first(bytes))
