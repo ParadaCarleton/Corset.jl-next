@@ -415,7 +415,8 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
     @testset "blind spots" begin
         unreached = ["lonely", "splatted", "first_of", "joined", "hk"]
         @test spot_lines("untyped method no call reaches") == sort!(line_of.(unreached))
-        @test spot_lines("argument without stand-in") == sort!(line_of.(["text", "mixed", "rewrapped"]))
+        # `AbstractString` takes `String` stand-in; `AbstractChar` has none.
+        @test spot_lines("argument without stand-in") == sort!(line_of.(["mixed", "rewrapped"]))
         @test spot_lines("signatures over limit") == sort!(line_of.(["wide", "nest"]))
         @test spot_lines("inference gave no code") == [line_of("refused")]
         @test spot_lines("call fails on stand-in only") == [line_of("halved")]

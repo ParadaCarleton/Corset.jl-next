@@ -37,6 +37,9 @@ module SignatureCases
     many(xs::Real...) = sum(xs)
     pair(xs::Vararg{Real, 2}) = xs
     text(s::AbstractString) = s
+    counts(table::AbstractDict{Symbol, <:Integer}) = table
+    members(set::AbstractSet{<:AbstractString}) = set
+    either(x::Union{AbstractString, Symbol}) = x
     plain(x::Int) = x
     unbox(box::Box) = box.item
     free(x::T) where {T} = x
@@ -193,9 +196,15 @@ include("compilation.jl")
         ]
         @test all(bound -> !isempty(arrays(bound)) && all(stand_in -> stand_in <: bound, arrays(bound)), bounds)
     end
+    @testset "string, dictionary and set argument takes Base collection" begin
+        @test signatures_of(:text).signatures == [call(:text, String)] && isempty(signatures_of(:text).bare)
+        @test signatures_of(:counts).signatures == [call(:counts, Dict{Symbol, <:Integer})] && isempty(signatures_of(:counts).bare)
+        @test signatures_of(:members).signatures == [call(:members, Set{<:AbstractString})] && isempty(signatures_of(:members).bare)
+    end
     @testset "argument without stand-in keeps declared type" begin
         @test signatures_of(:apply).signatures == [call(:apply, FunctionStandIn, Any)] && signatures_of(:apply).bare == [2]
-        @test signatures_of(:text).signatures == [call(:text, AbstractString)] && signatures_of(:text).bare == [1]
+        # Union with other type keeps declared type: one member alone would hide the other.
+        @test signatures_of(:either).signatures == [call(:either, Union{AbstractString, Symbol})] && signatures_of(:either).bare == [1]
         @test signatures_of(:float_range).signatures == [call(:float_range, AbstractUnitRange{Float64})] && signatures_of(:float_range).bare == [1]
         # `Val` parameter is no tuple length, so it stays free.
         @test signatures_of(:valued).signatures == [only(methods(CASES.valued)).sig]

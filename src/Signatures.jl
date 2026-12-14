@@ -66,6 +66,21 @@ function numbered(family::Type)::Vector{Type}
     return isempty(found) ? Type[family] : found
 end
 
+"""
+Base collection that stands for string, dictionary or set argument: `String` for `AbstractString`, `Dict` and `Set`
+with parameters of bound (`AbstractDict{Symbol, <:Real}` gives `Dict{Symbol, <:Real}`). Callers pass them most, and
+code declared them before widening, so inference keeps what it saw. Union with other types gets none.
+"""
+function collection_stand_ins(bound::Type)::Vector{Type}
+    bound <: AbstractString && String <: bound && return Type[String]
+    for (abstract, kind) in ((AbstractDict, Dict), (AbstractSet, Set))
+        bound <: abstract || continue
+        family = typeintersect(kind, bound)
+        family !== Union{} && family <: bound && return Type[family]
+    end
+    return Type[]
+end
+
 """Types that stand for argument of declared type `bound`; `structs` are package struct stand-ins. Empty when none fits."""
 function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
     bound === Any && return Type[]
@@ -77,6 +92,8 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
     range = UnitRange{StandIns.IntStandIn}
     bound <: AbstractUnitRange && range <: bound && return Type[range]
     FunctionStandIn <: bound && return Type[FunctionStandIn]
+    collections = collection_stand_ins(bound)
+    isempty(collections) || return collections
     return fitting(structs, bound)
 end
 
