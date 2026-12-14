@@ -43,6 +43,9 @@ first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 """Leaves in order: repair opens alias, so vectors of grown leaves pass its annotations."""
 const Leaves = Vector{Leaf}
 
+"""No leaves, built at load: method for old type must follow `Leaves`, though `Foliage` comes first by name."""
+const NO_LEAVES = Leaves()
+
 """Alias of same type as `Leaves`: both share one method that builds old type."""
 const Foliage = Vector{Leaf}
 
@@ -60,6 +63,15 @@ as_leaves(values::AbstractVector)::Leaves = values
 
 """Count of `leaves`: argument takes vector of grown leaves."""
 leaf_count(leaves::Leaves)::Int = length(leaves)
+
+"""Shelves of leaves: `LooseShelves` opens to same type, so neither alias gains method for old type."""
+const Shelves = Vector{Vector{Leaf}}
+
+"""Shelves of leaf vectors of any leaf type."""
+const LooseShelves = Vector{Vector{<:Leaf}}
+
+"""Count of `shelves`: argument takes shelves of grown leaves."""
+shelf_count(shelves::Shelves)::Int = length(shelves)
 
 """Parcel of one item."""
 struct Parcel{T}

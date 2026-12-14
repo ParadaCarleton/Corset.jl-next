@@ -396,43 +396,54 @@ end
 Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
 Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
-keep old value. Aliases of one type share one method, since second method of same signature overwrites first.
-Other conversions to opened alias can fail for values outside opened type. Definition must lie in module of alias
-(`load_key`).
+keep old value. Aliases that open to one type share one method, since second method of same signature overwrites
+first. It follows first of their definitions in load order: module order of package, then `load_key`. Aliases with
+other old types that open alike get no method: no one method builds both, so their calls fail. Other conversions to
+opened alias can fail for values outside opened type. Definition must lie in module of alias (`load_key`).
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
-    units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
-    candidates = @NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}[]
-    for mod in package.modules, name in names(mod; all = true)
+    units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
+    candidates = @NamedTuple{mod::Module, rank::Int, name::Symbol, type::Type, opened::Type}[]
+    for (rank, mod) in enumerate(package.modules), name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
         aliased_type = getglobal(mod, name)
         (aliased_type isa DataType || aliased_type isa Union) || continue
         opened = opened_grown(aliased_type, grown)
-        opened == aliased_type || push!(candidates, (mod = mod, name = name, type = aliased_type, opened = opened))
+        opened == aliased_type || push!(candidates, (mod = mod, rank = rank, name = name, type = aliased_type, opened = opened))
     end
     isempty(candidates) && return units
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
-    # Old types with builder method. Broadcast over `Ref{Type}`: closure over type value compiles once per value.
-    built = Type[]
-    for candidate in candidates
+    seen = Base.IdSet{SyntaxNode}()
+    sites = @NamedTuple{candidate::Int, file::SyntaxFile, node::SyntaxNode, order::Vector{Int}, text::String, builder::String}[]
+    for (index, candidate) in enumerate(candidates)
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
         text, closed = enclosed_text(candidate.opened, mod; aliases = false), enclosed_text(aliased_type, mod; aliases = false)
         type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
         (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")
-            (node in seen || !defines_alias(mod, file, node, name, aliased_type) || isnothing(load_key(places, mod, file, node, false))) && continue
-            definition = children_of(only(children_of(node)))[2]
-            edits = [Edit(span(file, definition), text)]
-            if !any(built .== Ref{Type}(aliased_type))
-                insertion = insertion_after(file, node, [builder_text(name, closed, type_word)])
-                isnothing(insertion) && continue
-                push!(edits, something(insertion))
-                push!(built, aliased_type)
-            end
+            (node in seen || !defines_alias(mod, file, node, name, aliased_type)) && continue
+            key = load_key(places, mod, file, node, false)
+            isnothing(key) && continue
             push!(seen, node)
-            push!(units, (edits = edits, names = grown_names!(Core.TypeName[], aliased_type, grown)))
+            push!(sites, (candidate = index, file = file, node = node, order = [candidate.rank; something(key)], text = text, builder = builder_text(name, closed, type_word)))
         end
+    end
+    sort!(sites; by = site -> site.order)
+    # Broadcast over `Ref{Type}`: closure over type value compiles once per value.
+    opened_types = Type[candidates[site.candidate].opened for site in sites]
+    old_types = Type[candidates[site.candidate].type for site in sites]
+    for (position, site) in enumerate(sites)
+        alike = opened_types .== Ref{Type}(opened_types[position])
+        definition = children_of(only(children_of(site.node)))[2]
+        edits = [Edit(span(site.file, definition), site.text)]
+        # First definition in load order of its opened type holds method, when all aliases of that type name one old type.
+        if findfirst(alike) == position && all(old_types[alike] .== Ref{Type}(old_types[position]))
+            insertion = insertion_after(site.file, site.node, [site.builder])
+            isnothing(insertion) && continue
+            push!(edits, something(insertion))
+        end
+        push!(units, (edits = edits, names = grown_names!(Core.TypeName[], old_types[position], grown)))
     end
     return units
 end

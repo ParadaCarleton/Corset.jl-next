@@ -9,7 +9,7 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
-using Test: @test, @testset, @test_logs
+using Test: @test, @testset, @test_logs, @test_throws
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
@@ -219,6 +219,10 @@ end
     @test eltype(call(:as_leaves, Any[leaf])) === getglobal(fixed.mod, :Leaf)
     @test call(:as_leaves, [leaf]) == [leaf]
     @test call(:parcel, leaf).item === leaf
+    @test isempty(getglobal(fixed.mod, :NO_LEAVES))
+    @test call(:shelf_count, [[leaf]]) == 1
+    # Aliases with other old types open alike: no method builds both, so call fails.
+    @test_throws MethodError call(:Shelves)
     # Converting constructor keeps old call with empty untyped vector; widened bound keeps integer as integer.
     @test isempty(call(:Basket, Any[]).leaves)
     @test call(:Weighed, leaf, 1).weight === 1
