@@ -194,7 +194,7 @@ end
     # Opt-out of rule of unit drops unit: waived holder keeps declared types, and its constructor converts.
     kept = unit(edit(40, 39, "<:"); rules = [:field])
     held = Fix("t", [edit(1, 0, "@concrete ")], Tier.breaking, [kept, unit(edit(50, 49, "<:"))])
-    optouts(rule::Symbol) = Dict("f.jl" => [Facts.OptOut([rule], 35:36, 38:45)])
+    optouts(rule::Symbol) = Corset.OptOuts.opt_out_index(Dict("f.jl" => [Facts.OptOut([rule], 35:36, 38:45)]))
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:field)).fix).repairs == [unit(edit(50, 49, "<:"))]
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:other)).fix).repairs == held.repairs
     # Both field findings carry one struct fix. Either field rule can waive code in its main edits.
@@ -552,7 +552,7 @@ end
     planned = Facts.struct_fix(grown.issues, site, true, grown.grown, grown.written)
     @test any(edit -> startswith(edit.replacement, "Leaf{"), planned.edits)
     finding = Finding(Symbol("concrete-field"), :field, Confidence.definite, "headline", Label(Facts.span(file, only(grown.issues).node), "field"), Label[], "reason", planned)
-    scopes = Dict(file.path => Facts.OptOut[only(file.opt_outs)])
+    scopes = Corset.OptOuts.opt_out_index(Dict(file.path => Facts.OptOut[only(file.opt_outs)]))
     @test something(Corset.OptOuts.guarded(finding, scopes).fix).tier == Tier.breaking
 end
 
@@ -1584,10 +1584,15 @@ f() = 1
     @test [something(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
     @test isempty(guard_problems)
     # Replacement can cross into opted-out code from an earlier line.
-    scope = Dict("guard.jl" => [Facts.OptOut([:sample], 1:1, callee)])
+    scope = Corset.OptOuts.opt_out_index(Dict("guard.jl" => [Facts.OptOut([:sample], 1:1, callee)]))
     crossing_edits = [Edit(at((first(callee) - 1):first(callee)), "Integer")]
     crossing = widened(caller, view(crossing_edits, :))
     @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
+    # Nested opt-outs: first in comment order covers finding; lookup finds both.
+    nested = Corset.OptOuts.opt_out_index(Dict("n.jl" => [Facts.OptOut([:sample], 1:1, 5:40), Facts.OptOut([:sample], 2:2, 10:20), Facts.OptOut([:sample], 3:3, 4:3)]))
+    @test sort!(Corset.OptOuts.covering(nested, "n.jl", :sample, 12:12)) == [1, 2]
+    @test Corset.OptOuts.covering(nested, "n.jl", :sample, 41:50) == Int[]
+    @test Corset.OptOuts.covering(nested, "n.jl", :other, 12:12) == Int[]
 end
 
 @testset "baseline" begin

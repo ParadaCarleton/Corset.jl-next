@@ -13,6 +13,7 @@ Syntax stage reads comments (`Facts.opt_out_reads`). This check validates rule n
 module OptOuts
 
 using ..Facts: Facts, SyntaxFile, FactSet, Finding, Fix, Label, Span, Precision, Confidence, Tier, OptOut
+using IntervalTrees: IntervalTrees, IntervalTree, IntervalValue
 
 """Rule name problems report under."""
 const NAME = Symbol("opt-out")
@@ -26,17 +27,40 @@ problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::St
     Label[], why, Facts.manual_fix(fix),
 )
 
+"""Opt-outs by file and rule: interval tree of scopes, each valued by opt-out position in comment order of file."""
+const OptOutIndex = Dict{Tuple{String, Symbol}, IntervalTree{Int, IntervalValue{Int, Int}}}
+
 """
-`finding` with manual fix when opt-out covers its main edits (`optouts` by file). Fix can carry edits of other findings.
+`OptOutIndex` of `optouts` by file. Lookup cost stays logarithmic in opt-out count, so check stays linear in findings.
+Empty scope (no code after comment) covers nothing.
+"""
+function opt_out_index(optouts::AbstractDict{String, <:AbstractVector{OptOut}})::OptOutIndex
+    intervals = Dict{Tuple{String, Symbol}, Vector{IntervalValue{Int, Int}}}()
+    for (path, listed) in optouts, (position, optout) in enumerate(listed), rule in optout.rules
+        isempty(optout.scope) && continue
+        push!(get!(Vector{IntervalValue{Int, Int}}, intervals, (path, rule)), IntervalValue(first(optout.scope), last(optout.scope), position))
+    end
+    return OptOutIndex(key => IntervalTree{Int, IntervalValue{Int, Int}}(sort!(found)) for (key, found) in intervals)
+end
+
+"""Positions in comment order of opt-outs in `index` for `rule` in `file` whose scope meets `bytes`."""
+function covering(index::OptOutIndex, file::String, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Vector{Int}
+    tree = get(index, (file, rule), nothing)
+    isnothing(tree) && return Int[]
+    return Int[IntervalTrees.value(hit) for hit in intersect(tree, (Int(first(bytes)), Int(last(bytes))))]
+end
+
+"""
+`finding` with manual fix when opt-out covers its main edits (opt-outs in `index`). Fix can carry edits of other findings.
 Opt-out that covers repair unit drops unit: waived holder keeps declared types, and its constructor converts.
 """
-function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVector{OptOut}})::Finding
+function guarded(finding::Finding, index::OptOutIndex)::Finding
     fix = finding.fix
     (isnothing(fix) || fix.tier == Tier.manual) && return finding
     function kept_code(edit::Facts.Edit, rules::AbstractVector{Symbol})::Bool
         span = edit.span
         touched = span.first_byte:max(span.first_byte, span.last_byte)
-        return any(optout -> !isdisjoint(rules, optout.rules) && !isdisjoint(touched, optout.scope), get(optouts, span.file, OptOut[]))
+        return any(rule -> !isempty(covering(index, span.file, rule, touched)), rules)
     end
     rules = finding.rule in Facts.FIELD_RULES ? Facts.FIELD_RULES : [finding.rule]
     if any(edit -> kept_code(edit, rules), fix.edits)
@@ -73,14 +97,15 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
             )
         )
     end
-    kept, used = Finding[], Set{Tuple{String, UnitRange{Int}, Symbol}}()
+    kept, used, index = Finding[], Set{Tuple{String, UnitRange{Int}, Symbol}}(), opt_out_index(optouts)
     for finding in findings
         span = finding.primary.span
-        cover = findfirst(optout -> finding.rule in optout.rules && span.first_byte in optout.scope, optouts[span.file])
-        if isnothing(cover)
-            push!(kept, guarded(finding, optouts))
+        listed = optouts[span.file]
+        cover = covering(index, span.file, finding.rule, span.first_byte:span.first_byte)
+        if isempty(cover)
+            push!(kept, guarded(finding, index))
         else
-            push!(used, (span.file, optouts[span.file][cover].comment, finding.rule))
+            push!(used, (span.file, listed[minimum(cover)].comment, finding.rule))
         end
     end
     for file in facts.files, optout in optouts[file.path], rule in optout.rules
