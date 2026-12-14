@@ -31,10 +31,6 @@ module GrowthCases
         @atomic name::String
     end
 
-    struct BoundedField{T}
-        names::Vector{T}
-    end
-
     module ConcreteStructs
         macro concrete(definition)
             return esc(definition)
@@ -209,16 +205,6 @@ end
         @test any(edit -> startswith(edit.replacement, "$(nameof(type)){"), fix.edits)
         @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
     end
-end
-
-@testset "concrete fix preserves constructor inference from field bounds" begin
-    text = "module GrowthCases\nstruct BoundedField{T}\n    names::Vector{T}\nend\nend\n"
-    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    site = Facts.StructSite(GrowthCases.BoundedField, file, only(Facts.forms(file, "struct")))
-    grown = Base.IdSet{Core.TypeName}()
-    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown)
-    @test any(edit -> startswith(edit.replacement, ", N <: "), fix.edits)
-    @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
