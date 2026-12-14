@@ -98,9 +98,10 @@ end
 
 """
 Import fix that fixes of diagnostics at `contributors` need: they drop uses of names of import `statement`. `rule`
-gives `fix`: `unused-import` removal, or `misplaced-import` move; `reason` names what fixes leave.
+gives `fix`: `unused-import` removal, or `misplaced-import` move; `reason` names what fixes leave. `deleted` lists
+packages whose loader `fix` deletes (`UnusedImport.deleted_loads`).
 """
-const FollowUp = @NamedTuple{contributors::Vector{Int}, statement::Span, rule::Symbol, fix::Fix, reason::String}
+const FollowUp = @NamedTuple{contributors::Vector{Int}, statement::Span, rule::Symbol, fix::Fix, reason::String, deleted::Vector{UnusedImport.PackageLoad}}
 
 """
 Import fix of `imported` in `file` once fixes of `leveled` at `applicable` apply. Fixes drop every use of name:
@@ -131,17 +132,17 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
         statement = UnusedImport.statement_node(file, imported)
         paths = [path for path in UnusedImport.bound_paths(statement) if UnusedImport.bound_name(file, path) in gone]
         fix, rule, reason = UnusedImport.removal_fix(file, statement, paths, sole), UnusedImport.NAME, "fix leaves $named unused"
-        contributors = Int[index for name in gone for index in dropped[name]]
+        contributors, deleted = Int[index for name in gone for index in dropped[name]], UnusedImport.deleted_loads(file, statement, paths)
     else
         any(introduced, imported.names) && return nothing
         users = unique(use.span.file for use in kept)
         (length(users) == 1 && only(users) != whole.file && enabled(settings, entry(MisplacedImport.NAME))) || return nothing
         target = files[only(users)]
         fix, rule, reason = MisplacedImport.move_fix(file, whole, target, first(kept).span), MisplacedImport.NAME, "fix leaves $named used only in `$(basename(target.path))`"
-        contributors = Int[index for indices in values(dropped) for index in indices]
+        contributors, deleted = Int[index for indices in values(dropped) for index in indices], UnusedImport.PackageLoad[]
     end
     Fixes.applies(fix, settings.tier) || return nothing
-    return (contributors = sort!(unique!(contributors)), statement = whole, rule = rule, fix = fix, reason = reason)
+    return (contributors = sort!(unique!(contributors)), statement = whole, rule = rule, fix = fix, reason = reason, deleted = deleted)
 end
 
 """Attach import fixes in `follows` and their contributors. Keep the original diagnostic if the combined edits conflict."""
@@ -190,6 +191,23 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
     names = Set(rule.name for rule in REGISTRY)
     allowed = Set((probe.rule, probe.primary.span) for probe in first(OptOuts.apply(facts, probes, names, names)) if Fixes.applies(probe.fix, settings.tier))
     filter!(follow -> (follow.rule, follow.statement) in allowed, found)
+    # Deletions leave each package one loader, as `unused-import` asks: count its own deletions of whole statements too.
+    removed = Dict{UnusedImport.PackageLoad, Int}()
+    for (index, diagnostic) in enumerate(leveled)
+        (diagnostic.finding.rule == UnusedImport.NAME && index in applicable && !isnothing(statements[index])) || continue
+        imported = external.explicit_imports[something(statements[index])]
+        file = files[imported.statement.file]
+        statement = UnusedImport.statement_node(file, imported)
+        for load in UnusedImport.deleted_loads(file, statement, UnusedImport.unused_paths(file, statement, imported))
+            removed[load] = get(removed, load, 0) + 1
+        end
+    end
+    for load in (load for follow in found for load in follow.deleted)
+        removed[load] = get(removed, load, 0) + 1
+    end
+    counts = UnusedImport.loader_counts(facts.files)
+    # `loader_counts` leaves out `Base` and `Core`, which load before any package.
+    filter!(follow -> all(load -> removed[load] < get(counts, load, typemax(Int)), follow.deleted), found)
     extra = Dict{Int, Vector{FollowUp}}()
     for follow in found, index in follow.contributors
         push!(get!(Vector{FollowUp}, extra, index), follow)

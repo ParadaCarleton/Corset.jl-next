@@ -107,15 +107,24 @@ end
 statement_node(file::SyntaxFile, imported::ExplicitImport)::SyntaxNode =
     only(node for kind in ("using", "import") for node in forms(file, kind) if span(file, node) == imported.statement)
 
-"""Packages that only one import of `files` loads, with file role: package code and scripts count apart."""
-function sole_loaders(files::AbstractVector{SyntaxFile})::Set{PackageLoad}
+"""Import statements of `files` that load each package, by file role: package code and scripts count apart."""
+function loader_counts(files::AbstractVector{SyntaxFile})::Dict{PackageLoad, Int}
     counts = Dict{PackageLoad, Int}()
     for file in files, kind in ("using", "import"), statement in forms(file, kind), package in loaded_packages(file, statement)
         key = (role = file.role, package = package)
         counts[key] = get(counts, key, 0) + 1
     end
     # Julia loads `Base` and `Core` before any package.
-    return Set(key for (key, count) in counts if count == 1 && !(key.package in ("Base", "Core")))
+    return filter!(((key, _),) -> !(key.package in ("Base", "Core")), counts)
+end
+
+"""Packages that only one import of `files` loads, with file role (`loader_counts`)."""
+sole_loaders(files::AbstractVector{SyntaxFile})::Set{PackageLoad} = Set(key for (key, count) in loader_counts(files) if count == 1)
+
+"""Packages that `statement` of `file` loads, by file role, when removal of `unused` paths deletes whole statement."""
+function deleted_loads(file::SyntaxFile, statement::SyntaxNode, unused::AbstractVector{SyntaxNode})::Vector{PackageLoad}
+    length(unused) == length(bound_paths(statement)) || return PackageLoad[]
+    return PackageLoad[(role = file.role, package = package) for package in loaded_packages(file, statement)]
 end
 
 """
@@ -124,9 +133,7 @@ packages only one import of file role loads.
 """
 function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{PackageLoad})::Union{Nothing, Finding}
     statement = statement_node(file, imported)
-    used = Set(first.(imported.uses))
-    # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
-    unused = [path for path in bound_paths(statement) if bound_name(file, path) in imported.names && bound_name(file, path) ∉ used]
+    unused = unused_paths(file, statement, imported)
     isempty(unused) && return nothing
     names = join(("`$(bound_name(file, path))`" for path in unused), ", ")
     labels = [Label(span(file, path), "never used") for path in unused]
@@ -136,11 +143,30 @@ function unused_finding(file::SyntaxFile, imported::ExplicitImport, sole::Abstra
     )
 end
 
-"""Findings for each explicit import statement with names its module never uses."""
+"""Paths of `statement` in `file` that bind names of `imported` its module never uses."""
+function unused_paths(file::SyntaxFile, statement::SyntaxNode, imported::ExplicitImport)::Vector{SyntaxNode}
+    used = Set(first.(imported.uses))
+    # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
+    return [path for path in bound_paths(statement) if bound_name(file, path) in imported.names && bound_name(file, path) ∉ used]
+end
+
+"""
+Findings for each explicit import statement with names its module never uses. Removals that delete every loader of
+package count it as sole loader of each: package keeps loading unless person decides.
+"""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     isnothing(external) && return Finding[]
-    files, sole = Dict(file.path => file for file in facts.files), sole_loaders(facts.files)
+    files, counts = Dict(file.path => file for file in facts.files), loader_counts(facts.files)
+    deleted = Dict{PackageLoad, Int}()
+    for imported in external.explicit_imports
+        file = files[imported.statement.file]
+        statement = statement_node(file, imported)
+        for load in deleted_loads(file, statement, unused_paths(file, statement, imported))
+            deleted[load] = get(deleted, load, 0) + 1
+        end
+    end
+    sole = Set(load for (load, count) in counts if count == 1 || get(deleted, load, 0) == count)
     found = (unused_finding(files[imported.statement.file], imported, sole) for imported in external.explicit_imports)
     return Finding[finding for finding in found if !isnothing(finding)]
 end

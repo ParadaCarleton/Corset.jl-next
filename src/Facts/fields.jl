@@ -429,18 +429,27 @@ const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression
 """Plain `include(path)` call: `file` and `call` node that run file at path in module around call."""
 const IncludeSite = @NamedTuple{file::SyntaxFile, call::SyntaxNode}
 
+"""
+Place of code in package load order: path of file that no plain include loads (`root`), then start byte of each
+include call from there down, then of code. Keys of one root sort in load order.
+"""
+const PackageKey = @NamedTuple{root::String, key::Vector{Int}}
+
+"""Alias `name` of other module for wider type; `loaded` places its definition in package, `nothing` for other package."""
+const Sibling = @NamedTuple{name::Symbol, loaded::Union{Nothing, PackageKey}}
+
 """Module and name of alias binding: key of `WideAliases` memos."""
 const AliasKey = @NamedTuple{owner::Module, name::Symbol}
 
 """
 Memo of `wide_alias!` over package `files`: answer by module and alias name (`found`; `nothing`: no wide alias).
-`includes` lists include sites of each file path. `siblings` memoizes `sibling_aliases` of other package aliases.
+`includes` lists include sites of each file path. `siblings` memoizes `sibling_aliases` of aliases of other modules.
 """
-const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{AliasKey, Union{Nothing, WideAlias}}, includes::Dict{String, Vector{IncludeSite}}, siblings::Dict{AliasKey, Vector{Symbol}}}
+const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{AliasKey, Union{Nothing, WideAlias}}, includes::Dict{String, Vector{IncludeSite}}, siblings::Dict{AliasKey, Vector{Sibling}}}
 
 """
-Create an empty `WideAliases` for `files`. Index bare `include(path)` as a candidate for a module-local load.
-Qualified calls, Revise `includet`, and calls with a module or mapping argument do not enter the index.
+Empty `WideAliases` of `files`. Index lists bare `include(path)` calls: each runs file in module around call.
+`Base.include`, Revise `includet` and include with module or mapping argument run file elsewhere: index skips them.
 """
 function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
     includes = Dict{String, Vector{IncludeSite}}()
@@ -449,7 +458,7 @@ function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
         (isnothing(target) || length(parts) != 2 || kind_name(parts[1]) != "Identifier" || source(file, parts[1]) != "include") && continue
         push!(get!(Vector{IncludeSite}, includes, target), (file = file, call = call))
     end
-    return (files = collect(files), found = Dict{AliasKey, Union{Nothing, WideAlias}}(), includes = includes, siblings = Dict{AliasKey, Vector{Symbol}}())
+    return (files = collect(files), found = Dict{AliasKey, Union{Nothing, WideAlias}}(), includes = includes, siblings = Dict{AliasKey, Vector{Sibling}}())
 end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
@@ -557,20 +566,55 @@ function sibling_aliases(owner::Module, type::Type)::Vector{Symbol}
 end
 
 """
-Spell alias `name` of `owner` in `mod`. Use a bare name when `mod` binds it.
-Otherwise use the qualifier of `type` (`JS.` of `JS.TreeNode`). Return `nothing` if the type text lacks a qualifier.
+Text that names alias `name` of `owner` in `mod` through qualifier of type `type` of `owner` (`JS.` of `JS.TreeNode`).
+Bare name can come from import below code, so text is always qualified. `nothing` when qualifier starts at `Main`.
 """
 function sibling_text(mod::Module, owner::Module, name::Symbol, type::Type)::Union{Nothing, String}
-    isdefined(mod, name) && getglobal(mod, name) === getglobal(owner, name) && return String(name)
     wrapper = Base.unwrap_unionall(type)::DataType
     printed, last_name = type_text(wrapper.name.wrapper, mod), name_text(wrapper.name.name)
-    (wrapper.name.module === owner && endswith(printed, ".$last_name")) || return nothing
+    (wrapper.name.module === owner && endswith(printed, ".$last_name") && !startswith(printed, "Main.")) || return nothing
     return printed[1:(end - length(last_name))] * name_text(name)
 end
 
+"""`PackageKey` of `node` in `file`; `nothing` when file on path has no plain include or several, or path cycles."""
+function package_key(aliases::WideAliases, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, PackageKey}
+    key, holder, at = Int[], file, node
+    # Include path longer than file count repeats file: cycle.
+    for _ in 0:length(aliases.files)
+        pushfirst!(key, span(holder, at).first_byte)
+        sites = get(aliases.includes, holder.path, IncludeSite[])
+        isempty(sites) && return (root = holder.path, key = key)
+        length(sites) == 1 || return nothing
+        holder, at = only(sites).file, only(sites).call
+    end
+    return nothing
+end
+
 """
-Collect aliases named in `node`. Include wide aliases defined in `mod` when their definitions load first.
-For aliases from other modules, include their aliases for wider types in the same family.
+`sibling_aliases` of alias `type` of `owner` for code of `mod`, with load place of each. Alias of other package loads
+before package. Alias of package needs one definition that always runs in `owner` (`load_key`); else it drops.
+"""
+function sibling_places(aliases::WideAliases, owner::Module, mod::Module, type::Type)::Vector{Sibling}
+    candidates = sibling_aliases(owner, type)
+    Base.moduleroot(owner) === Base.moduleroot(mod) || return Sibling[(name = name, loaded = nothing) for name in candidates]
+    found = Sibling[]
+    for name in candidates
+        wider = getglobal(owner, name)::Type
+        places = PackageKey[]
+        for file in aliases.files, node in forms(file, "const")
+            (defines_alias(owner, file, node, name, wider) && !isnothing(load_key(aliases, owner, file, node, true))) || continue
+            place = package_key(aliases, file, node)
+            isnothing(place) || push!(places, place)
+        end
+        length(places) == 1 && push!(found, (name = name, loaded = only(places)))
+    end
+    return found
+end
+
+"""
+Aliases that bare names of `node` in `file` hold in `mod`. Package alias that `mod` defines adds its wide alias
+(`wide_alias!`) when `node` loads after alias definition (`load_key`). Alias of other module adds aliases that module
+defines for wider types of same family (`sibling_aliases`).
 """
 function alias_names!(aliases::WideAliases, mod::Module, file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{AliasName}
     # Code that ran keeps its place in load order, so `if` around it does not matter.
@@ -582,9 +626,12 @@ function alias_names!(aliases::WideAliases, mod::Module, file::SyntaxFile, node:
         push!(found, (text = String(name), type = type, wide = nothing))
         owner = something(binding_owner(mod, name))
         if owner !== mod
-            for sibling in get!(() -> sibling_aliases(owner, type), aliases.siblings, (owner = owner, name = name))
-                wider = getglobal(owner, sibling)::Type
-                text = sibling_text(mod, owner, sibling, wider)
+            for sibling in get!(() -> sibling_places(aliases, owner, mod, type), aliases.siblings, (owner = owner, name = name))
+                # Package alias must load before code that names it.
+                place = isnothing(sibling.loaded) ? nothing : package_key(aliases, file, node)
+                isnothing(sibling.loaded) || (!isnothing(place) && place.root == sibling.loaded.root && sibling.loaded.key < place.key) || continue
+                wider = getglobal(owner, sibling.name)::Type
+                text = sibling_text(mod, owner, sibling.name, wider)
                 isnothing(text) || push!(found, (text = text, type = wider, wide = nothing))
             end
             continue

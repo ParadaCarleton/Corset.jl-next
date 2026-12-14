@@ -88,7 +88,7 @@ end
     safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
     @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, safe))
     rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
-    follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused"))
+    follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused", Corset.Rules.UnusedImport.PackageLoad[]))
     @test engine.followed(drop, [follow], [drop, rival]) === drop
     waived_code = "using .Boxes:\n    IntBox # corset: allow unused-import -- keep alias\nf(x::IntBox) = x\n"
     waived = Corset.Syntax.parse_file("f.jl", waived_code, Role.package)
@@ -108,6 +108,22 @@ end
     opening = Span(target.path, first(target_use), last(target_use), Precision.exact)
     move = Corset.Rules.MisplacedImport.move_fix(commented, commented_span, target, opening)
     @test move.tier == Tier.likely && occursin("# café\n", only(edit.replacement for edit in move.edits if edit.span.file == target.path))
+    # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
+    loaders = [Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (("one.jl", "using Solo: a\nf(x::a) = x\n"), ("two.jl", "using Solo: b\ng(x::b) = x\n"))]
+    function loader_case(file::Facts.SyntaxFile, name::String)::Tuple{Facts.ExplicitImport, Diagnostic}
+        statement = Facts.span(file, only(Facts.forms(file, "using")))
+        bytes = something(findlast(name, file.text))
+        use = Span(file.path, first(bytes), last(bytes), Precision.exact)
+        return Facts.ExplicitImport(statement, [Symbol(name)], [(Symbol(name), use)]), Diagnostic(sample_finding(bytes; fix = Fix("widen", [Edit(use, "Number")], Tier.safe)), Level.deny, "test")
+    end
+    cases = [loader_case(loaders[1], "a"), loader_case(loaders[2], "b")]
+    loading(imports::Vector{Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(loaders, String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], imports, []))
+    contributors = last.(cases)
+    @test engine.import_follow_ups(loading(first.(cases)), contributors, settings) == contributors
+    @test only(engine.import_follow_ups(loading(first.(cases)), contributors[1:1], settings)) !== contributors[1]
+    # Rule itself keeps both unused loaders for person to decide.
+    unused = [Facts.ExplicitImport(imported.statement, imported.names, Tuple{Symbol, Span}[]) for imported in first.(cases)]
+    @test all(finding -> something(finding.fix).tier == Tier.manual, Corset.Rules.UnusedImport.findings(loading(unused)))
 end
 
 @testset "bare using outside analyzed files gives no statement" begin
@@ -1418,6 +1434,25 @@ end
 
 Base.include_string(@__MODULE__, ALIAS_TEXT, "aliases.jl")
 
+"""Package whose sibling alias `NumberBox` comes from `@eval` after code that could name it."""
+const LATE_TEXT = """
+module LateBoxes
+module Boxes
+struct Box{T}
+    item::T
+end
+const IntBox = Box{Int}
+end
+module Unboxing
+using ..Boxes: Boxes, IntBox
+unbox(box::IntBox) = 0
+end
+@eval Boxes const NumberBox = Box{<:Number}
+end
+"""
+
+Base.include_string(@__MODULE__, LATE_TEXT, "late.jl")
+
 """Module that binds own `include`: bare call there need not run file in module."""
 baremodule OwnInclude
     include(path) = path
@@ -1490,6 +1525,10 @@ end
     @test [alias.text for alias in boxed] == ["IntBox", "Boxes.RealBox"]
     real = AliasCases.Boxes.Box{<:Real}
     @test Corset.Facts.aliased_naming(Corset.Facts.type_naming(real, AliasCases, Corset.Facts.NO_IMPORTS), real, AliasCases, boxed, none).text == "Boxes.RealBox"
+    # Sibling alias of package needs definition that loads before code; `@eval` gives none.
+    late = alias_file("late.jl", LATE_TEXT)
+    unboxed = Corset.Facts.children_of(only(filter(form -> occursin("IntBox", Corset.Facts.source(late, form)), Corset.Facts.forms(late, "::"))))[2]
+    @test [alias.text for alias in Corset.Facts.alias_names!(Corset.Facts.wide_aliases([late]), LateBoxes.Unboxing, late, unboxed)] == ["IntBox"]
 end
 
 module ShadowedAny
