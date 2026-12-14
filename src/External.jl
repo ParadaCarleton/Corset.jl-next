@@ -78,7 +78,7 @@ end
 
 """`ImportFiles` of analyzed `files`."""
 ImportFiles(files::AbstractVector{SyntaxFile})::ImportFiles =
-    ImportFiles(Dict(file.path => file for file in files), Dict{String, Vector{Int}}(file.path => kept_lines(file.text) for file in files if occursin(EXPLICIT_OFF, file.text)))
+    ImportFiles(Dict{String, SyntaxFile}(file.path => file for file in files), Dict{String, Vector{Int}}(file.path => kept_lines(file.text) for file in files if occursin(EXPLICIT_OFF, file.text)))
 
 """Source line of line `line` that ExplicitImports.jl names in analyzed file `path`."""
 source_line(files::ImportFiles, path::AbstractString, line::Integer)::Int = haskey(files.lines, path) ? files.lines[path][line] : line
