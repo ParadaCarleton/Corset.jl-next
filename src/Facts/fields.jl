@@ -421,13 +421,16 @@ constructor, or bound that module cannot name.
 function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName})::Fix
     mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
-    bounds = [(type = bound_type(issue, grown); isnothing(type) ? nothing : enclosed_text(type, mod)) for issue in chosen]
+    types = [bound_type(issue, grown) for issue in chosen]
+    bounds = [isnothing(type) ? nothing : enclosed_text(type, mod) for type in types]
     declarations = [isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for (issue, bound) in zip(chosen, bounds)]
     declared = join(("`$(source(site.file, issue.node))::$(issue.parameter)`" for issue in chosen), ", ")
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
     reason = manual_reason(chosen, site, grown)
     isnothing(reason) || return manual_fix("$text, $reason")
-    macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
+    # ConcreteStructs cannot infer existing parameters held only by new field bounds.
+    dependent = any(type -> !isnothing(type) && Base.has_free_typevars(type), types)
+    macro_edits = concrete && !dependent ? concrete_edits(chosen, site, bounds) : nothing
     if !isnothing(macro_edits)
         fields = join(("`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`" for (issue, bound) in zip(chosen, bounds)), ", ")
         return Fix("mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields", macro_edits, Tier.breaking)
