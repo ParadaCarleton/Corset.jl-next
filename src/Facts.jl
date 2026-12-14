@@ -979,7 +979,7 @@ function owned_lines(file::SyntaxFile, span::Span)::Union{Nothing, UnitRange{Int
     start = line_start(file, span.first_byte)
     stop = something(findnext(==(UInt8('\n')), codeunits(file.text), span.last_byte), ncodeunits(file.text) + 1) - 1
     before = SubString(file.text, start, prevind(file.text, span.first_byte))
-    after = lstrip(SubString(file.text, nextind(file.text, span.last_byte), stop))
+    after = lstrip(SubString(file.text, nextind(file.text, span.last_byte), prevind(file.text, stop + 1)))
     owned = isempty(strip(before)) && (isempty(after) || (startswith(after, '#') && !startswith(after, "#=")))
     return owned ? (start:stop) : nothing
 end

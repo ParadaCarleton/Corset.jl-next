@@ -1374,6 +1374,10 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     @test length(tallies.edits) == 2
     # Name `AbstractTaken` is taken.
     @test isnothing(wide(:Taken))
+    commented = Corset.Syntax.parse_file("commented-alias.jl", "const Tally = Dict{Symbol, Int} #= note\n=#\ntotal(counts::Tally) = 0\n", Role.package)
+    @test isnothing(Corset.Facts.wide_alias!(Corset.Facts.WideAliases(), [commented], AliasCases, :Tally))
+    unicode = Corset.Syntax.parse_file("unicode-alias.jl", "const Tally = Dict{Symbol, Int} # café\n", Role.package)
+    @test !isnothing(Corset.Facts.wide_alias!(Corset.Facts.WideAliases(), [unicode], AliasCases, :Tally))
     groups = Corset.Facts.children_of(Corset.Facts.forms(file, "::")[2])[2]
     function named(type::Type, planned::Bool)::String
         names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups; planned)

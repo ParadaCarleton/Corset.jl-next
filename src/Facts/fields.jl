@@ -515,16 +515,15 @@ end
 
 """
 Insertion of `lines` on new lines after statement `node` of `file`, with its indent and blank line first; blank line
-follows when code follows. `nothing` when other code shares line of statement.
+follows when code follows. `nothing` when other code or a trailing block comment shares the statement line.
 """
 function insertion_after(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, lines::AbstractVector{String})::Union{Nothing, Edit}
     whole, bytes = span(file, node), codeunits(file.text)
+    owned = owned_lines(file, whole)
+    isnothing(owned) && return nothing
     start = line_start(file, whole.first_byte)
     indent = String(bytes[start:(whole.first_byte - 1)])
-    isempty(strip(indent)) || return nothing
-    stop = something(findnext(==(UInt8('\n')), bytes, whole.last_byte + 1), length(bytes) + 1)
-    rest = strip(String(bytes[(whole.last_byte + 1):(stop - 1)]))
-    (isempty(rest) || startswith(rest, "#")) || return nothing
+    stop = last(owned) + 1
     after = stop < length(bytes) && bytes[stop + 1] != UInt8('\n') ? "\n" : ""
     return Edit(Span(file.path, stop, stop - 1, Precision.exact), "\n" * join(("\n$indent$line" for line in lines)) * after)
 end
