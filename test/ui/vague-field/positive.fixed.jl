@@ -12,4 +12,6 @@ mutable struct Settings{S <: Real, V <: AbstractVector{<:Number}, C <: Function,
     fallback::F
 end
 
+Settings(scale::Any, values::Any, callback::Any, extra::Any, fallback::Any)::Settings = Settings(Base.convert(Real, scale), Base.convert(AbstractVector{Float64}, values), Base.convert(Function, callback), extra, Base.convert(Union{Nothing, Real}, fallback))
+
 end

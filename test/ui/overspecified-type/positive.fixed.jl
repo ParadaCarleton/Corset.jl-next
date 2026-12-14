@@ -222,17 +222,15 @@ using Dates: Date
 day_of(day::Dates.AbstractTime) = day
 end
 
-"""Dates whose first statement is private: import goes above its marker, so marker still covers struct."""
+"""Dates whose first statement has opt-out: import goes above opt-out, so opt-out still covers that statement."""
 module Marked
 using Dates: Dates
-# corset: private
-"""Day holder."""
-struct Holder
-    day::Int
-end
+# corset: allow overspecified-type -- fixture keeps day count narrow
+"""Day count as given."""
+count_of(day::Number) = day
 using Dates: Date
 """Empty holder for day."""
-holder_of(day::Dates.AbstractTime) = Holder(0)
+holder_of(day::Dates.AbstractTime) = 0
 end
 
 """Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
