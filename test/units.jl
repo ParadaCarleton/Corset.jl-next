@@ -253,10 +253,17 @@ end
 end
 
 @testset "alias builder names no argument after type name" begin
-    @test Facts.builder_text(:Leaves, "Vector{Leaf}", "Type") == "(::Type{Leaves})(arguments...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)"
+    @test Facts.builder_text(:Leaves, "Vector{Leaf}", "Type") == "(::Type{Leaves})(arguments::Any...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)"
     # Argument named as alias or as name of old type would shadow it in return annotation or body.
     @test Facts.builder_text(:arguments, "Vector{keywords}", "Core.Type") ==
-        "(::Core.Type{arguments})(arguments2...; keywords2...)::arguments = (Vector{keywords})(arguments2...; keywords2...)"
+        "(::Core.Type{arguments})(arguments2::Any...; keywords2...)::arguments = (Vector{keywords})(arguments2...; keywords2...)"
+end
+
+@testset "alias builder only for alias that code uses as value" begin
+    text = "const Runs = Vector{Run}\nconst Used = Vector{Run}\nf(r::Runs, s::Vector{Runs}, t::Boxes.Runs)::Runs = Runs[]\nusing .Boxes: Runs\nmake() = Used()\nkeep = Boxes.Used\n"
+    file = Corset.Syntax.parse_file("aliases.jl", text, Role.package)
+    @test Facts.value_names([file], Set([:Runs, :Used])) == Set([:Used])
+    @test isempty(Facts.value_names([file], Set([:Runs])))
 end
 
 @testset "growth repair opens body annotations that cannot convert" begin
