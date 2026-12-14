@@ -419,6 +419,9 @@ function concrete_edits(chosen::AbstractVector{FieldIssue}, site::StructSite, bo
     if isnothing(owner) || !earlier_concrete_import(site.file, whole.first_byte)
         imported = module_top_insertion(site.file, whole.first_byte, "using ConcreteStructs: @concrete")
         isnothing(imported) && return nothing
+        # An opt-out on the import's anchor can cover code outside the struct.
+        anchor = imported.span.first_byte
+        any(read -> read isa OptOut && anchor in read.scope && !isdisjoint(read.rules, FIELD_RULES), site.file.opt_outs) && return nothing
         push!(edits, imported)
     end
     push!(edits, Edit(Span(whole.file, whole.first_byte, whole.first_byte - 1, Precision.exact), "@concrete "))

@@ -511,6 +511,26 @@ end
     @test issetequal(grown_with("# corset: allow one-letter -- other rule\n", "").grown, [sprout, pot])
 end
 
+@testset "opt-out at import anchor leaves explicit struct fix applicable" begin
+    text = """
+    module GrowthCases
+    struct Kept; item::String; end # corset: allow concrete-field -- keep field type
+    struct Leaf
+        name::String
+    end
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Leaf, file, last(Facts.forms(file, "struct")))
+    grown = Facts.struct_growth([site], NO_WRITES, Module[])
+    @test GrowthCases.Leaf.name in grown.grown
+    planned = Facts.struct_fix(grown.issues, site, true, grown.grown, grown.written)
+    @test any(edit -> startswith(edit.replacement, "Leaf{"), planned.edits)
+    finding = Finding(Symbol("concrete-field"), :field, Confidence.definite, "headline", Label(Facts.span(file, only(grown.issues).node), "field"), Label[], "reason", planned)
+    scopes = Dict(file.path => Facts.OptOut[only(file.opt_outs)])
+    @test something(Corset.OptOuts.guarded(finding, scopes).fix).tier == Tier.breaking
+end
+
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
     # Macro takes `const` field; it leaves `@atomic` declaration as is, so atomic struct gets explicit parameters.
     @test any(edit -> edit.replacement == "@concrete ", growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String").fix.edits)
