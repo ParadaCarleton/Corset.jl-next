@@ -455,7 +455,7 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     kept, problems = stage(() -> OptOuts.apply(facts, run_rules(facts), Set(rule.name for rule in REGISTRY), checked), timings, "rules")
     leveled = import_follow_ups(facts, repaired(diagnostics(kept, settings), settings), settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
-    keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
+    keys = Baseline.finding_keys(facts, root, Finding[diagnostic.finding for diagnostic in leveled])
     checks = [
         [Diagnostic(problem, Level.deny, Syntax.PARSE_SOURCE) for problem in Syntax.parse_problems(facts)];
         [Diagnostic(problem, Level.deny, Package.LOAD_SOURCE) for problem in loaded.errors];
@@ -573,7 +573,7 @@ edited files needs fresh process: run loaded package, whose methods keep code fr
 function fix!(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::Tuple{Int, Bool}
     _, settings, sources = inputs(path, flags)
     report = check(path; flags, cache, journal, timings)
-    edits = Fixes.applicable_edits([diagnostic.finding for diagnostic in report.diagnostics], report.settings.tier)
+    edits = Fixes.applicable_edits(Finding[diagnostic.finding for diagnostic in report.diagnostics], report.settings.tier)
     # Fix may span files; edit in unread file throws `KeyError` before any write.
     files = unique(edit.span.file for edit in edits)
     fixed = Dict(file => Fixes.apply_edits(report.sources[file], filter(edit -> edit.span.file == file, edits)) for file in files)
