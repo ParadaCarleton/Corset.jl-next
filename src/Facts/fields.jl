@@ -506,6 +506,7 @@ function aliased_naming(naming::Naming, type::Any, mod::Module, names::AbstractV
     text, used = naming.text, WideAlias[]
     shown = [(name, type_text(name.type, mod)) for name in names]
     for (name, printed) in sort(shown; by = pair -> -length(last(pair)))
+        haskey(variables, Symbol(name.text)) && continue
         printed == name.text && continue
         # Name boundary on each side; following `{` would make text head of other type.
         replaced = replace(text, Regex("(?<![\\w!.\"])\\Q$printed\\E(?![\\w!{])") => name.text)

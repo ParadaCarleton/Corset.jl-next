@@ -1391,6 +1391,11 @@ Base.include_string(AliasCases, ALIAS_TEXT)
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, true) == "AbstractVector{<:AbstractTally}"
     @test named(AbstractVector{Dict{Symbol, Int}}, true) == "AbstractVector{Tally}"
     @test named(AbstractVector{<:AbstractDict{Symbol, <:Number}}, false) == "AbstractVector{<:AbstractDict{Symbol, <:Number}}"
+    names = Corset.Facts.alias_names!(memo, [file], AliasCases, file, groups; planned = true)
+    shadowed = Dict(:AbstractTally => TypeVar(:AbstractTally))
+    wider = AbstractVector{<:AbstractDict{Symbol, <:Number}}
+    original = Corset.Facts.type_naming(wider, AliasCases, Corset.Facts.NO_IMPORTS)
+    @test Corset.Facts.aliased_naming(original, wider, AliasCases, names, shadowed).text == original.text
     for source in (
             "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\ntotal(counts::Tally) = 0\n",
             "total(counts::Tally) = 0\nconst Tally = Dict{Symbol, Int}\n",
