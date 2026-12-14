@@ -56,7 +56,6 @@ Rule reads argument annotations; result types and `where` bounds pass.
 Methods on other modules' functions and constructors of other modules' types pass: their owner sets signature.
 Fix stays `likely` when package code tests for methods in closure, keyword body or generated code, through keyword
 or splatted argument, or by `try` around caller: rule follows positional arguments and calls directly inside `try` only.
-Bound of fix is widest abstract type of same shape: code that needs `Real` for `<` must narrow it.
 Rule reads type of keyword annotation from its text: name that is not constant, or call, leaves it unknown and unreported.
 Fix widens written container: caller with view, range or static array gets `MethodError` at resize.
 Rule follows calls into package code only: package closure that Base code calls (`map(f, xs)`) keeps no call.

@@ -541,10 +541,9 @@ end
 Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
 Public alias or alias that code uses as value (`value_names`) gains method for old type (`builder_text`): `Runs()`,
-`ctor = Runs; ctor()` and `convert(Runs, Any[])` keep old value. Other alias gets no method, so conversion of value
-outside opened type throws (`f()::Runs = []`). Aliases that open to one type share one method, since second method of
-same signature overwrites first. It follows first of their definitions in load order (`load_key`). Definition must lie
-in module of alias.
+`ctor = Runs; ctor()` and `convert(Runs, Any[])` keep old value. Computed lookup can hide construction of private alias.
+Aliases that open to one type share one method. It follows first of their definitions in load order (`load_key`).
+Definition must lie in module of alias.
 `blocked`: grown names whose alias repair needs hand work, with reason as clause after fix text: method for old type
 has no place after first definition.
 """
