@@ -449,6 +449,16 @@ function alias_conflicts(modules::AbstractVector{Module}, grown::Base.IdSet{Core
 end
 
 """
+Text of `type` in `mod` (`enclosed_text`), with full type names when text reads alias of `opened` names: repair opens
+them, so `LeafParcel` would stand for opened type. Julia prints exported aliases by name; Base aliases (`Vector`) stay.
+"""
+function unaliased_text(@nospecialize(type::Any), mod::Module, opened::AbstractSet{Symbol})::String
+    text = enclosed_text(type, mod)
+    isdisjoint(opened, type_identifiers(Meta.parse(text; raise = false))) && return text
+    return enclosed_text(type, mod; aliases = false)
+end
+
+"""
 Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
 `const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
 Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
@@ -464,11 +474,11 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
     isempty(candidates) && return (units = units, blocked = blocked)
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
-    seen = Base.IdSet{SyntaxNode}()
+    seen, opened_names = Base.IdSet{SyntaxNode}(), Set{Symbol}(candidate.name for candidate in candidates)
     sites = @NamedTuple{candidate::Int, file::SyntaxFile, node::SyntaxNode, order::Vector{Int}, text::String, builder::String}[]
     for (index, candidate) in enumerate(candidates)
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
-        text, closed = enclosed_text(candidate.opened, mod; aliases = false), enclosed_text(aliased_type, mod; aliases = false)
+        text, closed = unaliased_text(candidate.opened, mod, opened_names), unaliased_text(aliased_type, mod, opened_names)
         type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
         (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")

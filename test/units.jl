@@ -78,6 +78,14 @@ module GrowthCases
         end
     end
 
+    """Crate of one item, for exported alias alone."""
+    struct Crate{T}
+        item::T
+    end
+    export LeafCrate
+    """Exported alias: Julia prints `Crate{Leaf}` by its name."""
+    const LeafCrate = Crate{Leaf}
+
     """Seed whose aliases name other old types but open to one type: they block its growth."""
     struct Seed
         name::String
@@ -444,6 +452,13 @@ end
     @test only(growth.issues).field === :label
     fix = Facts.struct_fix(growth.issues, site, false, growth.grown, growth.written)
     @test fix.tier == Tier.manual && isempty(fix.edits)
+end
+
+@testset "alias repair prints full names only around opened aliases" begin
+    @test Facts.unaliased_text(Vector{GrowthCases.Leaf}, GrowthCases, Set([:LeafCrate])) == "Vector{Leaf}"
+    @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set{Symbol}()) == "LeafCrate"
+    # Opened alias would stand for opened type, so text names old type in full.
+    @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set([:LeafCrate])) == "Crate{Leaf}"
 end
 
 @testset "aliases that need two methods of one signature block growth" begin
