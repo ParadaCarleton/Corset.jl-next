@@ -42,7 +42,8 @@ and struct header bound open invariant parameters that name grown struct: `Vecto
 Overlapping fixes can drop repairs. Result annotations and typed locals keep old types when method lookup finds
 `convert` for grown values. That conversion can still throw. Corset opens other annotations and type assertions
 with resolvable type names. Locally bound type names in assertions prevent repair. Macro arguments and quoted code
-stay. `isa` checks keep old types and can miss grown instances. Dispatch-only NamedTuple aliases can open.
+stay. `isa` checks keep old types and can miss grown instances. Alias that names grown struct opens too:
+`const Runs = Vector{Run}` becomes `Vector{<:Run}`. Alias that code calls gains method that builds old type.
 Opted-out holders keep declared field types. Their constructors can copy vectors. Later writes to original vectors
 then miss those holders.
 """

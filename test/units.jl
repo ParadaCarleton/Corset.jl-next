@@ -208,42 +208,19 @@ end
     @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Tuple" => "Vector{<:Tuple")
 end
 
-@testset "alias repair preserves constructor values" begin
+@testset "alias repair finds calls of aliases" begin
     text = """
     const Pick = Tuple{Int}
     select(pick::Pick) = pick
     make_ranked(values) = Support.Ranked(values)
-    const build = Factory
-    make(values) = build(values)
+    make(values) = Factory(values; sorted = true)
+    spread(values) = Spread.(values)
+    returned(input)::Returned = input
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    candidates = Set([:Pick, :Ranked, :Factory])
-    names = Facts.value_names([file], candidates)
-    @test :Ranked in names
-    @test :Factory in names
-    @test :Pick ∉ names
-    @test isempty(Facts.value_names([file], Set{Symbol}()))
-end
-
-@testset "alias repair preserves types used for conversion" begin
-    text = """
-    struct Holder
-        item::FieldAlias
-    end
-    returned(input)::ReturnAlias = input
-    function stored(input)
-        slot::LocalAlias = input
-        return slot
-    end
-    dispatched(input::DispatchAlias) = input
-    """
-    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    candidates = Set([:FieldAlias, :ReturnAlias, :LocalAlias, :DispatchAlias])
-    names = Facts.value_names([file], candidates)
-    @test :FieldAlias in names
-    @test :ReturnAlias in names
-    @test :LocalAlias in names
-    @test :DispatchAlias ∉ names
+    names = Facts.called_names([file], Set([:Pick, :Ranked, :Factory, :Spread, :Returned]))
+    @test names == Set([:Ranked, :Factory, :Spread])
+    @test isempty(Facts.called_names([file], Set{Symbol}()))
 end
 
 @testset "growth repair opens body annotations that cannot convert" begin

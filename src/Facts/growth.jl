@@ -314,86 +314,66 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
     return units
 end
 
-"""NamedTuple type name: alias of it gets repair unit (`alias_units`)."""
+"""NamedTuple type name: conversion to opened NamedTuple checks its element types (`converts_opened`)."""
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
-"""Whether `node` lies within a dispatch annotation or names a constant at its definition."""
-function annotation_or_definition(node::SyntaxNode, dispatch::Base.IdSet{SyntaxNode})::Bool
-    child = node
-    for owner in ancestors(node)
-        kind = kind_name(owner)
-        kind == "::" && return child in dispatch
-        if kind == "="
-            parent = parent_of(owner)
-            return !isnothing(parent) && kind_name(parent) == "const" && child === first(children_of(owner))
-        end
-        kind in (".", "var", "curly", "where", "braces", "<:", ">:") || return false
-        child = owner
-    end
-    return false
-end
-
-"""Type nodes of method arguments in `file`. Other annotations can convert values."""
-function dispatch_annotations(file::SyntaxFile)::Base.IdSet{SyntaxNode}
-    dispatch = Base.IdSet{SyntaxNode}()
-    for kind in ("function", "="), definition in forms(file, kind)
-        isempty(children_of(definition)) && continue
-        parts = signature(definition)
-        isnothing(parts) && continue
-        for argument in parts.arguments
-            union!(dispatch, argument_annotations(argument))
-        end
-    end
-    return dispatch
-end
-
-"""Names in `candidates` used as values, including qualified calls and references through other bindings."""
-function value_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet{Symbol})::Set{Symbol}
+"""Names in `candidates` that code calls, qualified or not: `Runs()`, `Model.Runs(values)`."""
+function called_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet{Symbol})::Set{Symbol}
     found = Set{Symbol}()
     isempty(candidates) && return found
-    for file in files
-        dispatch = nothing
-        for nodes in (leaves(file, "Identifier"), forms(file, ".")), node in nodes
-            name = final_name(node)
-            (isnothing(name) || !(name in candidates) || name in found) && continue
-            isnothing(dispatch) && (dispatch = dispatch_annotations(file))
-            annotation_or_definition(node, dispatch) || push!(found, name)
-        end
-        length(found) == length(candidates) && break
+    for file in files, kind in ("call", "dotcall"), call in forms(file, kind)
+        # Infix call `a + b` has callee second (`root_head`).
+        name = kind == "call" ? root_head(call) : final_name(first(children_of(call)))
+        !isnothing(name) && name in candidates && push!(found, name)
     end
     return found
 end
 
 """
-Repair unit of each NamedTuple alias definition in package `files` whose value names `grown` struct. Code builds its
-values from literals with concrete field types, so definition opens to `NamedTuple{names, <:Tuple{…}}`. Other alias
-stays. Keep NamedTuple aliases used as values, since opened aliases lose their constructors. Definition must lie in
-module of alias (`load_key`).
+Repair unit of each package alias whose value names `grown` struct at invariant parameter: `const Runs = Vector{Run}`
+opens to `Vector{<:Run}` (`opened_grown`), so values with grown structs pass annotations that name alias. Alias that
+code calls gains method that builds old type: `Runs()` keeps its value. Annotations that convert to alias lose
+conversion of values outside opened type. Definition must lie in module of alias (`load_key`).
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
-    candidates = @NamedTuple{mod::Module, name::Symbol, type::DataType}[]
+    candidates = @NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}[]
     for mod in package.modules, name in names(mod; all = true)
         (isdefinedglobal(mod, name) && isconst(mod, name) && !Base.isdeprecated(mod, name)) || continue
         value = getglobal(mod, name)
-        (value isa DataType && value.name === NAMED_TUPLE && names_grown(value, grown)) || continue
-        push!(candidates, (mod = mod, name = name, type = value))
+        (value isa DataType || value isa Union) || continue
+        opened = opened_grown(value, grown)
+        opened == value || push!(candidates, (mod = mod, name = name, type = value, opened = opened))
     end
     isempty(candidates) && return units
-    used = value_names(files, Set{Symbol}(candidate.name for candidate in candidates))
-    all(candidate -> candidate.name in used, candidates) && return units
+    called = called_names(files, Set{Symbol}(candidate.name for candidate in candidates))
     places = wide_aliases(files)
+    no_variables = Dict{Symbol, TypeVar}()
     for candidate in candidates
         mod, name, value = candidate.mod, candidate.name, candidate.type
-        name in used && continue
-        opened = opened_grown(value, grown)
-        text = enclosed_text(opened, mod)
-        writable(text, opened, mod, Dict{Symbol, TypeVar}()) || continue
+        text = enclosed_text(candidate.opened, mod)
+        writable(text, candidate.opened, mod, no_variables) || continue
+        builder = nothing
+        if name in called
+            # Method arguments must not shadow names that old type text reads.
+            closed = enclosed_text(value, mod)
+            type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
+            (writable(closed, value, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
+            isdisjoint((:arguments, :keywords), type_identifiers(Meta.parse(closed; raise = false))) || continue
+            alias = name_text(name)
+            builder = "(::$type_word{$alias})(arguments...; keywords...)::$alias = ($closed)(arguments...; keywords...)"
+        end
         for file in files, node in forms(file, "const")
             (node in seen || !defines_alias(mod, file, node, name, value) || isnothing(load_key(places, mod, file, node, false))) && continue
-            push!(seen, node)
             definition = children_of(only(children_of(node)))[2]
-            push!(units, (edits = [Edit(span(file, definition), text)], names = grown_names!(Core.TypeName[], value, grown)))
+            edits = [Edit(span(file, definition), text)]
+            if !isnothing(builder)
+                insertion = insertion_after(file, node, [something(builder)])
+                isnothing(insertion) && continue
+                push!(edits, something(insertion))
+            end
+            push!(seen, node)
+            push!(units, (edits = edits, names = grown_names!(Core.TypeName[], value, grown)))
         end
     end
     return units
