@@ -81,14 +81,13 @@ function drops_use(edit::Edit, name::Symbol, use::Span)::Bool
 end
 
 """
-`unused-import` diagnostic of `imported` in `file` whose fix keeps each name that applicable fix of other code in
-`leveled` names bare: fixed code uses it. Fix is `nothing` when it keeps every name. `diagnostic` itself when none.
+`unused-import` diagnostic of `imported` in `file` whose fix keeps each name that edit in `others` names bare: fixed
+code uses it. `others` holds applicable edits of other code in module of import. Fix is `nothing` when it keeps every
+name. `diagnostic` itself when none.
 """
-function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
+function revived(diagnostic::Diagnostic, imported::ExplicitImport, file::SyntaxFile, others::AbstractVector{Edit}, sole::AbstractSet{UnusedImport.PackageLoad})::Diagnostic
     statement, used = UnusedImport.statement_node(file, imported), Set(first.(imported.uses))
     unused = [path for path in UnusedImport.bound_paths(statement) if (name = UnusedImport.bound_name(file, path); name in imported.names && !(name in used))]
-    # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
-    others = [edit for index in applicable if !(leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME)) for edit in something(leveled[index].finding.fix).edits]
     kept = [path for path in unused if !any(edit -> names_bare(edit, UnusedImport.bound_name(file, path)), others)]
     length(kept) == length(unused) && return diagnostic
     fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)
@@ -105,10 +104,11 @@ const FollowUp = @NamedTuple{contributors::Vector{Int}, statement::Span, rule::S
 
 """
 Import fix of `imported` in `file` once fixes of `leveled` at `applicable` apply. Fixes drop every use of name:
-removal as `unused-import` gives. Fixes leave names in one other file only: move as `misplaced-import` gives.
+removal as `unused-import` gives. Fixes leave names in one other file only: move as `misplaced-import` gives. Name
+that edit in `others` (`revived`) names bare stays: fixed code uses it.
 `nothing` when fixes drop no use, another fix edits the statement, or the import fix is disabled or above the selected tier.
 """
-function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, sole::AbstractSet{UnusedImport.PackageLoad}, settings::Settings)::Union{Nothing, FollowUp}
+function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::AbstractDict{String, SyntaxFile}, leveled::AbstractVector{Diagnostic}, applicable::AbstractVector{Int}, others::AbstractVector{Edit}, sole::AbstractSet{UnusedImport.PackageLoad}, settings::Settings)::Union{Nothing, FollowUp}
     edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
     dropped = Dict{Symbol, Vector{Int}}()
     kept = @NamedTuple{name::Symbol, span::Span}[]
@@ -119,12 +119,7 @@ function import_follow_up(imported::ExplicitImport, file::SyntaxFile, files::Abs
     isempty(dropped) && return nothing
     whole = imported.statement
     any(index -> any(edit -> Fixes.overlap(edit, Edit(whole, "")), edits(index)), applicable) && return nothing
-    function introduced(name::Symbol)::Bool
-        return any(applicable) do index
-            leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME) && return false
-            return any(edit -> names_bare(edit, name), edits(index))
-        end
-    end
+    introduced(name::Symbol)::Bool = any(edit -> names_bare(edit, name), others)
     gone = sort!(Symbol[name for name in keys(dropped) if !any(item -> item.name == name, kept) && !introduced(name)])
     named = join(("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", ")
     if !isempty(gone)
@@ -170,19 +165,30 @@ function import_follow_ups(facts::FactSet, leveled::Vector{Diagnostic}, settings
     applies(diagnostic::Diagnostic)::Bool = Fixes.applies(diagnostic.finding.fix, settings.tier)
     applicable = Int[index for (index, diagnostic) in enumerate(leveled) if applies(diagnostic)]
     isempty(applicable) && return leveled
-    files, sole = Dict(file.path => file for file in facts.files), UnusedImport.sole_loaders(facts.files)
+    files, sole, includes = Dict(file.path => file for file in facts.files), UnusedImport.sole_loaders(facts.files), Facts.include_sites(facts.files)
+    scope(span::Span)::Union{Nothing, Facts.ModuleScope} = haskey(files, span.file) ? Facts.module_scope(includes, files[span.file], span.first_byte) : nothing
+    # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
+    written = @NamedTuple{edit::Edit, scope::Union{Nothing, Facts.ModuleScope}}[
+        (edit = edit, scope = scope(edit.span)) for index in applicable if !(leveled[index].finding.rule in (UnusedImport.NAME, MisplacedImport.NAME))
+            for edit in something(leveled[index].finding.fix).edits
+    ]
+    # Bare name binds in own module only; edit Corset cannot place in module counts in every module.
+    function others(statement::Span)::Vector{Edit}
+        at = scope(statement)
+        return Edit[item.edit for item in written if isnothing(at) || isnothing(item.scope) || item.scope == at]
+    end
     # Finding of `unused-import` labels names inside its statement first.
     within(imported::ExplicitImport, span::Span)::Bool = span.file == imported.statement.file && imported.statement.first_byte <= span.first_byte <= imported.statement.last_byte
     statements = [findfirst(imported -> within(imported, diagnostic.finding.primary.span), external.explicit_imports) for diagnostic in leveled]
     checked = Diagnostic[
         diagnostic.finding.rule == UnusedImport.NAME && applies(diagnostic) && !isnothing(statements[index]) ?
-            revived(diagnostic, external.explicit_imports[something(statements[index])], files[diagnostic.finding.primary.span.file], leveled, applicable, sole) : diagnostic
+            revived(diagnostic, external.explicit_imports[something(statements[index])], files[diagnostic.finding.primary.span.file], others(diagnostic.finding.primary.span), sole) : diagnostic
             for (index, diagnostic) in enumerate(leveled)
     ]
     leveled, applicable = checked, Int[index for (index, diagnostic) in enumerate(checked) if applies(diagnostic)]
     found = FollowUp[]
     for imported in external.explicit_imports
-        follow = import_follow_up(imported, files[imported.statement.file], files, leveled, applicable, sole, settings)
+        follow = import_follow_up(imported, files[imported.statement.file], files, leveled, applicable, others(imported.statement), sole, settings)
         isnothing(follow) || push!(found, follow)
     end
     isempty(found) && return leveled

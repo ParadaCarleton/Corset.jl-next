@@ -447,18 +447,47 @@ Memo of `wide_alias!` over package `files`: answer by module and alias name (`fo
 """
 const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{AliasKey, Union{Nothing, WideAlias}}, includes::Dict{String, Vector{IncludeSite}}, siblings::Dict{AliasKey, Vector{Sibling}}}
 
-"""
-Empty `WideAliases` of `files`. Index lists bare `include(path)` calls: each runs file in module around call.
-`Base.include`, Revise `includet` and include with module or mapping argument run file elsewhere: index skips them.
-"""
+"""Empty `WideAliases` of `files`, with their include index (`include_sites`)."""
 function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
+    return (files = collect(files), found = Dict{AliasKey, Union{Nothing, WideAlias}}(), includes = include_sites(files), siblings = Dict{AliasKey, Vector{Sibling}}())
+end
+
+"""
+Bare `include(path)` calls of `files` by target path: each runs target file in module around call. `Base.include`,
+Revise `includet` and include with module or mapping argument run file elsewhere: index skips them.
+"""
+function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{IncludeSite}}
     includes = Dict{String, Vector{IncludeSite}}()
     for file in files, call in include_calls(file)
         parts, target = children_of(call), include_target(file, call)
         (isnothing(target) || length(parts) != 2 || kind_name(parts[1]) != "Identifier" || source(file, parts[1]) != "include") && continue
         push!(get!(Vector{IncludeSite}, includes, target), (file = file, call = call))
     end
-    return (files = collect(files), found = Dict{AliasKey, Union{Nothing, WideAlias}}(), includes = includes, siblings = Dict{AliasKey, Vector{Sibling}}())
+    return includes
+end
+
+"""
+Module that code at byte runs in: innermost `module` form around it, as path of its file and its first byte. Top level
+of file that no bare include loads gives byte 0.
+"""
+const ModuleScope = @NamedTuple{path::String, first_byte::Int}
+
+"""
+`ModuleScope` of code at `byte` of `file`; top level of included file runs in module around its include call (`includes`).
+`nothing` when file has several include sites, or include path cycles.
+"""
+function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
+    holder, at = file, byte
+    # Include path longer than include site count repeats file: cycle.
+    for _ in 0:sum(length, values(includes); init = 0)
+        holders = filter(node -> span(holder, node).first_byte <= at <= span(holder, node).last_byte, forms(holder, "module"))
+        isempty(holders) || return (path = holder.path, first_byte = span(holder, last(holders)).first_byte)
+        sites = get(includes, holder.path, IncludeSite[])
+        isempty(sites) && return (path = holder.path, first_byte = 0)
+        length(sites) == 1 || return nothing
+        holder, at = only(sites).file, span(only(sites).file, only(sites).call).first_byte
+    end
+    return nothing
 end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""

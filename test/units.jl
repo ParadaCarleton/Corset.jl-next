@@ -83,10 +83,10 @@ end
     load = Corset.Syntax.parse_file("import.jl", "using Solo\n", Role.package)
     @test Corset.Rules.UnusedImport.sole_loaders([load]) == Set([(role = Role.package, package = "Solo")])
     settings = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.likely, levels = ["unused-import" => Level.deny]), REGISTRY)
-    @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, settings))
-    @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], sole, settings))
+    @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], Edit[], sole, settings))
+    @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], something(add.finding.fix).edits, sole, settings))
     safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
-    @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], sole, safe))
+    @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], Edit[], sole, safe))
     rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
     follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused", Corset.Rules.UnusedImport.PackageLoad[]))
     @test engine.followed(drop, [follow], [drop, rival]) === drop
@@ -108,6 +108,22 @@ end
     opening = Span(target.path, first(target_use), last(target_use), Precision.exact)
     move = Corset.Rules.MisplacedImport.move_fix(commented, commented_span, target, opening)
     @test move.tier == Tier.likely && occursin("# café\n", only(edit.replacement for edit in move.edits if edit.span.file == target.path))
+    # Bare name that fix writes in other module binds there: import of `Inner` still goes.
+    nested_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nend\nmodule Other\ng(x::Any) = x\nend\n"
+    nested = Corset.Syntax.parse_file("f.jl", nested_code, Role.package)
+    nested_statement = Facts.span(nested, only(Facts.forms(nested, "using")))
+    nested_bytes, any_bytes = something(findlast("IntBox", nested_code)), something(findlast("Any", nested_code))
+    nested_use, any_span = (Span(nested.path, first(bytes), last(bytes), Precision.exact) for bytes in (nested_bytes, any_bytes))
+    nested_import = Facts.ExplicitImport(nested_statement, [:IntBox], [(:IntBox, nested_use)])
+    widen = Diagnostic(sample_finding(nested_bytes; fix = Fix("widen", [Edit(nested_use, "Number")], Tier.safe)), Level.deny, "test")
+    elsewhere = Diagnostic(sample_finding(any_bytes; fix = Fix("use alias", [Edit(any_span, "IntBox")], Tier.safe)), Level.deny, "test")
+    nested_facts = Facts.FactSet([nested], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], [nested_import], []))
+    @test occursin("leaves `IntBox` unused", something(first(engine.import_follow_ups(nested_facts, [widen, elsewhere], settings)).finding.fix).text)
+    # Included file runs in module around its include call.
+    parts = [Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (("/p/main.jl", "module Main2\ninclude(\"part.jl\")\nend\n"), ("/p/part.jl", "f() = 1\n"))]
+    includes = Facts.include_sites(parts)
+    @test Facts.module_scope(includes, parts[2], 1) == (path = "/p/main.jl", first_byte = 1)
+    @test Facts.module_scope(includes, parts[1], length(parts[1].text)) == (path = "/p/main.jl", first_byte = 0)
     # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
     loaders = [Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (("one.jl", "using Solo: a\nf(x::a) = x\n"), ("two.jl", "using Solo: b\ng(x::b) = x\n"))]
     function loader_case(file::Facts.SyntaxFile, name::String)::Tuple{Facts.ExplicitImport, Diagnostic}
