@@ -126,8 +126,8 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
 end
 
 """
-`finding` with manual fix when fix edits code that opt-out of its rule covers (`optouts` by file). Fix can carry edit of
-other finding: opt-out keeps that code. Repair unit drops when opt-out of one of its rules covers code it edits.
+`finding` with manual fix when opt-out covers main edits or required repairs. Fix can carry edits of other findings.
+Use `optouts` by file to keep protected code.
 """
 function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVector{OptOut}})::Finding
     fix = finding.fix
@@ -137,13 +137,13 @@ function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVecto
         touched = span.first_byte:max(span.first_byte, span.last_byte)
         return any(optout -> !isdisjoint(rules, optout.rules) && !isdisjoint(touched, optout.scope), get(optouts, span.file, OptOut[]))
     end
-    if any(edit -> kept_code(edit, [finding.rule]), fix.edits)
+    blocked = any(edit -> kept_code(edit, [finding.rule]), fix.edits) ||
+        any(unit -> any(edit -> kept_code(edit, unit.rules), unit.edits), fix.repairs)
+    if blocked
         manual = Facts.manual_fix("$(fix.text); opt-out covers code fix edits, so apply it by hand")
         return Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, manual)
     end
-    repairs = filter(unit -> !any(edit -> kept_code(edit, unit.rules), unit.edits), fix.repairs)
-    length(repairs) == length(fix.repairs) && return finding
-    return Finding(finding.rule, finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, Fix(fix.text, fix.edits, fix.tier, repairs))
+    return finding
 end
 
 """

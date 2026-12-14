@@ -75,8 +75,8 @@ struct Edit
 end
 
 """
-Edits that keep package code working once fix applies, as one unit: struct that holds fixed struct, argument annotation
-that names it. Opt-out of one of `rules` that covers unit code drops unit.
+Edits that keep package code working once fix applies. Each unit covers a holder struct or an argument annotation.
+An opt-out of a rule in `rules` makes the fix manual when it covers these edits.
 """
 const Repair = @NamedTuple{edits::Vector{Edit}, rules::Vector{Symbol}}
 

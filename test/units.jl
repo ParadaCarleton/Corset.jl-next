@@ -103,11 +103,13 @@ end
     # Repaired finding shows units among its edits and carries no repair left.
     shown = only(Corset.Fixes.repaired([sample_finding(1:1; fix = grows)], Tier.breaking)).fix
     @test isempty(shown.repairs) && length(shown.edits) == 4
-    # Opt-out of rule of unit drops it; opt-out of other rule keeps it.
+    # Opt-out of a required repair makes the whole fix manual.
     kept = unit(edit(40, 39, "<:"); rules = [:field])
     held = Fix("t", [edit(1, 0, "@concrete ")], Tier.breaking, [kept, unit(edit(50, 49, "<:"))])
     optouts(rule::Symbol) = Dict("f.jl" => [Corset.OptOuts.OptOut([rule], 35:36, 38:45)])
-    @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:field)).fix).repairs == [unit(edit(50, 49, "<:"))]
+    guarded = Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:field))
+    @test something(guarded.fix).tier == Tier.manual
+    @test isempty(Corset.Fixes.applicable_edits([guarded], Tier.breaking))
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:other)).fix).repairs == held.repairs
 end
 
