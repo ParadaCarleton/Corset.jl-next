@@ -350,7 +350,7 @@ end
 Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text. Code writes `written`
 fields after construction.
 """
-function growth_fix(type::Type, fields::AbstractString; written::Set{Symbol} = Set{Symbol}())::@NamedTuple{fix::Facts.Fix, text::String}
+function growth_fix(type::Type, fields::AbstractString; written::AbstractSet{<:Facts.FieldName} = Set{Facts.FieldName}())::@NamedTuple{fix::Facts.Fix, text::String}
     grown = Base.IdSet{Core.TypeName}()
     text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
@@ -367,19 +367,22 @@ end
         (x.middle, y.inner), x.outer = (1, 2), 3
         @atomic x.ticks = 1
         setproperty!(x, :label, "a")
+        setproperty!(x, :var"other field", 1)
+        Core.setfield!(x, 2, Int[])
         setfield!(x, name, 1)
         read = x.read
         return read
     end
     """
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    @test Facts.written_fields([file]) == Set([:users, :count, :left, :right, :middle, :inner, :outer, :ticks, :label])
+    @test Facts.written_fields([file]) == Set([:users, :count, :left, :right, :middle, :inner, :outer, :ticks, :label, Symbol("other field"), 2])
     fields = "    const label::String\n    users::Union{Nothing, Vector{Int}}"
     # Parameter of `users` would take `Nothing` from `Lazy("a", nothing)`, so later write of vector fails.
     written = growth_fix(GrowthCases.Lazy, fields; written = Set([:users])).fix
     @test written.tier == Tier.manual
     @test isempty(written.edits)
     @test occursin("later writes of `users` must fit type of first value", written.text)
+    @test growth_fix(GrowthCases.Lazy, fields; written = Set([2])).fix.tier == Tier.manual
     # `const` field takes no write after construction.
     @test growth_fix(GrowthCases.Lazy, fields; written = Set([:label])).fix.tier == Tier.breaking
     @test growth_fix(GrowthCases.Leaf, "    name::String"; written = Set([:name])).fix.tier == Tier.breaking

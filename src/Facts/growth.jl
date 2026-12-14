@@ -59,11 +59,11 @@ function grown_problem(@nospecialize(type::Any), annotated::Bool, grown::Base.Id
     return annotated && names_grown(type, grown) ? FieldProblem.Concrete() : nothing
 end
 
-"""Functions that write field named by their second argument: `setproperty!(x, :name, value)`."""
+"""Field writers with selector in argument two."""
 const FIELD_WRITERS = Set{Symbol}([:setproperty!, :setfield!, :modifyproperty!, :modifyfield!, :swapproperty!, :swapfield!, :replaceproperty!, :replacefield!, :setpropertyonce!, :setfieldonce!])
 
 """Record property assignments in `target`. Descend into tuple destructuring."""
-function written_targets!(found::AbstractSet{Symbol}, target::SyntaxNode)::Nothing
+function written_targets!(found::AbstractSet{FieldName}, target::SyntaxNode)::Nothing
     kind = kind_name(target)
     if kind == "tuple"
         for part in children_of(target)
@@ -77,21 +77,28 @@ function written_targets!(found::AbstractSet{Symbol}, target::SyntaxNode)::Nothi
 end
 
 """
-Field names that code of `files` writes after construction: `x.users = value`, `x.count += 1`, `@atomic x.ticks = 1`,
-`setproperty!(x, :users, value)`. Names stand for fields of every struct. Computed field name of write call counts
-no field.
+Selectors of fields written after construction in `files`. Count literal names and positions.
+Each selector applies to every struct with matching field.
 """
-function written_fields(files::AbstractVector{SyntaxFile})::Set{Symbol}
-    found = Set{Symbol}()
+function written_fields(files::AbstractVector{SyntaxFile})::Set{FieldName}
+    found = Set{FieldName}()
     for file in files
         for kind in ("=", "op="), assignment in forms(file, kind)
             written_targets!(found, first(children_of(assignment)))
         end
         for call in forms(file, "call")
             parts = children_of(call)
-            (length(parts) >= 3 && final_name(parts[1]) in FIELD_WRITERS && kind_name(parts[3]) == "quote") || continue
-            quoted = children_of(parts[3])
-            length(quoted) == 1 && kind_name(only(quoted)) == "Identifier" && push!(found, Symbol(source(file, only(quoted))))
+            (length(parts) >= 3 && final_name(parts[1]) in FIELD_WRITERS) || continue
+            selector = parts[3]
+            kind = kind_name(selector)
+            if kind == "Integer" && selector.val isa Int
+                push!(found, selector.val)
+            elseif kind == "quote" && length(children_of(selector)) == 1
+                quoted = only(children_of(selector))
+                kind_name(quoted) in ("Identifier", "var") || continue
+                name = final_name(quoted)
+                isnothing(name) || push!(found, name)
+            end
         end
     end
     return found
@@ -100,9 +107,9 @@ end
 """
 `Growth` of package `structs`, as fixed point: fix of struct with field issue grows struct, unless fix is manual
 (`manual_reason`). Field that names grown struct then turns abstract, so its struct grows too, until no struct joins.
-`written`: field names that code writes after construction (`written_fields`).
+`written`: field selectors from writes after construction (`written_fields`).
 """
-function struct_growth(structs::AbstractVector{StructSite}, written::Set{Symbol})::Growth
+function struct_growth(structs::AbstractVector{StructSite}, written::AbstractSet{<:FieldName})::Growth
     grown = Base.IdSet{Core.TypeName}()
     converters = IdDict{SyntaxNode, Bool}()
     # Each round adds struct, so rounds stop by struct count.

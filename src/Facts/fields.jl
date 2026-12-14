@@ -502,7 +502,7 @@ Struct without parameters keeps converting constructor (`converting_constructor`
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it. Manual for inner
 constructor, bound that module cannot name, or mutable field that code writes (`written`).
 """
-function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{Symbol})::Fix
+function struct_fix(chosen::AbstractVector{FieldIssue}, site::StructSite, concrete::Bool, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName})::Fix
     mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
     bounds = [(type = bound_type(issue, grown); isnothing(type) ? nothing : enclosed_text(type, mod)) for issue in chosen]
@@ -545,17 +545,18 @@ Parameter of mutable field takes type of first value, so later write of `written
 `r.users = Dict()` after `Reaches(nothing)`. `can_convert` records whether a required converting constructor can be
 written.
 """
-function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{Symbol}; can_convert::Bool)::Union{Nothing, String}
+function manual_reason(issues::AbstractVector{FieldIssue}, site::StructSite, grown::Base.IdSet{Core.TypeName}, written::AbstractSet{<:FieldName}; can_convert::Bool)::Union{Nothing, String}
     inner_constructor(site.node) && return "then add parameters to `new` calls of inner constructors"
     can_convert || return "then add constructor that converts arguments to old field types"
     body = Base.unwrap_unionall(site.type)
     if ismutabletype(body) && !isempty(written)
-        rewritten = [issue.field for issue in issues if issue.field in written && !isconst(body, issue.field)]
+        writable_field(field::Symbol)::Bool = !isconst(body, field) && (field in written || Base.fieldindex(body, field) in written)
+        rewritten = [issue.field for issue in issues if writable_field(issue.field)]
         if isempty(rewritten)
             # Check self-references before growth adds them to `issues` on the next round.
             own = Base.IdSet{Core.TypeName}([body.name])
             for (field, declared) in zip(fieldnames(body), fieldtypes(body))
-                field in written && !isconst(body, field) && names_grown(declared, own) && push!(rewritten, field)
+                writable_field(field) && names_grown(declared, own) && push!(rewritten, field)
             end
         end
         if !isempty(rewritten)
