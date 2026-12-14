@@ -34,31 +34,43 @@ const Pick = @NamedTuple{leaf::Leaf, count::Int}
 """Name of leaf of `pick`: alias argument takes literal with grown leaf."""
 pick_name(pick::Pick)::String = pick.leaf.name
 
-"""Ranked leaf. Alias repair opens type and adds forwarding constructor for old type."""
+"""Ranked leaf: repair opens alias and adds method that builds old type."""
 const Ranked = @NamedTuple{leaf::Leaf, rank::Int}
 
 """Ranked `leaf` at first rank: call of alias builds value of alias type."""
 first_rank(leaf::Leaf)::Ranked = Ranked((leaf, 1))
 
-"""Leaves in order. Opened alias accepts vectors of grown leaves."""
-const arguments = Vector{Leaf}
+"""Leaves in order: repair opens alias, so vectors of grown leaves pass its annotations."""
+const Leaves = Vector{Leaf}
 
-"""Empty vector from alias constructor."""
-no_leaves()::arguments = arguments()
+"""Alias of same type as `Leaves`: both share one method that builds old type."""
+const Foliage = Vector{Leaf}
 
-"""Count of `leaves`, including vectors of grown leaves."""
-leaf_count(leaves::arguments)::Int = length(leaves)
+"""No leaves: call of opened alias builds old type."""
+no_leaves()::Leaves = Leaves()
 
-"""Parcel with parameterized item type."""
+"""No foliage: call of alias through value builds old type too."""
+function no_foliage()::Foliage
+    build = Foliage
+    return build()
+end
+
+"""`values` as leaves: return conversion to opened alias calls its method."""
+as_leaves(values::AbstractVector)::Leaves = values
+
+"""Count of `leaves`: argument takes vector of grown leaves."""
+leaf_count(leaves::Leaves)::Int = length(leaves)
+
+"""Parcel of one item."""
 struct Parcel{T}
     item::T
 end
 
 export LeafParcel
-"""Public alias for parcels of leaves."""
+"""Exported alias: Julia can print `Parcel{Leaf}` by this name, so method that builds old type prints it in full."""
 const LeafParcel = Parcel{Leaf}
 
-"""Parcel of `leaf` from public alias constructor."""
+"""Parcel of `leaf`: call of exported alias builds old type."""
 parcel(leaf::Leaf)::LeafParcel = LeafParcel(leaf)
 
 """Weighed leaf: fix widens `Float64` field to `Number` bound, so `Weighed(leaf, 1)` keeps `Int`."""

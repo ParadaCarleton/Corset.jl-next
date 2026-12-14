@@ -378,22 +378,26 @@ end
 """NamedTuple type name: conversion to opened NamedTuple checks its element types (`converts_opened`)."""
 const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
-"""Called names from `candidates`. Include qualified calls such as `Model.Runs(values)`."""
-function called_names(files::AbstractVector{SyntaxFile}, candidates::AbstractSet{Symbol})::Set{Symbol}
-    found = Set{Symbol}()
-    isempty(candidates) && return found
-    for file in files, kind in ("call", "dotcall"), call in forms(file, kind)
-        # Infix call `a + b` has callee second (`root_head`).
-        name = kind == "call" ? root_head(call) : final_name(first(children_of(call)))
-        !isnothing(name) && name in candidates && push!(found, name)
-    end
-    return found
+"""
+Text of method for calls of `alias`: `(::Type{Runs})(arguments...; keywords...)::Runs` calls old type `closed`
+(`Vector{Run}`). `type_word` names `Type` in module of alias. Argument names avoid names of both types, so they shadow
+neither.
+"""
+function builder_text(alias::Symbol, closed::AbstractString, type_word::AbstractString)::String
+    used = Set{Symbol}(type_identifiers(Meta.parse(closed; raise = false)))
+    push!(used, alias)
+    unshadowed(stem::Symbol)::Symbol = stem in used ? first(option for option in (Symbol(stem, index) for index in Iterators.countfrom(2)) if option ∉ used) : stem
+    arguments, keywords, name = unshadowed(:arguments), unshadowed(:keywords), name_text(alias)
+    return "(::$type_word{$name})($arguments...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
 end
 
 """
-Open invariant parameters naming `grown` structs in package aliases. For example, open `Vector{Run}` to `Vector{<:Run}`.
-Add forwarding constructors for direct alias calls when possible. Each forwarding constructor builds old type.
-Conversions to opened aliases can fail for values outside opened type. Check definition ownership with `load_key`.
+Repair units of package aliases with `grown` struct at invariant parameter. Each unit opens its alias:
+`const Runs = Vector{Run}` becomes `Vector{<:Run}` (`opened_grown`), so values with grown structs pass its annotations.
+Opened alias gains method for old type (`builder_text`): `Runs()`, `ctor = Runs; ctor()` and `convert(Runs, Any[])`
+keep old value. Aliases of one type share one method, since second method of same signature overwrites first.
+Other conversions to opened alias can fail for values outside opened type. Definition must lie in module of alias
+(`load_key`).
 """
 function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units, seen = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[], Base.IdSet{SyntaxNode}()
@@ -406,37 +410,24 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         opened == aliased_type || push!(candidates, (mod = mod, name = name, type = aliased_type, opened = opened))
     end
     isempty(candidates) && return units
-    called = called_names(files, Set{Symbol}(candidate.name for candidate in candidates))
     places = wide_aliases(files)
     no_variables = Dict{Symbol, TypeVar}()
+    # Old types with builder method. Broadcast over `Ref{Type}`: closure over type value compiles once per value.
+    built = Type[]
     for candidate in candidates
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
-        text = enclosed_text(candidate.opened, mod; aliases = false)
-        writable(text, candidate.opened, mod, no_variables) || continue
-        builder = nothing
-        if name in called
-            # Keep forwarding arguments distinct from names in both type expressions.
-            closed = enclosed_text(aliased_type, mod; aliases = false)
-            type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
-            (writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
-            used = Set(type_identifiers(Meta.parse(closed; raise = false)))
-            push!(used, name)
-            function unshadowed(stem::Symbol)::Symbol
-                stem in used || return stem
-                return first(option for option in (Symbol(stem, index) for index in Iterators.countfrom(2)) if option ∉ used)
-            end
-            arguments, keywords = unshadowed(:arguments), unshadowed(:keywords)
-            alias = name_text(name)
-            builder = "(::$type_word{$alias})($arguments...; $keywords...)::$alias = ($closed)($arguments...; $keywords...)"
-        end
+        text, closed = enclosed_text(candidate.opened, mod; aliases = false), enclosed_text(aliased_type, mod; aliases = false)
+        type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
+        (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")
             (node in seen || !defines_alias(mod, file, node, name, aliased_type) || isnothing(load_key(places, mod, file, node, false))) && continue
             definition = children_of(only(children_of(node)))[2]
             edits = [Edit(span(file, definition), text)]
-            if !isnothing(builder)
-                insertion = insertion_after(file, node, [something(builder)])
+            if !any(built .== Ref{Type}(aliased_type))
+                insertion = insertion_after(file, node, [builder_text(name, closed, type_word)])
                 isnothing(insertion) && continue
                 push!(edits, something(insertion))
+                push!(built, aliased_type)
             end
             push!(seen, node)
             push!(units, (edits = edits, names = grown_names!(Core.TypeName[], aliased_type, grown)))

@@ -219,19 +219,11 @@ end
     @test Corset.Fixes.apply_edits(text, edits) == replace(text, "Vector{Tuple" => "Vector{<:Tuple")
 end
 
-@testset "alias repair finds calls of aliases" begin
-    text = """
-    const Pick = Tuple{Int}
-    select(pick::Pick) = pick
-    make_ranked(values) = Support.Ranked(values)
-    make(values) = Factory(values; sorted = true)
-    spread(values) = Spread.(values)
-    returned(input)::Returned = input
-    """
-    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
-    names = Facts.called_names([file], Set([:Pick, :Ranked, :Factory, :Spread, :Returned]))
-    @test names == Set([:Ranked, :Factory, :Spread])
-    @test isempty(Facts.called_names([file], Set{Symbol}()))
+@testset "alias builder names no argument after type name" begin
+    @test Facts.builder_text(:Leaves, "Vector{Leaf}", "Type") == "(::Type{Leaves})(arguments...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)"
+    # Argument named as alias or as name of old type would shadow it in return annotation or body.
+    @test Facts.builder_text(:arguments, "Vector{keywords}", "Core.Type") ==
+        "(::Core.Type{arguments})(arguments2...; keywords2...)::arguments = (Vector{keywords})(arguments2...; keywords2...)"
 end
 
 @testset "growth repair opens body annotations that cannot convert" begin
