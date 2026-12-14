@@ -335,7 +335,7 @@ Core.eval(
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             directory, partition = joinpath(scratch, "library"), "partition"
             stamped(size::Int)::Cache.Stamped = Cache.Stamped("instance", fill(0x01, size), 0.0)
-            keep!(found::Dict{String, Cache.Stamped}, hits::Set{String}, limit::Int)::Nothing = Cache.keep_library!(directory, partition, found, hits, limit)
+            keep!(found::AbstractDict{String, <:Cache.Stamped}, hits::Set{String}, limit::Int)::Nothing = Cache.keep_library!(directory, partition, found, hits, limit)
             # Run without entries writes nothing.
             keep!(Dict{String, Cache.Stamped}(), Set{String}(), 100)
             @test !isdir(directory) && isempty(Cache.read_library(directory, partition))

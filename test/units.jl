@@ -437,7 +437,7 @@ end
     @test Corset.Rules.UnusedImport.sole_loaders([load]) == Set([(role = Role.package, package = "Solo")])
     settings = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.likely, levels = ["unused-import" => Level.deny]), REGISTRY)
     no_edits = (scoped = Edit[], uncertain = Edit[])
-    uncertain = (scoped = Edit[], uncertain = something(add.finding.fix).edits)
+    uncertain = engine.ImportEdits((Edit[], something(add.finding.fix).edits))
     @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, settings))
     @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], uncertain, sole, settings))
     partial = Corset.Syntax.parse_file("partial.jl", "using .Boxes: IntBox, RealBox\n", Role.package)
@@ -1371,7 +1371,7 @@ f() = 1
     # Fix that edits code opt-out of its rule covers turns manual; fix of own code stays.
     guard = Corset.Syntax.parse_file("guard.jl", "f(x::Int) = x # corset: allow sample -- kept\ng(y::Int) = f(y)\n", Role.package)
     at(bytes::UnitRange{Int}) = Span("guard.jl", first(bytes), last(bytes), Precision.exact)
-    widened(bytes::UnitRange{Int}, edits::Vector{Edit}) = Finding(:sample, :kind, Confidence.definite, "headline", Label(at(bytes), "primary"), Label[], "reason", Fix("widen", edits, Tier.likely))
+    widened(bytes::UnitRange{Int}, edits::AbstractVector{<:Edit}) = Finding(:sample, :kind, Confidence.definite, "headline", Label(at(bytes), "primary"), Label[], "reason", Fix("widen", edits, Tier.likely))
     callee, caller = 6:8, 51:53
     findings = [widened(callee, [Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer"), Edit(at(callee), "Integer")]), widened(caller, [Edit(at(caller), "Integer")])]
     guarded, guard_problems = Corset.OptOuts.apply(Facts.FactSet([guard], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), findings, Set([:sample]), Set([:sample]))
@@ -1901,7 +1901,7 @@ end
 
 @testset "type naming names package aliases" begin
     alias_file(path::String, text::String)::Facts.SyntaxFile = Corset.Syntax.parse_file(path, text, Role.package)
-    wide_in(files::Vector{Facts.SyntaxFile})::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(Corset.Facts.wide_aliases(files), AliasCases, :Tally)
+    wide_in(files::AbstractVector{<:Facts.SyntaxFile})::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(Corset.Facts.wide_aliases(files), AliasCases, :Tally)
     file, none = alias_file("aliases.jl", ALIAS_TEXT), Dict{Symbol, TypeVar}()
     memo = Corset.Facts.wide_aliases([file])
     wide(name::Symbol)::Union{Nothing, Corset.Facts.WideAlias} = Corset.Facts.wide_alias!(memo, AliasCases, name)
