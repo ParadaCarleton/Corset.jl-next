@@ -212,6 +212,8 @@ end
     # Converting constructor keeps old calls: empty untyped vector, integer for float field.
     @test isempty(call(:Basket, Any[]).leaves)
     @test call(:Weighed, leaf, 1).weight === 1.0
+    @test call(:wrap, leaf).value === leaf
+    @test call(:asserted, [leaf]) == 1
 end
 
 @testset "include that import rules cannot follow" begin

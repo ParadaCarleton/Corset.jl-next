@@ -151,8 +151,43 @@ function where_bounds(head::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """
-Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds and
-struct header bounds. Each unit holds `<:` insertions and the grown names they cover.
+Whether value at `::` node `node` converts to its type: result annotation, typed local or typed global (`x::T = v`,
+`local x::T`). Typeassert, and argument or default argument of nested function, do not convert.
+"""
+function converting_annotation(node::SyntaxNode)::Bool
+    chain, owner = node, parent_of(node)
+    while !isnothing(owner) && kind_name(owner) == "where" && children_of(owner)[1] === chain
+        chain, owner = owner, parent_of(owner)
+    end
+    isnothing(owner) && return false
+    kind_name(owner) in ("local", "global") && return true
+    kind_name(owner) == "function" && return children_of(owner)[1] === chain
+    kind_name(owner) == "=" && children_of(owner)[1] === chain || return false
+    holder = parent_of(owner)
+    return isnothing(holder) || !(kind_name(holder) in ("call", "parameters", "tuple"))
+end
+
+"""
+Whether old type of converting annotation `node` turns value of its grown form into old type: `Vector{Leaf}` copies
+`Vector{Leaf{String}}` and empty `Vector{Any}`, so name stays. `WorldView{CodeCache}` has no such `convert`: it opens.
+Type that Corset cannot read, or that names method variables, stays.
+"""
+function converts_grown(mod::Module, file::SyntaxFile, node::SyntaxNode, variables::AbstractDict{Symbol, TypeVar}, grown::Base.IdSet{Core.TypeName})::Bool
+    value = annotation_value(mod, Meta.parse(source(file, node); raise = false), variables)
+    isnothing(value) && return true
+    type = something(value)
+    (type isa Type && !Base.has_free_typevars(type)) || return true
+    opened = opened_grown(type, grown)
+    return opened == type || hasmethod(convert, Tuple{Type{type}, opened})
+end
+
+"""Whether `node` lies in `quote` inside `definition`: quoted code is data, so repair leaves it."""
+quoted(node::SyntaxNode, definition::SyntaxNode)::Bool = any(owner -> kind_name(owner) == "quote", Iterators.takewhile(owner -> owner !== definition, ancestors(node)))
+
+"""
+Build repair units for invariant parameters naming `grown` structs. Check method arguments, `where` bounds, struct
+header bounds, and `::` annotations in method bodies: result annotation and typed local open unless old type converts
+grown value (`converts_grown`); typeassert always opens. Each unit holds `<:` insertions and grown names they cover.
 """
 function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName})::Vector{@NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}}
     units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
@@ -165,14 +200,27 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         isempty(edits) || push!(units, (edits = edits, names = names))
         return nothing
     end
+    walked = Base.IdSet{SyntaxNode}()
     for site in [package.methods; package.keyword_bodies]
         parts = isnothing(site.node) ? nothing : signature(site.node)
         isnothing(parts) && continue
+        mod, definition = site.method.module, something(site.node)
         variables = signature_variables(site.method.sig)
+        arguments = Base.IdSet{SyntaxNode}()
         for argument in parts.arguments, annotation in argument_annotations(argument)
-            add!(site.method.module, site.file, annotation, variables)
+            push!(arguments, annotation)
+            add!(mod, site.file, annotation, variables)
         end
-        foreach(bound -> add!(site.method.module, site.file, bound, variables), where_bounds(children_of(site.node)[1]))
+        foreach(bound -> add!(mod, site.file, bound, variables), where_bounds(children_of(definition)[1]))
+        definition in walked && continue
+        push!(walked, definition)
+        for node in descendants(definition)
+            kind_name(node) == "::" || continue
+            annotation = children_of(node)[end]
+            (annotation in arguments || annotation in seen || quoted(node, definition)) && continue
+            length(children_of(node)) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown) && continue
+            add!(mod, site.file, annotation, variables)
+        end
     end
     for site in package.structs
         body = Base.unwrap_unionall(site.type)

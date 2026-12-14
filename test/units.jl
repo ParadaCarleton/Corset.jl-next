@@ -31,6 +31,11 @@ module GrowthCases
         @atomic name::String
     end
 
+    """Wrapper with no `convert` between its parameterizations."""
+    struct Wrapper{T}
+        value::T
+    end
+
     """Struct whose field name shadows name of its field type."""
     struct Shadowing
         Leaf::Vector{Leaf}
@@ -239,6 +244,28 @@ end
     @test :ReturnAlias in names
     @test :LocalAlias in names
     @test :DispatchAlias ∉ names
+end
+
+@testset "growth repair opens body annotations that cannot convert" begin
+    text = """
+    function f(x)::Vector{Leaf}
+        y::Vector{Leaf} = x
+        local z::Wrapper{Leaf}
+        g(w::Vector{Leaf} = w) = w
+        return (x::Vector{Leaf}, ((v::Vector{Leaf}) -> v))
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    converting = Dict(Facts.source(file, node) => Facts.converting_annotation(node) for node in Facts.forms(file, "::"))
+    @test converting == Dict(
+        "f(x)::Vector{Leaf}" => true, "y::Vector{Leaf}" => true, "z::Wrapper{Leaf}" => true,
+        "w::Vector{Leaf}" => false, "x::Vector{Leaf}" => false, "v::Vector{Leaf}" => false,
+    )
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    type_node(text) = Facts.children_of(only(filter(node -> Facts.source(file, node) == text, Facts.forms(file, "::"))))[2]
+    # `Vector` converts grown vector into old type, so name stays; `Wrapper` has no such method, so it opens.
+    @test Facts.converts_grown(GrowthCases, file, type_node("y::Vector{Leaf}"), Dict{Symbol, TypeVar}(), grown)
+    @test !Facts.converts_grown(GrowthCases, file, type_node("z::Wrapper{Leaf}"), Dict{Symbol, TypeVar}(), grown)
 end
 
 @testset "concrete fix checks macro package identity" begin

@@ -46,6 +46,17 @@ struct Weighed
     weight::Float64
 end
 
+"""Wrapper with no `convert` between its parameterizations."""
+struct Wrapper{T}
+    value::T
+end
+
+"""Wrapped `leaf`: result annotation cannot convert grown wrapper, so repair opens it."""
+wrap(leaf::Leaf)::Wrapper{Leaf} = Wrapper(leaf)
+
+"""`leaves` as vector of leaves: typeassert never converts, so repair opens it."""
+asserted(leaves::AbstractVector)::Int = length(leaves::Vector{Leaf})
+
 """Name of first leaf of `basket`: argument names `Basket` alone, which needs no repair."""
 first_name(basket::Basket)::String = first(basket.leaves).name
 

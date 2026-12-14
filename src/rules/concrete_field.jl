@@ -37,10 +37,11 @@ stores `Int`), and code that names `Model{...}` breaks. Struct without parameter
 Fix repairs package code that names struct it grows, since struct name then stands for `UnionAll`. Struct whose
 field names grown struct (`leaf::Leaf`) gets parameter for that field too, in turn. Argument annotation, `where` bound
 and struct header bound open invariant parameters that name grown struct: `Vector{Leaf}` becomes `Vector{<:Leaf}`.
-Repair that other fix overlaps drops, since other fix rewrites that code. Result annotation, typed local and `isa`
-check keep old name: conversion copies, `isa` misses new instances. NamedTuple alias that names grown struct
-opens too, unless code calls it (`Pick((leaf, 1))`). Holder that opt-out covers keeps declared field types, so its
-constructor copies vector of grown elements: later writes to that vector miss holder.
+Repair that other fix overlaps drops, since other fix rewrites that code. Result annotation and typed local keep old
+name when its type converts grown value (`Vector{Leaf}` copies); else they open. Typeassert opens. `isa` check keeps
+old name and misses new instances. NamedTuple alias that names grown struct opens too, unless code uses it as value or
+conversion target (`Pick((leaf, 1))`, field `pick::Pick`). Holder that opt-out covers keeps declared field types, so
+its constructor copies vector of grown elements: later writes to that vector miss holder.
 Package that depends on ConcreteStructs.jl gets `@concrete` fix: `weights <: AbstractVector{<:Number}`, untyped field
 as is. Struct inside other macro call (`@kwdef`) gets explicit parameters. ConcreteStructs.jl 0.2.8 drops `const`
 fields from its constructor (SciML/ConcreteStructs.jl#14) and requires parameter that only field bound holds (#18).
