@@ -505,7 +505,11 @@ end
 function includes_into(mod::Module)::Bool
     isdefinedglobal(mod, :include) || return false
     bound = getglobal(mod, :include)
-    return bound isa Base.IncludeInto && bound.m === mod
+    bound isa Base.IncludeInto && bound.m === mod || return false
+    matched = Base._which(Tuple{Base.IncludeInto, String}; raise = false)
+    isnothing(matched) && return false
+    method = matched.method
+    return method.module === Base && method.sig == Tuple{Base.IncludeInto, AbstractString}
 end
 
 """Forms whose body runs once, in order, each time code around them runs."""

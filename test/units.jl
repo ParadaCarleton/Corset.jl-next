@@ -1441,6 +1441,14 @@ end
     end
     # `baremodule` can bind own `include`; Julia binds one into each other module.
     @test Corset.Facts.includes_into(AliasCases) && !Corset.Facts.includes_into(OwnInclude)
+    # The generated binding can select a package overload of its callable type.
+    @eval (loader::Base.IncludeInto)(path::String) = (loader.m, path)
+    redirected = Base._which(Tuple{Base.IncludeInto, String}).method
+    try
+        @test !Base.invokelatest(Corset.Facts.includes_into, AliasCases)
+    finally
+        Base.delete_method(redirected)
+    end
     # File without include runs outside package; `module` form of other name makes other module.
     @test isnothing(wide_in([inner]))
     @test isnothing(wide_in([alias_file("aliases.jl", "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\n")]))
