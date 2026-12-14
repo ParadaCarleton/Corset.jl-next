@@ -417,15 +417,14 @@ const NAMED_TUPLE = Base.unwrap_unionall(NamedTuple).name
 
 """
 Text of method for calls of `alias`: `(::Type{Runs})(arguments::Any...; keywords...)::Runs` calls old type `closed`
-(`Vector{Run}`). `type_word` names `Type` in module of alias. Argument names avoid names of both types, so they shadow
-neither.
+(`Vector{Run}`). `type_word` and `any_word` name `Type` and `Any` in alias module. Argument names avoid type names.
 """
-function builder_text(alias::Symbol, closed::AbstractString, type_word::AbstractString)::String
+function builder_text(alias::Symbol, closed::AbstractString, type_word::AbstractString, any_word::AbstractString)::String
     used = Set{Symbol}(type_identifiers(Meta.parse(closed; raise = false)))
     push!(used, alias)
     unshadowed(stem::Symbol)::Symbol = stem in used ? first(option for option in (Symbol(stem, index) for index in Iterators.countfrom(2)) if option ∉ used) : stem
     arguments, keywords, name = unshadowed(:arguments), unshadowed(:keywords), name_text(alias)
-    return "(::$type_word{$name})($arguments::Any...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
+    return "(::$type_word{$name})($arguments::$any_word...; $keywords...)::$name = ($closed)($arguments...; $keywords...)"
 end
 
 """
@@ -560,13 +559,14 @@ function alias_units(package::PackageFacts, files::AbstractVector{SyntaxFile}, g
         mod, name, aliased_type = candidate.mod, candidate.name, candidate.type
         text, closed = unaliased_text(candidate.opened, mod, aliases), unaliased_text(aliased_type, mod, aliases)
         type_word = writable("Type", Type, mod, no_variables) ? "Type" : "Core.Type"
-        (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables)) || continue
+        any_word = writable("Any", Any, mod, no_variables) ? "Any" : "Core.Any"
+        (writable(text, candidate.opened, mod, no_variables) && writable(closed, aliased_type, mod, no_variables) && writable(type_word, Type, mod, no_variables) && writable(any_word, Any, mod, no_variables)) || continue
         for file in files, node in forms(file, "const")
             (node in seen || !defines_alias(mod, file, node, name, aliased_type)) && continue
             key = load_key(places, mod, file, node, false)
             isnothing(key) && continue
             push!(seen, node)
-            push!(sites, (candidate = index, file = file, node = node, order = something(key), text = text, builder = builder_text(name, closed, type_word)))
+            push!(sites, (candidate = index, file = file, node = node, order = something(key), text = text, builder = builder_text(name, closed, type_word, any_word)))
         end
     end
     # Growth leaves out structs with conflicting aliases (`alias_conflicts`): aliases that open alike share old type and module.
