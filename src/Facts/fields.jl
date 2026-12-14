@@ -426,9 +426,6 @@ Wide alias `wider` for the widened `type` of package alias `name`.
 """
 const WideAlias = @NamedTuple{name::Symbol, wider::Symbol, type::Any, expression::Any, edits::Vector{Edit}, loaded::Vector{Int}}
 
-"""Plain `include(path)` call: `file` and `call` node that run file at path in module around call."""
-const IncludeSite = @NamedTuple{file::SyntaxFile, call::SyntaxNode}
-
 """
 Place of code in package load order: path of file that no plain include loads (`root`), then start byte of each
 include call from there down, then of code. Keys of one root sort in load order.
@@ -450,57 +447,6 @@ const WideAliases = @NamedTuple{files::Vector{SyntaxFile}, found::Dict{AliasKey,
 """Empty `WideAliases` of `files`, with their include index (`include_sites`)."""
 function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
     return (files = collect(files), found = Dict{AliasKey, Union{Nothing, WideAlias}}(), includes = include_sites(files), siblings = Dict{AliasKey, Vector{Sibling}}())
-end
-
-"""
-Bare `include(path)` calls of `files` by target path: each runs target file in module around call. Target that other
-include form also loads (`Base.include`, Revise `includet`, module or mapping argument) leaves index: its module is unknown.
-"""
-function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{IncludeSite}}
-    includes, uncertain = Dict{String, Vector{IncludeSite}}(), Set{String}()
-    for file in files, call in include_calls(file)
-        parts, target = children_of(call), include_target(file, call)
-        isnothing(target) && continue
-        if length(parts) != 2 || kind_name(parts[1]) != "Identifier" || source(file, parts[1]) != "include"
-            push!(uncertain, target)
-            continue
-        end
-        push!(get!(Vector{IncludeSite}, includes, target), (file = file, call = call))
-    end
-    for target in uncertain
-        delete!(includes, target)
-    end
-    return includes
-end
-
-"""Module that code runs in: path of file and first byte of innermost `module` form around code."""
-const ModuleScope = @NamedTuple{path::String, first_byte::Int}
-
-"""
-`ModuleScope` of code at `byte` of `file`. Top level of included file runs in module around its include call
-(`includes`) when call sits in plain top-level forms and package module there binds Julia `include` (`includes_into`).
-`nothing` for unknown or several load paths, and for top level of file that no include loads.
-"""
-function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, modules::AbstractVector{Module}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
-    holder, at = file, byte
-    # Each step leaves one indexed target file; a longer path repeats a file.
-    for depth in 0:length(includes)
-        form = enclosing_module(holder, at)
-        if !isnothing(form)
-            depth == 0 || any(mod -> makes_module(mod, holder, form) && includes_into(mod), modules) || return nothing
-            return (path = holder.path, first_byte = span(holder, form).first_byte)
-        end
-        sites = get(includes, holder.path, IncludeSite[])
-        length(sites) == 1 || return nothing
-        site = only(sites)
-        for owner in ancestors(site.call)
-            kind = kind_name(owner)
-            kind == "module" && break
-            kind in STRAIGHT_FORMS || return nothing
-        end
-        holder, at = site.file, span(site.file, site.call).first_byte
-    end
-    return nothing
 end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""

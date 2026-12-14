@@ -501,29 +501,6 @@ function dead_branch(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Bool
     return false
 end
 
-"""Absolute path include `call` in `file` loads; `nothing` when path is computed."""
-function include_target(file::SyntaxFile, call::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, String}
-    parts = path_parts(file, children_of(call)[end])
-    return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
-end
-
-"""Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData})::Union{Nothing, Vector{String}}
-    pieces = children_of(node)
-    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && return [dirname(file.path)]
-    call_head(node) == "joinpath" || return nothing
-    parts = String[]
-    # Loop: recursive call infers `Any` inside comprehension, and `reduce` result then converts at run time.
-    for piece in pieces[2:end]
-        found = path_parts(file, piece)
-        isnothing(found) && return nothing
-        append!(parts, found)
-    end
-    return parts
-end
-
 """Name of node kind as string; Argus pattern forms start with `~`."""
 kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
 
@@ -942,15 +919,6 @@ replace_fix(file::SyntaxFile, node::JS.TreeNode{<:JS.AbstractSyntaxData}, replac
 """First byte of line of `file` that holds `byte`."""
 line_start(file::SyntaxFile, byte::Integer)::Int = something(findprev(==(UInt8('\n')), codeunits(file.text), byte - 1), 0) + 1
 
-"""Innermost `module` form of `file` around `byte`; `nothing` at top level of file."""
-function enclosing_module(file::SyntaxFile, byte::Integer)::Union{Nothing, SyntaxNode}
-    for node in Iterators.reverse(forms(file, "module"))
-        whole = span(file, node)
-        whole.first_byte <= byte <= whole.last_byte && return node
-    end
-    return nothing
-end
-
 """
 Insertion of `line` on new line above first statement of module code in `file` that holds `byte`, with its indent;
 top-level statement when no `module` form holds `byte`. Line goes above own-line Corset comments that cover that
@@ -1002,6 +970,7 @@ manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
 
 include("Facts/weak.jl")
 include("Facts/annotations.jl")
+include("Facts/includes.jl")
 include("Facts/fields.jl")
 include("Facts/private.jl")
 include("Statements.jl")
