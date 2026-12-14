@@ -111,6 +111,12 @@ end
     @test something(guarded.fix).tier == Tier.manual
     @test isempty(Corset.Fixes.applicable_edits([guarded], Tier.breaking))
     @test something(Corset.OptOuts.guarded(sample_finding(1:1; fix = held), optouts(:other)).fix).repairs == held.repairs
+    # Both field findings carry one struct fix. Either field rule can waive code in its main edits.
+    shared = Fix("rewrite fields", [edit(2, 3, "T"), edit(40, 39, "::U")], Tier.breaking)
+    finding = sample_finding(1:1; fix = shared)
+    concrete = Finding(Symbol("concrete-field"), finding.kind, finding.confidence, finding.message, finding.primary, finding.causes, finding.why, shared)
+    waived = Corset.OptOuts.guarded(concrete, optouts(Symbol("vague-field")))
+    @test isempty(Corset.Fixes.applicable_edits([waived], Tier.breaking))
 end
 
 @testset "grown structs open invariant parameters" begin

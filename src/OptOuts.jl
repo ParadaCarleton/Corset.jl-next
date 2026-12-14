@@ -137,7 +137,8 @@ function guarded(finding::Finding, optouts::AbstractDict{String, <:AbstractVecto
         touched = span.first_byte:max(span.first_byte, span.last_byte)
         return any(optout -> !isdisjoint(rules, optout.rules) && !isdisjoint(touched, optout.scope), get(optouts, span.file, OptOut[]))
     end
-    blocked = any(edit -> kept_code(edit, [finding.rule]), fix.edits) ||
+    rules = finding.rule in Facts.FIELD_RULES ? Facts.FIELD_RULES : [finding.rule]
+    blocked = any(edit -> kept_code(edit, rules), fix.edits) ||
         any(unit -> any(edit -> kept_code(edit, unit.rules), unit.edits), fix.repairs)
     if blocked
         manual = Facts.manual_fix("$(fix.text); opt-out covers code fix edits, so apply it by hand")
