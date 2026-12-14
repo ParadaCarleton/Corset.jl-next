@@ -266,7 +266,8 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
     leveled = diagnostics(kept, settings)
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(facts, root, [diagnostic.finding for diagnostic in leveled])
-    checks = [
+    # Element type stated: inference picks type of untyped empty comprehension, which can be `Any`.
+    checks = Diagnostic[
         [Diagnostic(problem, Level.deny, Syntax.PARSE_SOURCE) for problem in Syntax.parse_problems(facts)];
         [Diagnostic(problem, Level.deny, Package.LOAD_SOURCE) for problem in loaded.errors];
         [Diagnostic(problem, Level.deny, OptOuts.SOURCE) for problem in problems]
