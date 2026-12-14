@@ -123,7 +123,16 @@ end
     parts = [Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (("/p/main.jl", "module Main2\ninclude(\"part.jl\")\nend\n"), ("/p/part.jl", "f() = 1\n"))]
     includes = Facts.include_sites(parts)
     @test Facts.module_scope(includes, parts[2], 1) == (path = "/p/main.jl", first_byte = 1)
-    @test Facts.module_scope(includes, parts[1], length(parts[1].text)) == (path = "/p/main.jl", first_byte = 0)
+    @test isnothing(Facts.module_scope(includes, parts[1], length(parts[1].text)))
+    # An unindexed include may still run the other file in the import's module.
+    qualified_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nBase.include(@__MODULE__, \"part.jl\")\nend\n"
+    qualified = Corset.Syntax.parse_file("f.jl", qualified_code, Role.package)
+    part = Corset.Syntax.parse_file("part.jl", "g(x::Any) = x\n", Role.package)
+    part_bytes = something(findfirst("Any", part.text))
+    part_span = Span(part.path, first(part_bytes), last(part_bytes), Precision.exact)
+    qualified_facts = Facts.FactSet([qualified, part], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nested_facts.external)
+    added = Diagnostic(sample_finding(part_bytes; fix = Fix("use alias", [Edit(part_span, "IntBox")], Tier.safe)), Level.deny, "test")
+    @test first(engine.import_follow_ups(qualified_facts, [widen, added], settings)) === widen
     # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
     loaders = [Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (("one.jl", "using Solo: a\nf(x::a) = x\n"), ("two.jl", "using Solo: b\ng(x::b) = x\n"))]
     function loader_case(file::Facts.SyntaxFile, name::String)::Tuple{Facts.ExplicitImport, Diagnostic}

@@ -467,14 +467,13 @@ function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{I
 end
 
 """
-Module that code at byte runs in: innermost `module` form around it, as path of its file and its first byte. Top level
-of file that no bare include loads gives byte 0.
+Module that code runs in: path and first byte of the enclosing `module` form.
 """
 const ModuleScope = @NamedTuple{path::String, first_byte::Int}
 
 """
 `ModuleScope` of code at `byte` of `file`; top level of included file runs in module around its include call (`includes`).
-`nothing` when file has several include sites, or include path cycles.
+`nothing` when the enclosing module is unknown, the file has several include sites, or the include path cycles.
 """
 function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, file::SyntaxFile, byte::Integer)::Union{Nothing, ModuleScope}
     holder, at = file, byte
@@ -483,7 +482,6 @@ function module_scope(includes::AbstractDict{String, Vector{IncludeSite}}, file:
         holders = filter(node -> span(holder, node).first_byte <= at <= span(holder, node).last_byte, forms(holder, "module"))
         isempty(holders) || return (path = holder.path, first_byte = span(holder, last(holders)).first_byte)
         sites = get(includes, holder.path, IncludeSite[])
-        isempty(sites) && return (path = holder.path, first_byte = 0)
         length(sites) == 1 || return nothing
         holder, at = only(sites).file, span(only(sites).file, only(sites).call).first_byte
     end
