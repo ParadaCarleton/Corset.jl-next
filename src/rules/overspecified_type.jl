@@ -511,10 +511,11 @@ Advance the options for annotations that lose calls alone. Advance all annotatio
 function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{Slot}}, order::AbstractVector{Method}, options::IdDict{SyntaxNode, Vector{Any}}, frozen::Frozen)::Choice
     # Frozen annotation sits past last option while others choose: it plans no edit and never moves.
     choice = IdDict{SyntaxNode, Int}(annotation => haskey(frozen, annotation) ? length(tried) + 1 : 1 for (annotation, tried) in options)
-    unverified, baselines, before = Base.IdSet{SyntaxNode}(), IdDict{Method, Union{Nothing, Baseline}}(), IdDict{SyntaxNode, Int}()
+    unverified, baselines, previous = Base.IdSet{SyntaxNode}(), IdDict{Method, Union{Nothing, Baseline}}(), IdDict{SyntaxNode, Int}()
     credits = IdDict{Method, Base.IdSet{Method}}()
     # Each pass moves some annotation to later option, or ends: options run out. Last pass leaves credits of choice.
-    while choice != before
+    # Each pass binds own `before`: closures of pass capture it unboxed.
+    while choice != previous
         before = copy(choice)
         planned = Planned((IdDict{Method, Vector{ArgumentEdit}}(method => planned_edits(slots[method], options, before) for method in order), Dict{Facts.BodyKey, Any}()))
         empty!(unverified)
@@ -529,6 +530,7 @@ function choose_widenings!(cache::Facts.GapCache, slots::IdDict{Method, Vector{S
                 choice[slot.annotation] = before[slot.annotation] + 1
             end
         end
+        previous = before
     end
     for (annotation, held) in frozen
         choice[annotation] = held.index

@@ -33,7 +33,8 @@ function ordered_variables(type::Type)::Any
     end
     body isa DataType || return type
     any(variable -> any(other -> Base.has_typevar(variable.lb, other) || Base.has_typevar(variable.ub, other), variables), variables) && return type
-    position(variable::TypeVar)::Int = something(findfirst(parameter -> parameter === variable, collect(body.parameters)), length(body.parameters) + 1)
+    parameters = collect(body.parameters)
+    position(variable::TypeVar)::Int = something(findfirst(parameter -> parameter === variable, parameters), length(parameters) + 1)
     return foldr(UnionAll, sort(variables; by = position); init = body)
 end
 
@@ -69,11 +70,11 @@ function widened_type(@nospecialize(type::Any); keep_name::Bool = false, keep_pa
     keep_parameters && return top
     variables = TypeVar[]
     parameters = map(top.parameters) do parameter
-        wider = widened_type(parameter)
+        bound = widened_type(parameter)
         # Value parameter stays as is (`NaN` differs from itself under `==`); type parameter compares as type.
-        (wider === parameter || (parameter isa Type && wider == parameter)) && !abstract_parameter(parameter) && return parameter
+        (bound === parameter || (parameter isa Type && bound == parameter)) && !abstract_parameter(parameter) && return parameter
         # Name starting `#` prints as `{<:Bound}`, as Julia prints anonymous parameters.
-        push!(variables, TypeVar(Symbol("#s", length(variables) + 1), wider))
+        push!(variables, TypeVar(Symbol("#s", length(variables) + 1), bound))
         return last(variables)
     end
     top === type && isempty(variables) && return type
@@ -814,7 +815,9 @@ function aliased_naming(naming::Naming, type::Any, mod::Module, names::AbstractV
         names_type(mod, replaced, type, candidate, naming.imports, variables) || continue
         text, used = replaced, candidate
     end
-    imports = Module[root for root in naming.imports if occursin(Regex("(?<![\\w.])\\Q$(nameof(root))\\E\\."), text)]
+    imports = let text = text
+        Module[root for root in naming.imports if occursin(Regex("(?<![\\w.])\\Q$(nameof(root))\\E\\."), text)]
+    end
     return (text = text, imports = imports, aliases = used)
 end
 

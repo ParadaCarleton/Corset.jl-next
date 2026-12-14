@@ -245,8 +245,8 @@ function converts_opened(@nospecialize(type::Type), grown::Base.IdSet{Core.TypeN
     match.method.module === Base && type isa DataType || return true
     if type.name === Tuple.name
         return all(type.parameters) do parameter
-            element = Base.unwrapva(parameter)
-            element isa TypeVar || (element isa Type && converts_opened(element, grown, declared, world))
+            member = Base.unwrapva(parameter)
+            member isa TypeVar || (member isa Type && converts_opened(member, grown, declared, world))
         end
     end
     if type.name in (Base.unwrap_unionall(Array).name, Base.unwrap_unionall(AbstractArray).name, NAMED_TUPLE)
@@ -354,11 +354,11 @@ function annotation_units(package::PackageFacts, grown::Base.IdSet{Core.TypeName
         end
         bindings = get(locals, definition, no_locals)
         visit_annotations(definition, 0) do node
-            parts = children_of(node)
-            annotation = last(parts)
+            annotated = children_of(node)
+            annotation = last(annotated)
             annotation in seen && return nothing
             reads_annotation_local(site.file, annotation, bindings) && return nothing
-            length(parts) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown, site.method.sig, package.world) && return nothing
+            length(annotated) == 2 && converting_annotation(node) && converts_grown(mod, site.file, annotation, variables, grown, site.method.sig, package.world) && return nothing
             add!(mod, site.file, annotation, variables)
         end
     end
