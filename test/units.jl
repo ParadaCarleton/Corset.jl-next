@@ -132,6 +132,8 @@ end
     @test isnothing(Facts.module_scope(Facts.include_sites([custom_file, parts[2]]), [custom], parts[2], 1))
     local_include = Corset.Syntax.parse_file("/p/main.jl", "module Main2\nlet include = identity\ninclude(\"part.jl\")\nend\nend\n", Role.package)
     @test isnothing(Facts.module_scope(Facts.include_sites([local_include, parts[2]]), [standard], parts[2], 1))
+    other_load = Corset.Syntax.parse_file("/p/other.jl", "Base.include(Other, \"part.jl\")\n", Role.package)
+    @test isnothing(Facts.module_scope(Facts.include_sites([parts; other_load]), [standard], parts[2], 1))
     # An unindexed include may still run the other file in the import's module.
     qualified_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nBase.include(@__MODULE__, \"part.jl\")\nend\n"
     qualified = Corset.Syntax.parse_file("f.jl", qualified_code, Role.package)

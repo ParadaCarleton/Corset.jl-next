@@ -453,15 +453,21 @@ function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
 end
 
 """
-Bare `include(path)` calls of `files` by target path: each runs target file in module around call. `Base.include`,
-Revise `includet` and include with module or mapping argument run file elsewhere: index skips them.
+Index bare `include(path)` calls by target path. Exclude targets with another known call through a different include form.
 """
 function include_sites(files::AbstractVector{SyntaxFile})::Dict{String, Vector{IncludeSite}}
-    includes = Dict{String, Vector{IncludeSite}}()
+    includes, uncertain = Dict{String, Vector{IncludeSite}}(), Set{String}()
     for file in files, call in include_calls(file)
         parts, target = children_of(call), include_target(file, call)
-        (isnothing(target) || length(parts) != 2 || kind_name(parts[1]) != "Identifier" || source(file, parts[1]) != "include") && continue
+        isnothing(target) && continue
+        if length(parts) != 2 || kind_name(parts[1]) != "Identifier" || source(file, parts[1]) != "include"
+            push!(uncertain, target)
+            continue
+        end
         push!(get!(Vector{IncludeSite}, includes, target), (file = file, call = call))
+    end
+    for target in uncertain
+        delete!(includes, target)
     end
     return includes
 end
