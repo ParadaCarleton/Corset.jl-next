@@ -33,8 +33,16 @@ of `type`; `ordered_variables` puts them in parameter order, so text reads `Pair
 function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Any
     names_grown(type, grown) || return type
     if type isa UnionAll
-        variable = TypeVar(type.var.name, opened_grown(type.var.lb, grown), opened_grown(type.var.ub, grown))
-        return ordered_variables(UnionAll(variable, opened_grown(type{variable}, grown)))
+        binders, body = TypeVar[], type
+        while body isa UnionAll
+            original = body.var
+            lower, upper = opened_grown(original.lb, grown), opened_grown(original.ub, grown)
+            variable = lower === original.lb && upper === original.ub ? original : TypeVar(original.name, lower, upper)
+            push!(binders, variable)
+            body = variable === original ? body.body : body{variable}
+        end
+        opened = foldr(UnionAll, binders; init = opened_grown(body, grown))
+        return opened isa UnionAll ? ordered_variables(opened) : opened
     end
     type isa Union && return Union{opened_grown(type.a, grown), opened_grown(type.b, grown)}
     Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{opened_grown(type.T, grown), type.N} : Vararg{opened_grown(type.T, grown)}
