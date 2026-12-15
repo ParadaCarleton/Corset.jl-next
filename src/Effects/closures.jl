@@ -1,9 +1,10 @@
 # Package closures a call can invoke, and writes of their bodies (`effects.md`, Writes, source 5).
 
+using ConcreteStructs: @concrete
 """Package closure that IR operand holds: its type, and operands its `new` statement captures, by field position."""
-struct HeldClosure
-    type::DataType
-    captures::Vector{Any}
+@concrete struct HeldClosure
+    type <: Type
+    captures <: AbstractVector{Any}
 end
 
 """
@@ -95,7 +96,7 @@ end
 Captured fields of closure `type` that its methods in `world` write, by field position: `!` call or builtin store on
 captured field or below it, in lowered code. Lowered code has no types: callable skip reads constant callees.
 """
-function closure_writes(type::DataType, world::UInt)::Vector{ClosureWrite}
+function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
     found = ClosureWrite[]
     # `methods(type)` lists constructors; call methods match call signature of closure instance.
     matches = Base._methods_by_ftype(Tuple{type, Vararg{Any}}, -1, world)
@@ -128,7 +129,7 @@ One scan of lowered `code` of closure `type`: grows captured fields of each stat
 (`slots`), counts assignments of each local, adds captured fields of each written operand to `written`, and adds global
 binding written operand names to `globals`.
 """
-function closure_scan!(code::Core.CodeInfo, type::DataType, captured::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, slots::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, assignments::AbstractDict{<:Integer, <:Integer}, written::AbstractVector{<:AbstractSet{<:Integer}}, globals::AbstractSet{GlobalRef})::Nothing
+function closure_scan!(code::Core.CodeInfo, type::Type, captured::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, slots::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, assignments::AbstractDict{<:Integer, <:Integer}, written::AbstractVector{<:AbstractSet{<:Integer}}, globals::AbstractSet{GlobalRef})::Nothing
     for (index, statement) in enumerate(code.code)
         # Local that holds captured field: `out = self.out` before `push!(out, x)`. Scan ignores flow, so it never clears.
         assigned = statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber ? statement.args[1]::Core.SlotNumber : nothing
@@ -161,7 +162,7 @@ end
 Captured fields of closure `type` that lowered `expression` of `code` holds: load from closure or below captured
 field, statement in `captured`, or local in `slots`.
 """
-function held_fields(code::Core.CodeInfo, type::DataType, captured::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, slots::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, @nospecialize(expression::Any))::Set{Int}
+function held_fields(code::Core.CodeInfo, type::Type, captured::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, slots::AbstractDict{<:Integer, <:AbstractSet{<:Integer}}, @nospecialize(expression::Any))::Set{Int}
     expression isa Expr || return captured_source(captured, slots, expression)
     expression.head === :call || return Set{Int}()
     length(expression.args) >= 2 || return Set{Int}()
@@ -207,7 +208,7 @@ function lowered_constant(code::Core.CodeInfo, @nospecialize(operand::Any))::Any
 end
 
 """Position of field of closure `type` that lowered field operand `name` names; `nothing` for other operand."""
-function captured_field(type::DataType, @nospecialize(name::Any))::Union{Nothing, Int}
+function captured_field(type::Type, @nospecialize(name::Any))::Union{Nothing, Int}
     name isa QuoteNode && (name = name.value)
     name isa Symbol || return nothing
     position = findfirst(==(name), fieldnames(type))

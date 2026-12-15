@@ -1,6 +1,9 @@
 """Hold counts by origin and resource during release balance; absent key holds exact 0."""
 const Counts = Dict{Tuple{Origin.Type, Resource.T}, HoldCount}
 
+"""Wide form of `Counts` for argument annotations."""
+const AbstractCounts = AbstractDict{Tuple{Origin.Type, Resource.T}, HoldCount}
+
 """Blind spot cause of hold Corset cannot count: resource operand with other targets, or `trylock`."""
 const RELEASE_PATTERN = "release pattern"
 
@@ -37,7 +40,7 @@ function join_hold(first::HoldCount, second::HoldCount)::HoldCount
 end
 
 """Set hold of `key` in `state`; exact 0 leaves it absent."""
-function set_hold!(state::Counts, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount)::Nothing
+function set_hold!(state::AbstractCounts, key::Tuple{Origin.Type, Resource.T}, hold::HoldCount)::Nothing
     if balanced(hold)
         delete!(state, key)
     else
@@ -126,7 +129,7 @@ end
 Hold changes of dispatched call `index` with `operands` to one `variant` at normal return and at throw. Call that
 leaves callback record for caller (`deferred`) leaves its changes there too.
 """
-function variant_changes!(flow::Flow, index::Integer, operands::AbstractVector{Operand.Type}, variant::Variant, defers::Bool, callees::Callees)::Tuple{Counts, Counts}
+function variant_changes!(flow::Flow, index::Integer, operands::AbstractVector{Operand.Type}, variant::AbstractVariant, defers::Bool, callees::Callees)::Tuple{Counts, Counts}
     summary, method = summary!(callees, variant), first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     defers && deferred(arguments) && return (Counts(), Counts())
@@ -223,7 +226,7 @@ function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
 end
 
 """Join `path` into entry of `block`; queue block in `pending` when its entry changes."""
-function flow_into!(entries::AbstractVector{<:AbstractVector{Path}}, pending::BitSet, block::Integer, path::Path)::Nothing
+function flow_into!(entries::AbstractVector{<:AbstractVector{Path}}, pending::AbstractSet{Int64}, block::Integer, path::Path)::Nothing
     Base.require_one_based_indexing(entries)
     add_path!(entries[block], path) && push!(pending, block)
     return nothing
@@ -304,6 +307,6 @@ function balance!(flow::Flow, callees::Callees)::Tuple{Counts, Counts, Dict{Tupl
 end
 
 """Hold counts of `counts` on nodes caller can see: fresh origin counts only when it escapes (`escaping`)."""
-function exported_holds(counts::Counts, exported::AbstractSet{Origin.Type})::HoldCounts
+function exported_holds(counts::AbstractCounts, exported::AbstractSet{Origin.Type})::HoldCounts
     return HoldCounts((node_of(origin), resource) => hold for ((origin, resource), hold) in counts if !fresh_origin(origin) || origin in exported)
 end

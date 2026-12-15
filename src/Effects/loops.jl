@@ -94,7 +94,7 @@ Writing function name and confidence of write at statement `index` to loop `coll
 `nothing` confidence for write through unknown place (blind spot). `nothing` when statement writes no collection place,
 replaces array element, or deletes from `DELETION_SAFE` collection.
 """
-function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), sources::Base.IdSet{Any})::Union{Nothing, Tuple{String, Union{Nothing, Confidence.T}}}
+function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), sources::AbstractSet{Any})::Union{Nothing, Tuple{String, Union{Nothing, Confidence.T}}}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing

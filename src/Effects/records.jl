@@ -1,7 +1,13 @@
+using ConcreteStructs: @concrete
 using ..Cache: Cache, Frame, deserialized, framed
 
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
-const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallFact}}
+const UnitCalls = Vector{<:Pair{Tuple{Int64, Span}, <:CallFact}}
+
+"""Wide form of `UnitCalls` for argument annotations."""
+const AbstractUnitCalls = AbstractVector{<:Pair{<:Tuple{Integer, Span}, <:CallFact}}
+
+(::Type{UnitCalls})(arguments::Any...; keywords...)::UnitCalls = (Vector{Pair{Tuple{Int64, Span}, CallFact}})(arguments...; keywords...)
 
 """
 Effects of one unit for facts of its method (`effects.md`, Units and IR): accesses with cause spans, result aliases,
@@ -9,32 +15,34 @@ holds throws skip, call facts, loop writes (F48), self-alias calls (F50), statef
 whether return gives new value (`new_result`, `returns_new`), and span of first stand-in cut (`nothing`: none). Unit that always throws on stand-ins gives no verdict (`verdict` false), only its
 blind spot. Method store entry of unit keeps record (`record_bytes`), so stored unit needs no typed code.
 """
-struct UnitEffects
+@concrete struct UnitEffects
     verdict::Bool
-    writes::Vector{Access}
-    reads::Vector{Access}
-    aliases::Vector{Place.Type}
-    unguarded::Vector{UnguardedHold}
-    calls::UnitCalls
-    loop_writes::Vector{LoopWrite}
-    self_aliases::Vector{SelfAlias}
-    stateful_reuses::Vector{StatefulReuse}
-    indices::IndexFacts
-    arrays::Vector{ArrayLife}
-    spots::Vector{BlindSpot}
+    writes <: AbstractVector{<:Access}
+    reads <: AbstractVector{<:Access}
+    aliases <: AbstractVector{Place.Type}
+    unguarded <: AbstractVector{UnguardedHold}
+    calls <: AbstractVector{<:Pair{<:Tuple{Integer, Span}, <:CallFact}}
+    loop_writes <: AbstractVector{<:LoopWrite}
+    self_aliases <: AbstractVector{<:SelfAlias}
+    stateful_reuses <: AbstractVector{<:StatefulReuse}
+    indices <: IndexFacts
+    arrays <: AbstractVector{<:ArrayLife}
+    spots <: AbstractVector{<:BlindSpot}
     effect_free::Bool
     new_result::Bool
     cut::Union{Nothing, Span}
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitEffects, calls::UnitCalls)::UnitEffects = UnitEffects((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitEffects))...)
+with_calls(record::UnitEffects, calls::AbstractUnitCalls)::UnitEffects = UnitEffects((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitEffects))...)
 
 """`fact` with callee `callee`."""
 with_callee(fact::CallFact, callee::Callee.Type)::CallFact = CallFact((name === :callee ? callee : getfield(fact, name) for name in fieldnames(CallFact))...)
 
 """Call facts of unit as method store keeps them: fact with open callee, and its callee (`stored_callee`)."""
-const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallFact, Any}}
+const StoredCalls = Vector{<:Tuple{Tuple{Int64, Span}, CallFact, Any}}
+
+(::Type{StoredCalls})(arguments::Any...; keywords...)::StoredCalls = (Vector{Tuple{Tuple{Int64, Span}, CallFact, Any}})(arguments...; keywords...)
 
 """
 Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`), spans counted from `frame`;
@@ -72,14 +80,14 @@ end
 Kept record of each `stored` unit (`unit_record!`), in order. Decoding runs on all threads at once, one chunk per
 thread. Each chunk has own `MethodLookup` of `world` and `roots`, so tasks share no lookup.
 """
-function stored_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt, roots::Cache.Roots)::Vector{KeptRecord}
+function stored_records(stored::AbstractVector{<:Inference.StoredUnit}, world::Integer, roots::AbstractDict{Base.PkgId, Module})::Vector{KeptRecord}
     size = max(1, cld(length(stored), Threads.nthreads(:default)))
     tasks = [spawn(() -> chunk_records(stored[chunk], world, roots)) for chunk in Iterators.partition(eachindex(stored), size)]
-    return KeptRecord[record for task in tasks for record in fetch(task)::Vector{KeptRecord}]
+    return KeptRecord[record for task in tasks for record in fetch(task)::Vector{<:KeptRecord}]
 end
 
 """Kept record of each `stored` unit (`unit_record!`), in order; one `MethodLookup` of `world` and `roots` finds callees of all."""
-function chunk_records(stored::AbstractVector{Inference.StoredUnit}, world::UInt, roots::Cache.Roots)::Vector{KeptRecord}
+function chunk_records(stored::AbstractVector{<:Inference.StoredUnit}, world::Integer, roots::Cache.Roots)::Vector{KeptRecord}
     lookup = Summaries.MethodLookup(world, roots)
     return KeptRecord[unit_record!(unit.effects, lookup, unit.frame) for unit in stored]
 end

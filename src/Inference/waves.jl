@@ -1,5 +1,6 @@
 # Inference job waves: step of each queued signature, and jobs that infer on all threads at once.
 
+using ConcreteStructs: @concrete
 using ..Timings: spawn
 
 """
@@ -16,7 +17,7 @@ Step for method of `site` on `call_signature`, with store key and unit store `ru
 without record that run needs `effects` infers again. Marks signature seen and counts it. Calls can reach one method with ever new types
 (`f(x) = f((x,))`), so reached signatures stop at limit.
 """
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, StoreRuntime}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
+function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, Salsa.Runtime{<:StoreContext, var"#s1"} where var"#s1"<:Salsa.AbstractSalsaStorage}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
     method = site.method
     (method, call_signature) in seen && return Step.seen, "", nothing
     push!(seen, (method, call_signature))
@@ -33,18 +34,18 @@ end
 Inference `output` of wave job with verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
 (`endless_verdict`), each with compiler edges. Struct has one concrete type with or without `endless` verdict.
 """
-struct JobOutput
-    output::Output
-    verdicts::Vector{CallVerdict}
-    verdict_edges::Vector{Any}
+@concrete struct JobOutput
+    output <: Output
+    verdicts <: AbstractVector{<:CallVerdict}
+    verdict_edges <: AbstractVector{Any}
     endless::Union{Nothing, Confidence.T}
-    endless_edges::Vector{Any}
+    endless_edges <: AbstractVector{Any}
 end
 
 """Output of one wave job (`nothing` when inference gives no code) and seconds job took on its thread."""
-struct TimedJob
-    output::Union{Nothing, JobOutput}
-    seconds::Float64
+@concrete struct TimedJob
+    output <: Union{Nothing, JobOutput}
+    seconds <: Real
 end
 
 """
@@ -52,7 +53,7 @@ end
 (`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
 Others run on all threads at once; `helpers` caches throw-helper verdicts across them (`HelperVerdicts`), and package `files` decide own calls.
 """
-function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{TimedJob}
+function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, <:SyntaxFile})::Vector{TimedJob}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
     single = Dict{Int, TimedJob}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
@@ -65,7 +66,7 @@ end
 (`endless_verdict`), between start and finish records of store `key` in crash `journal`, with seconds it took;
 `alone` when no other inference runs beside it.
 """
-function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::TimedJob
+function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, <:SyntaxFile}, method::Method, signature::Type, key::AbstractString, alone::Bool)::TimedJob
     start = time_ns()
     isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
     result = infer(method, signature)

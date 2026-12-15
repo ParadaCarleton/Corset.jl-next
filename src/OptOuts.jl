@@ -22,7 +22,7 @@ const NAME = Symbol("opt-out")
 const SOURCE = "opt-out check, always on"
 
 """Problem finding at comment `bytes` of `file`."""
-problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
+problem(file::SyntaxFile, bytes::AbstractVector{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
     NAME, kind, Confidence.definite, message, Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
     Label[], why, Facts.manual_fix(fix),
 )
@@ -30,8 +30,14 @@ problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::St
 """File and rule whose opt-outs share one interval tree."""
 const OptOutKey = @NamedTuple{file::String, rule::Symbol}
 
+"""Wide form of `OptOutKey` for argument annotations."""
+const AbstractOptOutKey = NamedTuple{(:file, :rule), <:Tuple{AbstractString, Symbol}}
+
 """Interval tree of scopes with opt-out positions in comment order."""
 const ScopeTree = IntervalTree{Int, IntervalValue{Int, Int}}
+
+"""Wide form of `ScopeTree` for argument annotations."""
+const AbstractScopeTree = IntervalTree{<:Integer, <:IntervalTrees.AbstractInterval{<:Integer}}
 
 """Index of opt-out scopes by file and rule."""
 const OptOutIndex = Dict{OptOutKey, ScopeTree}
@@ -43,7 +49,7 @@ const UsedOptOut = @NamedTuple{file::String, comment::UnitRange{Int}, rule::Symb
 Index `optouts` by file and rule. Keep first directive for each repeated scope.
 Skip empty scopes.
 """
-function opt_out_index(optouts::AbstractDict{<:AbstractString, <:AbstractVector{OptOut}})::OptOutIndex
+function opt_out_index(optouts::AbstractDict{<:AbstractString, <:AbstractVector{<:OptOut}})::OptOutIndex
     intervals = Dict{OptOutKey, Vector{IntervalValue{Int, Int}}}()
     for (path, listed) in optouts, (position, optout) in enumerate(listed), rule in optout.rules
         isempty(optout.scope) && continue
@@ -55,14 +61,14 @@ function opt_out_index(optouts::AbstractDict{<:AbstractString, <:AbstractVector{
 end
 
 """Iterator over scopes meeting `bytes`, or `nothing` for empty query or absent tree."""
-function intersecting_scopes(index::AbstractDict{OptOutKey, ScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Union{Nothing, IntervalTrees.IntervalIntersectionIterator}
+function intersecting_scopes(index::AbstractDict{<:AbstractOptOutKey, <:AbstractScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Union{Nothing, IntervalTrees.IntervalIntersectionIterator}
     isempty(bytes) && return nothing
     tree = get(index, (file = file, rule = rule), nothing)
     return isnothing(tree) ? nothing : intersect(tree, Int(first(bytes)), Int(last(bytes)))
 end
 
 """Position in comment order of first opt-out meeting `bytes`, or `nothing` on miss."""
-function first_covering(index::AbstractDict{OptOutKey, ScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Union{Nothing, Int}
+function first_covering(index::AbstractDict{<:AbstractOptOutKey, <:AbstractScopeTree}, file::AbstractString, rule::Symbol, bytes::AbstractUnitRange{<:Integer})::Union{Nothing, Int}
     scopes = intersecting_scopes(index, file, rule, bytes)
     isnothing(scopes) && return nothing
     first_position = typemax(Int)
@@ -76,7 +82,7 @@ end
 `finding` with manual fix when opt-out covers its main edits (opt-outs in `index`). Fix can carry edits of other findings.
 Opt-out that covers repair unit drops unit: waived holder keeps declared types, and its constructor converts.
 """
-function guarded(finding::Finding, index::AbstractDict{OptOutKey, ScopeTree})::Finding
+function guarded(finding::Finding, index::AbstractDict{<:AbstractOptOutKey, <:AbstractScopeTree})::Finding
     fix = finding.fix
     (isnothing(fix) || fix.tier == Tier.manual) && return finding
     function kept_code(edit::Facts.Edit, rules::AbstractVector{Symbol})::Bool
@@ -102,7 +108,7 @@ end
 Findings no opt-out covers, each fix `guarded`, and problems: bad comments plus opt-out rules that suppressed nothing.
 `known` holds rule names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
 """
-function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
+function apply(facts::FactSet, findings::AbstractVector{<:Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
     problems = Finding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files, read in file.opt_outs

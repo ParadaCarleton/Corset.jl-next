@@ -1,13 +1,14 @@
 # Opt-out comments as syntax stage reads them; `OptOuts` checks rule names and applies them to findings.
 
+using ConcreteStructs: @concrete
 """
 Parsed opt-out directive (`opt_out_reads`). Store rule names, comment bytes and scope bytes.
 Opt-out check (`OptOuts.apply`) validates rule names.
 """
-struct OptOut
-    rules::Vector{Symbol}
-    comment::UnitRange{Int}
-    scope::UnitRange{Int}
+@concrete struct OptOut
+    rules <: AbstractVector{Symbol}
+    comment <: AbstractVector{<:Integer}
+    scope <: AbstractVector{<:Integer}
 end
 
 """Problem with Corset comment. `rules` holds names from misplaced directive."""
@@ -39,7 +40,7 @@ struct CodeLayout
 end
 
 """Layout of `text` with `comments` and both node indexes."""
-function CodeLayout(text::AbstractString, comments::AbstractVector{<:AbstractUnitRange{<:Integer}}, forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::CodeLayout
+function CodeLayout(text::AbstractString, comments::AbstractVector{<:AbstractUnitRange{<:Integer}}, forms::AbstractDict{Kind, <:AbstractVector{<:JuliaSyntax.AbstractSyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{<:JuliaSyntax.AbstractSyntaxNode}})::CodeLayout
     source = String(text)
     code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(source))
     foreach(comment -> code[comment] .= false, comments)

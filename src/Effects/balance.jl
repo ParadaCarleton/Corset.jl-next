@@ -1,28 +1,34 @@
 # Release balance of name tier (`effects.md`, Release balance): hold counts per resource over paths of one unit.
 
+using ConcreteStructs: @concrete
 """
 Resource of hold: caller place that holds it, or IR statement of value that names it (`open` result, local lock); and
 its kind: lock or `Semaphore` slot (`synchronization`), or file (`io`).
 """
 const Resource = Tuple{Union{Place.Type, Int}, EffectKind.T}
 
+"""Wide form of `Resource` for argument annotations."""
+const AbstractResource = Tuple{Union{Integer, Place.Type}, EffectKind.T}
+
 """
 Hold count of resource on one path: `count`, `nothing` when unknown; upper bound `most` (`count` when exact, `nothing`
 when unbounded); IR statement of acquire that started hold.
 """
-struct Hold
-    count::Union{Nothing, Int}
-    most::Union{Nothing, Int}
-    acquire::Int
+@concrete struct Hold
+    count <: Union{Nothing, Integer}
+    most <: Union{Nothing, Integer}
+    acquire <: Integer
 end
 
 """Hold counts by resource on one path; absent resource holds exact 0."""
-const Counts = Dict{Resource, Hold}
+const Counts = Dict{Tuple{Union{Int64, Place.Type}, EffectKind.T}, <:Hold}
+
+(::Type{Counts})(arguments::Any...; keywords...)::Counts = (Dict{Tuple{Union{Int64, Place.Type}, EffectKind.T}, Hold})(arguments...; keywords...)
 
 """Change of call to hold of `resource`: `step` of count, or `nothing` when count becomes unknown."""
-struct HoldChange
-    resource::Resource
-    step::Union{Nothing, Int}
+@concrete struct HoldChange
+    resource <: Tuple{Union{Integer, Place.Type}, EffectKind.T}
+    step <: Union{Nothing, Integer}
 end
 
 """Acquire and release functions of one operand, by function: kind of resource, then step of count."""
@@ -40,10 +46,10 @@ conditions that join dropped, and `blurred`. `l && lock(x); …; l && unlock(x)`
 Branch on dropped condition can pair counts of one joined path with side of other, so path becomes `blurred`: its
 facts are `possible`.
 """
-struct Path
-    counts::Counts
-    conditions::Dict{Any, Bool}
-    dropped::Set{Any}
+@concrete struct Path
+    counts <: AbstractDict{<:Tuple{Union{Integer, Place.Type}, EffectKind.T}, <:Hold}
+    conditions <: AbstractDict{Any, Bool}
+    dropped <: AbstractSet{Any}
     blurred::Bool
 end
 
@@ -136,9 +142,9 @@ end
 Roots that can hold fresh resource value, and statements where caller-visible root (argument, global, value with place)
 takes it: code elsewhere can reach value after them, so package call they can run before can release it.
 """
-struct ValueReach
-    holders::Set{Any}
-    escapes::BitSet
+@concrete struct ValueReach
+    holders <: AbstractSet{Any}
+    escapes <: AbstractSet{<:Integer}
 end
 
 """Reach of fresh resource values of one walk, kept per value; `users` of each root, built on first use, serve all."""
@@ -205,7 +211,7 @@ end
 Whether IR `operand` of `walk` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
 `reach`), or caller place at or above resource place, or above place of resource value (`locks` reaches `locks[1]`).
 """
-function reaches(walk::Walk, @nospecialize(operand::Any), resource::Resource, reach::Reaches)::Bool
+function reaches(walk::Walk, @nospecialize(operand::Any), resource::AbstractResource, reach::Reaches)::Bool
     identity = first(resource)
     identity isa Int && resource_root(walk, operand) in value_reach!(reach, walk, identity).holders && return true
     targets = identity isa Int ? walk.values[identity].places : Set{Place.Type}([identity])
@@ -301,7 +307,7 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
 end
 
 """Make count of `resource` in `counts` unknown, if path holds it. Code it calls can only release, so bound stays."""
-function forget!(counts::Counts, resource::Resource)::Nothing
+function forget!(counts::AbstractDict{Tuple{Union{Int64, Place.Type}, EffectKind.T}, <:Hold}, resource::AbstractResource)::Nothing
     hold = get(counts, resource, nothing)
     isnothing(hold) || (counts[resource] = Hold(nothing, hold.most, hold.acquire))
     return nothing
@@ -312,7 +318,7 @@ Apply `change` of statement `index` to `counts`: exact sum, unknown step gives u
 release of free resource throws and leaves it free, so bound 0 frees resource. Release of resource path does not
 hold may release any hold of its kind, so those counts become unknown.
 """
-function apply_change!(counts::Counts, change::HoldChange, index::Integer)::Nothing
+function apply_change!(counts::AbstractDict{Tuple{Union{Int64, Place.Type}, EffectKind.T}, <:Hold}, change::HoldChange, index::Integer)::Nothing
     (; resource, step) = change
     old = get(counts, resource, nothing)
     if isnothing(old) && something(step, 0) < 0
@@ -334,7 +340,7 @@ end
 Join of hold counts `first` and `second`: equal exact counts stay, else unknown; earlier acquire stays. Bound is
 larger bound of both, unless it passes bound of unknown side: count that grows round loop gets none.
 """
-function join_counts(first::Counts, second::Counts)::Counts
+function join_counts(first::AbstractDict{<:Tuple{Union{Integer, Place.Type}, EffectKind.T}, <:Hold}, second::AbstractDict{<:Tuple{Union{Integer, Place.Type}, EffectKind.T}, <:Hold})::Counts
     found = Counts()
     for resource in union(keys(first), keys(second))
         left, right = get(first, resource, nothing), get(second, resource, nothing)
@@ -355,7 +361,7 @@ agreed(first::AbstractDict{Any, Bool}, second::AbstractDict{Any, Bool})::Dict{An
 Join `path` into `paths`: path with equal counts and blur keeps conditions both agree on, and drops others (`Path`);
 past `PATH_LIMIT` paths, all join into one (`joined_path`). Return whether `paths` changed.
 """
-function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
+function add_path!(paths::AbstractVector{<:Path}, path::Path)::Bool
     at = findfirst(existing -> existing.counts == path.counts && existing.blurred == path.blurred, paths)
     if isnothing(at)
         push!(paths, copy_path(path))
@@ -375,7 +381,7 @@ function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
 end
 
 """One path for all `paths`: joined counts, conditions all agree on; conditions some path knew or dropped stay dropped."""
-function joined_path(paths::AbstractVector{Path})::Path
+function joined_path(paths::AbstractVector{<:Path})::Path
     conditions, dropped = mapreduce(path -> path.conditions, agreed, paths), Set{Any}()
     # Typed loop: `union` of splatted key sets iterates abstract sets, which package methods invalidate.
     for path in paths, known in (keys(path.conditions), path.dropped), condition in known

@@ -1,5 +1,6 @@
 # Method store on Salsa.jl: lazy inputs digest package code; unit queries keep entries that run made and read inputs they name.
 
+using ConcreteStructs: @concrete
 using Salsa: Salsa, @declare_input, @derived
 using Printf: @sprintf
 
@@ -14,9 +15,9 @@ gave equal summary (`same`) or other one (`changed`). Unit without store entry i
 Units of one store run by `Outcome`, and seconds their inference took: job on its thread plus merge. Units of `same`
 bound what early cutoff can skip (`incremental.md`).
 """
-struct Tally
-    units::Dict{Outcome.T, Int}
-    seconds::Dict{Outcome.T, Float64}
+@concrete struct Tally
+    units <: AbstractDict{Outcome.T, <:Integer}
+    seconds <: AbstractDict{Outcome.T, <:Real}
 end
 
 """Tally with no units."""
@@ -42,21 +43,23 @@ entries this run made, with method id, by store key: inference entry (`fresh`) a
 counts units of run that request asks for it (`StoreRequest`), else `nothing`. Run reads and writes context from one
 task: inputs, `kept_unit!` and `keep_summary!` run outside inference threads.
 """
-struct StoreContext
-    memo::StoreMemo
-    index::Dict{String, Method}
-    files::Dict{String, SyntaxFile}
-    hashes::Dict{String, String}
-    lines::Dict{String, Package.Lines}
-    sites::Dict{Method, MethodSite}
-    journal::Union{Nothing, Journal}
-    fresh::Dict{String, Tuple{String, Entry}}
-    records::Dict{String, Tuple{String, Entry}}
-    tally::Union{Nothing, Tally}
+@concrete struct StoreContext
+    memo <: StoreMemo
+    index <: AbstractDict{<:AbstractString, Method}
+    files <: AbstractDict{<:AbstractString, <:SyntaxFile}
+    hashes <: AbstractDict{<:AbstractString, <:AbstractString}
+    lines <: AbstractDict{<:AbstractString, Package.Lines}
+    sites <: AbstractDict{Method, <:MethodSite}
+    journal <: Union{Nothing, Journal}
+    fresh <: AbstractDict{<:AbstractString, <:Tuple{AbstractString, Entry}}
+    records <: AbstractDict{<:AbstractString, <:Tuple{AbstractString, Entry}}
+    tally <: Union{Nothing, Tally}
 end
 
 """Salsa runtime of method store: inputs and unit queries below, `StoreContext` of run."""
-const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
+const StoreRuntime = Salsa.Runtime{<:StoreContext, Salsa._DefaultSalsaStorage.DefaultStorage}
+
+(::Type{StoreRuntime})(arguments::Any...; keywords...)::StoreRuntime = (Salsa.Runtime{StoreContext, Salsa._DefaultSalsaStorage.DefaultStorage})(arguments...; keywords...)
 
 """
 Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), whether run
@@ -64,10 +67,10 @@ needs effects record of each stored unit, real project `root` that store paths c
 run counts units (`Tally`). Unit without record infers again, so `effects` stage has its typed code. Count compares
 each saved summary that run infers again, so it costs work in proportion to store.
 """
-struct StoreRequest
-    saved::Union{Nothing, Vector{UInt8}}
+@concrete struct StoreRequest
+    saved <: Union{Nothing, AbstractVector{<:Integer}}
     effects::Bool
-    root::String
+    root <: AbstractString
     tally::Bool
 end
 
@@ -75,13 +78,13 @@ end
 StoreRequest(saved::Union{Nothing, Vector{UInt8}}, effects::Bool, root::String; tally::Bool = false)::StoreRequest = StoreRequest(saved, effects, root, tally)
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
-function method_code_now!(context::StoreContext, id::String)::String
+function method_code_now!(context::StoreContext, id::AbstractString)::String
     method = get(context.index, id, nothing)
     return isnothing(method) ? "" : get!(() -> code_digest(method, context.memo.modules), context.memo.codes, id)
 end
 
 """Meaning of package `name` (`meanings`); `""` when package has none."""
-name_meaning_now(context::StoreContext, name::String)::String = get(context.memo.meanings, name, "")
+name_meaning_now(context::StoreContext, name::AbstractString)::String = get(context.memo.meanings, name, "")
 
 """
 Signature type that `bytes` serialize, package modules from `roots`; `nothing` when this world cannot rebuild it. Edit that deletes or rebinds name in
@@ -100,7 +103,7 @@ Digest of code that generator of package method `id` gives for serialized `signa
 `key` in crash journal; `""` when method is gone, this world cannot rebuild signature or it has no instance, or
 generator crashed earlier run.
 """
-function generated_code_now!(context::StoreContext, key::String, id::String, signature::AbstractVector{UInt8})::String
+function generated_code_now!(context::StoreContext, key::AbstractString, id::AbstractString, signature::AbstractVector{UInt8})::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
     type = stored_signature(signature, context.memo.roots)
@@ -111,13 +114,13 @@ function generated_code_now!(context::StoreContext, key::String, id::String, sig
 end
 
 """Store path (`stored_path`) of analyzed file that defines package method `id`; `""` when method is gone."""
-function method_file_now(context::StoreContext, id::String)::String
+function method_file_now(context::StoreContext, id::AbstractString)::String
     method = get(context.index, id, nothing)
     return isnothing(method) ? "" : stored_path(string(method.file), context.memo.root)
 end
 
 """Digest of lines of package method `id` (`region`); `""` when method is gone or has no lines."""
-function method_text_now!(context::StoreContext, id::String)::String
+function method_text_now!(context::StoreContext, id::AbstractString)::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
     file = context.files[string(method.file)]
@@ -160,7 +163,7 @@ function read_inputs!(rt::StoreRuntime, id::String, entry::Entry)::Nothing
 end
 
 """Method id and entry of `entries` under store `key`; throw when run made none, since query reads entry run made."""
-made_entry(entries::AbstractDict{String, Tuple{String, Entry}}, key::String, what::String)::Tuple{String, Entry} =
+made_entry(entries::AbstractDict{<:AbstractString, <:Tuple{AbstractString, Entry}}, key::AbstractString, what::AbstractString)::Tuple{String, Entry} =
     get(() -> error("run made no $what entry of store key $key before query read it"), entries, key)
 
 """
@@ -190,7 +193,7 @@ Context of store run on `package` with analyzed `files` by path, file `hashes` a
 inference shares, crash `journal`, and real project `root` (`StoreMemo`); empty `Tally` when run counts units (`tally`).
 Store reads package methods of `method_index` only.
 """
-function store_context(package::PackageFacts, files::Dict{String, SyntaxFile}, hashes::Dict{String, String}, lines::Dict{String, Package.Lines}, sites::Dict{Method, MethodSite}, journal::Union{Nothing, Journal}, root::String, tally::Bool)::StoreContext
+function store_context(package::PackageFacts, files::Dict{String, <:SyntaxFile}, hashes::AbstractDict{<:AbstractString, <:AbstractString}, lines::AbstractDict{<:AbstractString, Package.Lines}, sites::AbstractDict{Method, <:MethodSite}, journal::Union{Nothing, Journal}, root::String, tally::Bool)::StoreContext
     index = method_index(files, Set(package.modules))
     return StoreContext(StoreMemo(package, index, root), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}(), tally ? Tally() : nothing)
 end
@@ -234,7 +237,7 @@ summaries it infers again with them (`inferred_outcome`); query that infers agai
 function saved_summaries(runtime::StoreRuntime)::Dict{String, Tuple{Source, Vector{UInt8}}}
     _, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(runtime))
     # Barrier: caller infers no `derived_summaries` instance for abstract map (`derived_keys`).
-    return Base.inferencebarrier(derived_summaries)(derived)::Dict{String, Tuple{Source, Vector{UInt8}}}
+    return Base.inferencebarrier(derived_summaries)(derived)::Dict{String, <:Tuple{Source, Vector{UInt8}}}
 end
 
 """Summaries of `unit_summary!` units in `derived` map of `Salsa.Inspect` by store key; callee of barrier (`derived_keys`)."""
@@ -246,7 +249,7 @@ Outcome of unit under store `key` that run inferred, from store `entry` it made 
 `saved` summaries (`saved_summaries`); `record` when store held summary and run needs record alone (`unrecorded`).
 Equal summary is `isequal`, as Salsa backdates value.
 """
-function inferred_outcome(saved::AbstractDict{String, <:Tuple{Source, AbstractVector{UInt8}}}, key::String, entry::Union{Nothing, Entry}, unrecorded::Bool)::Outcome.T
+function inferred_outcome(saved::AbstractDict{<:AbstractString, <:Tuple{Source, AbstractVector{<:Integer}}}, key::AbstractString, entry::Union{Nothing, Entry}, unrecorded::Bool)::Outcome.T
     isnothing(entry) && return Outcome.entryless
     unrecorded && return Outcome.record
     old = get(saved, key, nothing)
@@ -261,7 +264,7 @@ const Kept = Tuple{Source, Vector{UInt8}, Vector{UInt8}}
 Summary and effects record (empty without one) that store `runtime` keeps of unit under store `key` (`Kept`);
 `nothing` when summary does not hold. Check of record keeps it for later effects run (`Salsa.sweep!`).
 """
-function kept_unit!(runtime::StoreRuntime, key::String)::Union{Nothing, Kept}
+function kept_unit!(runtime::(Salsa.Runtime{<:StoreContext, var"#s1"} where var"#s1"<:Salsa.AbstractSalsaStorage), key::AbstractString)::Union{Nothing, Kept}
     # Barriers: Salsa hashes abstract keys, so later `hash` methods invalidate `valid_value`, not this function.
     summary = Base.inferencebarrier(Salsa.valid_value)(unit_summary!, runtime, key)
     isnothing(summary) && return nothing
@@ -272,14 +275,14 @@ function kept_unit!(runtime::StoreRuntime, key::String)::Union{Nothing, Kept}
 end
 
 """Keep inference `entry` of unit of method `id` under store `key` in `runtime` (`unit_summary!`)."""
-function keep_summary!(runtime::StoreRuntime, key::String, id::String, entry::Entry)::Nothing
+function keep_summary!(runtime::StoreRuntime, key::String, id::AbstractString, entry::Entry)::Nothing
     store_context(runtime).fresh[key] = (id, entry)
     unit_summary!(runtime, key)
     return nothing
 end
 
 """Keep effects `entry` of unit of method `id` under store `key` in `runtime` (`effects_record!`); summary must hold."""
-function keep_record!(runtime::StoreRuntime, key::String, id::String, entry::Entry)::Nothing
+function keep_record!(runtime::StoreRuntime, key::String, id::AbstractString, entry::Entry)::Nothing
     isempty(entry.effects) && throw(ArgumentError("effects entry of store key $key holds no record"))
     store_context(runtime).records[key] = (id, entry)
     effects_record!(runtime, key)

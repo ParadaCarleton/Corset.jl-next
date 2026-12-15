@@ -1,7 +1,9 @@
 """Choose files to analyze: package entry files and their include closure, like Cargo targets, or Julia files under directory."""
 module Discovery
 
-using ..Facts: SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Role, ProjectFacts, Extension, TestDeps, ancestors, include_calls, include_target, kind_name, span
+using ConcreteStructs: @concrete
+using JuliaSyntax: JuliaSyntax
+using ..Facts: SyntaxFile, Span, Precision, BlindSpot, Role, ProjectFacts, Extension, TestDeps, ancestors, include_calls, include_target, kind_name, span
 using ..Syntax: parse_file
 using ..Config: ConfigError, parse_toml, project_root
 
@@ -9,11 +11,11 @@ using ..Config: ConfigError, parse_toml, project_root
 Parsed files to analyze, include calls discovery could not follow, entry files Julia loads directly,
 and Project.toml facts of enclosing package (`nothing` outside project with `name`).
 """
-struct Sources
-    files::Vector{SyntaxFile}
-    blind_spots::Vector{BlindSpot}
-    entries::Vector{String}
-    project::Union{Nothing, ProjectFacts}
+@concrete struct Sources
+    files <: AbstractVector{<:SyntaxFile}
+    blind_spots <: AbstractVector{<:BlindSpot}
+    entries <: AbstractVector{<:AbstractString}
+    project <: Union{Nothing, ProjectFacts}
 end
 
 """Script entry files of package, relative to project root; analyzed when present."""
@@ -34,10 +36,10 @@ function discover(path::String; environment::Union{Nothing, String})::Sources
 end
 
 """Table `key` of parsed TOML `data`; empty when absent."""
-table(data::AbstractDict{String, Any}, key::String)::Dict{String, Any} = get(data, key, Dict{String, Any}())::Dict{String, Any}
+table(data::AbstractDict{<:AbstractString, Any}, key::AbstractString)::Dict{String, Any} = get(data, key, Dict{String, Any}())::Dict{String, Any}
 
 """Package identities of dependency table `names` (name to uuid), sorted by name."""
-ids(names::AbstractDict{String, Any})::Vector{Base.PkgId} = [Base.PkgId(Base.UUID(uuid), name) for (name, uuid) in sort!(collect(names); by = first)]
+ids(names::AbstractDict{<:AbstractString, Any})::Vector{Base.PkgId} = [Base.PkgId(Base.UUID(uuid), name) for (name, uuid) in sort!(collect(names); by = first)]
 
 """
 Project.toml facts of package with project root `root`; `nothing` for project without `name`. Manifest of `environment`
@@ -81,7 +83,7 @@ function test_loads(environment::String, uuid::Base.UUID, tests::AbstractVector{
 end
 
 """Trigger names of extension `name` from its `[extensions]` entry `triggers`: one name or list of names."""
-function trigger_names(name::String, triggers::Any)::Vector{String}
+function trigger_names(name::AbstractString, triggers::Any)::Vector{String}
     triggers isa String && return [triggers]
     # TOML parses list of names as `Vector{String}`; empty or mixed list as `Vector{Any}`.
     triggers isa Vector{String} && return triggers
@@ -89,7 +91,7 @@ function trigger_names(name::String, triggers::Any)::Vector{String}
 end
 
 """Extension `name` of package at `root` with trigger names `triggers`, looked up in `known` (`[deps]` and `[weakdeps]`)."""
-function extension(root::String, name::String, triggers::AbstractVector{String}, known::AbstractDict{String, Any})::Extension
+function extension(root::AbstractString, name::String, triggers::AbstractVector{<:AbstractString}, known::AbstractDict{<:AbstractString, Any})::Extension
     unknown = filter(trigger -> !haskey(known, trigger), triggers)
     isempty(unknown) || throw(ConfigError("extension $name names $(join(unknown, ", ")), which [weakdeps] lacks"))
     return Extension(name, extension_file(root, name), [Base.PkgId(Base.UUID(known[trigger]), trigger) for trigger in triggers])
@@ -99,7 +101,7 @@ end
 Where package at `root` with parsed `project` lists test dependencies, and those not in `[deps]`.
 `[targets].test` names come from `[weakdeps]` and `[extras]`; else test/Project.toml `[deps]`, without package itself.
 """
-function test_dependencies(root::String, project::AbstractDict{String, Any})::Tuple{TestDeps.T, Vector{Base.PkgId}}
+function test_dependencies(root::AbstractString, project::AbstractDict{<:AbstractString, Any})::Tuple{TestDeps.T, Vector{Base.PkgId}}
     deps = table(project, "deps")
     if haskey(table(project, "targets"), "test")
         known = merge(table(project, "weakdeps"), table(project, "extras"))
@@ -118,7 +120,7 @@ end
 load(path::String)::SyntaxFile = parse_file(path, read(path, String), role_of(path))
 
 """Role of file at `path`: `package` under `src` or `ext` of project with `name`, which precompiles; else `script`."""
-function role_of(path::String)::Role.T
+function role_of(path::AbstractString)::Role.T
     root = project_root(path)
     (isnothing(root) || !haskey(parse_toml(joinpath(root, "Project.toml")), "name")) && return Role.script
     parts = splitpath(relpath(path, root))
@@ -130,7 +132,7 @@ entry_files(project::ProjectFacts)::Vector{String} =
     [project.entry; [extension.file for extension in project.extensions]; filter(isfile, [joinpath(project.root, script) for script in SCRIPTS])]
 
 """File of extension `name`: `ext/<name>.jl`, else `ext/<name>/<name>.jl`, as Julia loads it."""
-function extension_file(root::String, name::String)::String
+function extension_file(root::AbstractString, name::AbstractString)::String
     flat, nested = joinpath(root, "ext", "$name.jl"), joinpath(root, "ext", name, "$name.jl")
     isfile(flat) && return flat
     isfile(nested) || throw(ConfigError("extension $name has no file ext/$name.jl or ext/$name/$name.jl"))
@@ -169,7 +171,7 @@ end
 `sources` with `loaded` files, which Julia included to load package, and files they include; file outside project root
 becomes blind spot, as cache key leaves it out. Computed include that runs whenever loaded file loads drops its blind spot.
 """
-function resolve(sources::Sources, loaded::AbstractVector{String})::Sources
+function resolve(sources::Sources, loaded::AbstractVector{<:AbstractString})::Sources
     root, known = joinpath((sources.project::ProjectFacts).root, ""), Set{String}(file.path for file in sources.files)
     added = filter(path -> path ∉ known, loaded)
     extended = extend(sources, filter(path -> startswith(path, root), added))
@@ -187,10 +189,10 @@ can skip, as empty loop does; macro can drop its argument. Syntax index skips qu
 const SKIPPING = ("function", "->", "do", "macro", "if", "elseif", "&&", "||", "?", "while", "for", "generator", "try", "macrocall")
 
 """Whether `call` runs whenever its file loads: no function body, branch, loop, `try` or macro call holds it."""
-always_runs(call::SyntaxNode)::Bool = !any(ancestor -> kind_name(ancestor) in SKIPPING, ancestors(call))
+always_runs(call::JuliaSyntax.AbstractSyntaxNode)::Bool = !any(ancestor -> kind_name(ancestor) in SKIPPING, ancestors(call))
 
 """Julia files under `directory`, sorted; skips hidden directories, symbolic links and directories with own Project.toml."""
-function walk_files(directory::String)::Vector{String}
+function walk_files(directory::AbstractString)::Vector{String}
     found = String[]
     for name in sort!(readdir(directory))
         path = joinpath(directory, name)

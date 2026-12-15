@@ -78,7 +78,7 @@ function findings(facts::FactSet)::Vector{Finding}
 end
 
 """Findings for each package call that passes index without proof that it comes from array it indexes in callee."""
-function call_findings(methods::AbstractVector{MethodEffects})::Vector{Finding}
+function call_findings(methods::AbstractVector{<:MethodEffects})::Vector{Finding}
     contracts, found, seen = method_contracts(methods), Finding[], Set{Tuple{Span, Int, Int}}()
     for method in methods, call in method.indices.calls, callee in call.callees, contract in get(contracts, Signature(callee), IndexContract[])
         confidence, key = broken(call, contract), (call.site, contract.index, contract.array)
@@ -106,7 +106,7 @@ Base.:(==)(one::Signature, other::Signature)::Bool = invoke(==, Tuple{Type, Type
 Index contracts of each package method signature, in order found: its own, and those it takes by passing its index
 and array arguments on to call whose method has contract.
 """
-function method_contracts(methods::AbstractVector{MethodEffects})::Dict{Signature, Vector{IndexContract}}
+function method_contracts(methods::AbstractVector{<:MethodEffects})::Dict{Signature, Vector{IndexContract}}
     contracts = Dict{Signature, Vector{IndexContract}}()
     for method in methods
         own = get!(Vector{IndexContract}, contracts, Signature(method.site.method.sig))
@@ -123,7 +123,7 @@ function method_contracts(methods::AbstractVector{MethodEffects})::Dict{Signatur
 end
 
 """Add to `contracts` those each method of `methods` takes through its calls; whether any is new."""
-function add_inherited!(contracts::AbstractDict{Signature, <:AbstractVector{IndexContract}}, methods::AbstractVector{MethodEffects})::Bool
+function add_inherited!(contracts::AbstractDict{Signature, <:AbstractVector{<:IndexContract}}, methods::AbstractVector{<:MethodEffects})::Bool
     added = false
     for method in methods, call in method.indices.calls, callee in call.callees
         own = contracts[Signature(method.site.method.sig)]

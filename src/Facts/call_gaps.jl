@@ -1,5 +1,6 @@
 # Calls that lose their method when package method body takes wider argument types (`overspecified-type` fix check).
 
+using ConcreteStructs: @concrete
 """
 Method and argument tuple type (`signature`, callee type first) whose body `call_gaps!` infers. Static parameters bind
 where `signature` meets `planned`: method signature, or wider one that fix plans (`body_frame`).
@@ -21,11 +22,17 @@ argument types, so call throws `MethodError` there.
 """
 const CallGap = @NamedTuple{method::Method, statement::Int, call::Type, matched::Vector{Method}, result::Any, returned::Bool, ambiguous::Bool}
 
+"""Wide form of `CallGap` for argument annotations."""
+const AbstractCallGap = NamedTuple{(:method, :statement, :call, :matched, :result, :returned, :ambiguous), <:Tuple{Method, Integer, Type, AbstractVector{Method}, Any, Bool, Bool}}
+
 """
 Package call at `statement`: `key` identifies the callee body and `result` holds the inferred type.
 `returned` marks calls whose result goes directly to `return`. `full` means every argument type finds one method.
 """
 const CalleeCall = @NamedTuple{key::BodyKey, statement::Int, result::Any, returned::Bool, full::Bool}
+
+"""Wide form of `CalleeCall` for argument annotations."""
+const AbstractCalleeCall = NamedTuple{(:key, :statement, :result, :returned, :full), <:Tuple{BodyKey, Integer, Any, Bool, Bool}}
 
 """
 One inferred body: statement count, calls without method (`CallGap`), and calls of package callees (`CalleeCall`).
@@ -34,20 +41,23 @@ arguments.
 """
 const BodyGaps = @NamedTuple{length::Int, gaps::Vector{CallGap}, callees::Vector{CalleeCall}, result::Any, invokes::Bool}
 
+"""Wide form of `BodyGaps` for argument annotations."""
+const AbstractBodyGaps = NamedTuple{(:length, :gaps, :callees, :result, :invokes), <:Tuple{Integer, AbstractVector{<:AbstractCallGap}, AbstractVector{<:AbstractCalleeCall}, Any, Bool}}
+
 """Bodies caller already has: walk of `call_gaps!` skips none."""
 const NO_BODIES = Dict{BodyKey, BodyGaps}()
 
 """Memo of inferred bodies (`body_gaps!`) in package `world`; walk follows callees of package `modules`."""
-struct GapCache
-    world::UInt
-    modules::Set{Module}
-    bodies::Dict{BodyKey, Union{Nothing, BodyGaps}}
+@concrete struct GapCache
+    world <: Integer
+    modules <: AbstractSet{Module}
+    bodies <: AbstractDict{BodyKey, <:Union{Nothing, NamedTuple{(:length, :gaps, :callees, :result, :invokes), <:Tuple{Integer, AbstractVector{<:NamedTuple{(:method, :statement, :call, :matched, :result, :returned, :ambiguous), <:Tuple{Method, Integer, Type, AbstractVector{Method}, Any, Bool, Bool}}}, AbstractVector{<:NamedTuple{(:key, :statement, :result, :returned, :full), <:Tuple{BodyKey, Integer, Any, Bool, Bool}}}, Any, Bool}}}}
 end
 
-GapCache(world::UInt, modules::AbstractVector{Module})::GapCache = GapCache(world, Set(modules), Dict{BodyKey, Union{Nothing, BodyGaps}}())
+GapCache(world::Integer, modules::AbstractVector{Module})::GapCache = GapCache(world, Set(modules), Dict{BodyKey, Union{Nothing, BodyGaps}}())
 
 """Push method lookups of call `info` to `found`: constant call, splat call and union split unwrap; other kinds give none."""
-function lookups!(found::Vector{Core.Compiler.MethodMatchInfo}, info::Core.Compiler.CallInfo)::Nothing
+function lookups!(found::AbstractVector{Base.Compiler.MethodMatchInfo}, info::Core.Compiler.CallInfo)::Nothing
     if info isa Core.Compiler.ConstCallInfo || info isa Core.Compiler.ApplyCallInfo
         lookups!(found, info.call)
     elseif info isa Core.Compiler.UnionSplitApplyCallInfo
@@ -65,7 +75,7 @@ Frame of `method` body inferred on argument types of `signature` in `world`; `si
 signature. No optimizer runs: statements keep lowered order. `nothing` when inference gives no frame.
 Static parameters take values `signature` gives them where it meets `planned` signature, as Julia call does.
 """
-function body_frame(method::Method, @nospecialize(signature::Type), @nospecialize(planned::Type), world::UInt)::Union{Nothing, Core.Compiler.InferenceState}
+function body_frame(method::Method, @nospecialize(signature::Type), @nospecialize(planned::Type), world::Integer)::Union{Nothing, Core.Compiler.InferenceState}
     variables = Any[]
     body = method.sig
     while body isa UnionAll
@@ -96,7 +106,7 @@ inferred_type(@nospecialize(inferred::Any))::Any = inferred === Core.Compiler.NO
 invoke_call(@nospecialize(statement::Any))::Bool = Meta.isexpr(statement, :call) && statement.args[1] isa GlobalRef && statement.args[1].name === :invoke
 
 """Push ids of SSA values lowered `statement` names, inside call, condition or return, to `found`."""
-function ssa_uses!(found::Vector{Int}, @nospecialize(statement::Any))::Nothing
+function ssa_uses!(found::AbstractVector{Int}, @nospecialize(statement::Any))::Nothing
     if statement isa Core.SSAValue
         push!(found, statement.id)
     elseif statement isa Expr
@@ -169,7 +179,7 @@ bodies in `known`: caller has their gaps. `nothing` when one body gives no frame
 Blind spot: package closure that Base code calls (`map(f, xs)`); call with more matching methods than inference
 follows counts as covered.
 """
-function call_gaps!(cache::GapCache, method::Method, @nospecialize(signature::Type), known::AbstractDict{BodyKey, BodyGaps})::Union{Nothing, Dict{BodyKey, BodyGaps}}
+function call_gaps!(cache::GapCache, method::Method, @nospecialize(signature::Type), known::AbstractDict{BodyKey, <:AbstractBodyGaps})::Union{Nothing, Dict{BodyKey, BodyGaps}}
     found = Dict{BodyKey, BodyGaps}()
     # Root body runs on signature fix plans.
     pending = [BodyKey(method, signature, signature)]

@@ -59,10 +59,12 @@ const DERIVED = [(operator = !=, source = "==", definition = "!(a == b)"), (oper
 const CONTRACT = (==, isequal, hash, isless)
 
 """Package method sites on `CONTRACT` functions for one type, by function name."""
-const Sites = Dict{Symbol, Vector{MethodSite}}
+const Sites = Dict{Symbol, <:Vector{<:MethodSite}}
+
+(::Type{Sites})(arguments::Any...; keywords...)::Sites = (Dict{Symbol, Vector{MethodSite}})(arguments...; keywords...)
 
 """Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
-fallbacks(world::UInt)::NTuple{3, Method} =
+fallbacks(world::Integer)::NTuple{3, Method} =
     (invoked_method(Tuple{typeof(==), Any, Any}, world), invoked_method(Tuple{typeof(isequal), Any, Any}, world), invoked_method(Tuple{typeof(hash), Any, UInt}, world))
 
 """Function type of `method`: `typeof(==)` for method of `==`."""
@@ -93,7 +95,7 @@ names_type(method::Method, position::Integer, name::Core.TypeName)::Bool = (argu
 Method `isequal` reaches for two values of `type`: `isequal`, else `==`, other than Base fallbacks; `nothing` when values
 compare by `===`. Diagonal package method (`a::Point{T}, b::Point{T}`) covers no mixed pair, so it counts from `sites`.
 """
-function equality(type::Type, sites::Sites, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
+function equality(type::Type, sites::AbstractDict{Symbol, <:AbstractVector{<:MethodSite}}, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
     name = Base.unwrap_unionall(type).name
     for compare in (isequal, ==)
         own = covering(compare, (type, type), skipped, world)
@@ -184,7 +186,7 @@ end
 field_list(fields::AbstractSet{Symbol})::String = join(("`$field`" for field in sort!(collect(fields))), ", ")
 
 """Site of `method` among package `sites`; `nothing` for method package code does not define."""
-site_of(method::Method, sites::AbstractVector{MethodSite})::Union{Nothing, MethodSite} = (index = findfirst(site -> site.method === method, sites); isnothing(index) ? nothing : sites[index])
+site_of(method::Method, sites::AbstractVector{<:MethodSite})::Union{Nothing, MethodSite} = (index = findfirst(site -> site.method === method, sites); isnothing(index) ? nothing : sites[index])
 
 """Finding for method `site` on derived operator `derived`."""
 function derived_finding(site::MethodSite, derived::NamedTuple)::Finding
@@ -198,7 +200,7 @@ function derived_finding(site::MethodSite, derived::NamedTuple)::Finding
 end
 
 """Finding for equality `sites` on package `type` that `hash` does not cover; fix adds `isequal` when compared fields hold floats."""
-function unhashed_finding(type::Type, sites::AbstractVector{MethodSite}, floats::Bool)::Finding
+function unhashed_finding(type::Type, sites::AbstractVector{<:MethodSite}, floats::Bool)::Finding
     name = nameof(Base.unwrap_unionall(type))
     fix = floats ? "define `Base.isequal` and `Base.hash(x::$name, h::UInt)` that apply `isequal` and `hash` to fields `==` compares" :
         "define `Base.hash(x::$name, h::UInt)` over fields equality compares"
@@ -266,7 +268,7 @@ function order_finding(type::Type, site::MethodSite, ordered::AbstractSet{Symbol
 end
 
 """Findings for package type `type` from its methods `sites` on `CONTRACT` functions, by function."""
-function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method}, world::UInt)::Vector{Finding}
+function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{<:MethodSite}, skipped::NTuple{3, Method}, world::UInt)::Vector{Finding}
     found = Finding[]
     for site in get(sites, :hash, MethodSite[])
         site.method.nargs == 2 && push!(found, seed_finding(type, site))
