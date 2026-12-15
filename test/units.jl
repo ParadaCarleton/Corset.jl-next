@@ -209,6 +209,9 @@ end
     @test opened(Union{Nothing, Vector{GrowthCases.Leaf}}) == Union{Nothing, Vector{<:GrowthCases.Leaf}}
     @test opened(Type{Vector{GrowthCases.Leaf}}) === Type{Vector{GrowthCases.Leaf}}
     @test opened(AbstractVector{<:Pair{GrowthCases.Leaf, Int}}) == AbstractVector{<:Pair{<:GrowthCases.Leaf, Int}}
+    # Opened parameter nests inside old variable; text keeps `{<:Bound}` form only in parameter order.
+    @test opened(Pair{GrowthCases.Leaf, <:Integer}) == Pair{<:GrowthCases.Leaf, <:Integer}
+    @test !occursin("where", string(opened(Pair{GrowthCases.Leaf, <:Integer})))
     @test opened(Vector{Int}) === Vector{Int}
     @test isempty(Facts.grown_names!(Core.TypeName[], Vararg, grown))
     # Field that names grown struct gets issue; `Type{Leaf}` field holds type value and passes.

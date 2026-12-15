@@ -27,13 +27,14 @@ names_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Bool = 
 
 """
 Open invariant parameters in `type` that name `grown` structs. For example, `Vector{Span}` becomes `Vector{<:Span}`.
-Open nested parameters from inside out. Keep `Tuple` and `Union` members in place.
+Open nested parameters from inside out. Keep `Tuple` and `Union` members in place. New variables nest inside old ones
+of `type`; `ordered_variables` puts them in parameter order, so text reads `Pair{<:Leaf, <:Integer}`.
 """
 function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Any
     names_grown(type, grown) || return type
     if type isa UnionAll
         variable = TypeVar(type.var.name, opened_grown(type.var.lb, grown), opened_grown(type.var.ub, grown))
-        return UnionAll(variable, opened_grown(type{variable}, grown))
+        return ordered_variables(UnionAll(variable, opened_grown(type{variable}, grown)))
     end
     type isa Union && return Union{opened_grown(type.a, grown), opened_grown(type.b, grown)}
     Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{opened_grown(type.T, grown), type.N} : Vararg{opened_grown(type.T, grown)}
