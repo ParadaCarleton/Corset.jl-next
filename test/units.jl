@@ -1953,6 +1953,14 @@ module VarargCases
     paired_counts(counts::Vararg{Int, 2}) = counts
 end
 
+@testset "lowered operands accept a typed code vector" begin
+    slot = Core.SlotNumber(2)
+    source = GlobalRef(Base, :sin)
+    code = [Expr(:(=), slot, source)]
+    @test Facts.assigned_once(code, slot) === source
+    @test Facts.lowered_value(code, slot) === sin
+end
+
 @testset "fixed-count Vararg through inference" begin
     files = [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)]
     facts = Corset.Package.package_facts([VarargCases], files)

@@ -10,7 +10,7 @@ tuple_parameters(type::Type)::Core.SimpleVector = Base.unwrap_unionall(type).par
 source_arguments(method::Method)::Int = Int(method.nargs) - 1
 
 """Value local `slot` gets in lowered `code` when one statement assigns it; else `nothing`."""
-function assigned_once(code::AbstractVector{Any}, slot::Core.SlotNumber)::Any
+function assigned_once(code::AbstractVector, slot::Core.SlotNumber)::Any
     found = nothing
     for statement in code
         statement isa Expr || continue
@@ -25,7 +25,7 @@ end
 Value of `operand` in lowered `code`: global it names, directly, through statement, through local assigned once or
 as `Module.name`; else `nothing`.
 """
-function lowered_value(code::AbstractVector{Any}, operand::Any)::Any
+function lowered_value(code::AbstractVector, operand::Any)::Any
     Base.require_one_based_indexing(code)
     # Lowering reads local into statement of its own: `%4 = _3`.
     operand isa Core.SSAValue && (operand = code[operand.id])
