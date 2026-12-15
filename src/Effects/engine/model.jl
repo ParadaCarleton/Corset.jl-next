@@ -52,6 +52,7 @@ const AbstractSources = Integer
 """Bit of `Doubt` for `blind` level; sources use bits below it."""
 const BLIND = Sources(1) << (8 * sizeof(Sources) - 1)
 
+# corset: allow concrete-field -- bit set: `BLIND` takes top bit of `Sources`
 """
 Doubt of chain or effect (`engine.md`, Provenance): level (`level_of`), and for `code` level its sources as bits
 (`sources_of`). `INHERENT`: doubt in code itself. `OPAQUE`: type Corset chose. Bit `p` (`parameter_source`): open type
@@ -192,6 +193,7 @@ const Holds = Dict{Node.Type, Nodes}
 """Resource of release balance (`engine.md`, Release balance): lock or `Semaphore` slot, or file that `open` returns."""
 @enumx Resource lock file
 
+# corset: allow concrete-field -- lattice value of release balance: count and statement index
 """
 Hold count of resource (`engine.md`, Release balance): acquires less releases at `none` level; `code` level is join of
 different counts; `blind` level is release pattern Corset cannot count, with `reason`. `cause`: statement that took hold

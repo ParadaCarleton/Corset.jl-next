@@ -549,7 +549,7 @@ Core.eval(
             entry = only(readdir(cache; join = true))
             key = readline(entry)
             @test entry == Cache.entry(cache, key)
-            Cache.store!(cache, key, key, Corset.Engine.Analysis(checked, stored.files, [], [], [], []); root = checked)
+            Cache.store!(cache, key, key, Corset.Engine.Analysis(checked, stored.files, Corset.Engine.Diagnostic[], Corset.Baseline.Key[], Corset.Engine.Diagnostic[], Corset.Facts.BlindSpot[]); root = checked)
             @test isempty(Corset.Engine.check(directory; cache).diagnostics)
             @test Corset.Engine.baseline(directory; cache) == 0
             write(joinpath(directory, "a.jl"), "total = 1.0\ntotal ≈ 0\n\n")

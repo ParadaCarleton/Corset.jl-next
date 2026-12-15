@@ -48,7 +48,7 @@ task: inputs, `kept_unit!` and `keep_summary!` run outside inference threads.
     index <: AbstractDict{<:AbstractString, Method}
     files <: AbstractDict{<:AbstractString, <:SyntaxFile}
     hashes <: AbstractDict{<:AbstractString, <:AbstractString}
-    lines <: AbstractDict{<:AbstractString, Package.Lines}
+    lines <: AbstractDict{<:AbstractString, <:Package.Lines}
     sites <: AbstractDict{Method, <:MethodSite}
     journal <: Union{Nothing, Journal}
     fresh <: AbstractDict{<:AbstractString, <:Tuple{AbstractString, Entry}}
@@ -193,7 +193,7 @@ Context of store run on `package` with analyzed `files` by path, file `hashes` a
 inference shares, crash `journal`, and real project `root` (`StoreMemo`); empty `Tally` when run counts units (`tally`).
 Store reads package methods of `method_index` only.
 """
-function store_context(package::PackageFacts, files::Dict{String, <:SyntaxFile}, hashes::AbstractDict{<:AbstractString, <:AbstractString}, lines::AbstractDict{<:AbstractString, Package.Lines}, sites::AbstractDict{Method, <:MethodSite}, journal::Union{Nothing, Journal}, root::String, tally::Bool)::StoreContext
+function store_context(package::PackageFacts, files::Dict{String, <:SyntaxFile}, hashes::AbstractDict{<:AbstractString, <:AbstractString}, lines::AbstractDict{<:AbstractString, <:Package.Lines}, sites::AbstractDict{Method, <:MethodSite}, journal::Union{Nothing, Journal}, root::String, tally::Bool)::StoreContext
     index = method_index(files, Set(package.modules))
     return StoreContext(StoreMemo(package, index, root), index, files, hashes, lines, sites, journal, Dict{String, Tuple{String, Entry}}(), Dict{String, Tuple{String, Entry}}(), tally ? Tally() : nothing)
 end

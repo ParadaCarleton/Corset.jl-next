@@ -602,7 +602,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         memo = Corset.Inference.StoreMemo(PACKAGE, index, realpath(CASE))
         @test all(method -> isnothing(method_digests!(memo, [method])), dead) && !isnothing(method_digests!(memo, [live]))
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
-        spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
+        spanned(span::Corset.Facts.Span) = Inferred(Any, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, [span => Tuple{}], false, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
         hashes, owned = Dict(site.file.path => "digest"), Corset.Cache.Owned(Set([site.file.path, "/elsewhere.jl"]), dirname(dirname(site.file.path)))
         @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, owned))) == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
