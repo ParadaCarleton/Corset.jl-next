@@ -419,6 +419,7 @@ function index_facts(walk::Walk, method::Method, lines::AbstractVector{<:Integer
     return IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls), unique!(spots)
 end
 
+# corset: allow concrete-field -- table key: one concrete key type compiles table code once
 """
 Group of index fact in `one_per_element`: array value, index values, first byte of source line. Struct key compiles table
 code once; tuple key took concrete type of its IR values, so table code compiled once per operand type.

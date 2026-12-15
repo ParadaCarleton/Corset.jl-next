@@ -667,20 +667,20 @@ end
     load = Corset.Syntax.parse_file("import.jl", "using Solo\n", Role.package)
     @test Corset.Rules.UnusedImport.sole_loaders([load]) == Set([(role = Role.package, package = "Solo")])
     settings = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.likely, levels = ["unused-import" => Level.deny]), REGISTRY)
-    no_edits = engine.ImportEdits((scoped = Edit[], uncertain = Edit[]))
-    uncertain = engine.ImportEdits((scoped = Edit[], uncertain = something(add.finding.fix).edits))
+    no_edits = (scoped = Edit[], uncertain = Edit[])
+    uncertain = (scoped = Edit[], uncertain = something(add.finding.fix).edits)
     @test !isnothing(engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, settings))
     @test isnothing(engine.import_follow_up(imported, file, files, [drop, add], [1, 2], uncertain, sole, settings))
     partial = Corset.Syntax.parse_file("partial.jl", "using .Boxes: IntBox, RealBox\n", Role.package)
     partial_statement = Facts.span(partial, only(Facts.forms(partial, "using")))
-    partial_import = Facts.ExplicitImport(partial_statement, [:IntBox, :RealBox], [])
+    partial_import = Facts.ExplicitImport(partial_statement, [:IntBox, :RealBox], Tuple{Symbol, Span}[])
     unused = Corset.Rules.UnusedImport.unused_finding(partial, partial_import, sole)
     revived = engine.revived(Diagnostic(something(unused), Level.deny, "test"), partial_import, partial, uncertain, sole)
     @test only(something(revived.finding.fix).edits).replacement == "using .Boxes: IntBox"
     safe = Config.settings(nothing, Flags(; kind = Kind.library, tier = Tier.safe, levels = ["unused-import" => Level.deny]), REGISTRY)
     @test isnothing(engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, safe))
     rival = Diagnostic(sample_finding(use.first_byte:use.last_byte; fix = Fix("different widening", [Edit(use, "Integer")], Tier.safe)), Level.deny, "test")
-    follow = engine.FollowUp(([1, 2], using_span, Symbol("unused-import"), Fix("remove import", [Edit(using_span, "")], Tier.likely), "name becomes unused", Corset.Rules.UnusedImport.PackageLoad[]))
+    follow = (contributors = [1, 2], statement = using_span, rule = Symbol("unused-import"), fix = Fix("remove import", [Edit(using_span, "")], Tier.likely), reason = "name becomes unused", deleted = Corset.Rules.UnusedImport.PackageLoad[])
     @test engine.followed(drop, [follow], [drop, rival]) === drop
     waived_code = "using .Boxes:\n    IntBox # corset: allow unused-import -- keep alias\nf(x::IntBox) = x\n"
     waived = Corset.Syntax.parse_file("f.jl", waived_code, Role.package)
@@ -688,7 +688,7 @@ end
     waived_use = something(findlast("IntBox", waived_code))
     waived_span = Span(waived.path, first(waived_use), last(waived_use), Precision.exact)
     waived_import = Facts.ExplicitImport(waived_statement, [:IntBox], [(:IntBox, waived_span)])
-    external = Facts.ExternalFacts([], [], [], [], [waived_import], [])
+    external = Facts.ExternalFacts(Tuple{Facts.MethodSite, Facts.MethodSite}[], Facts.MethodSite[], Facts.InternalAccess[], Facts.BareUsing[], [waived_import], Facts.BlindSpot[])
     facts = Facts.FactSet([waived], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, external)
     contributor = Diagnostic(sample_finding(waived_use; fix = Fix("widen", [Edit(waived_span, "Number")], Tier.safe)), Level.deny, "test")
     @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
@@ -709,7 +709,7 @@ end
     nested_import = Facts.ExplicitImport(nested_statement, [:IntBox], [(:IntBox, nested_use)])
     widen = Diagnostic(sample_finding(nested_bytes; fix = Fix("widen", [Edit(nested_use, "Number")], Tier.safe)), Level.deny, "test")
     elsewhere = Diagnostic(sample_finding(any_bytes; fix = Fix("use alias", [Edit(any_span, "IntBox")], Tier.safe)), Level.deny, "test")
-    nested_facts = Facts.FactSet([nested], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], [nested_import], []))
+    nested_facts = Facts.FactSet([nested], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts(Tuple{Facts.MethodSite, Facts.MethodSite}[], Facts.MethodSite[], Facts.InternalAccess[], Facts.BareUsing[], [nested_import], Facts.BlindSpot[]))
     @test occursin("leaves `IntBox` unused", something(first(engine.import_follow_ups(nested_facts, [widen, elsewhere], settings)).finding.fix).text)
     # Included file runs in module around its include call.
     parts = [Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (("/p/main.jl", "module Main2\ninclude(\"part.jl\")\nend\n"), ("/p/part.jl", "f() = 1\n"))]
@@ -769,7 +769,7 @@ end
         return Facts.ExplicitImport(statement, [Symbol(name)], [(Symbol(name), use)]), Diagnostic(sample_finding(bytes; fix = Fix("widen", [Edit(use, "Number")], Tier.safe)), Level.deny, "test")
     end
     cases = [loader_case(loaders[1], "a"), loader_case(loaders[2], "b")]
-    loading(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(loaders, String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts([], [], [], [], imports, []))
+    loading(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(loaders, String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, Facts.ExternalFacts(Tuple{Facts.MethodSite, Facts.MethodSite}[], Facts.MethodSite[], Facts.InternalAccess[], Facts.BareUsing[], imports, Facts.BlindSpot[]))
     contributors = last.(cases)
     @test engine.import_follow_ups(loading(first.(cases)), contributors, settings) == contributors
     @test only(engine.import_follow_ups(loading(first.(cases)), contributors[1:1], settings)) !== contributors[1]
@@ -840,7 +840,7 @@ end
     text = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n"
     sources = Dict("f.jl" => text, "g.jl" => "x = 1\ny = 2\n")
     settings = Config.settings(nothing, Flags(), REGISTRY)
-    shown(finding::Finding, texts::Dict{String, String})::String = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), Report([], settings, ".", texts, 0, 0, [], []), false))
+    shown(finding::Finding, texts::Dict{String, String})::String = sprint(io -> Corset.Render.render(io, Diagnostic(finding, Level.warn, "test"), Report(Diagnostic[], settings, ".", texts, 0, 0, Corset.Baseline.Key[], BlindSpot[]), false))
     render(finding::Finding)::String = shown(finding, sources)
     adjacent = render(sample_finding(13:17; causes = [Label(Span("f.jl", 1, 5, Precision.exact), "cause")]))
     @test occursin("2 | b = 2", adjacent)
@@ -863,7 +863,7 @@ end
     tabbed = "\ty = 1\n"
     @test occursin("1 |     y = 1\n  |     ^ primary", shown(sample_finding(2:2), Dict("f.jl" => tabbed)))
     # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
-    long = Report([], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, [], [])
+    long = Report(Diagnostic[], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, Corset.Baseline.Key[], BlindSpot[])
     @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
     Corset.Render.line_column(long, "long.jl", 3001)
     @test Corset.Render.line_column(long, "long.jl", 3001) == (501, 1) && @allocated(Corset.Render.line_column(long, "long.jl", 3001)) < 1000
@@ -1545,17 +1545,17 @@ end
     )
     definite_only = Config.settings(nothing, Flags(), REGISTRY)
     @test isempty(Corset.Engine.diagnostics([possible], definite_only))
-    warned = Report([Diagnostic(possible, Level.warn, "test")], definite_only, @__DIR__, Dict{String, String}(), 0, 0, [], [])
+    warned = Report([Diagnostic(possible, Level.warn, "test")], definite_only, @__DIR__, Dict{String, String}(), 0, 0, Corset.Baseline.Key[], BlindSpot[])
     @test !Corset.Engine.failed(warned)
     strict = Config.settings(nothing, Flags(; deny_warnings = true), REGISTRY)
-    @test Corset.Engine.failed(Report(warned.diagnostics, strict, @__DIR__, Dict{String, String}(), 0, 0, [], []))
+    @test Corset.Engine.failed(Report(warned.diagnostics, strict, @__DIR__, Dict{String, String}(), 0, 0, Corset.Baseline.Key[], BlindSpot[]))
 end
 
 @testset "coverage line lists three blind spots per cause" begin
     path = joinpath(@__DIR__, "f.jl")
     spot(line::Int, cause::String)::BlindSpot = BlindSpot(cause, Span(path, 2line - 1, 2line - 1, Precision.line))
     spots = [spot(5, "macro"); [spot(line, "include") for line in 1:5]]
-    report = Report([], Config.settings(nothing, Flags(), REGISTRY), @__DIR__, Dict(path => "a\nb\nc\nd\ne\n"), 1, 0, [], spots)
+    report = Report(Diagnostic[], Config.settings(nothing, Flags(), REGISTRY), @__DIR__, Dict(path => "a\nb\nc\nd\ne\n"), 1, 0, Corset.Baseline.Key[], spots)
     @test sprint(Corset.Render.render_coverage, report) == """
         coverage: analyzed 1 file; skipped 6 (include: 5, macro: 1)
           - f.jl:1:1: include
@@ -1566,9 +1566,9 @@ end
         """
     # Work limit blind spots add warning: calls to those methods trust names.
     @test isnothing(Corset.CLI.budget_warning(report))
-    budget = Report([], report.settings, @__DIR__, report.sources, 1, 0, [], [spot(1, "effects budget"), spot(2, "effects budget"), spot(3, "macro")])
+    budget = Report(Diagnostic[], report.settings, @__DIR__, report.sources, 1, 0, Corset.Baseline.Key[], [spot(1, "effects budget"), spot(2, "effects budget"), spot(3, "macro")])
     @test Corset.CLI.budget_warning(budget) == "corset: warning: effects work limit gave 2 blind spots; calls to those methods trust `!` names (`possible`)"
-    @test endswith(something(Corset.CLI.budget_warning(Report([], report.settings, @__DIR__, report.sources, 1, 0, [], [spot(1, "effects budget")]))), "gave 1 blind spot; calls to those methods trust `!` names (`possible`)")
+    @test endswith(something(Corset.CLI.budget_warning(Report(Diagnostic[], report.settings, @__DIR__, report.sources, 1, 0, Corset.Baseline.Key[], [spot(1, "effects budget")]))), "gave 1 blind spot; calls to those methods trust `!` names (`possible`)")
 end
 
 @testset "opt-outs" begin
@@ -2146,7 +2146,7 @@ end
     file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
     caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
     wider = "AbstractVector{<:Number}"
-    report = rule.Report(file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, [])
+    report = rule.Report(file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, @NamedTuple{method::Method, edit::Union{Nothing, rule.ArgumentEdit}}[])
     carried = rule.CarriedFix[(annotation = callee, report = report)]
     fixed = something(rule.overspecified_finding(report, caller, nothing, carried).fix)
     @test [edit.replacement for edit in fixed.edits] == [wider, "using Base: Base\n", wider]

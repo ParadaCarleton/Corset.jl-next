@@ -507,6 +507,7 @@ end
 """Whether `owned` holds `file`: analyzed file, or file below project root."""
 owns(owned::Owned, file::AbstractString)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
 
+# corset: allow concrete-field -- state of one serialization: fields up to `version` copy `Serialization.Serializer`
 """
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
@@ -517,7 +518,7 @@ names ranks for lowering counters (`stable_name`); read maps rank to name of thi
 keep entries assume. `stable` also drops counter of anonymous type variable names: digest bytes only. Read resolves
 module of package id in `roots` first (`Roots`).
 """
-mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
+mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}, F <: Union{Nothing, Frame}, O <: Union{Nothing, Owned}} <: AbstractSerializer
     io::I
     counter::Int
     table::IdDict{Any, Any}
@@ -526,8 +527,8 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     version::Int
     from::P
     to::String
-    frame::Union{Nothing, Frame}
-    owned::Union{Nothing, Owned}
+    frame::F
+    owned::O
     stable::Bool
     roots::Dict{Base.PkgId, Module}
 end

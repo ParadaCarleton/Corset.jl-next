@@ -23,6 +23,7 @@ global state no binding names (`Random.seed!()`, foreign call).
 end
 @derive Root[Show]
 
+# corset: allow concrete-field -- read-only path that caches its `hash`, which is `UInt`
 """Read-only access steps and their precomputed hash."""
 struct PlaceSteps <: AbstractVector{Step.Type}
     steps::Vector{Step.Type}

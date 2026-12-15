@@ -147,6 +147,7 @@ takes it: code elsewhere can reach value after them, so package call they can ru
     escapes <: AbstractSet{<:Integer}
 end
 
+# corset: allow concrete-field -- memo of one walk: walk fills `users` on first use
 """Reach of fresh resource values of one walk, kept per value; `users` of each root, built on first use, serve all."""
 mutable struct Reaches
     users::Union{Nothing, Dict{Any, Vector{Int}}}
