@@ -1,13 +1,14 @@
 # Facts of `package` stage (`architecture.md`): sites of package methods and structs, and argument uses.
 
+using ConcreteStructs: @concrete
 """
 Method package code defines, in analyzed `file`. `node` is its definition node, when exactly one definition of that
 name starts on method line; `nothing` otherwise (`@eval` loops, macro output), and `span` then has line precision.
 """
-struct MethodSite
+@concrete struct MethodSite
     method::Method
-    file::SyntaxFile
-    node::Union{Nothing, SyntaxNode}
+    file <: SyntaxFile
+    node <: Union{Nothing, JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}
     span::Span
 end
 
@@ -15,7 +16,7 @@ end
 Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`.
 `private` holds when `# corset: private` marks struct, or block or module around it (`private_starts`).
 """
-struct StructSite
+@concrete struct StructSite
     type::Type
     file::SyntaxFile
     node::SyntaxNode
@@ -71,7 +72,7 @@ function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{M
 end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
-invoked_method(@nospecialize(signature::Type), world::UInt)::Method = Base._which(signature; world).method
+invoked_method(@nospecialize(signature::Type), world::Integer)::Method = Base._which(signature; world).method
 
 """
 Module that creates binding `name` of `mod`, as `which(mod, name)` gives; `nothing` when `name` is undefined. Reads latest

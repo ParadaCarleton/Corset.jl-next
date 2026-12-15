@@ -53,7 +53,7 @@ function canonical_where(type::UnionAll, outer::IdDict{TypeVar, TypeVar})::Union
 end
 
 """Whether `type` is type name itself (`Vector`), so `show` prints its name; alias of union (`AbstractVecOrMat`) is not."""
-wrapper(type::UnionAll)::Bool = (body = Base.unwrap_unionall(type); body isa DataType && body.name.wrapper === type)
+wrapper(type::Type)::Bool = (body = Base.unwrap_unionall(type); body isa DataType && body.name.wrapper === type)
 
 """Variables that `type` binds at its top, outermost first, and its body inside them."""
 function peeled(@nospecialize(type::Any))::Tuple{Vector{TypeVar}, Any}

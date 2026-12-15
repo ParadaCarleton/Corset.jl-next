@@ -5,6 +5,7 @@ time stage tasks held thread, blocking calls included; over wall seconds they gi
 """
 module Timings
 
+using ConcreteStructs: @concrete
 using Base.ScopedValues: ScopedValue, with
 using Printf: @sprintf
 
@@ -12,13 +13,13 @@ using Printf: @sprintf
 Wall, task (running time of stage tasks, `timed`; `nothing` when caller task has no running time), compile and garbage
 collection seconds of `stage`, and bytes it allocates on all threads.
 """
-struct Timing
-    stage::String
-    seconds::Float64
-    tasks::Union{Nothing, Float64}
-    compile::Float64
-    gc::Float64
-    bytes::Int64
+@concrete struct Timing
+    stage <: AbstractString
+    seconds <: Real
+    tasks <: Union{Nothing, Real}
+    compile <: Real
+    gc <: Real
+    bytes <: Integer
 end
 
 """Timing of `stage` from `@timed` result `result` and `tasks` seconds."""
@@ -54,8 +55,8 @@ metrics_note(task::Task)::Union{Nothing, String} =
 Stream that stage lines go to; `times` adds `--timings` line as each stage ends. One concrete type for every stream,
 so stage functions compile once.
 """
-struct Sink
-    io::IO
+@concrete struct Sink
+    io <: IO
     times::Bool
 end
 

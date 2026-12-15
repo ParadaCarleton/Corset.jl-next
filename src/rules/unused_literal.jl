@@ -48,10 +48,10 @@ function defines(node::SyntaxNode)::Bool
 end
 
 """Whether `node` sits inside macro call, which may give literal meaning."""
-in_macro(node::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
+in_macro(node::JS.AbstractSyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
 
 """Fix for detached docstring with `gap` bytes before definition: join when gap is blank, else manual."""
-function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
+function join_fix(file::SyntaxFile, gap::AbstractVector{<:Integer})::Fix
     notes, bytes = comments_in(file, gap), codeunits(file.text)
     any(byte -> bytes[byte] == UInt8(';') && !any(note -> byte in note, notes), gap) &&
         return manual_fix("replace `;` with line break, so definition starts on line below docstring")

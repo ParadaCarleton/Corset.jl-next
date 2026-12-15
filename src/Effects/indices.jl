@@ -1,5 +1,6 @@
 # Index proof of `one-based-range` (F36; `types.md`, Index proof): index into array with offset axes comes from them.
 
+using ConcreteStructs: @concrete
 using ..StandIns: StandIns
 using OffsetArrays: OffsetArray, IdOffsetRange
 
@@ -10,8 +11,8 @@ struct Absolute end
 Root of index argument `argument` (position among method parameters): caller proves it, so method trusts it. Argument
 0: arithmetic of several index arguments (`i + delta`), so no contract names one.
 """
-struct Trusted
-    argument::Int
+@concrete struct Trusted
+    argument <: Integer
 end
 
 """
@@ -19,14 +20,16 @@ Claim that part of IR value indexes array `root` (`underlying` value with same a
 `dimension`: 0 for linear or Cartesian index, `d` for dimension `d`. `path` leads from value to index: 0 takes element,
 `k > 0` takes tuple field `k`.
 """
-struct Claim
+@concrete struct Claim
     root::Any
-    dimension::Int
-    path::Tuple{Vararg{Int}}
+    dimension <: Integer
+    path <: Tuple{Vararg{Integer}}
 end
 
 """Claims of one IR value."""
-const Claims = Set{Claim}
+const Claims = Set{<:Claim}
+
+(::Type{Claims})(arguments::Any...; keywords...)::Claims = (Set{Claim})(arguments...; keywords...)
 
 """Functions whose result has axes of their only array operand."""
 const SAME_AXES = Base.IdSet{Any}(Any[similar, copy, zero, deepcopy])
@@ -63,7 +66,7 @@ function dimension_count(@nospecialize(type::Any))::Union{Nothing, Int}
 end
 
 """Whether value of `type` is array whose axes can start anywhere: inferred `axes` type is not `OneTo` in every dimension."""
-function offset_axes!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
+function offset_axes!(cache::AbstractDict{Any, Bool}, @nospecialize(type::Any))::Bool
     type isa Type || return false
     (type !== Union{} && type <: AbstractArray) || return false
     return get!(cache, type) do
@@ -87,22 +90,22 @@ function self_keyed(@nospecialize(type::Any))::Bool
 end
 
 """Claims with array roots, which prove index; `Absolute` and `Trusted` claims say where index came from."""
-real_claims(claims::AbstractSet{Claim})::Claims = Claims(claim for claim in claims if !(claim.root isa Union{Absolute, Trusted}))
+real_claims(claims::AbstractSet{<:Claim})::Claims = Claims(claim for claim in claims if !(claim.root isa Union{Absolute, Trusted}))
 
 """Claims of `claims` whose path starts with `step`, with that step dropped."""
-stepped(claims::AbstractSet{Claim}, step::Integer)::Claims = Claims(Claim(claim.root, claim.dimension, Base.tail(claim.path)) for claim in claims if !isempty(claim.path) && first(claim.path) == step)
+stepped(claims::AbstractSet{<:Claim}, step::Integer)::Claims = Claims(Claim(claim.root, claim.dimension, Base.tail(claim.path)) for claim in claims if !isempty(claim.path) && first(claim.path) == step)
 
 """Claims of `claims` with `step` put before their path."""
-prefixed(claims::AbstractSet{Claim}, step::Integer)::Claims = Claims(Claim(claim.root, claim.dimension, (step, claim.path...)) for claim in claims)
+prefixed(claims::AbstractSet{<:Claim}, step::Integer)::Claims = Claims(Claim(claim.root, claim.dimension, (step, claim.path...)) for claim in claims)
 
 """Claims of `claims` on value itself (empty path)."""
-scalar(claims::AbstractSet{Claim})::Claims = Claims(claim for claim in claims if isempty(claim.path))
+scalar(claims::AbstractSet{<:Claim})::Claims = Claims(claim for claim in claims if isempty(claim.path))
 
 """
 Origin claim of arithmetic on operands with `claims`: `Trusted` when one operand is index argument (`Trusted(0)` for
 several), `Absolute` when all have origin; none when one operand has unknown origin.
 """
-function origin(claims::AbstractVector{Claims})::Claims
+function origin(claims::AbstractVector{<:AbstractSet{<:Claim}})::Claims
     any(isempty ∘ scalar, claims) && return Claims()
     # Loop: nested generator iterates `Iterators.Flatten`, whose size methods packages invalidate.
     trusted = Claims()
@@ -114,14 +117,14 @@ function origin(claims::AbstractVector{Claims})::Claims
 end
 
 """Whether `claims` hold claim of index argument (`Trusted`)."""
-trusted_index(claims::AbstractSet{Claim})::Bool = any(claim -> claim.root isa Trusted, scalar(claims))
+trusted_index(claims::AbstractSet{<:Claim})::Bool = any(claim -> claim.root isa Trusted, scalar(claims))
 
 """
 Claims of value that is one of operands with `claims` (`min`, range bound): array claims every operand shares, where
 index argument matches any array (`min(i, lastindex(x))` indexes `x`). `Trusted` only when every operand is index
 argument: absolute operand can be result (`1:i`).
 """
-function choice_claims(claims::AbstractVector{Claims})::Claims
+function choice_claims(claims::AbstractVector{<:AbstractSet{<:Claim}})::Claims
     others = Claims[real_claims(scalar(operand)) for operand in claims if !(trusted_index(operand) && isempty(real_claims(scalar(operand))))]
     found = origin(claims)
     isempty(others) && return found
@@ -135,11 +138,11 @@ function choice_claims(claims::AbstractVector{Claims})::Claims
 end
 
 """State of index proof over one unit: claims per IR statement (`nothing`: not computed), same-axes root of values."""
-struct Proof
-    walk::Walk
-    claims::Vector{Union{Nothing, Claims}}
-    roots::Dict{Any, Any}
-    offsets::IdDict{Any, Bool}
+@concrete struct Proof
+    walk <: Walk
+    claims <: AbstractVector{<:Union{Nothing, AbstractSet{<:Claim}}}
+    roots <: AbstractDict{Any, Any}
+    offsets <: AbstractDict{Any, Bool}
 end
 
 """Array root of IR `operand` in `proof`: `underlying` value, or root whose axes it shares."""
@@ -952,7 +955,7 @@ stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on tha
 with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
 drop its indexing branch.
 """
-function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
+function unit_indices(typed::TypedCode, walk::Walk, interpreter::CC.AbstractInterpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]

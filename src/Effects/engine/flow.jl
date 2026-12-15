@@ -1,11 +1,17 @@
+using ConcreteStructs: @concrete
 """Effects by origin, whether they cover objects below, and kind at access statement."""
-const OriginAccesses = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}
+const OriginAccesses = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, <:Effect}
+
+(::Type{OriginAccesses})(arguments::Any...; keywords...)::OriginAccesses = (Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect})(arguments...; keywords...)
 
 """Targets by holder origin, for one slot kind: memory backing or unknown slot."""
 const OriginHolds = Dict{Origin.Type, Targets}
 
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
 const Deferred = Tuple{Variant, Vector{Targets}}
+
+"""Wide form of `Deferred` for argument annotations."""
+const AbstractDeferred = Tuple{AbstractVariant, AbstractVector{<:AbstractTargets}}
 
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
 const TraceDependency = Tuple{Origin.Type, Union{Nothing, Step.Type}, Bool}
@@ -87,7 +93,7 @@ whose own code stand-ins cut; `statics` holds sources of each static parameter (
 kinds of each call; `scheduler` marks scheduler instance (`Flow`). Rounds stop once `work` passes `limit` (`over_budget`).
 `caught`: statements inside `try` that catches, so callee throw there need not end instance.
 """
-function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outcome.Type}}, message::AbstractVector{Bool}, flush::Bool, cut::Bool, statics::AbstractVector{Sources}, record::Bool, scheduler::Bool, limit::Integer)::Flow
+function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outcome.Type}}, message::AbstractVector{Bool}, flush::Bool, cut::Bool, statics::AbstractVector{<:Integer}, record::Bool, scheduler::Bool, limit::Integer)::Flow
     Base.require_one_based_indexing(outcomes)
     referent = IdDict{Any, Bool}()
     arguments = [
@@ -126,7 +132,7 @@ end
 Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-function held_summary(slots::AbstractDict{Variant, Slot}, variant::Variant)::Summary
+function held_summary(slots::AbstractDict{<:AbstractVariant, Slot}, variant::AbstractVariant)::Summary
     summary = slots[variant].summary
     isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
     return something(summary)
@@ -136,14 +142,14 @@ end
 Callee summaries for one instance solve: variants each call statement reaches, one per matching method; solve slot by
 variant (`Slot`); and variants whose summaries solve read, so call cycle reruns readers when they change.
 """
-struct Callees
-    variants::Vector{Vector{Variant}}
-    slots::Dict{Variant, Slot}
-    read::Set{Variant}
+@concrete struct Callees
+    variants <: AbstractVector{<:AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}}}
+    slots <: AbstractDict{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}, Slot}
+    read <: AbstractSet{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}}
 end
 
 """Summary of `variant` from `callees`, recorded as read."""
-function summary!(callees::Callees, variant::Variant)::Summary
+function summary!(callees::Callees, variant::AbstractVariant)::Summary
     push!(callees.read, variant)
     return held_summary(callees.slots, variant)
 end
@@ -167,7 +173,7 @@ function union_targets(parts::Any)::Targets
 end
 
 """Targets of `targets` with each doubt raised to at least `doubt`."""
-raised(targets::Targets, doubt::Doubt)::Targets = Targets(origin => most(flag, doubt) for (origin, flag) in targets)
+raised(targets::AbstractTargets, doubt::Doubt)::Targets = Targets(origin => most(flag, doubt) for (origin, flag) in targets)
 
 """
 Unknown object with chain `doubt`: `code` from open call; none for current task and for outside node of callee. Steps
@@ -653,7 +659,7 @@ function pass!(flow::Flow, index::Integer, @nospecialize(value::Any))::Nothing
 end
 
 """Add `sources` to derived type sources of statement `index`; mark `flow` changed when they grow."""
-function derive!(flow::Flow, index::Integer, sources::Sources)::Nothing
+function derive!(flow::Flow, index::Integer, sources::AbstractSources)::Nothing
     grown = flow.derived[index] | sources
     grown == flow.derived[index] && return nothing
     flow.derived[index], flow.changed = grown, true

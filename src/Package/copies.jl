@@ -1,17 +1,18 @@
 # Package copies: current text of package that session loaded earlier, evaluated into fresh stand-in root modules, as
 # Pluto evaluates notebook into fresh workspace module. Loaded package keeps running; copy methods go after check.
 
+using ConcreteStructs: @concrete
 using ..Timings: Timings
 
 """
 Copy of package root or extension: stand-in root module `root`, files its load included (entry first), world before
 its load began, and world after it `ended` (`typemax` while it runs).
 """
-struct Copy
+@concrete struct Copy
     root::Module
-    files::Vector{String}
-    world::UInt
-    ended::Base.RefValue{UInt}
+    files <: AbstractVector{<:AbstractString}
+    world <: Integer
+    ended <: Ref{<:Integer}
 end
 
 """
@@ -22,7 +23,7 @@ function changed_files(id::Base.PkgId)::Union{Nothing, Vector{String}}
     origin = get(Base.pkgorigins, id, nothing)
     (isnothing(origin) || isnothing(origin.cachepath)) && return nothing
     _, (_, sources, _) = Base.parse_cache_header(origin.cachepath)
-    edited(file::String, size::Integer, hash::UInt32)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
+    edited(file::AbstractString, size::Integer, hash::Integer)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
     return [source.filename for source in sources if edited(source.filename, source.fsize, source.hash)]
 end
 
@@ -30,7 +31,7 @@ end
 Whether `type` names type or function of `roots` anywhere: parameter, bound where `UnionAll` declares variable,
 `Vararg` element, or value parameter (`Val{Package.Fast}`) by its type.
 """
-function mentions(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
+function mentions(@nospecialize(type::Any), roots::AbstractSet{Module})::Bool
     type isa UnionAll && return mentions(type.var.lb, roots) || mentions(type.var.ub, roots) || mentions(type.body, roots)
     type isa Union && return mentions(type.a, roots) || mentions(type.b, roots)
     type isa Core.TypeofVararg && return isdefined(type, :T) && mentions(type.T, roots)
@@ -45,7 +46,7 @@ Whether every value of `type` names type or function of `roots`: union needs it 
 `Vararg` give none. Signature keeps unbounded `Vararg` only, which matches zero arguments: Julia expands fixed one.
 Copy method whose signature fails this can catch call from outside copy.
 """
-function requires(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
+function requires(@nospecialize(type::Any), roots::AbstractSet{Module})::Bool
     type isa UnionAll && return requires(type.body, roots)
     type isa Union && return requires(type.a, roots) && requires(type.b, roots)
     (type isa Core.TypeofVararg || type isa TypeVar) && return false
@@ -54,7 +55,7 @@ function requires(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
 end
 
 """Methods that session defined at REPL in modules of `roots`, or with signature that names their types or functions."""
-function repl_methods(roots::Base.IdSet{Module})::Vector{Method}
+function repl_methods(roots::AbstractSet{Module})::Vector{Method}
     found = Method[]
     Base.visit(Core.methodtable) do method
         # Module test first: file name string allocates, and table holds every method of session.
@@ -68,7 +69,7 @@ Whether package `root` of `project`, loaded before this run, can differ from its
 since load, load without image (edits cannot show), method defined at REPL, or extension whose triggers loaded
 (`spots` holds `nothing`) that Julia did not activate: it threw, or it is new since load.
 """
-function stale(project::ProjectFacts, root::Module, spots::AbstractVector{Union{Nothing, BlindSpot}})::Bool
+function stale(project::ProjectFacts, root::Module, spots::AbstractVector{<:Union{Nothing, BlindSpot}})::Bool
     extensions = [Base.get_extension(root, Symbol(extension.name)) for (extension, spot) in zip(project.extensions, spots) if isnothing(spot)]
     any(isnothing, extensions) && return true
     modules = Module[root; extensions]
@@ -135,7 +136,7 @@ Evaluate package `entry` file into stand-in root of `copied`, then run its `__in
 run own `__init__` as they close. Include callbacks see files of other modules only; copy files go to `copied`, since
 Revise would track them as package files. Load end world goes to `copied.ended`, even when load throws.
 """
-function evaluate!(copied::Copy, entry::String)::Nothing
+function evaluate!(copied::Copy, entry::AbstractString)::Nothing
     root, defined, saved = copied.root, Ref(false), copy(Base.include_callbacks)
     function dispatch(mod::Module, path::AbstractString)::Nothing
         if Base.moduleroot(mod) === root
@@ -183,7 +184,7 @@ package: `using` of parent binds copy, and `Base.get_extension` of copy root fin
 `Base.require_lock` during `work`, so load in other task waits and never binds copy: only for `work` that runs no package
 code, since Julia runs package code without that lock and package code may wait on load in other task.
 """
-function with_copies(work::Function, copies::AbstractVector{Copy}; hold::Bool)::Any
+function with_copies(work::Function, copies::AbstractVector{<:Copy}; hold::Bool)::Any
     isempty(copies) && return work()
     # Lock is reentrant: swap and restore take it again inside.
     hold && return @lock Base.require_lock with_copies(work, copies; hold = false)
@@ -236,7 +237,7 @@ end
 for `retire!`; abort meanwhile retires them before it unwinds. Copy load waits while copies of other check are live, and
 holds `COPIES` until `retire!` of its copies.
 """
-function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, BlindSpot}})::Loaded
+function copy_load!(sources::Sources, spots::AbstractVector{<:Union{Nothing, BlindSpot}})::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
     copies = Copy[]
@@ -271,14 +272,14 @@ function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, Blind
 end
 
 """`Loaded` of copies `loads` of package of `sources`, in world that sees their bindings; `copies` go to `retire!`."""
-function copies_loaded(sources::Sources, loads::AbstractVector{Copy}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+function copies_loaded(sources::Sources, loads::AbstractVector{<:Copy}, errors::Vector{<:Finding}, blind_spots::Vector{<:BlindSpot}, copies::Vector{<:Copy})::Loaded
     modules = reduce(vcat, [module_tree(copied.root) for copied in loads])
     included = reduce(vcat, [copied.files for copied in loads if first(copied.files) in sources.entries]; init = String[])
     return loaded(sources, modules, included, errors, blind_spots, copies)
 end
 
 """Whether `method` belongs to function or type that `roots` define: no call from outside copies reaches it."""
-function owned(method::Method, roots::Base.IdSet{Module})::Bool
+function owned(method::Method, roots::AbstractSet{Module})::Bool
     head = Base.unwrap_unionall(first(tuple_parameters(method.sig)))
     # Constructor `(::Type{T})(…)` belongs to `T`.
     head isa DataType && head.name === Base.typename(Type) && (head = Base.unwrap_unionall(only(head.parameters)))
@@ -306,7 +307,7 @@ Methods that `copies` added to functions outside them: methods of copy modules, 
 other modules (`@eval Base`) while their copy loaded. Methods on copy functions stay out: no call from outside reaches
 them. Method that Revise defines from copy file after copy load stays: in loaded package (id of copy), or later world.
 """
-function copy_methods(copies::AbstractVector{Copy})::Vector{Method}
+function copy_methods(copies::AbstractVector{<:Copy})::Vector{Method}
     roots, ids = Base.IdSet{Module}(copied.root for copied in copies), Set(Base.PkgId(copied.root) for copied in copies)
     loads = [(start = copied.world, ended = copied.ended[], files = Set{Symbol}(Symbol(file) for file in copied.files)) for copied in copies]
     during(method::Method)::Bool = any(load -> load.start < method.primary_world <= load.ended && method.file in load.files, loads)
@@ -325,7 +326,7 @@ method it replaced. Method that call without package value of copies can match (
 in background task, which next load waits for (`retired`). Failure of earlier deletion rethrows after these copies go.
 Call ends with release of `COPIES` that copy load took.
 """
-function retire!(copies::AbstractVector{Copy})::Nothing
+function retire!(copies::AbstractVector{<:Copy})::Nothing
     try
         retired()
     finally

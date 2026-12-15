@@ -1,3 +1,5 @@
+using ConcreteStructs: @concrete
+using ...Interpreters: Interpreter
 """
 IR of instance before specialization, source statement index of each IR statement, frame debuginfo of library code
 (`library_line`; `nothing` outside it), call outcome of each statement, whether each statement builds thrown value only
@@ -5,13 +7,13 @@ IR of instance before specialization, source statement index of each IR statemen
 (`engine.md`, Stand-in cuts), `shortcut`: compiler effects prove empty summary (`proven_empty!`), and `returns`:
 inference gives instance return type other than `Union{}`. Only unit keeps body with shortcut: its call facts need code.
 """
-struct Body
+@concrete struct Body
     ir::CC.IRCode
-    lines::Vector{Int}
+    lines <: AbstractVector{<:Integer}
     debuginfo::Union{Nothing, Core.DebugInfo}
-    outcomes::Vector{Union{Nothing, Outcome.Type}}
-    message::Vector{Bool}
-    used::Vector{Bool}
+    outcomes <: AbstractVector{<:Union{Nothing, Outcome.Type}}
+    message <: AbstractVector{Bool}
+    used <: AbstractVector{Bool}
     cut::Bool
     shortcut::Bool
     returns::Bool
@@ -21,14 +23,14 @@ end
 Code of variant for solve: specialized IR, statement lines, library debuginfo, outcomes, message statements, used
 statements, variants each call reaches, and cut, shortcut and `returns` of its body.
 """
-struct Code
+@concrete struct Code
     ir::CC.IRCode
-    lines::Vector{Int}
+    lines <: AbstractVector{<:Integer}
     debuginfo::Union{Nothing, Core.DebugInfo}
-    outcomes::Vector{Union{Nothing, Outcome.Type}}
-    message::Vector{Bool}
-    used::Vector{Bool}
-    callees::Vector{Vector{Variant}}
+    outcomes <: AbstractVector{<:Union{Nothing, Outcome.Type}}
+    message <: AbstractVector{Bool}
+    used <: AbstractVector{Bool}
+    callees <: AbstractVector{<:AbstractVector{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}}}
     cut::Bool
     shortcut::Bool
     returns::Bool
@@ -46,14 +48,14 @@ end
 Closure key state of one phase (`closure_key!`): component key per node of native edge graph (`nothing` when closure
 has no key), throw helper callees each node's closure read, and instances store phase rejects (`library_entries!`).
 """
-struct Closure
-    keys::IdDict{Any, Union{Nothing, String}}
-    helpers::IdDict{Any, Vector{Any}}
-    rejected::Base.IdSet{Core.MethodInstance}
+@concrete struct Closure
+    keys <: AbstractDict{Any, <:Union{Nothing, AbstractString}}
+    helpers <: AbstractDict{Any, <:AbstractVector{Any}}
+    rejected <: AbstractSet{Core.MethodInstance}
 end
 
 """Closure key state before any walk, with `rejected` instances."""
-Closure(rejected::Base.IdSet{Core.MethodInstance})::Closure = Closure(IdDict{Any, Union{Nothing, String}}(), IdDict{Any, Vector{Any}}(), rejected)
+Closure(rejected::AbstractSet{Core.MethodInstance})::Closure = Closure(IdDict{Any, Union{Nothing, String}}(), IdDict{Any, Vector{Any}}(), rejected)
 
 """
 Summary cache state of one run (`library.jl`): library cache entries, instance key per instance (`instance_key!`),
@@ -63,22 +65,22 @@ instance run inferred (`inferred!`), instances of units method store served (`st
 verdict each instance read (`helper!`), instances whose cut read model-type inference (`stand_in_cut!`), keys of
 entries that hit, text of alias methods outside Core (`alias_text`), and package roots for entry reads (`Cache.Roots`).
 """
-struct Lookup
-    library::Library
-    keys::IdDict{Core.MethodInstance, String}
-    types::IdDict{Any, Tuple{String, Vector{Module}}}
-    owners::IdDict{Module, Union{Nothing, Vector{String}}}
-    owned::IdDict{Module, Union{Nothing, String}}
-    texts::IdDict{Any, Tuple{String, Vector{Any}}}
-    closure::Closure
-    named::IdDict{Any, Bool}
-    edges::IdDict{Core.MethodInstance, Vector{Any}}
-    stored::Base.IdSet{Core.MethodInstance}
-    helpers::IdDict{Core.MethodInstance, Vector{Any}}
-    modeled::Base.IdSet{Core.MethodInstance}
-    hits::Set{String}
-    aliases::String
-    roots::Cache.Roots
+@concrete struct Lookup
+    library <: Library
+    keys <: AbstractDict{Core.MethodInstance, <:AbstractString}
+    types <: AbstractDict{Any, <:Tuple{AbstractString, AbstractVector{Module}}}
+    owners <: AbstractDict{Module, <:Union{Nothing, AbstractVector{<:AbstractString}}}
+    owned <: AbstractDict{Module, <:Union{Nothing, AbstractString}}
+    texts <: AbstractDict{Any, <:Tuple{AbstractString, AbstractVector{Any}}}
+    closure <: Closure
+    named <: AbstractDict{Any, Bool}
+    edges <: AbstractDict{Core.MethodInstance, <:AbstractVector{Any}}
+    stored <: AbstractSet{Core.MethodInstance}
+    helpers <: AbstractDict{Core.MethodInstance, <:AbstractVector{Any}}
+    modeled <: AbstractSet{Core.MethodInstance}
+    hits <: AbstractSet{<:AbstractString}
+    aliases <: AbstractString
+    roots <: AbstractDict{Base.PkgId, Module}
 end
 
 """
@@ -88,24 +90,24 @@ per method whether it claims effects and whether it catches; throw-helper verdic
 instance whether stand-ins cut its own code; instances whose reach compiler effects describe on model types too
 (`reaches_untrusted!`); per variant its code and solve slot (`Slot`); summary cache state (`Lookup`).
 """
-struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache state nests in `Lookup`
-    world::UInt
-    interpreter::Interpreter
-    journal::Union{Nothing, Journal}
-    modules::Set{Module}
-    bodies::IdDict{Core.MethodInstance, Union{Body, Shortcut, String}}
-    callers::IdDict{Core.MethodInstance, Core.MethodInstance}
-    parameters::IdDict{Core.MethodInstance, Set{Int}}
-    claims::IdDict{Method, Bool}
-    catches::IdDict{Method, Bool}
-    helpers::IdDict{Any, Tuple{Bool, Vector{Any}}}
-    cuts::IdDict{Core.MethodInstance, Bool}
-    frames::IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}
-    trusted::Base.IdSet{Core.MethodInstance}
-    codes::Dict{Variant, Code}
-    slots::Dict{Variant, Slot}
-    cache::Lookup
-    work_limit::Int
+@concrete struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache state nests in `Lookup`
+    world <: Integer
+    interpreter <: CC.AbstractInterpreter
+    journal <: Union{Nothing, Journal}
+    modules <: AbstractSet{Module}
+    bodies <: AbstractDict{Core.MethodInstance, <:Union{Shortcut, AbstractString, Body}}
+    callers <: AbstractDict{Core.MethodInstance, Core.MethodInstance}
+    parameters <: AbstractDict{Core.MethodInstance, <:AbstractSet{<:Integer}}
+    claims <: AbstractDict{Method, Bool}
+    catches <: AbstractDict{Method, Bool}
+    helpers <: AbstractDict{Any, <:Tuple{Bool, AbstractVector{Any}}}
+    cuts <: AbstractDict{Core.MethodInstance, Bool}
+    frames <: AbstractDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}
+    trusted <: AbstractSet{Core.MethodInstance}
+    codes <: AbstractDict{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}, <:Code}
+    slots <: AbstractDict{<:Tuple{Core.MethodInstance, AbstractVector{<:Pair{<:Integer, Any}}}, Slot}
+    cache <: Lookup
+    work_limit <: Integer
 end
 
 """
@@ -586,7 +588,7 @@ callee_variants(run::Run, ir::CC.IRCode, instances::AbstractVector{Core.MethodIn
 Code of `variant` with body `body`: IR specialized to its constants, and variants each call reaches. Comprehension
 lives in `kept_outcomes`: `@match` here would box its captures.
 """
-function variant_code(run::Run, variant::Variant, body::Body)::Code
+function variant_code(run::Run, variant::AbstractVariant, body::Body)::Code
     ir = specialize(body.ir, last(variant))
     outcomes = kept_outcomes(ir, body)
     callees = [Variant[] for _ in outcomes]
@@ -610,7 +612,7 @@ end
 Variants `roots` reach through calls, roots first; gives code to each variant with body. Variant that library cache
 holds takes stored summary (hit): it needs no body, and walk stops there.
 """
-function reach!(run::Run, roots::AbstractVector{Variant})::Vector{Variant}
+function reach!(run::Run, roots::AbstractVector{<:AbstractVariant})::Vector{Variant}
     order, seen, pending = Variant[], Set{Variant}(), reverse(roots)
     while !isempty(pending)
         variant = pop!(pending)
@@ -633,7 +635,7 @@ Flow of `variant` with code at fixpoint, from current callee summaries of `run`:
 settle, then one settled round for callee accesses (`Flow`). Also gives its callees, with variants whose summaries
 rounds read. `flush` resolves callback records here; `record` keeps write kinds of each call (`Flow`).
 """
-function variant_flow(run::Run, variant::Variant, flush::Bool, record::Bool)::Tuple{Flow, Callees}
+function variant_flow(run::Run, variant::AbstractVariant, flush::Bool, record::Bool)::Tuple{Flow, Callees}
     code = run.codes[variant]
     method = first(variant).def::Method
     flow = start_flow(code.ir, code.outcomes, code.message, flush, code.cut, static_sources(method), record, scheduler_method(method), run.work_limit)
@@ -674,7 +676,7 @@ end
 Summary that callers of `variant` past work limit apply: name decides writes (`named_subject`), and `closed_world` keeps
 them and their absence at `possible`. Reads and result stay blind with cause `BUDGET` (`open_summary`).
 """
-function named_summary(run::Run, variant::Variant)::Summary
+function named_summary(run::Run, variant::AbstractVariant)::Summary
     method = first(variant).def::Method
     open, subject = open_summary(Int(method.nargs), BUDGET), named_subject(method, run.codes[variant].ir)
     writes = isnothing(subject) ? Accesses() : Accesses((Place.At(Root.Parameter(subject), NO_STEPS), true, EffectKind.memory) => Effect(CODE_DOUBT, 0, ""))
@@ -686,7 +688,7 @@ Summary of `variant` with code, from current callee summaries of `run` (`variant
 rounds read. `flush` resolves callback records here. Flow past budget gives name summary (`named_summary`); variant
 keeps it for whole run, so rerun in call cycle runs no flow (`root_calls!` too).
 """
-function variant_summary!(run::Run, variant::Variant, flush::Bool)::Tuple{Summary, Set{Variant}}
+function variant_summary!(run::Run, variant::AbstractVariant, flush::Bool)::Tuple{Summary, Set{Variant}}
     method, slot = first(variant).def::Method, run.slots[variant]
     slot.over_budget && return named_summary(run, variant), Set{Variant}()
     flow, callees = variant_flow(run, variant, flush, false)
@@ -701,7 +703,7 @@ Summary of root `variant` for verdicts after solve: no caller resolves its callb
 reruns with each record resolved at call statement where it starts. Root past budget, in solve or in that rerun, gets
 open summary: its name tells nothing about itself.
 """
-function root_summary!(run::Run, variant::Variant)::Summary
+function root_summary!(run::Run, variant::AbstractVariant)::Summary
     slot = run.slots[variant]
     summary = held_summary(run.slots, variant)
     slot.over_budget || isempty(summary.callbacks) || (summary = first(variant_summary!(run, variant, true)))
@@ -712,7 +714,7 @@ end
 Call statement facts of root `variant` with code (`engine.md`, Facts), by IR statement: rerun resolves callback records
 at call, as root has no caller, and records write kinds of each call. Root past budget has none: its flow is partial.
 """
-function root_calls!(run::Run, variant::Variant)::Vector{Pair{Int, CallRecord}}
+function root_calls!(run::Run, variant::AbstractVariant)::Vector{Pair{Int, CallRecord}}
     slot = run.slots[variant]
     slot.over_budget && return Pair{Int, CallRecord}[]
     flow = first(variant_flow(run, variant, true, true))
@@ -729,7 +731,7 @@ Solve call cycle `members` (`engine.md`, Solve and cache): summaries start empty
 member it read changes, and widens after `WIDEN_AFTER` reruns. Member reads callee summaries and variants of callback
 records it resolves, so readers come from each solve.
 """
-function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
+function solve_cycle!(run::Run, members::AbstractVector{<:AbstractVariant})::Nothing
     # Shortcut unit keeps code for call facts; its summary stays empty.
     queue = filter(member -> haskey(run.codes, member) && !run.codes[member].shortcut, members)
     queued, reruns = Set(queue), Dict{Variant, Int}()
@@ -806,7 +808,7 @@ function components(successors::AbstractVector{<:AbstractVector{<:Integer}})::Ve
 end
 
 """Callee positions in `order` of each variant of `order` with code: call graph of solve."""
-function call_graph(run::Run, order::AbstractVector{Variant})::Vector{Vector{Int}}
+function call_graph(run::Run, order::AbstractVector{<:AbstractVariant})::Vector{Vector{Int}}
     vertex = Dict(variant => position for (position, variant) in enumerate(order))
     successors = [Int[] for _ in order]
     for (position, variant) in enumerate(order)
@@ -833,11 +835,11 @@ end
 State workers of `after_successors` share: `ready` vertices, `callers` of each vertex, count of successors each vertex
 `waiting` on, and vertices `left`. Atomic counts take exact `Int` writes, so fields stay concrete.
 """
-struct SolveQueue
-    ready::Channel{Int}
-    callers::Vector{Vector{Int}}
-    waiting::Vector{Threads.Atomic{Int}}
-    left::Threads.Atomic{Int}
+@concrete struct SolveQueue
+    ready <: AbstractChannel{<:Integer}
+    callers <: AbstractVector{<:AbstractVector{<:Integer}}
+    waiting <: AbstractVector{<:Threads.Atomic{<:Integer}}
+    left <: Threads.Atomic{<:Integer}
 end
 
 """

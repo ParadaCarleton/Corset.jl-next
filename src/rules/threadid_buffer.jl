@@ -35,7 +35,7 @@ const PATTERN = IndexedPattern(@pattern ~or({buffer}[threadid()], {buffer}[Threa
 const THREADED = Set(["@threads", "@spawn", "@async"])
 
 """Whether `node` sits inside threaded macro call (`@threads`, `Threads.@threads`, `@spawn`)."""
-function threaded(node::SyntaxNode)::Bool
+function threaded(node::JS.AbstractSyntaxNode)::Bool
     return any(ancestor -> base_macro(ancestor) in THREADED, ancestors(node))
 end
 

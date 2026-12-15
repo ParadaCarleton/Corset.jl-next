@@ -50,6 +50,7 @@ Fix is manual when widened annotation holds call or interpolation: rule cannot b
 """
 module OverspecifiedType
 
+using ConcreteStructs: @concrete
 using ...Facts
 
 const NAME = Symbol("overspecified-type")
@@ -312,7 +313,7 @@ function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse
 end
 
 """Whether wider method in `sites` covers `site`: `site` is fast path beside generic method of same function."""
-fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
+fast_path(site::MethodSite, sites::AbstractVector{<:MethodSite})::Bool =
     any(other -> site.method.sig <: other.method.sig && !(other.method.sig <: site.method.sig), sites)
 
 """

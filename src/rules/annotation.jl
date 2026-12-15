@@ -47,7 +47,7 @@ function untyped(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether `definition` sits inside function body, so it is closure."""
-is_local(definition::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
+is_local(definition::JS.AbstractSyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
 
 """Fix when guess (`AnnotationGuess`) covers none of `causes`: reader knows intended types."""
 const MANUAL = "annotate with intended abstract types; `::Any` accepts anything on purpose"
@@ -56,7 +56,7 @@ const MANUAL = "annotate with intended abstract types; `::Any` accepts anything 
 Fix of finding with `causes` from inference `guesses` by cause span: edits of guessed causes at tier of least safe
 guess, and types each guess saw; `manual` when no cause has guess.
 """
-function annotation_fix(causes::AbstractVector{Label}, guesses::AbstractDict{Span, AnnotationGuess})::Fix
+function annotation_fix(causes::AbstractVector{<:Label}, guesses::AbstractDict{Span, <:AnnotationGuess})::Fix
     chosen = AnnotationGuess[guesses[label.span] for label in causes if haskey(guesses, label.span)]
     isempty(chosen) && return manual_fix(MANUAL)
     written = join(("`$(guess.edit.replacement)` (seen: $(join(("`$type`" for type in guess.evidence), ", ")))" for guess in chosen), ", ")

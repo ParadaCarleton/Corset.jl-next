@@ -1,8 +1,15 @@
+using Random: AbstractRNG
+using ConcreteStructs: @concrete
 """Argument a value of lowered code comes from: position, or field name of closure object."""
 const Origin = Union{Int, Symbol}
 
+"""Wide form of `Origin` for argument annotations."""
+const AbstractOrigin = Union{Integer, Symbol}
+
 """Argument uses of one method during `argument_uses`, by position and by captured field name."""
-const Uses = Dict{Origin, ArgumentUse}
+const Uses = Dict{Union{Int64, Symbol}, <:ArgumentUse}
+
+(::Type{Uses})(arguments::Any...; keywords...)::Uses = (Dict{Union{Int64, Symbol}, ArgumentUse})(arguments...; keywords...)
 
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[])
@@ -12,10 +19,10 @@ Locals of one lowered body, by slot: values each gets (`assigned`), origins (`Or
 value it gets, and value of each constant local (`constants`, see `constant_value`), `#self#` included. `body_locals`
 builds index once per body, so slot read scans no statement.
 """
-struct Locals
-    assigned::Dict{Int, Vector{Any}}
-    origins::Dict{Int, Vector{Origin}}
-    constants::Dict{Int, Some{Any}}
+@concrete struct Locals
+    assigned <: AbstractDict{<:Integer, <:AbstractVector{Any}}
+    origins <: AbstractDict{<:Integer, <:AbstractVector{<:Union{Integer, Symbol}}}
+    constants <: AbstractDict{<:Integer, Some{Any}}
 end
 
 """
@@ -163,7 +170,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
-function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module})::Nothing
+function push_field_uses!(fixed::AbstractVector{<:Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{<:AbstractOrigin}}, modules::AbstractSet{Module})::Nothing
     fields = field_uses(type, modules)
     (isnothing(fields) || length(fields) != length(held)) && return nothing
     for (use, reached) in zip(fields, held), origin in reached
@@ -177,11 +184,11 @@ Package methods by callee type for `argument_uses`: `exact` by concrete callee t
 `inexact_methods` for other keys, and `reached` by each callee type `targets!` saw. Calls repeat callee types, so
 subtype tests run once per type.
 """
-struct Targets
-    exact::IdDict{Type, Vector{Method}}
-    inexact_keys::Vector{Type}
-    inexact_methods::Vector{Method}
-    reached::IdDict{Type, Vector{Method}}
+@concrete struct Targets
+    exact <: AbstractDict{<:Type, <:AbstractVector{Method}}
+    inexact_keys <: AbstractVector{<:Type}
+    inexact_methods <: AbstractVector{Method}
+    reached <: AbstractDict{<:Type, <:AbstractVector{Method}}
 end
 
 """Package methods call of `callee` value can run (`Targets`); first call of each callee type stores them in `reached`."""

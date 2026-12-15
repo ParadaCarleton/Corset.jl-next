@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using ...Signatures: Provenance
 
 """Span of IR statement `cause` of unit `typed` with `code`: its source statement span, else method span."""
@@ -13,7 +14,7 @@ const OPAQUE_DATA = "open dispatch on opaque data"
 Provenance of `code` doubt with `sources` in unit with argument `provenance` (`engine.md`, Provenance): `code` when
 doubt is in code itself or any source argument is code; else `opaque` when any source is; else `opt_out`.
 """
-function source_provenance(sources::Sources, provenance::AbstractVector{Provenance.T})::Provenance.T
+function source_provenance(sources::AbstractSources, provenance::AbstractVector{Provenance.T})::Provenance.T
     Base.require_one_based_indexing(provenance)
     sources & INHERENT == 0 || return Provenance.code
     found = sources & OPAQUE == 0 ? Provenance.opt_out : Provenance.opaque
@@ -39,7 +40,7 @@ drawn_cause(rng::DefaultRng, cause::Integer)::Int = iszero(rng.direct) || isempt
 Accesses of root unit as `unit_accesses`: `own` accesses of its code, then each other access of `resolved` summary.
 Callable arguments make those when unit runs them: root resolves their callback records.
 """
-function verdict_accesses(resolved::Accesses, own::Accesses, span_of::Function, site_of::Function, rng::DefaultRng, provenance::AbstractVector{Provenance.T})::Tuple{Vector{Access}, Vector{BlindAccess}}
+function verdict_accesses(resolved::AbstractDict{Tuple{Place.Type, Bool, EffectKind.T}, <:Effect}, own::Accesses, span_of::Function, site_of::Function, rng::DefaultRng, provenance::AbstractVector{Provenance.T})::Tuple{Vector{Access}, Vector{BlindAccess}}
     accesses, blind = unit_accesses(own, span_of, site_of, rng, provenance, false)
     resolved === own && return accesses, blind
     called = Accesses(key => effect for (key, effect) in resolved if get(own, key, nothing) != effect)
@@ -115,7 +116,7 @@ function node_contents(summary::Summary, node::Node.Type, blind::Bool)::Vector{N
 end
 
 """Nodes of `nodes`: those with doubt below blind level, or every node when `blind`."""
-linked_nodes(nodes::Nodes, blind::Bool)::Vector{Node.Type} = Node.Type[node for (node, doubt) in nodes if blind || level_of(doubt) != Level.blind]
+linked_nodes(nodes::AbstractNodes, blind::Bool)::Vector{Node.Type} = Node.Type[node for (node, doubt) in nodes if blind || level_of(doubt) != Level.blind]
 
 """
 Lock writes of `summary`, cause spans from `span_of` and place kinds from `kind_of` (`engine.md`, Release balance): lock
@@ -169,7 +170,7 @@ Worst access per place, coverage, kind and callback mark over `accesses` of all 
 cause stays. Package methods of draws merge (`Access.through`): unit that draws through none empties them and gives
 cause, site and confidence, since its draw is the one callers cannot trust.
 """
-function worst(accesses::AbstractVector{Access})::Vector{Access}
+function worst(accesses::AbstractVector{<:Access})::Vector{Access}
     found = Dict{Tuple{Place.Type, Bool, EffectKind.T, Bool}, Access}()
     for access in accesses
         key = (access.place, access.below, access.kind, access.callback)
@@ -200,13 +201,13 @@ function joined_through(first::AbstractVector{<:Type}, second::AbstractVector{<:
 end
 
 """Blind accesses of all units, each once, by place."""
-blind_order(accesses::AbstractVector{BlindAccess})::Vector{BlindAccess} = text_order(unique(accesses), access -> place_key(access.place, access.below, access.kind))
+blind_order(accesses::AbstractVector{<:BlindAccess})::Vector{BlindAccess} = text_order(unique(accesses), access -> place_key(access.place, access.below, access.kind))
 
 """Blind spot cause of method whose verdict writes nothing on path stand-ins cut (`engine.md`, Stand-in cuts)."""
 const CUT = "stand-in cuts path"
 
 """Span of cut that reaches root unit `typed`: first own cut statement, else first call whose callee summary carries cut."""
-function cut_span(run::Run, typed::TypedCode, root::Variant)::Span
+function cut_span(run::Run, typed::TypedCode, root::AbstractVariant)::Span
     isempty(typed.cuts) || return typed.spans[first(typed.cuts)]
     code = run.codes[root]
     index = findfirst(callees -> any(callee -> held_summary(run.slots, callee).cut, callees), code.callees)
@@ -215,13 +216,15 @@ function cut_span(run::Run, typed::TypedCode, root::Variant)::Span
 end
 
 """Call summaries of one method by source statement and span."""
-const Calls = Dict{Tuple{Int, Span}, CallSummary}
+const Calls = Dict{Tuple{Int64, Span}, <:CallSummary}
+
+(::Type{Calls})(arguments::Any...; keywords...)::Calls = (Dict{Tuple{Int64, Span}, CallSummary})(arguments...; keywords...)
 
 """
 Accesses of all units of one method: writes, reads, blind writes, blind reads, result aliases, holds throws skip, call
 facts.
 """
-const Collected = Tuple{Vector{Access}, Vector{Access}, Vector{BlindAccess}, Vector{BlindAccess}, Vector{Place.Type}, Vector{UnguardedHold}, Calls}
+const Collected = Tuple{Array{<:Access, 1}, Array{<:Access, 1}, Array{<:BlindAccess, 1}, Array{<:BlindAccess, 1}, Array{Place.Type, 1}, Array{UnguardedHold, 1}, Dict{Tuple{Int64, Span}, <:CallSummary}}
 
 """Callee of call statement over two units of method: methods of both; open when either is other callee."""
 function merge_callees(first::Callee.Type, second::Callee.Type)::Callee.Type
@@ -237,7 +240,7 @@ function merge_calls(first::CallSummary, second::CallSummary)::CallSummary
 end
 
 """Add call summaries `found` of unit to `calls` of its method: units of method merge (`merge_calls`)."""
-function add_calls!(calls::Calls, found::UnitCalls)::Nothing
+function add_calls!(calls::Calls, found::Vector{<:Pair{<:Tuple{Integer, Span}, <:CallSummary}})::Nothing
     for (key, fact) in found
         calls[key] = haskey(calls, key) ? merge_calls(calls[key], fact) : fact
     end
@@ -245,7 +248,7 @@ function add_calls!(calls::Calls, found::UnitCalls)::Nothing
 end
 
 """Call summaries of `calls` in source order."""
-call_order(calls::Calls)::Vector{CallSummary} = [fact for (_, fact) in sort!(collect(calls); by = (((line, span), _),) -> (span.file, span.first_byte, span.last_byte, line))]
+call_order(calls::Dict{<:Tuple{Integer, Span}, <:CallSummary})::Vector{CallSummary} = [fact for (_, fact) in sort!(collect(calls); by = (((line, span), _),) -> (span.file, span.first_byte, span.last_byte, line))]
 
 """
 Engine verdict of package method over its units (`engine.md`, Facts): writes, reads, blind writes and reads, places
@@ -253,15 +256,15 @@ its result aliases, holds throws skip (`unguarded`), call summaries by span, `co
 with blind access, or incomplete method (inference skipped some argument types, or stand-ins cut path), has no definite
 none. Closed-world method joins methods loaded now: its none is at most `possible`.
 """
-struct MethodVerdict
-    site::MethodSite
-    writes::Vector{Access}
-    reads::Vector{Access}
-    blind_writes::Vector{BlindAccess}
-    blind_reads::Vector{BlindAccess}
-    aliases::Vector{Place.Type}
-    unguarded::Vector{UnguardedHold}
-    calls::Vector{CallSummary}
+@concrete struct MethodVerdict
+    site <: MethodSite
+    writes <: AbstractVector{<:Access}
+    reads <: AbstractVector{<:Access}
+    blind_writes <: AbstractVector{<:BlindAccess}
+    blind_reads <: AbstractVector{<:BlindAccess}
+    aliases <: AbstractVector{Place.Type}
+    unguarded <: AbstractVector{UnguardedHold}
+    calls <: AbstractVector{<:CallSummary}
     complete::Bool
     closed_world::Bool
 end
@@ -274,12 +277,12 @@ entries that hit. Run that skipped crashed instance gives no entries: its blind 
 records native inference of instances outside units. Flow past `work_limit` stops (`WORK_LIMIT`). Step times go to
 `timings` unless `nothing`.
 """
-function cached_effects(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library; work_limit::Integer = WORK_LIMIT, timings::Union{Nothing, Sink} = nothing)::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}, Vector{Union{Nothing, UnitVerdict}}, Library, Set{String}}
+function cached_effects(package::PackageFacts, units::Units, stored::AbstractVector{<:Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library; work_limit::Integer = WORK_LIMIT, timings::Union{Nothing, Sink} = nothing)::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}, Vector{Union{Nothing, UnitVerdict}}, Library, Set{String}}
     run, typed_of = solved_run(package, units, stored, journal, library, work_limit, timings)
     fresh, verdicts, spots = timed(timings, "effects verdicts") do
         made = unit_verdicts!(run, units.typed, typed_of)
         (made, method_facts(package, units.incomplete, ordered_records(units, made, stored))...)
-    end::Tuple{Vector{Union{Nothing, UnitVerdict}}, Vector{MethodVerdict}, Vector{BlindSpot}}
+    end::Tuple{Vector{<:Union{Nothing, UnitVerdict}}, Vector{<:MethodVerdict}, Vector{<:BlindSpot}}
     crashed = !isnothing(journal) && !isempty(journal.crashed)
     return verdicts, spots, fresh, crashed ? Library() : timed(() -> library_entries!(run), timings, "effects library")::Library, run.cache.hits
 end
@@ -287,9 +290,9 @@ end
 """
 Run of `cached_effects` after solve, and first typed unit of each instance: roots are those units, with no constants.
 """
-function solved_run(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer, timings::Union{Nothing, Sink})::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
+function solved_run(package::PackageFacts, units::Units, stored::AbstractVector{<:Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer, timings::Union{Nothing, Sink})::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
     length(stored) == length(units.stored) || throw(ArgumentError("$(length(stored)) stored verdicts for $(length(units.stored)) stored units"))
-    run, typed_of = timed(() -> started_run(package, units, stored, journal, library, work_limit), timings, "effects start")::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
+    run, typed_of = timed(() -> started_run(package, units, stored, journal, library, work_limit), timings, "effects start")::Tuple{Run, IdDict{Core.MethodInstance, <:TypedCode}}
     roots = Variant[(typed.frame.linfo, Pair{Int, Any}[]) for typed in units.typed if typed_of[typed.frame.linfo] === typed]
     # Every unit cut is known before first shortcut check walks callees; unit order keeps first callers fixed.
     timed(timings, "effects bodies") do
@@ -305,7 +308,7 @@ end
 Run of `solved_run` before unit bodies, and first typed unit of each instance. Stored unit with record keeps cut of own
 code and unit body, so callers solve as in run that inferred it.
 """
-function started_run(package::PackageFacts, units::Units, stored::AbstractVector{Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer)::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
+function started_run(package::PackageFacts, units::Units, stored::AbstractVector{<:Union{Nothing, UnitVerdict}}, journal::Union{Nothing, Journal}, library::Library, work_limit::Integer)::Tuple{Run, IdDict{Core.MethodInstance, TypedCode}}
     run = start_run(journal, package.modules, library; work_limit)
     typed_of = IdDict{Core.MethodInstance, TypedCode}()
     for typed in units.typed
@@ -326,7 +329,7 @@ Verdict record of each unit of `typed` in solved `run`, `nothing` for unit whose
 (`typed_of`). Roots are distinct instances: verdict reads `run` and writes slot of own root only, so roots run on all
 threads.
 """
-function unit_verdicts!(run::Run, typed::AbstractVector{TypedCode}, typed_of::IdDict{Core.MethodInstance, TypedCode})::Vector{Union{Nothing, UnitVerdict}}
+function unit_verdicts!(run::Run, typed::AbstractVector{<:TypedCode}, typed_of::AbstractDict{Core.MethodInstance, <:TypedCode})::Vector{Union{Nothing, UnitVerdict}}
     tasks = Union{Nothing, Task}[typed_of[unit.frame.linfo] === unit ? spawn(() -> unit_verdict!(run, unit, (unit.frame.linfo, Pair{Int, Any}[]))) : nothing for unit in typed]
     return Union{Nothing, UnitVerdict}[isnothing(task) ? nothing : fetch(task)::UnitVerdict for task in tasks]
 end
@@ -336,7 +339,7 @@ Verdicts of methods of `package` from verdict `records` of units in inference or
 of method (`engine.md`, Units and Facts). Method in `incomplete`, or that stand-ins cut, is incomplete; verdict none
 with cut gives blind spot `CUT`.
 """
-function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, records::AbstractVector{Pair{Method, Union{Nothing, UnitVerdict}}})::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}}
+function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, records::AbstractVector{<:Pair{Method, <:Union{Nothing, UnitVerdict}}})::Tuple{Vector{MethodVerdict}, Vector{BlindSpot}}
     spots = BlindSpot[]
     found, closed, cuts = IdDict{Method, Collected}(), IdDict{Method, Bool}(), IdDict{Method, Span}()
     for (method, record) in records

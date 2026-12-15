@@ -6,6 +6,7 @@ Analyses build facts once per run; rules read them through this module and retur
 """
 module Facts
 
+using ConcreteStructs: @concrete
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
@@ -60,15 +61,15 @@ struct Span
 end
 
 """Span with text rendered under it."""
-struct Label
+@concrete struct Label
     span::Span
-    text::String
+    text <: AbstractString
 end
 
 """Replace bytes of `span` with `replacement`."""
-struct Edit
+@concrete struct Edit
     span::Span
-    replacement::String
+    replacement <: AbstractString
 end
 
 """Fix shown under finding. `manual` fix carries no edits."""
@@ -79,20 +80,20 @@ struct Fix
 end
 
 """One problem at one place. `message` is headline; `why` explains harm."""
-struct Finding
+@concrete struct Finding
     rule::Symbol
     kind::Symbol
     confidence::Confidence.T
-    message::String
-    primary::Label
-    causes::Vector{Label}
-    why::String
-    fix::Union{Fix, Nothing}
+    message <: AbstractString
+    primary <: Label
+    causes <: AbstractVector{<:Label}
+    why <: AbstractString
+    fix <: Union{Nothing, Fix}
 end
 
 """Site Corset skipped though compiler resolves it; coverage line counts it by `cause`."""
-struct BlindSpot
-    cause::String
+@concrete struct BlindSpot
+    cause <: AbstractString
     span::Span
 end
 
@@ -117,8 +118,8 @@ end
 RuleEntry(name::Symbol, group::Group.T, footguns::AbstractVector{<:Integer}, stage::Stage.T, run::Function)::RuleEntry = RuleEntry(name, group, footguns, stage, stage, run)
 
 """Identifier node that binding site binds, and site kind."""
-struct BindingSite
-    name::SyntaxNode
+@concrete struct BindingSite
+    name <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     kind::BindingKind.T
 end
 
@@ -131,10 +132,10 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
 `parse_errors` label each JuliaSyntax parse error; tree holds recovered code there.
 `bindings` lists names code binds, in kind order (`Syntax.binding_sites`).
 """
-struct SyntaxFile
-    path::String
-    text::String
-    starts::Vector{Int}
+@concrete struct SyntaxFile
+    path <: AbstractString
+    text <: AbstractString
+    starts <: AbstractVector{<:Integer}
     role::Role.T
     tree::SyntaxNode
     forms::Dict{Kind, Vector{SyntaxNode}}
@@ -149,9 +150,9 @@ end
 Argus pattern plus filter on root nodes it can match: kind, then `root_head` (last name of callee, macro, indexed value
 or field). `nothing` filter means pattern variable sits at root; head set `nothing` means any head.
 """
-struct IndexedPattern
+@concrete struct IndexedPattern
     pattern::Pattern
-    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{Symbol}}}}
+    roots <: Union{Nothing, AbstractDict{Kind, <:Union{Nothing, AbstractSet{Symbol}}}}
 end
 
 """`pattern` indexed by root alternatives, so matcher tries only candidate nodes."""
@@ -168,7 +169,7 @@ function IndexedPattern(pattern::Pattern)::IndexedPattern
 end
 
 """Indexed pattern from Argus pattern `text`, as config writes it; bad pattern throws `ArgumentError`."""
-function parse_pattern(text::String)::IndexedPattern
+function parse_pattern(text::AbstractString)::IndexedPattern
     expression = try
         Meta.parse(text; raise = true)
     catch error
@@ -187,10 +188,10 @@ function parse_pattern(text::String)::IndexedPattern
 end
 
 """Project ban from config: Argus pattern, or name regex that must match whole name; text as written, and reason."""
-struct Ban
-    text::String
-    target::Union{IndexedPattern, Regex}
-    reason::String
+@concrete struct Ban
+    text <: AbstractString
+    target <: Union{AbstractPattern, IndexedPattern}
+    reason <: AbstractString
 end
 
 include("Facts/order.jl")
@@ -198,10 +199,10 @@ include("Facts/type_names.jl")
 include("Facts/package.jl")
 
 """Package extension: name, file Julia loads (`ext/<name>.jl` or `ext/<name>/<name>.jl`), and trigger packages."""
-struct Extension
-    name::String
-    file::String
-    triggers::Vector{Base.PkgId}
+@concrete struct Extension
+    name <: AbstractString
+    file <: AbstractString
+    triggers <: AbstractVector{Base.PkgId}
 end
 
 """
@@ -210,16 +211,16 @@ directory, module file, direct dependencies, extensions by name, where tests lis
 other than direct ones, by name. `test_loads`: packages that load with package and its test dependencies, by name, from
 Manifest of environment that loads package; `nothing` when that environment does not resolve package.
 """
-struct ProjectFacts
-    name::String
+@concrete struct ProjectFacts
+    name <: AbstractString
     uuid::Union{Nothing, Base.UUID}
-    root::String
-    entry::String
-    deps::Vector{Base.PkgId}
-    extensions::Vector{Extension}
+    root <: AbstractString
+    entry <: AbstractString
+    deps <: AbstractVector{Base.PkgId}
+    extensions <: AbstractVector{<:Extension}
     test_deps::TestDeps.T
-    tests::Vector{Base.PkgId}
-    test_loads::Union{Nothing, Vector{Base.PkgId}}
+    tests <: AbstractVector{Base.PkgId}
+    test_loads <: Union{Nothing, AbstractVector{Base.PkgId}}
 end
 
 """
@@ -227,10 +228,10 @@ Call that never returns (`inference` stage fact): span of call statement, name s
 called function, and confidence. `definite`: inference of method on its declared signature finds no argument type that
 lets call return; `possible`: it finds one. Fact holds plain data, so method store can keep it (`architecture.md`).
 """
-struct FailingCall
+@concrete struct FailingCall
     span::Span
     declared::Span
-    callee::String
+    callee <: AbstractString
     confidence::Confidence.T
 end
 
@@ -240,10 +241,10 @@ without base case. `span` and `name`: name of first method of cycle; `calls`: pa
 `definite` when every method of cycle runs without end on its declared signature; `possible` when only stand-in
 signature does.
 """
-struct EndlessCycle
+@concrete struct EndlessCycle
     span::Span
-    name::String
-    calls::Vector{Label}
+    name <: AbstractString
+    calls <: AbstractVector{<:Label}
     confidence::Confidence.T
 end
 
@@ -255,30 +256,30 @@ mapping cannot narrow; `meeting`: call where it meets input; `exit_span`: statem
 exit, `expected` type with weak value converted. `possible` when method branches on type or span cannot narrow.
 `converted`: text that replaces weak value with it converted to input type (`oftype(x, 0.5)`), else `nothing`.
 """
-struct Disruption
+@concrete struct Disruption
     span::Span
     meeting::Span
     exit_span::Span
     kind::Weak.T
-    value::String
-    float::Union{Nothing, Float64}
-    weak_type::String
-    variable::String
-    input::String
-    found::String
-    expected::String
+    value <: AbstractString
+    float <: Union{Nothing, Real}
+    weak_type <: AbstractString
+    variable <: AbstractString
+    input <: AbstractString
+    found <: AbstractString
+    expected <: AbstractString
     exit::Exit.T
     confidence::Confidence.T
-    converted::Union{Nothing, String}
+    converted <: Union{Nothing, AbstractString}
 end
 
 """
 Call `iterate(s)` or `iterate(s, state)` in source, where inference types `s` as `Iterators.Stateful` (`inference` stage
 fact). `span`: call; `iterator`: text of `s`.
 """
-struct StatefulIterate
+@concrete struct StatefulIterate
     span::Span
-    iterator::String
+    iterator <: AbstractString
 end
 
 """
@@ -287,15 +288,15 @@ that branches on chain value, or chain itself; `read`: first read after guard th
 type test proves; `found`: type inference gives read. `chain`: `&&` or `||`. `split`: guard text with one guard per
 term, `nothing` when split is unsafe.
 """
-struct NarrowingLoss
+@concrete struct NarrowingLoss
     test::Span
     guard::Span
     read::Span
-    variable::String
-    narrowed::String
-    found::String
-    chain::String
-    split::Union{Nothing, String}
+    variable <: AbstractString
+    narrowed <: AbstractString
+    found <: AbstractString
+    chain <: AbstractString
+    split <: Union{Nothing, AbstractString}
 end
 
 """
@@ -305,14 +306,14 @@ input array, and `exit` how. `value`: source text of call, empty without node; `
 `Matrix`, `Array`); `template`: input array argument fix builds from; `rebuilt`: text that builds same array with
 `similar(template, …)`, else `nothing`. `possible` for meeting, and when method branches on type or span cannot narrow.
 """
-struct HardArray
+@concrete struct HardArray
     span::Span
     exit_span::Span
     exit::Exit.T
-    value::String
-    array::String
-    template::String
-    rebuilt::Union{Nothing, String}
+    value <: AbstractString
+    array <: AbstractString
+    template <: AbstractString
+    rebuilt <: Union{Nothing, AbstractString}
     confidence::Confidence.T
 end
 
@@ -322,11 +323,11 @@ name, or signature call for result; `edit` writes annotation; `type`: guessed ty
 most three, stand-ins as models. `tier`: `breaking` for argument (narrower type can reject callers) and for result of
 method with untyped argument (callers outside package can pass other types); else `likely`.
 """
-struct AnnotationGuess
+@concrete struct AnnotationGuess
     cause::Span
-    edit::Edit
-    type::String
-    evidence::Vector{String}
+    edit <: Edit
+    type <: AbstractString
+    evidence <: AbstractVector{<:AbstractString}
     tier::Tier.T
 end
 
@@ -336,14 +337,14 @@ methods (their own frame reports); package methods that never return nor throw, 
 type tests whose narrowing guard drops, one per test; annotation guesses, one per cause; `iterate` calls on
 `Iterators.Stateful`, one per span. Typed code stays inside stage.
 """
-struct InferenceFacts
-    failing::Vector{FailingCall}
-    endless::Vector{EndlessCycle}
-    disruptions::Vector{Disruption}
-    hard_arrays::Vector{HardArray}
-    narrowings::Vector{NarrowingLoss}
-    guesses::Vector{AnnotationGuess}
-    stateful_iterates::Vector{StatefulIterate}
+@concrete struct InferenceFacts
+    failing <: AbstractVector{<:FailingCall}
+    endless <: AbstractVector{<:EndlessCycle}
+    disruptions <: AbstractVector{<:Disruption}
+    hard_arrays <: AbstractVector{<:HardArray}
+    narrowings <: AbstractVector{<:NarrowingLoss}
+    guesses <: AbstractVector{<:AnnotationGuess}
+    stateful_iterates <: AbstractVector{<:StatefulIterate}
 end
 
 include("Facts/effects.jl")
@@ -353,9 +354,9 @@ include("Facts/lifecycle.jl")
 Use of name other module neither exports nor declares `public` (`external` stage fact): module code reaches into, name
 or name chain (`Precompilation.PkgPrecompileError`), its span, and whether import statement names it.
 """
-struct InternalAccess
+@concrete struct InternalAccess
     owner::Module
-    name::String
+    name <: AbstractString
     span::Span
     imported::Bool
 end
@@ -364,21 +365,21 @@ end
 Names one bare `using` brings into package module (`external` stage fact): exporter module, span of its name in
 `using` statement, every used name it brings, and first use of each name in analyzed files.
 """
-struct BareUsing
+@concrete struct BareUsing
     exporter::Module
     statement::Span
-    names::Vector{Symbol}
-    uses::Vector{Tuple{Symbol, Span}}
+    names <: AbstractVector{Symbol}
+    uses <: AbstractVector{Tuple{Symbol, Span}}
 end
 
 """
 Explicit import statement of package module (`external` stage fact): `using X: a`, `import X: a` or `import X`. Holds
 span of whole statement, names it binds, and every global use of them in its module, in source order.
 """
-struct ExplicitImport
+@concrete struct ExplicitImport
     statement::Span
-    names::Vector{Symbol}
-    uses::Vector{Tuple{Symbol, Span}}
+    names <: AbstractVector{Symbol}
+    uses <: AbstractVector{Tuple{Symbol, Span}}
 end
 
 """
@@ -386,13 +387,13 @@ External tool output on loaded package (`external` stage facts): pairs of packag
 reports, earlier definition first; package method sites Aqua.jl calls type piracy; internal accesses, implicit imports
 and explicit imports ExplicitImports.jl finds in analyzed files, in source order; blind spots where it skips code.
 """
-struct ExternalFacts
-    ambiguities::Vector{Tuple{MethodSite, MethodSite}}
-    piracies::Vector{MethodSite}
-    internal_accesses::Vector{InternalAccess}
-    bare_usings::Vector{BareUsing}
-    explicit_imports::Vector{ExplicitImport}
-    blind_spots::Vector{BlindSpot}
+@concrete struct ExternalFacts
+    ambiguities <: AbstractVector{<:Tuple{MethodSite, MethodSite}}
+    piracies <: AbstractVector{<:MethodSite}
+    internal_accesses <: AbstractVector{<:InternalAccess}
+    bare_usings <: AbstractVector{<:BareUsing}
+    explicit_imports <: AbstractVector{<:ExplicitImport}
+    blind_spots <: AbstractVector{<:BlindSpot}
 end
 
 """
@@ -401,16 +402,16 @@ project bans from config, enclosing package project (`nothing` outside project w
 (`nothing` for scripts, nameless projects, failed load, or run without package rules), inference facts, effects facts
 and external tool output (each `nothing` without loaded package, or run without rules of its stage).
 """
-struct FactSet
-    files::Vector{SyntaxFile}
-    entries::Vector{String}
-    bans::Vector{Ban}
-    project::Union{Nothing, ProjectFacts}
-    package::Union{Nothing, PackageFacts}
-    inference::Union{Nothing, InferenceFacts}
-    effects::Union{Nothing, EffectsFacts}
-    lifecycle::Union{Nothing, LifecycleFacts}
-    external::Union{Nothing, ExternalFacts}
+@concrete struct FactSet
+    files <: AbstractVector{<:SyntaxFile}
+    entries <: AbstractVector{<:AbstractString}
+    bans <: AbstractVector{<:Ban}
+    project <: Union{Nothing, ProjectFacts}
+    package <: Union{Nothing, PackageFacts}
+    inference <: Union{Nothing, InferenceFacts}
+    effects <: Union{Nothing, EffectsFacts}
+    lifecycle <: Union{Nothing, LifecycleFacts}
+    external <: Union{Nothing, ExternalFacts}
 end
 
 """
@@ -483,7 +484,7 @@ function settled(node::SyntaxNode)::Union{Nothing, Bool}
 end
 
 """Whether `node` sits in branch of `if` or `elseif` that settled version test rules out."""
-function dead_branch(node::SyntaxNode)::Bool
+function dead_branch(node::JuliaSyntax.AbstractSyntaxNode)::Bool
     child = node
     for owner in ancestors(node)
         if kind_name(owner) in ("if", "elseif")
@@ -523,16 +524,16 @@ end
 kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
 
 """Successful match of pattern at `node` with its pattern variable bindings."""
-struct Match
-    node::SyntaxNode
-    bindings::BindingSet
+@concrete struct Match
+    node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
+    bindings <: AbstractDict{Symbol, <:Argus.Binding}
 end
 
 """Forms (inner nodes) of `file` whose kind is named `name` (`"="`, `"catch"`), in source order."""
-forms(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.forms, Kind(name), SyntaxNode[])
+forms(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} = get(file.forms, Kind(name), SyntaxNode[])
 
 """Leaves of `file` whose kind is named `name` (`"Identifier"`, `"Integer"`), in source order."""
-leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
+leaves(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} = get(file.leaves, Kind(name), SyntaxNode[])
 
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
@@ -552,7 +553,7 @@ function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
 end
 
 """Push match of `indexed` at `node` to `found` when pattern matches."""
-function try_match!(found::AbstractVector{Match}, indexed::IndexedPattern, node::SyntaxNode)::Nothing
+function try_match!(found::AbstractVector{<:Match}, indexed::IndexedPattern, node::SyntaxNode)::Nothing
     result = Base.inferencebarrier(syntax_match)(indexed.pattern, node)
     result isa BindingSet && push!(found, Match(node, result))
     return nothing
@@ -562,7 +563,7 @@ end
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src
 
 """`range` of bytes in `text` without surrounding whitespace."""
-function trimmed(text::String, range::UnitRange{<:Integer})::UnitRange{Int}
+function trimmed(text::AbstractString, range::UnitRange{<:Integer})::UnitRange{Int}
     bytes = codeunits(text)
     first, last = range.start, range.stop
     while first < last && bytes[first] in (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'))
@@ -578,7 +579,7 @@ end
 Byte where each line of `text` starts. Loop, since SparseArrays.jl `_cat` method invalidates `vcat` of number and
 vector, and with it every stage that indexes lines.
 """
-function line_starts(text::String)::Vector{Int}
+function line_starts(text::AbstractString)::Vector{Int}
     starts = [1]
     for (index, byte) in enumerate(codeunits(text))
         byte == UInt8('\n') && push!(starts, index + 1)
@@ -587,7 +588,7 @@ function line_starts(text::String)::Vector{Int}
 end
 
 """Byte range of `node` in `text` without surrounding whitespace; infix nodes start at leading trivia."""
-trimmed_bytes(text::String, node::SyntaxNode)::UnitRange{Int} = trimmed(text, JS.first_byte(node):JS.last_byte(node))
+trimmed_bytes(text::AbstractString, node::SyntaxNode)::UnitRange{Int} = trimmed(text, JS.first_byte(node):JS.last_byte(node))
 
 """Exact span of `node` in `file`."""
 function span(file::SyntaxFile, node::SyntaxNode)::Span
@@ -599,7 +600,7 @@ end
 Source text of `node` in `file` with grouping parentheses that wrap only it; safe to paste as operand.
 Assignment pasted as call argument reads as keyword: `f((x = 1))` means `f(; x = 1)`.
 """
-function source(file::SyntaxFile, node::SyntaxNode)::String
+function source(file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::String
     bytes = get(() -> trimmed_bytes(file.text, node), file.groups, node)
     return file.text[first(bytes):thisind(file.text, last(bytes))]
 end
@@ -651,10 +652,10 @@ function infix_operator(node::SyntaxNode)::Union{Nothing, String}
 end
 
 """Parent of `node`; `nothing` at root."""
-parent_of(node::SyntaxNode)::Union{Nothing, SyntaxNode} = node.parent
+parent_of(node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing, SyntaxNode} = node.parent
 
 """Strict ancestors of `node`, nearest first."""
-function ancestors(node::SyntaxNode)::Vector{SyntaxNode}
+function ancestors(node::JuliaSyntax.AbstractSyntaxNode)::Vector{SyntaxNode}
     found = SyntaxNode[]
     current = node.parent
     while !isnothing(current)
@@ -728,7 +729,7 @@ function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Type name `node` (identifier or dotted name) of `file` refers to from `mod`; `nothing` for other syntax or value."""
-function resolve_type(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type}
+function resolve_type(mod::Module, file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing, Type}
     kind_name(node) in ("Identifier", ".") || return nothing
     value = mod
     for part in split(source(file, node), '.')
@@ -807,7 +808,7 @@ end
 Return type inference finds in `world` for `trait(x)` over values `x` of struct `type`: `Base.HasLength` for
 `Base.IteratorSize`.
 """
-function trait_type(trait::Type, type::Type, world::UInt)::Type
+function trait_type(trait::Type, type::Type, world::Integer)::Type
     arguments = Base.rewrap_unionall(Tuple{Base.unwrap_unionall(type)}, type)
     return Base.infer_return_type(trait, arguments; world, interp = Interpreter(world))  # corset: allow inference-dependent -- rules read inference; wide trait passes
 end
@@ -837,7 +838,7 @@ function struct_fields(definition::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether docstring above `definition` attaches: statement at top level, in module body or in `begin` block."""
-function takes_docstring(file::SyntaxFile, definition::SyntaxNode)::Bool
+function takes_docstring(file::SyntaxFile, definition::JuliaSyntax.AbstractSyntaxNode)::Bool
     statement = definition
     while !isnothing(parent_of(statement)) && kind_name(parent_of(statement)) == "macrocall"
         statement = parent_of(statement)
@@ -852,7 +853,7 @@ function takes_docstring(file::SyntaxFile, definition::SyntaxNode)::Bool
 end
 
 """Byte ranges of comment lines directly above byte `first` in `text`, top first; blank line ends block."""
-function comment_lines_above(text::String, first::Integer)::Vector{UnitRange{Int}}
+function comment_lines_above(text::AbstractString, first::Integer)::Vector{UnitRange{Int}}
     lines = UnitRange{Int}[]
     stop = something(findprev(==('\n'), text, prevind(text, first)), 0)
     while stop > 0
@@ -866,7 +867,7 @@ function comment_lines_above(text::String, first::Integer)::Vector{UnitRange{Int
 end
 
 """Comment byte ranges of `file` that start inside `bytes`, in source order."""
-function comments_in(file::SyntaxFile, bytes::UnitRange{<:Integer})::Vector{UnitRange{Int}}
+function comments_in(file::SyntaxFile, bytes::AbstractVector{<:Integer})::Vector{UnitRange{Int}}
     start = searchsortedfirst(file.comments, bytes; by = first)
     stop = searchsortedlast(file.comments, last(bytes):last(bytes); by = first)
     return file.comments[start:stop]
@@ -884,7 +885,7 @@ statement of other block. Value of branch, chain tail, `let` or `begin` body goe
 Last top-level statement, through `;` lines, is file value: `include` returns it. Struct body and `let` bindings
 hold no statements. Condition, function result and macro argument count as used.
 """
-function discarded(node::SyntaxNode)::Bool
+function discarded(node::JuliaSyntax.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     isnothing(parent) && return false
     kind = kind_name(parent)
@@ -935,14 +936,14 @@ end
 
 """Finding of `rule` with primary label at `node` of `file`."""
 function finding(
-        rule::Symbol, file::SyntaxFile, node::SyntaxNode; kind::Symbol, confidence::Confidence.T, message::String,
-        label::String, why::String, fix::Union{Fix, Nothing}, causes::AbstractVector{Label} = Label[],
+        rule::Symbol, file::SyntaxFile, node::SyntaxNode; kind::Symbol, confidence::Confidence.T, message::AbstractString,
+        label::String, why::AbstractString, fix::Union{Fix, Nothing}, causes::AbstractVector{<:Label} = Label[],
     )::Finding
     return Finding(rule, kind, confidence, message, Label(span(file, node), label), causes, why, fix)
 end
 
 """Fix replacing `node` of `file` with `replacement`."""
-replace_fix(file::SyntaxFile, node::SyntaxNode, replacement::String, tier::Tier.T)::Fix =
+replace_fix(file::SyntaxFile, node::SyntaxNode, replacement::AbstractString, tier::Tier.T)::Fix =
     Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
 
 """First byte of line of `file` that holds `byte`."""
@@ -977,11 +978,11 @@ function owned_lines(file::SyntaxFile, span::Span)::Union{Nothing, UnitRange{Int
 end
 
 """Edit deleting `lines` of `file` and newline after them; last line of file has none."""
-line_deletion(file::SyntaxFile, lines::UnitRange{<:Integer})::Edit =
+line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit =
     Edit(Span(file.path, first(lines), min(last(lines) + 1, ncodeunits(file.text)), Precision.exact), "")
 
 """Fix with no edits; shown, never applied."""
-manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
+manual_fix(text::AbstractString)::Fix = Fix(text, Edit[], Tier.manual)
 
 include("Facts/weak.jl")
 include("Facts/private.jl")

@@ -9,6 +9,7 @@ and array from input is meeting.
 """
 module HardArrays
 
+using ConcreteStructs: @concrete
 using ..Facts: Exit, tuple_parameters
 using ..StandIns: Templated, array_stand_in
 using ..Widening: Swap, converted!, breaks, exit_statement, type_branch, statement_call, argument_type, statement_type, resolved, code_argextype
@@ -22,18 +23,18 @@ const FILLS = Base.IdSet{Any}([zeros, ones, fill])
 Hard-coded construction at statement `index` of typed code: `callee` value, and argument slot of `template` whose array
 type fix takes; `array` is type construction builds.
 """
-struct Construction
-    index::Int
+@concrete struct Construction
+    index <: Integer
     callee::Any
-    template::Int
+    template <: Integer
     array::Type
 end
 
 """Effect of leaving `construction` unconverted while others convert: type differs at statement `at`, as `exit` says."""
-struct Change
-    construction::Construction
+@concrete struct Change
+    construction <: Construction
     exit::Exit.T
-    at::Int
+    at <: Integer
 end
 
 """
@@ -97,7 +98,7 @@ function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarSta
 end
 
 """Replacements that give `chosen` stand-in array type of their template in `instance`."""
-function swaps(instance::Core.MethodInstance, chosen::AbstractVector{Construction})::Vector{Swap}
+function swaps(instance::Core.MethodInstance, chosen::AbstractVector{<:Construction})::Vector{Swap}
     arguments = tuple_parameters(instance.specTypes)
     wrapper(slot::Integer)::UnionAll = Base.unwrap_unionall(arguments[slot]).name.wrapper
     return Swap[(index = construction.index, position = 1, value = Templated{wrapper(construction.template)}(construction.callee)) for construction in chosen]

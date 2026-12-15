@@ -4,7 +4,7 @@ whether value of each source statement has use (`engine.md`, IR). Passes run on 
 stage left it. Line of each statement carries its index through passes. Compaction keeps statements `kept` marks,
 though compiler effects let it delete them.
 """
-function frame_ir(frame::CC.InferenceState, interpreter::Interpreter, kept::AbstractVector{Bool})::Tuple{CC.IRCode, Vector{Int}, Vector{Bool}}
+function frame_ir(frame::CC.InferenceState, interpreter::CC.AbstractInterpreter, kept::AbstractVector{Bool})::Tuple{CC.IRCode, Vector{Int}, Vector{Bool}}
     Base.require_one_based_indexing(kept)
     source = copy(frame.src)
     count = length(source.code)
@@ -119,7 +119,7 @@ const PLAIN = Union{Type, Core.TypeName, Module, Symbol, String, Core.MethodInst
 referent(@nospecialize(type::Any))::Bool = referent!(IdDict{Any, Bool}(), type)
 
 """Whether value of any of `types` can point to object (`referent!`); stops at first that can."""
-function any_referent!(cache::IdDict{Any, Bool}, types::Core.SimpleVector)::Bool
+function any_referent!(cache::AbstractDict{Any, Bool}, types::Core.SimpleVector)::Bool
     for type in types
         referent!(cache, Base.unwrapva(type)) && return true
     end
@@ -131,7 +131,7 @@ Whether value of `type` can point to object effects can reach: mutable, abstract
 type of unknown length points when its element type does (`Tuple{Vararg{Int}}` does not). `cache` keeps answers;
 recursive struct counts as pointing.
 """
-function referent!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
+function referent!(cache::AbstractDict{Any, Bool}, @nospecialize(type::Any))::Bool
     haskey(cache, type) && return cache[type]
     cache[type] = true
     answer = if type === Union{}
@@ -154,7 +154,7 @@ function referent!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
 end
 
 """Whether some field of concrete `type` can point to object (`referent!`); fields after first such field stay unchecked."""
-function fields_refer!(cache::IdDict{Any, Bool}, type::DataType)::Bool
+function fields_refer!(cache::AbstractDict{Any, Bool}, type::Type)::Bool
     for index in 1:fieldcount(type)
         referent!(cache, fieldtype(type, index)) && return true
     end

@@ -39,7 +39,7 @@ using ...Facts
 const NAME = Symbol("closed-struct")
 
 """Type names of types with supertype `Any` among `public` values."""
-rootless_types(public::Base.IdSet{Any})::Set{Core.TypeName} =
+rootless_types(public::AbstractSet{Any})::Set{Core.TypeName} =
     Set{Core.TypeName}(body.name for body in map(Base.unwrap_unionall, collect(public)) if body isa DataType && supertype(body) === Any)
 
 """Findings for definitions of public package structs with supertype `Any`."""

@@ -30,7 +30,7 @@ node_of(origin::Origin.Type)::Node.Type = @match origin begin
 end
 
 """Nodes of `targets`."""
-nodes_of(targets::Targets)::Nodes = Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
+nodes_of(targets::AbstractTargets)::Nodes = Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
 
 """
 Fresh objects caller can reach after call: from result, from stores into caller objects and globals, and from slots of
@@ -110,7 +110,7 @@ stores of exported objects, result, release balance (`balance!`) and default RNG
 `site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
 reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
+function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::AbstractDrawPaths)::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
     rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)

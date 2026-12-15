@@ -36,7 +36,7 @@ using ...Facts
 const NAME = Symbol("untested-extension")
 
 """Where to list `names` so tests install them, for package whose tests list dependencies as `test_deps` says."""
-function test_fix(test_deps::TestDeps.T, names::String)::Fix
+function test_fix(test_deps::TestDeps.T, names::AbstractString)::Fix
     test_deps == TestDeps.target && return manual_fix("add $names to `[targets].test` in Project.toml")
     test_deps == TestDeps.project && return manual_fix("add $names to `[deps]` of test/Project.toml")
     return manual_fix("add test/Project.toml with $names in `[deps]`")

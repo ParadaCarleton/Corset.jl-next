@@ -1,5 +1,6 @@
 # Array events of unit for `lifecycle` stage (`lifecycle.md`): allocations, events of their uses, paths, fill loops.
 
+using ConcreteStructs: @concrete
 using ..StandIns: ArrayStandIn, DenseStandIn
 
 """Base functions whose result is filled array (`lifecycle.md`, Allocations)."""
@@ -41,10 +42,10 @@ const INDEX_RANGES = Base.IdSet{Any}(Any[eachindex, LinearIndices, CartesianIndi
 Control flow of unit IR for event paths: blocks that reach normal return (`returning`), post-dominators of each such
 block over returning blocks, and headers of loops that hold each block.
 """
-struct Flow
-    returning::BitSet
-    postdominators::Vector{BitSet}
-    loops::Vector{BitSet}
+@concrete struct Flow
+    returning <: AbstractSet{<:Integer}
+    postdominators <: AbstractVector{<:AbstractSet{<:Integer}}
+    loops <: AbstractVector{<:AbstractSet{<:Integer}}
 end
 
 """Whether `type` is array type that allocation gives: `Array`, `BitArray` or array stand-in."""
@@ -73,7 +74,8 @@ end
 """Allocation kind of statement `index` of `walk`, its callee and operands; `nothing` when statement allocates no array."""
 function allocation(walk::Walk, index::Integer)::Union{Nothing, Tuple{AllocationKind.T, Any, Vector{Any}}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
     allocated_type(CC.widenconst(walk.ir.stmts[index][:type])) || return nothing
     callee, operands = call_parts(walk, statement)
     isnothing(operands) && return nothing
@@ -114,9 +116,12 @@ that is no constant, or package `getproperty` method, gives key without name. Re
 """
 function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLoad}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
     callee, operands = call_parts(walk, statement)
-    (callee in (getfield, getproperty) && !isnothing(operands) && length(something(operands)) >= 2) || return nothing
+    callee in (getfield, getproperty) || return nothing
+    isnothing(operands) && return nothing
+    length(something(operands)) >= 2 || return nothing
     object = operand_type(walk, something(operands)[1])
     body = package_struct(walk, object)
     array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
@@ -245,11 +250,11 @@ const Classified = Vector{EventShape}
 What proves size of allocation `value`: `source` whose axes it copies, and its one `size` operand (`nothing`: none).
 `written` holds roots that `!` calls of unit write: such source can change size after allocation (`pop!(x)`).
 """
-struct Extent
+@concrete struct Extent
     value::Core.SSAValue
     source::Any
     size::Any
-    written::Base.IdSet{Any}
+    written <: AbstractSet{Any}
 end
 
 """
@@ -561,7 +566,7 @@ function exclusive(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVecto
     domtree, tree = CC.construct_domtree(ir.cfg.blocks), broadcast_tree(walk, index)
     before(user::Integer)::Bool = block_of(user) == body ? user < index : CC.dominates(domtree, block_of(user), body)
     # Kept: view (`:derived`), escape but return, or join into `φC` node.
-    function kept(user::Integer, found::Union{Symbol, Classified})::Bool
+    function kept(user::Integer, found::Union{Symbol, Vector{<:Tuple{ArrayEventKind.T, Coverage.T, AbstractVector{<:Integer}}}})::Bool
         found isa Symbol && return found === :derived
         returned = ir.stmts[user][:stmt] isa Core.ReturnNode
         return any(((kind, _, _),) -> kind == ArrayEventKind.joined || (kind == ArrayEventKind.escape && !returned), found)
@@ -676,12 +681,12 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
 end
 
 """Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
-struct ArraySource
-    statement::Int
+@concrete struct ArraySource
+    statement <: Integer
     kind::AllocationKind.T
-    field::Union{Nothing, FieldKey, OpenLoad}
+    field <: Union{Nothing, FieldKey, OpenLoad}
     callee::Any
-    operands::Vector{Any}
+    operands <: AbstractVector{Any}
 end
 
 """

@@ -76,7 +76,7 @@ function loaded_packages(file::SyntaxFile, statement::SyntaxNode)::Vector{String
 end
 
 """Manual fix that removes import, unless loading `packages` has intended effect."""
-load_fix(packages::AbstractVector{String})::Fix = manual_fix("remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect")
+load_fix(packages::AbstractVector{<:AbstractString})::Fix = manual_fix("remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect")
 
 """
 Fix removing `unused` paths of `statement`: rewrite with kept paths, or delete lines of statement with none kept.

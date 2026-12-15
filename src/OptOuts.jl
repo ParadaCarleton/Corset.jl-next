@@ -48,7 +48,7 @@ struct OptOut
 end
 
 """Problem finding at comment `bytes` of `file`."""
-problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
+problem(file::SyntaxFile, bytes::AbstractVector{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
     NAME, kind, Confidence.definite, message, Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
     Label[], why, Facts.manual_fix(fix),
 )
@@ -137,7 +137,7 @@ end
 Findings no opt-out covers, and problems: bad comments plus opt-out rules that suppressed nothing. `known` holds rule
 names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
 """
-function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
+function apply(facts::FactSet, findings::AbstractVector{<:Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
     problems = Finding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files

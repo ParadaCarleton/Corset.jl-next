@@ -20,10 +20,10 @@ using SHA: sha256
 using TOML: TOML
 
 """Finding with level from settings. `source` says where level was set."""
-struct Diagnostic
-    finding::Finding
+@concrete struct Diagnostic
+    finding <: Finding
     level::Level.T
-    source::String
+    source <: AbstractString
 end
 
 """
@@ -57,7 +57,7 @@ function run_rules(facts::FactSet, rules::AbstractVector{RuleEntry} = REGISTRY):
 end
 
 """Diagnostics for `findings` under `settings`: drops `allow` findings and findings below confidence setting."""
-function diagnostics(findings::AbstractVector{Finding}, settings::Settings)::Vector{Diagnostic}
+function diagnostics(findings::AbstractVector{<:Finding}, settings::Settings)::Vector{Diagnostic}
     reported = Diagnostic[]
     for finding in findings
         settings.confidence == Confidence.definite && finding.confidence == Confidence.possible && continue
@@ -116,7 +116,7 @@ function method_entry(path::String)::String
 end
 
 """Key of method store entry of checked `path` with `package` in analyzed `files` in cache directory `cache`."""
-function store_key(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::String
+function store_key(path::String, package::PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}, cache::String)::String
     root = realpath(something(project_root(path)))
     return Cache.method_key(path, root, [file.path for file in files], Inference.shape(package, root), Base.load_path(), cache)
 end
@@ -125,7 +125,7 @@ end
 Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds
 (`Inference.saved_store!`): `nothing` on miss.
 """
-function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Union{Nothing, Vector{UInt8}}}
+function read_store(path::String, package::PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}, cache::String)::Tuple{String, Union{Nothing, Vector{UInt8}}}
     key = store_key(path, package, files, cache)
     return key, Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
 end
@@ -139,7 +139,7 @@ only effects stage calls it, and `nothing` reads none.
 Crash journal `directory` of relaunched process records each inference (`journaled`); `nothing` records none.
 Stage times go to `timings` unless `nothing`.
 """
-function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, shipped::Union{Nothing, Function}, directory::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
+function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{<:Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, shipped::Union{Nothing, Function}, directory::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
     key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Crash journal records store keys, so journal run keeps store without cache too.
@@ -150,7 +150,7 @@ function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files:
     partition = isnothing(cache) || !effects ? "" : Cache.library_partition()
     cached_library = isnothing(cache) || !effects ? Dict{String, Cache.Stamped}() : timed(() -> Cache.read_library(library_directory, partition), timings, "library read")
     read_shipped = effects && !isnothing(shipped)
-    library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, Cache.Stamped}, cached_library) : cached_library)
+    library = Effects.Summaries.Library(read_shipped ? merge(timed(something(shipped), timings, "shipped library read")::Dict{String, <:Cache.Stamped}, cached_library) : cached_library)
     stages(journal::Union{Nothing, Inference.Journal}, sink::Union{Nothing, Sink}) = run_stages(package, files, store, !isnothing(cache), effects, lifecycle, library, journal, sink)
     facts, spots, runtime, run, lifecycle_found = isnothing(directory) ? stages(nothing, timings) : journaled(stages, directory, timings)
     isnothing(cache) || timed(() -> Cache.store!(cache, method_entry(path), key, Inference.saved_store!(something(runtime)); root = nothing), timings, "method store write")
@@ -165,7 +165,7 @@ Facts and blind spots of `inference` stage on `package` with method `store` requ
 `store` throws. Crash `journal` covers effects stage and store records too: index proof infers again, engine infers
 library instances, and records run generators. Stage times go to `timings` unless `nothing`.
 """
-function run_stages(package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
+function run_stages(package::PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}, store::Union{Nothing, Inference.StoreRequest}, keep::Bool, effects::Bool, lifecycle::Bool, library::Effects.Summaries.Library, journal::Union{Nothing, Inference.Journal}, timings::Union{Nothing, Sink})::Tuple{InferenceFacts, Vector{BlindSpot}, Union{Nothing, Inference.StoreRuntime}, Union{Nothing, Effects.StageRun}, Union{Nothing, LifecycleFacts}}
     keep && isnothing(store) && throw(ArgumentError("run that keeps store records needs store request"))
     facts, spots, units, runtime = stage(() -> Inference.infer_package(package, files, store, journal), timings, "inference")
     print_tally(timings, runtime)
@@ -190,7 +190,7 @@ Facts that `stages(journal, sink)` gives with journal of crash journal `director
 so Julia abort report of crash stays there; return or Julia exception copies log text of this run to stderr. Stage
 lines of `timings` on stderr go to copy of stderr from before redirect, so caller sees them while stage runs.
 """
-function journaled(stages::Function, directory::String, timings::Union{Nothing, Sink})::Tuple
+function journaled(stages::Function, directory::AbstractString, timings::Union{Nothing, Sink})::Tuple
     log = Inference.log_file(directory)
     start = isfile(log) ? filesize(log) : 0
     journal = Inference.open_journal(directory)
@@ -213,12 +213,12 @@ end
 External facts of `package` that `project` loads, with analyzed `files`, when `settings` enable `external` rule;
 `nothing` otherwise.
 """
-function external_facts(project::Union{Nothing, ProjectFacts}, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, settings::Settings)::Union{Nothing, ExternalFacts}
+function external_facts(project::Union{Nothing, ProjectFacts}, package::Union{Nothing, PackageFacts}, files::AbstractVector{<:Facts.SyntaxFile}, settings::Settings)::Union{Nothing, ExternalFacts}
     return isnothing(package) || !wants(settings, Stage.external) ? nothing : External.external_facts(package, project.entry, files)
 end
 
 """Project facts of package run on `path` with `flags` loads; `nothing` when run loads no package."""
-function load_target(path::String, flags::Flags)::Union{Nothing, ProjectFacts}
+function load_target(path::AbstractString, flags::Flags)::Union{Nothing, ProjectFacts}
     root = project_root(path)
     project = isnothing(root) ? nothing : Discovery.project_facts(root; environment = nothing)
     return loads(project, Config.settings(root, flags, REGISTRY)) ? project : nothing
@@ -228,13 +228,13 @@ end
 Analysis of checked path that disk cache stores: baseline root, analyzed files, leveled diagnostics with their baseline
 keys, always-on check problems and blind spots.
 """
-struct Analysis
-    root::String
-    files::Vector{String}
-    leveled::Vector{Diagnostic}
-    keys::Vector{Baseline.Key}
-    problems::Vector{Diagnostic}
-    blind_spots::Vector{BlindSpot}
+@concrete struct Analysis
+    root <: AbstractString
+    files <: AbstractVector{<:AbstractString}
+    leveled <: AbstractVector{<:Diagnostic}
+    keys <: AbstractVector{<:Baseline.Key}
+    problems <: AbstractVector{<:Diagnostic}
+    blind_spots <: AbstractVector{<:BlindSpot}
 end
 
 """
@@ -242,7 +242,7 @@ Facts and analysis of real `path` with discovered `sources` under `settings`. Op
 directory `cache` keeps method store and library summaries unless `nothing`; crash `journal` directory as in `stage_facts`.
 Stage times go to `timings` unless `nothing`. Methods of package copies go after rules run (`Package.retire!`).
 """
-function analyze(path::String, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{FactSet, Analysis}
+function analyze(path::AbstractString, settings::Settings, sources::Discovery.Sources, cache::Union{Nothing, AbstractString}, journal::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink})::Tuple{FactSet, Analysis}
     loaded = stage(() -> load_package(sources, settings), timings, "package load")
     try
         # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
@@ -253,7 +253,7 @@ function analyze(path::String, settings::Settings, sources::Discovery.Sources, c
 end
 
 """Facts and analysis of `analyze` once package of its sources is `loaded`; runs in world that sees package methods."""
-function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, loaded::Package.Loaded)::Tuple{FactSet, Analysis}
+function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, String}, journal::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink}, loaded::Package.Loaded)::Tuple{FactSet, Analysis}
     sources = loaded.sources
     shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(path, loaded.facts, sources.files, needs_inference(settings), needs_effects(settings), needs_lifecycle(settings), cache, shipped, journal, timings)
@@ -284,7 +284,7 @@ Key in cache directory `cache` of run on real `path` with `flags` and discovered
 and project root that entry relocates (`Cache.key`). Flags count by serialized bytes: `repr` names types relative to
 `Main` imports, which differ between processes.
 """
-function cache_key(path::String, flags::Flags, sources::Discovery.Sources, load_path::AbstractVector{String}, cache::String)::Tuple{String, Union{Nothing, String}}
+function cache_key(path::String, flags::Flags, sources::Discovery.Sources, load_path::AbstractVector{<:AbstractString}, cache::AbstractString)::Tuple{String, Union{Nothing, String}}
     flags_hash = bytes2hex(sha256(Cache.serialized(flags)))
     return Cache.key(path, flags_hash, project_root(path), [file.path for file in sources.files], load_path, cache)
 end
@@ -293,7 +293,7 @@ end
 Real `path`, settings from config of enclosing project and command-line `flags`, and sources `Discovery.discover` picks.
 Project facts come from active environment, which package stage loads package from.
 """
-function inputs(path::String, flags::Flags)::Tuple{String, Settings, Discovery.Sources}
+function inputs(path::AbstractString, flags::Flags)::Tuple{String, Settings, Discovery.Sources}
     # Relaunch develops package at real path, so Julia records method files there; analyzed files must match.
     path = realpath(path)
     return path, Config.settings(project_root(path), flags, REGISTRY), Discovery.discover(path; environment = Base.active_project())
@@ -306,11 +306,11 @@ prunes cache.
 Crash `journal` directory of relaunched process records inferences (`stage_facts`); `nothing` records none.
 Stage times go to `timings` unless `nothing`.
 """
-analysis(path::String, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis} =
+analysis(path::AbstractString, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis} =
     analysis(timed(() -> inputs(path, flags), timings, "discovery"), flags, cache, journal, timings)
 
 """Settings and analysis as `analysis` of path gives, from its real path, settings and sources `found` (`inputs`)."""
-function analysis(found::Tuple{String, Settings, Discovery.Sources}, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis}
+function analysis(found::Tuple{String, Settings, Discovery.Sources}, flags::Flags, cache::Union{Nothing, String}, journal::Union{Nothing, AbstractString}, timings::Union{Nothing, Sink})::Tuple{Settings, Analysis}
     real, settings, sources = found
     isnothing(cache) && return settings, last(analyze(real, settings, sources, nothing, journal, timings))
     key, root, stored = timed(timings, "cache lookup") do
@@ -330,7 +330,7 @@ end
 Settings and analysis that cache directory `cache` holds for run on `path` with `flags`, in process with `load_path`;
 `nothing` when cache misses. Relaunching process asks before it relaunches: hit loads no package.
 """
-function cached(path::String, flags::Flags, cache::String, load_path::AbstractVector{String})::Union{Nothing, Tuple{Settings, Analysis}}
+function cached(path::String, flags::Flags, cache::AbstractString, load_path::AbstractVector{<:AbstractString})::Union{Nothing, Tuple{Settings, Analysis}}
     path = realpath(path)
     sources = Discovery.discover(path; environment = nothing)
     key, root = cache_key(path, flags, sources, load_path, cache)
@@ -360,7 +360,7 @@ end
 Report for files discovered from `path`; cache directory `cache` serves and stores analysis unless `nothing`. Only
 relaunched process passes crash `journal` directory. Stage times go to `timings` unless `nothing`.
 """
-check(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, String} = nothing, timings::Union{Nothing, Sink} = nothing)::Report = report(analysis(path, flags, cache, journal, timings)...)
+check(path::String; flags::Flags = Flags(), cache::Union{Nothing, String} = nothing, journal::Union{Nothing, AbstractString} = nothing, timings::Union{Nothing, Sink} = nothing)::Report = report(analysis(path, flags, cache, journal, timings)...)
 
 """
 Write baseline of `analyzed` at its project root: every reported finding, and old entries of rules `settings` leave

@@ -130,7 +130,7 @@ Whether `access` of `method` writes array of scratch field (`lifecycle.md`, Fiel
 field steps through declared concrete field types. Write to array object writes its elements. Each package reader
 refills that array first.
 """
-function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey})::Bool
+function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{<:FieldKey})::Bool
     steps = place_steps(access.place)
     (isnothing(steps) || isempty(steps)) && return false
     # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
@@ -159,7 +159,7 @@ end
 Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private
 state, not scratch field write.
 """
-function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}, scratch::AbstractSet{FieldKey})::Bool
+function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}, scratch::AbstractSet{<:FieldKey})::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
     return !private_write(method, access, returned) && !scratch_write(method, access, scratch)
@@ -176,7 +176,7 @@ function trusted_write(method::MethodEffects, access::Access)::Bool
 end
 
 """Fix for method of `callee`: rename for package function, manual change of method for function of other module."""
-function rename_fix(callee::Function, modules::AbstractVector{Module}, own::String, other::String)::Fix
+function rename_fix(callee::Function, modules::AbstractVector{Module}, own::AbstractString, other::AbstractString)::Fix
     return manual_fix(parentmodule(callee) in modules ? own : other)
 end
 
