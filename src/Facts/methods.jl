@@ -51,8 +51,9 @@ argument does not use. One line: inlined calls leave `function` line of longer f
 argument_type(method::Method, position::Integer)::Union{Nothing, Type} = (parameters = tuple_parameters(method.sig); length(parameters) > position ? Base.rewrap_unionall(Base.unwrapva(parameters[position + 1]), method.sig) : nothing)
 
 """
-Argument of `method` that name trust can let call write (`effects.md`, Writes, source 3): first argument not declared
-callable (stream, lock, RNG, iterator), by position (1 is first after callee). `nothing` when each is callable.
+Argument position name trust lets `method` write (`effects.md`, Writes, source 3).
+Choose first argument whose declared type can hold non-callable values, such as streams and locks.
+Positions start at 1 after callee. Return `nothing` when every argument is callable.
 """
 function subject_position(method::Method)::Union{Nothing, Int}
     for position in 1:(length(tuple_parameters(method.sig)) - 1)
