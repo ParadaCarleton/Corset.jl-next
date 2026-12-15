@@ -212,7 +212,7 @@ fixes of both (`edits`; method without entry has none): signatures stay disjoint
 and no method replaces other. Other method whose fixes are unknown (`nothing`) fails; `nothing` past `COMBINATION_LIMIT`.
 Other methods come from package `world`.
 """
-function dispatch_safe(method::Method, edit::Edit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, world::UInt)::Union{Nothing, Bool}
+function dispatch_safe(method::Method, edit::Edit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{<:Edit}}}, world::UInt)::Union{Nothing, Bool}
     own = Edit[other for other in something(edits[method]) if first(other) != first(edit)]
     callee = tuple_parameters(method.sig)[1]
     for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
@@ -284,7 +284,7 @@ What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of key
 `nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
 package code tests functions of `probed` for methods. Dispatch reads package `world`.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, Edit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, probed::AbstractSet, world::UInt)::Union{Nothing, String}
+function fix_blocker(method::Method, edit::Union{Nothing, Edit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{<:Edit}}}, probed::AbstractSet, world::UInt)::Union{Nothing, String}
     isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
     isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"

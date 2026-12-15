@@ -17,7 +17,7 @@ Step for method of `site` on `call_signature`, with store key and unit store `ru
 without record that run needs `effects` infers again. Marks signature seen and counts it. Calls can reach one method with ever new types
 (`f(x) = f((x,))`), so reached signatures stop at limit.
 """
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, Salsa.Runtime{<:StoreContext, var"#s1"} where var"#s1"<:Salsa.AbstractSalsaStorage}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
+function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, Salsa.Runtime{<:StoreContext}}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
     method = site.method
     (method, call_signature) in seen && return Step.seen, "", nothing
     push!(seen, (method, call_signature))

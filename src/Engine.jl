@@ -1,6 +1,7 @@
 """Discover files, build facts, run registered rules; apply opt-outs, levels, confidence setting and baseline."""
 module Engine
 
+using ConcreteStructs: @concrete
 using ..Facts: Facts, FactSet, Finding, BlindSpot, line_starts, RuleEntry, Confidence, Stage, ProjectFacts, PackageFacts, InferenceFacts, EffectsFacts, LifecycleFacts, ExternalFacts
 using ..Rules: REGISTRY, entry
 using ..Config: Config, Flags, Settings, Level, level_of, project_root
@@ -31,19 +32,22 @@ Result of one run: diagnostics, settings, project root, source text per file and
 baselined count, stale baseline keys and blind spots. Sources also hold files that labels and blind spots outside analyzed
 files point at. Constructor computes line starts once per source, so positions of labels cost no scan of text.
 """
-struct Report
-    diagnostics::Vector{Diagnostic}
-    settings::Settings
-    root::String
-    sources::Dict{String, String}
-    starts::Dict{String, Vector{Int}}
-    analyzed::Int
-    baselined::Int
-    stale::Vector{Baseline.Key}
-    blind_spots::Vector{BlindSpot}
-    function Report(diagnostics::AbstractVector, settings::Settings, root::String, sources::AbstractDict{String, String}, analyzed::Integer, baselined::Integer, stale::AbstractVector, blind_spots::AbstractVector)::Report
-        return new(diagnostics, settings, root, sources, Dict(file => line_starts(text) for (file, text) in sources), analyzed, baselined, stale, blind_spots)
-    end
+@concrete struct Report
+    diagnostics <: AbstractVector{<:Diagnostic}
+    settings <: Settings
+    root <: AbstractString
+    sources <: AbstractDict{<:AbstractString, <:AbstractString}
+    starts <: AbstractDict{<:AbstractString, <:AbstractVector{<:Integer}}
+    analyzed <: Integer
+    baselined <: Integer
+    stale <: AbstractVector{<:Baseline.Key}
+    blind_spots <: AbstractVector{<:BlindSpot}
+end
+
+"""Report with line starts of each of `sources`."""
+function Report(diagnostics::AbstractVector{<:Diagnostic}, settings::Settings, root::AbstractString, sources::AbstractDict{<:AbstractString, <:AbstractString}, analyzed::Integer, baselined::Integer, stale::AbstractVector{<:Baseline.Key}, blind_spots::AbstractVector{<:BlindSpot})::Report
+    starts = Dict{String, Vector{Int}}(file => line_starts(text) for (file, text) in sources)
+    return Report(diagnostics, settings, root, sources, starts, analyzed, baselined, stale, blind_spots)
 end
 
 """Findings of `rules` on `facts`, sorted by file and position."""
@@ -347,7 +351,7 @@ function report(settings::Settings, analyzed::Analysis)::Report
     filter!(key -> !unchecked(settings, key), stale)
     reported = [@view(analyzed.leveled[.!covered]); analyzed.problems]
     sort!(reported; by = diagnostic -> (diagnostic.finding.primary.span.file, diagnostic.finding.primary.span.first_byte, diagnostic.finding.rule))
-    sources = Dict(file => read(file, String) for file in analyzed.files)
+    sources = Dict{String, String}(file => read(file, String) for file in analyzed.files)
     # Load error, cause label and blind spot can point at file checked path leaves out.
     labels = [[diagnostic.finding.primary; diagnostic.finding.causes] for diagnostic in reported]
     for path in [[label.span.file for group in labels for label in group]; [spot.span.file for spot in analyzed.blind_spots]]

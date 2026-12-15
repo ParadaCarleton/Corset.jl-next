@@ -43,9 +43,9 @@ function entry(table::AbstractDict{<:AbstractString, Any})::Pair{Key, Int}
 end
 
 """Named definitions of `file` in interval tree over their bytes: lookup cost stays logarithmic in file size."""
-struct Definitions
-    file::SyntaxFile
-    tree::IntervalTree{Int, IntervalValue{Int, SyntaxNode}}
+@concrete struct Definitions
+    file <: SyntaxFile
+    tree <: IntervalTree
 end
 
 function Definitions(file::SyntaxFile)::Definitions

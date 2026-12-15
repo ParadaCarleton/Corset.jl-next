@@ -517,7 +517,7 @@ names ranks for lowering counters (`stable_name`); read maps rank to name of thi
 keep entries assume. `stable` also drops counter of anonymous type variable names: digest bytes only. Read resolves
 module of package id in `roots` first (`Roots`).
 """
-mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
+mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}, F <: Union{Nothing, Frame}, O <: Union{Nothing, Owned}} <: AbstractSerializer
     io::I
     counter::Int
     table::IdDict{Any, Any}
@@ -526,8 +526,8 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     version::Int
     from::P
     to::String
-    frame::Union{Nothing, Frame}
-    owned::Union{Nothing, Owned}
+    frame::F
+    owned::O
     stable::Bool
     roots::Dict{Base.PkgId, Module}
 end

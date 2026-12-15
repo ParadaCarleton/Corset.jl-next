@@ -67,6 +67,13 @@ deps = ["Artifacts", "Libdl"]
 uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
 version = "1.5.5+2"
 
+[[deps.ConcreteStructs]]
+deps = ["PrecompileTools"]
+git-tree-sha1 = "a72c3b5ce6d2a477f55b5c9b8756e91e695c67f6"
+registries = "General"
+uuid = "2569d6c7-a4a2-43d3-a901-331e8e4be471"
+version = "0.2.8"
+
 [[deps.Configurations]]
 deps = ["ExproniconLite", "OrderedCollections", "TOML"]
 git-tree-sha1 = "e3a3332c391837afa3422f2c0bda36e0cd73d771"
@@ -75,7 +82,7 @@ uuid = "5218b696-f38b-4ac9-8b61-a12ec717816d"
 version = "0.17.8"
 
 [[deps.Corset]]
-deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
+deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "ConcreteStructs", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
 path = ".."
 uuid = "09bf9df1-bea6-4267-acd1-e930da7492cc"
 version = "0.6.0-DEV"
