@@ -88,7 +88,7 @@ function run_case(name::Symbol, case::String)::Tuple{String, String}
         haskey(sources, label.span.file) || (sources[label.span.file] = read(label.span.file, String))
     end
     root = isdir(case) ? case : dirname(case)
-    report = Corset.Engine.Report(Corset.Engine.diagnostics(findings, UI_SETTINGS), UI_SETTINGS, root, sources, length(sources), 0, [], [])
+    report = Corset.Engine.Report(Corset.Engine.diagnostics(findings, UI_SETTINGS), UI_SETTINGS, root, sources, length(sources), 0, Corset.Baseline.Key[], Corset.Facts.BlindSpot[])
     # Dependency path prints from home: test folder becomes `$TEST`, so snapshot reads same on every machine.
     rendered = replace(sprint(io -> Corset.Render.render_all(io, report)), Base.Filesystem.contractuser(@__DIR__) => "\$TEST")
     return rendered, fixed_text(Corset.Fixes.applicable_edits(findings, Tier.breaking), sources, root, isdir(case))

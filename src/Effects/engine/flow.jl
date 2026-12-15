@@ -27,6 +27,7 @@ const TRACE_MEMBERSHIP_LIMIT = 10_000
     generation <: Ref{<:Integer}
 end
 
+# corset: allow concrete-field -- counters and flags of one fixpoint run
 """
 Counters and flags of `Flow` that change while fixpoint runs. `changed` records growth of targets in current round;
 `closed_world` records join over methods loaded now, and `cut` path stand-ins cut (`Summary`). `memberships` counts
@@ -125,6 +126,7 @@ function statement_primitive(ir::CC.IRCode, index::Integer, outcome::Union{Nothi
     end
 end
 
+# corset: allow vague-field -- solve fills `summary` after construction, so its type is unknown there
 """
 Solve state of one variant: its summary once library cache or solve gives one, whether its flow passed work limit
 (`BUDGET`), and whether summary is final (`solved`). Reach gives each variant its slot, so solve threads write slots and

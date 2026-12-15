@@ -115,6 +115,7 @@ end
     span::Span
 end
 
+# corset: allow concrete-field -- registry metadata: rule writes footgun ids once
 """
 Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{Finding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.

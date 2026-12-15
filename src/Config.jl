@@ -25,6 +25,7 @@ end
 
 Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: ", error.message)
 
+# corset: allow concrete-field -- TOML schema: Configurations parses each field as its declared type
 """One `banned` entry as written: Argus `pattern` or binding `name` regex, and `reason`."""
 @option struct BanTable
     pattern::Union{Nothing, String} = nothing
@@ -34,6 +35,7 @@ Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: "
     BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String)::BanTable = new(pattern, name, reason)
 end
 
+# corset: allow concrete-field -- TOML schema: Configurations parses each field as its declared type
 """
 One preferences table as written. `nothing` marks key left out, so later table overlays earlier one key by key.
 Table holds preferences of package Corset, so PrecompileTools reads `precompile_workload` there; config ignores it.
