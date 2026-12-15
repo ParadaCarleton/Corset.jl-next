@@ -1,23 +1,24 @@
+using ConcreteStructs: @concrete
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
 of every callee fresh node (`nothing`: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
-struct CallSite
-    arguments::Vector{Targets}
-    derived::Vector{Sources}
-    index::Int
-    fresh::Union{Nothing, Targets}
-    places::Dict{Place.Type, Targets}
-    below::Dict{Place.Type, Targets}
-    sources::Dict{Int, Sources}
+@concrete struct CallSite
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type, Doubt}}
+    derived <: AbstractVector{<:Integer}
+    index <: Integer
+    fresh <: Union{Nothing, AbstractDict{Origin.Type, Doubt}}
+    places <: AbstractDict{Place.Type, <:AbstractDict{Origin.Type, Doubt}}
+    below <: AbstractDict{Place.Type, <:AbstractDict{Origin.Type, Doubt}}
+    sources <: AbstractDict{<:Integer, <:Integer}
 end
 
 """
 Call site at statement `index` of callee with `summary`: its fresh nodes merge into allocation at `index`, blind unless
 merge is exact. One fresh node merges exactly; several need check (`merges_exactly`).
 """
-function CallSite(arguments::AbstractVector{Targets}, derived::AbstractVector{Sources}, index::Integer, summary::Summary)::CallSite
+function CallSite(arguments::AbstractVector{<:AbstractDict{Origin.Type, Doubt}}, derived::AbstractVector{<:Integer}, index::Integer, summary::Summary)::CallSite
     merged = summary.fresh == 0 ? nothing : Targets(Origin.Allocation(index) => (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT)
     return CallSite(arguments, derived, index, merged, Dict{Place.Type, Targets}(), Dict{Place.Type, Targets}(), Dict{Int, Sources}())
 end
@@ -139,7 +140,7 @@ stores and result now. Accesses go into `writes` and `reads`, or into callback r
 caller object (`deferred`). Vararg tuple becomes allocation at `index`. Settled round (`Flow`) skips stores: they
 change nothing there. `task`: callee is body of new task at `index` (`spawn!`), so result goes into task.
 """
-function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, summary::Summary, variant::Variant, operands::AbstractVector{Operand.Type}, defers::Bool, callees::Callees, task::Bool)::Nothing
+function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, summary::Summary, variant::AbstractVariant, operands::AbstractVector{Operand.Type}, defers::Bool, callees::Callees, task::Bool)::Nothing
     method = first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     site = CallSite(arguments, parameter_derived(flow, method, operands), index, summary)
@@ -258,7 +259,7 @@ function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, ind
 end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""
-function defer!(flow::Flow, index::Integer, record::Deferred)::Nothing
+function defer!(flow::Flow, index::Integer, record::AbstractDeferred)::Nothing
     push!(get!(Vector{Deferred}, flow.callbacks, index), (first(record), map(copy, last(record))))
     return nothing
 end
@@ -267,7 +268,7 @@ end
 Whether call with callee parameter `arguments` (callable first) leaves accesses to caller: callable holds object below
 caller parameter, and no argument holds fresh object. Caller merges fresh objects of instance into one (`map_node!`).
 """
-function deferred(arguments::AbstractVector{Targets})::Bool
+function deferred(arguments::AbstractVector{<:AbstractTargets})::Bool
     any(parameter_origin, keys(first(arguments))) || return false
     return !any(targets -> any(fresh_origin, keys(targets)), arguments)
 end

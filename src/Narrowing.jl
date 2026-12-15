@@ -7,25 +7,26 @@ also carries what each stored condition proves. Read where scan proves narrower 
 """
 module Narrowing
 
+using ConcreteStructs: @concrete
 using ..Facts: SyntaxFile, SyntaxNode, kind_name, children_of, parent_of, source, span, discarded, owned_lines, comments_in, line_start, negation, exits, terms
 using ..Widening: resolved, statement_call, code_argextype
 
 const CC = Core.Compiler
 
 """Control flow graph of typed code, and variable types inference gives at start of each block; `nothing` for unreached block."""
-struct Flow
+@concrete struct Flow
     graph::CC.CFG
-    tables::Vector{Union{Nothing, Vector{CC.VarState}}}
+    tables <: AbstractVector{<:Union{Nothing, AbstractVector{CC.VarState}}}
 end
 
 """
 Read of variable `slot` at statement `read` that inference types `found`, though type test at statement `test` proves
 `narrowed` there.
 """
-struct Loss
-    test::Int
-    read::Int
-    slot::Int
+@concrete struct Loss
+    test <: Integer
+    read <: Integer
+    slot <: Integer
     narrowed::Type
     found::Type
 end
@@ -33,8 +34,14 @@ end
 """Variable type that control flow proves, and statement of type test that proves it, by slot."""
 const Proven = Dict{Int, Tuple{Type, Int}}
 
+"""Wide form of `Proven` for argument annotations."""
+const AbstractProven = AbstractDict{<:Integer, <:Tuple{Type, Integer}}
+
 """What one value of condition proves; `nothing` when condition never takes that value there."""
 const Outcome = Union{Nothing, Proven}
+
+"""Wide form of `Outcome` for argument annotations."""
+const AbstractOutcome = Union{Nothing, AbstractProven}
 
 """Scan state: what control flow proves, and what each variable holding condition proves when true and when false."""
 const State = @NamedTuple{proven::Proven, stored::Dict{Int, Tuple{Outcome, Outcome}}}
@@ -63,7 +70,7 @@ end
 Whether outcomes `left` and `right` prove same facts. Loop compares fields: `==` on tuple of abstract types reads `==`
 methods that packages add, which then invalidate scan.
 """
-function same(left::Outcome, right::Outcome)::Bool
+function same(left::AbstractOutcome, right::AbstractOutcome)::Bool
     (isnothing(left) || isnothing(right)) && return isnothing(left) && isnothing(right)
     length(left) == length(right) || return false
     for (slot, (type, test)) in left
@@ -82,13 +89,13 @@ function same(left::State, right::State)::Bool
 end
 
 """`proven` with `slot` narrowed to `type` by test at statement `test`."""
-narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
+narrowed(proven::Dict{<:Integer, <:Tuple{Type, Integer}}, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
 
 """`proven` and facts of `outcome` together; `nothing` when outcome never happens."""
-combined(proven::Proven, outcome::Outcome)::Outcome = isnothing(outcome) ? nothing : merge(proven, outcome)
+combined(proven::AbstractProven, outcome::AbstractOutcome)::Outcome = isnothing(outcome) ? nothing : merge(proven, outcome)
 
 """`outcome` without facts about `slot`, which assignment replaces."""
-forget(outcome::Outcome, slot::Integer)::Outcome = isnothing(outcome) ? nothing : delete!(copy(outcome), slot)
+forget(outcome::AbstractOutcome, slot::Integer)::Outcome = isnothing(outcome) ? nothing : delete!(copy(outcome), slot)
 
 """Type of variable `slot` before statement: type assignment earlier in block gives, else type at start of block."""
 function slot_type(table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type}, slot::Integer)::Type
@@ -169,7 +176,7 @@ end
 Run of block `block` from `state`: state at start of each successor. Pushes reads that lose narrowing to `losses`.
 Call that never returns ends block.
 """
-function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::State)::Vector{Pair{Int, State}}
+function transfer!(losses::AbstractVector{<:Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::State)::Vector{Pair{Int, State}}
     table = something(flow.tables[block])
     proven, stored, assigned = copy(state.proven), copy(state.stored), Dict{Int, Type}()
     for index in flow.graph.blocks[block].stmts
@@ -253,7 +260,7 @@ struct Guard
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
-guard_text(file::SyntaxFile, term::SyntaxNode, exit::String)::String =
+guard_text(file::SyntaxFile, term::SyntaxNode, exit::AbstractString)::String =
     negation(term) ? "$(source(file, children_of(term)[2])) && $exit" : "$(source(file, term)) || $exit"
 
 """

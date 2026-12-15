@@ -69,7 +69,7 @@ function lambdas(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Call nodes of `files` with their file, by path and byte range."""
-function calls(files::AbstractVector{SyntaxFile})::Dict{Tuple{String, Int, Int}, Tuple{SyntaxFile, SyntaxNode}}
+function calls(files::AbstractVector{<:SyntaxFile})::Dict{Tuple{String, Int, Int}, Tuple{SyntaxFile, SyntaxNode}}
     found = Dict{Tuple{String, Int, Int}, Tuple{SyntaxFile, SyntaxNode}}()
     for file in files, node in forms(file, "call")
         bounds = span(file, node)

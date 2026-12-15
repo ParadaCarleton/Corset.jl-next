@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using Random: Random
 
 """
@@ -24,15 +25,15 @@ arguments result points into; arguments whose elements result may be; and argume
 `write_kind`; memory write takes kind of its path (`engine.md`, Effect kinds). `outside`: result is unknown object
 without doubt, such as current task.
 """
-Base.@kwdef struct CallEffects
-    writes::Vector{Int} = Int[]
-    reads::Vector{Int} = Int[]
-    copies::Vector{Pair{Int, Int}} = Pair{Int, Int}[]
-    stores::Vector{Pair{Int, Int}} = Pair{Int, Int}[]
-    result::Vector{Int} = Int[]
-    elements::Vector{Int} = Int[]
-    aliases::Vector{Int} = Int[]
-    rest::Int = 0
+Base.@kwdef struct CallEffects{W <: AbstractVector{<:Integer}, R <: AbstractVector{<:Integer}, C <: AbstractVector{<:Pair{<:Integer, <:Integer}}, S <: AbstractVector{<:Pair{<:Integer, <:Integer}}, R2 <: AbstractVector{<:Integer}, E <: AbstractVector{<:Integer}, A <: AbstractVector{<:Integer}, R3 <: Integer}
+    writes::W = Int[]
+    reads::R = Int[]
+    copies::C = Pair{Int, Int}[]
+    stores::S = Pair{Int, Int}[]
+    result::R2 = Int[]
+    elements::E = Int[]
+    aliases::A = Int[]
+    rest::R3 = 0
     write_kind::EffectKind.T = EffectKind.memory
     outside::Bool = false
 end
@@ -170,17 +171,17 @@ const BLAS_EFFECTS = merge(BLAS_LAPACK_EFFECTS, BLAS_HAND_EFFECTS)
 Whether shared library `library` is BLAS library: libblastrampoline, which LinearAlgebra calls, or OpenBLAS behind it.
 Name may carry version and platform suffix (`libblastrampoline.so.5`, `libblastrampoline-5.dll`).
 """
-blas_library(library::String)::Bool = occursin(r"^lib(blastrampoline|openblas64_)([.-]\d+)*(\.(so|dylib|dll)(\.\d+)*)?$", basename(library))
+blas_library(library::AbstractString)::Bool = occursin(r"^lib(blastrampoline|openblas64_)([.-]\d+)*(\.(so|dylib|dll)(\.\d+)*)?$", basename(library))
 
 """
 Documented behavior of Base function (`engine.md`, Calls, step 6): `effects` on arguments; `callback` when function
 also has form with callable first argument, which shifts positions; `breaches` lists argument position and Base types
 that write there although contract only reads (`Iterators.Stateful`).
 """
-struct BaseContract
-    effects::CallEffects
+@concrete struct BaseContract
+    effects <: CallEffects
     callback::Bool
-    breaches::Vector{Pair{Int, Any}}
+    breaches <: AbstractVector{<:Pair{<:Integer, Any}}
 end
 
 """Base iterators whose iteration consumes them: `iterate` writes argument (`engine.md`, Calls, step 6)."""
@@ -496,7 +497,7 @@ end
 Resolution of `Core.invoke(f, T, args...)`: method `T` selects, specialized to argument types. Selector that is not
 constant (`Tuple{typeof(x)}`) can select any method of `f`: contract of `f` covers them all, else call is unresolved.
 """
-function invoke_call(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::UInt)::Outcome.Type
+function invoke_call(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::Integer)::Outcome.Type
     Base.require_one_based_indexing(operands)
     called = Operand.Type[operands[2]; operands[4:end]]
     types = Any[operand_type(ir, operand) for operand in called]
@@ -614,7 +615,7 @@ end
 Resolution of statement `index` of `ir`: call or foreign call outcome; `nothing` for other statements. Build of task
 in `started` (`started_tasks`) runs its body (`spawn_call`). IR before inlining holds no `:invoke` statement.
 """
-function statement_outcome(ir::CC.IRCode, index::Integer, world::UInt, limit::Integer, started::BitSet)::Union{Nothing, Outcome.Type}
+function statement_outcome(ir::CC.IRCode, index::Integer, world::UInt, limit::Integer, started::AbstractSet{<:Integer})::Union{Nothing, Outcome.Type}
     statement = ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :foreigncall && return foreign_outcome(statement)
@@ -635,9 +636,9 @@ Release balance primitive (`engine.md`, Release balance): hold `change` (`nothin
 position of resource (0: call result), resource kind, and whether flow skips callee body: engine never reads lock or
 semaphore bodies.
 """
-struct Primitive
-    change::Union{Nothing, Int}
-    operand::Int
+@concrete struct Primitive
+    change <: Union{Nothing, Integer}
+    operand <: Integer
     resource::Resource.T
     skips::Bool
 end

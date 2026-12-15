@@ -10,6 +10,7 @@ unconverted alone: changed type of returned or stored value is escape; changed n
 """
 module Widening
 
+using ConcreteStructs: @concrete
 using ..Facts: Weak, Exit, tuple_parameters
 using ..StandIns: StandIns, FloatStandIn
 using ..Signatures: TUPLE_LENGTH, chosen_length, counts_length!
@@ -31,32 +32,35 @@ Weak value at statement `index`: call argument `position` (1 is callee), or 0 fo
 `value` is number, or number type for name. `replacement` takes its place: `value` converted to float stand-in, or
 float stand-in itself for name. `site` is first statement where weak value meets input.
 """
-struct Origin
-    index::Int
-    position::Int
+@concrete struct Origin
+    index <: Integer
+    position <: Integer
     kind::Weak.T
     value::Any
     replacement::Any
-    site::Int
+    site <: Integer
 end
 
 """Replacement in lowered code: `value` takes argument `position` of statement `index`; 0 is right side of assignment."""
 const Swap = @NamedTuple{index::Int, position::Int, value::Any}
 
+"""Wide form of `Swap` for argument annotations."""
+const AbstractSwap = NamedTuple{(:index, :position, :value), <:Tuple{Integer, Integer, Any}}
+
 """Replacement of `origin`: its converted value at its position."""
 swap(origin::Origin)::Swap = (index = origin.index, position = origin.position, value = origin.replacement)
 
 """Replacements of `origins`."""
-swaps(origins::AbstractVector{Origin})::Vector{Swap} = Swap[swap(origin) for origin in origins]
+swaps(origins::AbstractVector{<:Origin})::Vector{Swap} = Swap[swap(origin) for origin in origins]
 
 """
 Effect of leaving `origin` unconverted while other weak values convert: type changes at statement `at`, as `exit` says.
 `found` is type there with `origin` unconverted; `expected` is type with every weak value converted.
 """
-struct Change
-    origin::Origin
+@concrete struct Change
+    origin <: Origin
     exit::Exit.T
-    at::Int
+    at <: Integer
     found::Type
     expected::Type
 end
@@ -77,7 +81,7 @@ end
 swapped(@nospecialize(type::Any))::Any = swapped!(IdDict{TypeVar, TypeVar}(), type)
 
 """`swapped` of `type`; `variables` maps each type variable to one with swapped bounds."""
-function swapped!(variables::IdDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
+function swapped!(variables::AbstractDict{TypeVar, TypeVar}, @nospecialize(type::Any))::Any
     type === FloatStandIn && return Float64
     type isa TypeVar && return get(variables, type, type)
     if type isa Union
@@ -284,7 +288,7 @@ input absorbs them: with input swapped to `Float64`, conversion changes nothing.
 do not meet `x`. Name that converts input meets it at once. Builtins (`getfield(t, 2)`) change no result type, so scan
 skips them. Adds instances meeting test infers to compiler `edges`.
 """
-function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropped::AbstractSet{<:Tuple{Integer, Integer}}, edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, <:Origin}, dropped::AbstractSet{<:Tuple{Integer, Integer}}, edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
     variables = variable_origins(code)
     count = length(found)
     for (index, statement) in enumerate(code.code)
@@ -351,7 +355,7 @@ end
 Typed code of `instance` with each of `swaps` applied to copy of lowered code; `nothing` when inference gives none.
 Adds compiler edges of inference to `edges`.
 """
-function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{Swap})::Union{Nothing, Core.CodeInfo}
+function converted!(edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{<:AbstractSwap})::Union{Nothing, Core.CodeInfo}
     interpreter = Interpreter(Base.get_world_counter())
     source = CC.retrieve_code_info(instance, CC.get_inference_world(interpreter))
     isnothing(source) && return nothing
@@ -572,7 +576,7 @@ end
 Push ids of SSA values and slots that `argument` of typed code reads to `values` and `slots`; whether it reads static
 parameter in `lengths`. Assignment reads its value only.
 """
-function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::BitSet)::Bool
+function reads!(values::AbstractVector{<:Integer}, slots::AbstractVector{<:Integer}, @nospecialize(argument::Any), lengths::AbstractSet{<:Integer})::Bool
     argument isa Core.SSAValue && (push!(values, argument.id); return false)
     argument isa Core.SlotNumber && (push!(slots, argument.id); return false)
     argument isa Expr || return false

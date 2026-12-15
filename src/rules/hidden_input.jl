@@ -49,6 +49,7 @@ Read of one field of mutable object gives finding when other method writes other
 """
 module HiddenInput
 
+using ConcreteStructs: @concrete
 using ...Facts
 
 const NAME = Symbol("hidden-input")
@@ -57,16 +58,21 @@ const NAME = Symbol("hidden-input")
 const Write = Tuple{MethodEffects, Access}
 
 """Writes of package methods to package globals, by root global and by each object their path passes now."""
-struct Writes
-    by_root::Dict{GlobalRef, Vector{Write}}
-    by_object::IdDict{Any, Vector{Write}}
+@concrete struct Writes
+    by_root <: AbstractDict{GlobalRef, <:AbstractVector{<:Tuple{MethodEffects, Access}}}
+    by_object <: AbstractDict{Any, <:AbstractVector{<:Tuple{MethodEffects, Access}}}
 end
 
 """Write that changes object read loads, with certainty; `nothing` for default RNG read."""
 const Match = Union{Nothing, Tuple{MethodEffects, Access, Confidence.T}}
 
 """Hidden input of read, read access, and write that changes it."""
-const Hidden = @NamedTuple{input::Union{Symbol, GlobalRef}, access::Access, match::Match}
+const Hidden = NamedTuple{(:input, :access, :match), <:Tuple{Union{GlobalRef, Symbol}, Access, Union{Nothing, Tuple{MethodEffects, Access, Confidence.T}}}}
+
+(::Type{Hidden})(arguments::Any...; keywords...)::Hidden = (@NamedTuple{input::Union{GlobalRef, Symbol}, access::Access, match::Union{Nothing, Tuple{MethodEffects, Access, Confidence.T}}})(arguments...; keywords...)
+
+"""Wide form of `Hidden` for argument annotations."""
+const AbstractHidden = NamedTuple{(:input, :access, :match), <:Tuple{Union{GlobalRef, Symbol}, Access, Match}}
 
 """
 Input `access` reads: `:default_rng`, package global (`GlobalRef`) in `modules`, or `nothing` for other read. Default
@@ -170,7 +176,7 @@ Whether method with `reads` draws from its RNG argument at `position` and never 
 itself. Default RNG at argument is RNG caller passed there. Method whose callee `possible` draws default RNG (one method
 of open dispatch) still takes caller RNG. Draw reads RNG; write alone (task build advances caller RNG) draws nothing.
 """
-function draws_from(reads::AbstractVector{Access}, position::Integer)::Bool
+function draws_from(reads::AbstractVector{<:Access}, position::Integer)::Bool
     any(access -> access.kind == EffectKind.default_rng && place_root(access.place) == Root.Elsewhere() && access.confidence == Confidence.definite, reads) && return false
     return any(access -> access.kind in (EffectKind.rng_argument, EffectKind.default_rng) && place_root(access.place) == Root.Parameter(position + 1), reads)
 end
@@ -195,8 +201,8 @@ function reads_all_before(source::Core.CodeInfo, id::Integer)::Bool
 end
 
 """Argument of wrapped call: argument `slot` of method, splatted when `splat`."""
-struct Forwarded
-    slot::Int
+@concrete struct Forwarded
+    slot <: Integer
     splat::Bool
 end
 
@@ -210,8 +216,8 @@ end
 const Passed = Union{Forwarded, Computed}
 
 """Call of own function with `arguments`."""
-struct Wrapped
-    arguments::Vector{Passed}
+@concrete struct Wrapped
+    arguments <: AbstractVector{<:Union{Forwarded, Computed}}
 end
 
 """Argument that lowered `meaning` passes: constant gives `Computed` of its type; tuple or call result gives `Any`."""
@@ -377,7 +383,7 @@ wraps own function that takes any RNG where caller can pass one (`wraps_rng`), o
 `methods` draws from its RNG argument (`draws_from`) and, without it, accepts every call of `method`. `nothing` in place
 of RNG argument counts as no argument. Keyword bodies and wrapped methods come from package `world`.
 """
-function chooses_rng(method::Method, methods::AbstractVector{MethodEffects}, world::UInt)::Bool
+function chooses_rng(method::Method, methods::AbstractVector{<:MethodEffects}, world::UInt)::Bool
     isempty(rng_positions(method)) || return false
     (rng_keyword(method, false, world) || wraps_rng(method, world)) && return true
     parameters = tuple_parameters(method.sig)
@@ -429,7 +435,7 @@ Whether package callees of hidden read `entry` of `method` take same input (`hid
 every package method its draws go through (`Access.through`), closures and library calls between included. Global:
 callee at cause of read. Draw in other package goes through no package method: its caller cannot know that code.
 """
-function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, signatures::AbstractDict{String, Method}, modules::AbstractVector{Module})::Bool
+function reported_below(method::MethodEffects, entry::AbstractHidden, hides::AbstractDict{Method, <:AbstractSet{<:Union{GlobalRef, Symbol}}}, signatures::AbstractDict{<:AbstractString, Method}, modules::AbstractVector{Module})::Bool
     read, access = entry.input, entry.access
     reports(callee::Method)::Bool = haskey(hides, callee) && read in hides[callee]
     read isa Symbol || return any(reports, package_callees(method, access.cause, modules))
@@ -467,7 +473,7 @@ function findings(facts::FactSet)::Vector{Finding}
 end
 
 """Finding for hidden read `entry` of `method`; global read names method that writes it and takes weaker certainty."""
-function input_finding(method::MethodEffects, entry::Hidden)::Finding
+function input_finding(method::MethodEffects, entry::AbstractHidden)::Finding
     read, access, match = entry.input, entry.access, entry.match
     if read === :default_rng
         takes = !isempty(rng_positions(method.site.method))

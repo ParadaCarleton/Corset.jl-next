@@ -1,8 +1,15 @@
+using Random: AbstractRNG
+using ConcreteStructs: @concrete
 """Argument a value of lowered code comes from: position, or field name of closure object."""
 const Origin = Union{Int, Symbol}
 
+"""Wide form of `Origin` for argument annotations."""
+const AbstractOrigin = Union{Integer, Symbol}
+
 """Argument uses of one method during `argument_uses`, by position and by captured field name."""
-const Uses = Dict{Origin, ArgumentUse}
+const Uses = Dict{Union{Int64, Symbol}, <:ArgumentUse}
+
+(::Type{Uses})(arguments::Any...; keywords...)::Uses = (Dict{Union{Int64, Symbol}, ArgumentUse})(arguments...; keywords...)
 
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[], false)
@@ -18,10 +25,10 @@ Locals of one lowered body, by slot: values each gets (`assigned`), origins (`Or
 value it gets, and value of each constant local (`constants`, see `constant_value`), `#self#` included. `body_locals`
 builds index once per body, so slot read scans no statement.
 """
-struct Locals
-    assigned::Dict{Int, Vector{Any}}
-    origins::Dict{Int, Vector{Origin}}
-    constants::Dict{Int, Some{Any}}
+@concrete struct Locals
+    assigned <: AbstractDict{<:Integer, <:AbstractVector{Any}}
+    origins <: AbstractDict{<:Integer, <:AbstractVector{<:Union{Integer, Symbol}}}
+    constants <: AbstractDict{<:Integer, Some{Any}}
 end
 
 """
@@ -78,7 +85,7 @@ end
 Declared type of argument `origin` of `method`: tuple for vararg argument. Closure field has type its capture site
 gives (`captured`); `nothing` without one.
 """
-function declared_type(method::Method, origin::Origin, captured::AbstractDict{Symbol, Type})::Union{Nothing, Type}
+function declared_type(method::Method, origin::AbstractOrigin, captured::AbstractDict{Symbol, <:Type})::Union{Nothing, Type}
     origin isa Int || return get(captured, origin, nothing)
     parameters = Facts.tuple_parameters(method.sig)
     length(parameters) > origin || return nothing
@@ -90,7 +97,7 @@ end
 Known type of `operand` of lowered `code` of `method` with closure fields `captured`: declared type of its one origin
 (`held`), literal, value of constant global, or declared type of other global; else `Any`.
 """
-function operand_type(code::AbstractVector{Any}, method::Method, @nospecialize(operand::Any), held::AbstractVector{<:Origin}, captured::AbstractDict{Symbol, Type})::Type
+function operand_type(code::AbstractVector{Any}, method::Method, @nospecialize(operand::Any), held::AbstractVector{<:AbstractOrigin}, captured::AbstractDict{Symbol, <:Type})::Type
     declared = length(held) == 1 ? declared_type(method, only(held), captured) : nothing
     isnothing(declared) || return declared
     operand isa Core.SSAValue && (operand = code[operand.id])
@@ -165,7 +172,8 @@ function capture_sites(bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any
     sites = IdDict{Core.TypeName, Vector{CaptureSite}}()
     for (index, (_, code, _)) in pairs(bodies), statement in code
         built = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
-        (built isa Expr && built.head === :new) || continue
+        built isa Expr || continue
+        built.head === :new || continue
         name = closure_name(built_type(code, built.args[1]), closures)
         isnothing(name) || push!(get!(Vector{CaptureSite}, sites, name), (; index, built))
     end
@@ -176,7 +184,7 @@ end
 Fields of closure type `name` (`Captures`) into `captured`, from its capture `sites`: known type of each operand of
 `new` (`operand_type`). Sites join. Site inside closure reads fields of that closure first.
 """
-function capture_types!(captured::IdDict{Core.TypeName, Captures}, name::Core.TypeName, sites::IdDict{Core.TypeName, Vector{CaptureSite}}, bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, locals::AbstractVector{Locals}, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}})::Captures
+function capture_types!(captured::IdDict{Core.TypeName, Captures}, name::Core.TypeName, sites::IdDict{Core.TypeName, Vector{CaptureSite}}, bodies::AbstractVector{<:Tuple{Method, AbstractVector{Any}, Type}}, locals::AbstractVector{<:Locals}, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}})::Captures
     haskey(captured, name) && return captured[name]
     # Entry exists before sites fill it: closure that builds own type reads it unfilled, so recursion ends.
     fields = captured[name] = Captures()
@@ -193,7 +201,7 @@ function capture_types!(captured::IdDict{Core.TypeName, Captures}, name::Core.Ty
 end
 
 """Join `use` into entry `key` of `uses`; return whether entry grew."""
-function record!(uses::Uses, key::Origin, use::ArgumentUse)::Bool
+function record!(uses::Uses, key::AbstractOrigin, use::ArgumentUse)::Bool
     old = get(uses, key, NO_USE)
     stored, properties, fields = union(old.stored, use.stored), union(old.properties, use.properties), union(old.fields, use.fields)
     written = old.written || use.written
@@ -215,7 +223,7 @@ function field_uses(@nospecialize(type::Any), modules::AbstractSet{Module})::Uni
 end
 
 """Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
-function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module})::Nothing
+function push_field_uses!(fixed::AbstractVector{<:Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{<:AbstractOrigin}}, modules::AbstractSet{Module})::Nothing
     fields = field_uses(type, modules)
     (isnothing(fields) || length(fields) != length(held)) && return nothing
     for (use, reached) in zip(fields, held), origin in reached
@@ -229,11 +237,11 @@ Package methods by callee type for `argument_uses`: `exact` by concrete callee t
 `inexact_methods` for other keys, and `reached` by each callee type `targets!` saw. Calls repeat callee types, so
 subtype tests run once per type.
 """
-struct Targets
-    exact::IdDict{Type, Vector{Method}}
-    inexact_keys::Vector{Type}
-    inexact_methods::Vector{Method}
-    reached::IdDict{Type, Vector{Method}}
+@concrete struct Targets
+    exact <: AbstractDict{<:Type, <:AbstractVector{Method}}
+    inexact_keys <: AbstractVector{<:Type}
+    inexact_methods <: AbstractVector{Method}
+    reached <: AbstractDict{<:Type, <:AbstractVector{Method}}
 end
 
 """Package methods call of `callee` value can run (`Targets`); first call of each callee type stores them in `reached`."""
@@ -270,7 +278,7 @@ Operand positions that call of `!` function writes, by `types`: callable, stream
 (`rand!(rng, d, xs)`). Run ends at first array, dict or set; other operand can be functor (`map!(f, dest, xs)`).
 Effects engine has its own rules (`Effects.written_position`).
 """
-function written_operands(types::AbstractVector{Type})::Vector{Int}
+function written_operands(types::AbstractVector{<:Type})::Vector{Int}
     found = Int[]
     for (position, type) in pairs(types)
         (type <: Union{Base.Callable, IO, AbstractRNG} || isbitstype(type)) && continue
@@ -285,7 +293,7 @@ Steps of `method` with lowered `code`, `locals` and closure fields `captured` fo
 operand origins, and links from origin to entry `key` of other methods. `targets!` gives package methods callee value
 can run.
 """
-function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, captured::AbstractDict{Symbol, Type}, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
+function use_steps!(code::AbstractVector{Any}, method::Method, locals::Locals, captured::AbstractDict{Symbol, <:Type}, targets::Targets, closures::AbstractDict{Core.TypeName, <:AbstractVector{Method}}, modules::AbstractSet{Module})::Tuple{Vector{Tuple{Origin, ArgumentUse}}, Vector{Tuple{Origin, Vector{Method}, Int}}}
     fixed, links = Tuple{Origin, ArgumentUse}[], Tuple{Origin, Vector{Method}, Int}[]
     nargs = Int(method.nargs)
     for (index, callee, head, operands) in lowered_calls(code)

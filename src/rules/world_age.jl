@@ -69,7 +69,7 @@ function call_names(file::SyntaxFile, node::SyntaxNode)::Vector{String}
 end
 
 """Whether call `node` is signature of method definition, as in `f(x) = …`: definition, no call."""
-function is_signature(node::SyntaxNode)::Bool
+function is_signature(node::JS.AbstractSyntaxNode)::Bool
     child, parent = node, parent_of(node)
     while !isnothing(parent) && kind_name(parent) in ("where", "::") && children_of(parent)[1] === child
         child, parent = parent, parent_of(parent)

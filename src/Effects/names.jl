@@ -1,5 +1,6 @@
 # Name tier walk over one unit (`effects.md`, Name trust): roots, writes, reads and call facts.
 
+using ConcreteStructs: @concrete
 using ..StandIns: StandIns
 
 """
@@ -7,9 +8,9 @@ Caller-visible places one IR value can be or lie beneath (`places`), places stor
 that holds operands), whether value can be fresh object on some path (`fresh`), and whether it can hold fresh or
 unknown objects that `inner` omits (`untracked`).
 """
-struct Value
-    places::Set{Place.Type}
-    inner::Set{Place.Type}
+@concrete struct Value
+    places <: AbstractSet{Place.Type}
+    inner <: AbstractSet{Place.Type}
     fresh::Bool
     untracked::Bool
 end
@@ -98,8 +99,8 @@ end
 Write of closure method, of `kind`: `target` is position of captured field it writes through, or global binding it
 writes below. `exact` when local it writes through holds one object.
 """
-struct ClosureWrite
-    target::Union{Int, GlobalRef}
+@concrete struct ClosureWrite
+    target <: Union{GlobalRef, Integer}
     kind::EffectKind.T
     exact::Bool
 end
@@ -108,13 +109,13 @@ end
 IR of one unit with value of each statement, whether compiler proves each statement `effect_free` (`proven`), places
 stored into each caller place (`stored`), package modules, and world dispatch reads.
 """
-struct Walk
+@concrete struct Walk
     ir::CC.IRCode
-    values::Vector{Value}
-    proven::Vector{Bool}
-    stored::Dict{Place.Type, Set{Place.Type}}
-    modules::Set{Module}
-    world::UInt
+    values <: AbstractVector{<:Value}
+    proven <: AbstractVector{Bool}
+    stored <: AbstractDict{Place.Type, <:AbstractSet{Place.Type}}
+    modules <: AbstractSet{Module}
+    world <: Integer
 end
 
 """Value loaded below `value` in `walk`: one `step` deeper, or `Deep` of each root for unknown step; stored places too."""
@@ -865,7 +866,7 @@ and product give it when part does and no part is done, so every part sure gives
 done_missing(walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T} = done_missing!(IdDict{Any, Union{Nothing, Confidence.T}}(), walk, type)
 
 """`done_missing` of `type`; `memo` keeps answer per part type, so nested `zip(z, z)` visits each type once."""
-function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
+function done_missing!(memo::AbstractDict{Any, Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
     found = if isnothing(parts)

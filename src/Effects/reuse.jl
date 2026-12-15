@@ -1,5 +1,6 @@
 # Stateful reuse of name tier (F51; `phase5.md`, row 7): iterator started twice, or escaping after start.
 
+using ConcreteStructs: @concrete
 """Types whose every iteration starts from first element (`phase5.md`, F51 multi-pass types)."""
 const MULTI_PASS = Union{AbstractArray, AbstractDict, AbstractSet, AbstractString, Tuple, NamedTuple, Pair, Number, AbstractChar}
 
@@ -17,9 +18,9 @@ Iterator event of unit: statement `index`, operand path `position` (operand of c
 consumes), IR `operand`, whether it escapes (`false`: starts iteration), certainty (generic `isempty` among other
 `isempty` methods gives `possible` start), and whether only specialized method can start it (`specialized`).
 """
-struct IteratorEvent
-    index::Int
-    position::Vector{Int}
+@concrete struct IteratorEvent
+    index <: Integer
+    position <: AbstractVector{<:Integer}
     operand::Any
     escapes::Bool
     confidence::Confidence.T
@@ -269,7 +270,7 @@ end
 Push onto `found` starts of operands that `zip` result of `event` in `walk` iterates, at its statement and below its path,
 with its certainty. `counts` holds starts of each underlying operand: two show reuse, so nested `zip(z, z)` stays linear.
 """
-function joint_starts!(found::AbstractVector{IteratorEvent}, counts::AbstractDict{Any, <:Integer}, walk::Walk, event::IteratorEvent)::Nothing
+function joint_starts!(found::AbstractVector{<:IteratorEvent}, counts::AbstractDict{Any, <:Integer}, walk::Walk, event::IteratorEvent)::Nothing
     parts = joint_operands(walk, event.operand)
     isnothing(parts) && return nothing
     for (inner, part) in enumerate(parts)

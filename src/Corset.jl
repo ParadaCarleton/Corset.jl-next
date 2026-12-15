@@ -60,7 +60,7 @@ Run command line on `SAMPLE` in empty `directory`: every format, then fix, basel
 for sample analysis, as relaunching process does before relaunch. Last, check with crash journal and load time, as
 relaunched process does.
 """
-function workload(directory::String)::Nothing
+function workload(directory::AbstractString)::Nothing
     # Own Project.toml makes `directory` project root, so baseline cannot land in project above it.
     write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nkind = \"library\"\n")
     script = joinpath(directory, "sample.jl")
@@ -87,7 +87,7 @@ end
 Run `external` stage and every rule on `package`, `inference`, `effects` and `lifecycle` facts of analyzed `files`,
 their `entries`, module file `entry` and `project`.
 """
-function package_rules(package::Facts.PackageFacts, inference::Union{Nothing, Facts.InferenceFacts}, effects::Union{Nothing, Facts.EffectsFacts}, lifecycle::Union{Nothing, Facts.LifecycleFacts}, files::AbstractVector{Facts.SyntaxFile}, entries::AbstractVector{String}, entry::String, project::Union{Nothing, Facts.ProjectFacts})::Nothing
+function package_rules(package::Facts.PackageFacts, inference::Union{Nothing, Facts.InferenceFacts}, effects::Union{Nothing, Facts.EffectsFacts}, lifecycle::Union{Nothing, Facts.LifecycleFacts}, files::AbstractVector{<:Facts.SyntaxFile}, entries::AbstractVector{<:AbstractString}, entry::String, project::Union{Nothing, Facts.ProjectFacts})::Nothing
     Engine.run_rules(Facts.FactSet(files, entries, Facts.Ban[], project, package, inference, effects, lifecycle, External.external_facts(package, entry, files)))
     return nothing
 end

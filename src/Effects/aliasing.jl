@@ -88,7 +88,7 @@ function underlying(walk::Walk, @nospecialize(operand::Any))::Any
 end
 
 """Whether `operand` shares memory with value of `sources` (its `origins`): common origin, or origins at one place."""
-function shares_memory(walk::Walk, sources::Base.IdSet{Any}, @nospecialize(operand::Any))::Bool
+function shares_memory(walk::Walk, sources::AbstractSet{Any}, @nospecialize(operand::Any))::Bool
     # Loops: closure over origin compiled once per origin type, and constants of each package bring new types.
     for origin in origins(walk, operand)
         origin in sources && return true

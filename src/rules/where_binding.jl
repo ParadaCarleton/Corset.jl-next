@@ -28,7 +28,7 @@ const NAME = Symbol("where-binding")
 const PATTERN = IndexedPattern(@pattern {signature}::{annotation})
 
 """Whether `node` is signature of short-form method definition `signature = body`."""
-function defines_method(node::SyntaxNode)::Bool
+function defines_method(node::JS.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     return !isnothing(parent) && kind_name(parent) == "function" && children_of(parent)[1] === node
 end
