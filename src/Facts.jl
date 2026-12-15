@@ -119,7 +119,7 @@ RuleEntry(name::Symbol, group::Group.T, footguns::AbstractVector{<:Integer}, sta
 
 """Identifier node that binding site binds, and site kind."""
 @concrete struct BindingSite
-    name <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
+    name <: JS.TreeNode{<:JS.AbstractSyntaxData}
     kind::BindingKind.T
 end
 
@@ -484,7 +484,7 @@ function settled(node::SyntaxNode)::Union{Nothing, Bool}
 end
 
 """Whether `node` sits in branch of `if` or `elseif` that settled version test rules out."""
-function dead_branch(node::JuliaSyntax.AbstractSyntaxNode)::Bool
+function dead_branch(node::JS.AbstractSyntaxNode)::Bool
     child = node
     for owner in ancestors(node)
         if kind_name(owner) in ("if", "elseif")
@@ -525,7 +525,7 @@ kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
 
 """Successful match of pattern at `node` with its pattern variable bindings."""
 @concrete struct Match
-    node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
+    node <: JS.TreeNode{<:JS.AbstractSyntaxData}
     bindings <: AbstractDict{Symbol, <:Argus.Binding}
 end
 
@@ -600,7 +600,7 @@ end
 Source text of `node` in `file` with grouping parentheses that wrap only it; safe to paste as operand.
 Assignment pasted as call argument reads as keyword: `f((x = 1))` means `f(; x = 1)`.
 """
-function source(file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::String
+function source(file::SyntaxFile, node::JS.AbstractSyntaxNode)::String
     bytes = get(() -> trimmed_bytes(file.text, node), file.groups, node)
     return file.text[first(bytes):thisind(file.text, last(bytes))]
 end
@@ -652,10 +652,10 @@ function infix_operator(node::SyntaxNode)::Union{Nothing, String}
 end
 
 """Parent of `node`; `nothing` at root."""
-parent_of(node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing, SyntaxNode} = node.parent
+parent_of(node::JS.AbstractSyntaxNode)::Union{Nothing, SyntaxNode} = node.parent
 
 """Strict ancestors of `node`, nearest first."""
-function ancestors(node::JuliaSyntax.AbstractSyntaxNode)::Vector{SyntaxNode}
+function ancestors(node::JS.AbstractSyntaxNode)::Vector{SyntaxNode}
     found = SyntaxNode[]
     current = node.parent
     while !isnothing(current)
@@ -729,7 +729,7 @@ function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Type name `node` (identifier or dotted name) of `file` refers to from `mod`; `nothing` for other syntax or value."""
-function resolve_type(mod::Module, file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing, Type}
+function resolve_type(mod::Module, file::SyntaxFile, node::JS.AbstractSyntaxNode)::Union{Nothing, Type}
     kind_name(node) in ("Identifier", ".") || return nothing
     value = mod
     for part in split(source(file, node), '.')
@@ -838,7 +838,7 @@ function struct_fields(definition::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Whether docstring above `definition` attaches: statement at top level, in module body or in `begin` block."""
-function takes_docstring(file::SyntaxFile, definition::JuliaSyntax.AbstractSyntaxNode)::Bool
+function takes_docstring(file::SyntaxFile, definition::JS.AbstractSyntaxNode)::Bool
     statement = definition
     while !isnothing(parent_of(statement)) && kind_name(parent_of(statement)) == "macrocall"
         statement = parent_of(statement)
@@ -885,7 +885,7 @@ statement of other block. Value of branch, chain tail, `let` or `begin` body goe
 Last top-level statement, through `;` lines, is file value: `include` returns it. Struct body and `let` bindings
 hold no statements. Condition, function result and macro argument count as used.
 """
-function discarded(node::JuliaSyntax.AbstractSyntaxNode)::Bool
+function discarded(node::JS.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     isnothing(parent) && return false
     kind = kind_name(parent)

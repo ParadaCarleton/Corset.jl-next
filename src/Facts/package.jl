@@ -8,7 +8,7 @@ name starts on method line; `nothing` otherwise (`@eval` loops, macro output), a
 @concrete struct MethodSite
     method::Method
     file <: SyntaxFile
-    node <: Union{Nothing, JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}
+    node <: Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}}
     span::Span
 end
 

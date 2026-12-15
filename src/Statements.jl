@@ -26,13 +26,13 @@ end
 exit_guard(node::SyntaxNode)::Bool = kind_name(node) in ("&&", "||") && exits(terms(node)[end])
 
 """Whether `node` is later term of `&&` or `||` chain around it, so outer chain stands for it."""
-function later_term(node::JuliaSyntax.AbstractSyntaxNode)::Bool
+function later_term(node::JS.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     return !isnothing(parent) && kind_name(parent) in ("&&", "||") && children_of(parent)[1] !== node
 end
 
 """Named function whose result is value of `node`; `nothing` for closure, `do` block, loop body or used value."""
-function returning_function(node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing, SyntaxNode}
+function returning_function(node::JS.AbstractSyntaxNode)::Union{Nothing, SyntaxNode}
     parent = parent_of(node)
     isnothing(parent) && return nothing
     kind = kind_name(parent)
@@ -85,7 +85,7 @@ function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
 end
 
 """Condition text that holds when every term of `nodes` is false: `!a && !b`; `&&` term turns into `||` of negated terms."""
-function none_text(file::SyntaxFile, nodes::AbstractVector{<:JuliaSyntax.AbstractSyntaxNode})::String
+function none_text(file::SyntaxFile, nodes::AbstractVector{<:JS.AbstractSyntaxNode})::String
     single = length(nodes) == 1
     parts = map(nodes) do node
         kind_name(node) == "&&" || return negated(file, node, single ? CONDITION : :&&)
