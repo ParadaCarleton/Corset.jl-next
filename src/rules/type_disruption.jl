@@ -78,7 +78,6 @@ end
 """Findings for each weak value that changes type of returned or stored value, and each hard-coded array."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     found = Finding[]
     for array in inference.hard_arrays
         primary, causes = array_labels(array)

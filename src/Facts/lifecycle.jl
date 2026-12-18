@@ -103,3 +103,6 @@ struct LifecycleFacts
     scratch::Vector{FieldKey}
     blind_spots::Vector{BlindSpot}
 end
+
+"""Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
+LifecycleFacts() = LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot[])

@@ -439,7 +439,6 @@ end
 """Findings for each package method that reads default RNG or package state, one per input; certain read first."""
 function findings(facts::FactSet)::Vector{Finding}
     effects, package = facts.effects, facts.package
-    (isnothing(effects) || isnothing(package)) && return Finding[]
     modules, found = package.modules, Finding[]
     written = writers(effects, modules)
     reads = [hidden_reads(method, written, effects, modules, package.world) for method in effects.methods]

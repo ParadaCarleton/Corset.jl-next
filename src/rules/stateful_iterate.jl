@@ -36,7 +36,6 @@ const NAME = Symbol("stateful-iterate")
 """Findings for each `iterate` call on `Iterators.Stateful`."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     return [
         Finding(
             NAME, :stateful_iterate, Confidence.definite, "`iterate` on `Iterators.Stateful` hides write to `$(call.iterator)`",

@@ -346,6 +346,9 @@ struct InferenceFacts
     stateful_iterates::Vector{StatefulIterate}
 end
 
+"""Inference facts of run without `inference` stage: no inferred method."""
+InferenceFacts() = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[])
+
 include("Facts/effects.jl")
 include("Facts/lifecycle.jl")
 
@@ -395,29 +398,10 @@ struct ExternalFacts
     blind_spots::Vector{BlindSpot}
 end
 
-"""
-Facts of one run: parsed files, entry files Julia loads directly (empty for directory walk, where any file may be included),
-project bans from config, enclosing package project (`nothing` outside project with `name`), loaded package
-(`nothing` for scripts, nameless projects, failed load, or run without package rules), inference facts, effects facts
-and external tool output (each `nothing` without loaded package, or run without rules of its stage).
-"""
-struct FactSet
-    files::Vector{SyntaxFile}
-    entries::Vector{String}
-    bans::Vector{Ban}
-    project::Union{Nothing, ProjectFacts}
-    package::Union{Nothing, PackageFacts}
-    inference::Union{Nothing, InferenceFacts}
-    effects::Union{Nothing, EffectsFacts}
-    lifecycle::Union{Nothing, LifecycleFacts}
-    external::Union{Nothing, ExternalFacts}
-end
+"""External facts of run without `external` stage: no findings of any tool."""
+ExternalFacts() = ExternalFacts(Tuple{MethodSite, MethodSite}[], MethodSite[], InternalAccess[], BareUsing[], ExplicitImport[], BlindSpot[])
 
-"""
-Whether `facts` hold facts that rules of `stage` read. Stages after `scope` run only on loaded package; each fills field
-of its name.
-"""
-built(facts::FactSet, stage::Stage.T)::Bool = stage in (Stage.syntax, Stage.scope) || !isnothing(getfield(facts, Symbol(stage)))
+include("Facts/fact_set.jl")
 
 include("Facts/pattern_roots.jl")
 

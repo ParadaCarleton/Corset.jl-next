@@ -45,7 +45,6 @@ rootless_types(public::Base.IdSet{Any})::Set{Core.TypeName} =
 """Findings for definitions of public package structs with supertype `Any`."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     rootless = rootless_types(package.public)
     found = Finding[]
     for site in package.structs

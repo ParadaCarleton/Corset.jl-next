@@ -94,7 +94,6 @@ end
 """Findings for each array of package method that method reads before write covers element."""
 function findings(facts::FactSet)::Vector{Finding}
     lifecycle = facts.lifecycle
-    isnothing(lifecycle) && return Finding[]
     found = Finding[]
     for method in lifecycle.methods, array in method.arrays
         unwritten = unwritten_read(array)

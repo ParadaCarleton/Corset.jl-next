@@ -876,7 +876,13 @@ end
 f() = 1
 ", Role.package)
     unbuilt = Facts.FactSet([hidden], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
-    @test Facts.built(unbuilt, Facts.Stage.syntax) && !Facts.built(unbuilt, Facts.Stage.effects)
+    @test Facts.built(unbuilt, Facts.Stage.syntax)
+    @test !Facts.built(unbuilt, Facts.Stage.effects)
+    # Stage that did not run holds empty facts: every rule runs on them and finds nothing.
+    @test isempty(unbuilt.package.methods)
+    @test isempty(unbuilt.effects.methods)
+    @test isempty(unbuilt.external.blind_spots)
+    @test isempty(Corset.Engine.run_rules(unbuilt, [entry for entry in Corset.Rules.REGISTRY if entry.stage != Facts.Stage.syntax]))
     @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
 end
 

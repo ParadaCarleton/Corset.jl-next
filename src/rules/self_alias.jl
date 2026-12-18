@@ -42,7 +42,6 @@ const NAME = Symbol("self-alias")
 """Findings for each `!` call that reads memory it writes through other operand."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     return [
         Finding(
             NAME, :self_alias, call.confidence, "`$(call.callee)` writes memory it also reads through other operand",

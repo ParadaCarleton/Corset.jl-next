@@ -340,7 +340,6 @@ end
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     modules = Set(package.modules)
     # Default arguments give one definition several methods; each annotation reports once, with uses of all.
     definitions = IdDict{SyntaxNode, Vector{Method}}()

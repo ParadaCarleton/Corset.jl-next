@@ -116,7 +116,7 @@ function package_workload()::Nothing
         settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
         loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[])
         facts, _ = Engine.analyze_loaded(path, settings, cache, mktempdir(), nothing, loaded)
-        isnothing(facts.effects) || error("precompile workload: package analysis ran effects stage, which is off by default")
+        Facts.built(facts, Facts.Stage.effects) && error("precompile workload: package analysis ran effects stage, which is off by default")
     end
     return nothing
 end
