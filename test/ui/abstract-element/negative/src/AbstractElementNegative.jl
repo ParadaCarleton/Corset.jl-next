@@ -1,0 +1,46 @@
+# runic: off
+"""Package that builds containers of concrete element types."""
+module AbstractElementNegative
+
+export scores, anything, kinds, optional, typed, nested, indexed, Pair2
+
+"""Scores of `results`."""
+scores(results::Vector{Float64})::Vector{Float64} = Float64[result for result in results]
+
+"""Elements with no common type: `Any` passes."""
+anything()::Vector{Any} = Any[1, "a"]
+
+"""Type objects: `Type` passes."""
+kinds()::Vector{Type} = Type[Int, String]
+
+"""Union of concrete types stores inline."""
+optional()::Vector{Union{Nothing, Int}} = Union{Nothing, Int}[nothing, 1]
+
+"""Tuple of concrete unions stores as tagged union."""
+const Resource = Tuple{Union{Symbol, Int}, Bool}
+
+"""Resources, none yet."""
+resources()::Vector{Resource} = Resource[]
+
+"""Type parameter of method passes."""
+function typed(::Type{T}, count::Int)::Vector{T} where {T}
+    return Vector{T}(undef, count)
+end
+
+"""Vector of vectors: each inner vector is concrete type."""
+nested()::Dict{String, Vector{Int}} = Dict{String, Vector{Int}}()
+
+"""Indexing passes."""
+indexed(values::Vector{Int})::Int = values[1]
+
+"""Point with own `getindex` on its type: `Pair2[1, 2]` builds no vector."""
+struct Pair2{T}
+    first::T
+    second::T
+end
+Base.getindex(::Type{Pair2}, first::Int, second::Int) = Pair2{Int}(first, second)
+
+"""Point built through own `getindex`."""
+origin()::Pair2{Int} = Pair2[0, 0]
+
+end

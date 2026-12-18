@@ -1,0 +1,72 @@
+warning[abstract-element]: container holds `Real`, which is not concrete
+ --> src/AbstractElementPositive.jl:8:50
+  |
+8 | scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
+  |                                                  ^^^^ abstract element type
+  |
+  = why: container boxes each element, and each read infers as `Real`
+  = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+  = docs: corset explain abstract-element
+  = note: warn from performance group, library preset
+  = note: opt out with `# corset: allow abstract-element -- <reason>`
+
+warning[abstract-element]: container holds `AbstractVector{Int}`, which is not concrete
+  --> src/AbstractElementPositive.jl:11:60
+   |
+11 | groups()::Dict{String, AbstractVector{Int}} = Dict{String, AbstractVector{Int}}()
+   |                                                            ^^^^^^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `AbstractVector{Int}`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Function`, which is not concrete
+  --> src/AbstractElementPositive.jl:14:33
+   |
+14 | handlers()::Set{Function} = Set{Function}()
+   |                                 ^^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `Function`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementPositive.jl:17:60
+   |
+17 | buffer(data::Vector{Int})::Vector{Integer} = similar(data, Integer)
+   |                                                            ^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `Integer`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Array{Int}`, which is not concrete
+  --> src/AbstractElementPositive.jl:20:30
+   |
+20 | grid()::Vector{Array{Int}} = Array{Int}[]
+   |                              ^^^^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `Array{Int}`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Vector{<:Real}`, which is not concrete
+  --> src/AbstractElementPositive.jl:23:37
+   |
+23 | bounded()::Vector{Vector{<:Real}} = Vector{<:Real}[]
+   |                                     ^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `Vector{<:Real}`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Union{Nothing, Number}`, which is not concrete
+  --> src/AbstractElementPositive.jl:26:43
+   |
+26 | maybe()::Vector{Union{Nothing, Number}} = Union{Nothing, Number}[nothing, 1]
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: container boxes each element, and each read infers as `Union{Nothing, Number}`
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+

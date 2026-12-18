@@ -1,0 +1,175 @@
+"""
+`abstract-element` (F122): container built with abstract element type.
+
+## Description
+Reports typed literal and comprehension (`Real[]`, `Real[x for x in xs]`), container constructor (`Vector{Real}()`,
+`Dict{String, Number}()`, `Set{Function}()`) and `similar(x, Real)` in package methods, when element, key or value
+type is not concrete. Abstract type, bare or partial parametric type (`Vector`, `Array{Int}`), bound (`Vector{<:Real}`)
+and union with such member are not concrete.
+
+## Rationale
+Container of abstract element type boxes each element, and each read infers as abstract type: calls on it dispatch at
+run time. Concrete element type stores values inline, and code that reads them compiles once.
+
+## Example
+```julia
+scores(results) = Real[result.score for result in results]
+```
+
+## Alternative
+```julia
+scores(results) = Float64[result.score for result in results]
+```
+
+## Limitations
+`Any` and `Type` pass: write `Any[]` where elements have no common type. Type parameter of method passes. Union of
+concrete types (`Union{Nothing, Int}[]`) and tuple of such types pass. Code outside method bodies passes. Fix is
+`manual`.
+"""
+module AbstractElement
+
+using ...Facts
+
+const NAME = Symbol("abstract-element")
+
+"""Container type names, each with count of leading parameters that name what it holds: element, or key and value."""
+const HELD = Dict{Core.TypeName, Int}(
+    Base.unwrap_unionall(Array).name => 1, Base.unwrap_unionall(Set).name => 1, Base.unwrap_unionall(Base.IdSet).name => 1,
+    Base.unwrap_unionall(Dict).name => 2, Base.unwrap_unionall(IdDict).name => 2,
+)
+
+"""Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
+const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
+
+"""Where method definition holds syntax: module that resolves its names, and names of its type parameters."""
+struct Scope
+    mod::Module
+    variables::Set{Symbol}
+end
+
+"""Names of type parameters of method `method`: `T` of `f(x::T) where {T}`."""
+function parameter_names(method::Method)::Set{Symbol}
+    names, signature = Set{Symbol}(), method.sig
+    while signature isa UnionAll
+        push!(names, signature.var.name)
+        signature = signature.body
+    end
+    return names
+end
+
+"""Count of type parameters that `type` leaves free: 1 for `Vector`, 2 for `Array`, 0 for `Int`."""
+function free_parameters(type::Type)::Int
+    count = 0
+    while type isa UnionAll
+        count, type = count + 1, type.body
+    end
+    return count
+end
+
+"""
+Whether type syntax `node` of `file` names element type that is not concrete in `scope`: abstract type, bare or partial
+parametric type, bound, or union with such member. `Any`, `Type`, type parameter and syntax that names no type pass.
+"""
+function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
+    kind_name(node) in ("<:", ">:") && return true
+    if kind_name(node) == "curly"
+        parts = children_of(node)
+        head = resolve_type(scope.mod, file, parts[1])
+        isnothing(head) && return false
+        head === Union && return any(part -> vague(scope, file, part), parts[2:end])
+        head <: Type && return false
+        head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
+        any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
+        return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
+    end
+    kind_name(node) == "Identifier" && Symbol(source(file, node)) in scope.variables && return false
+    type = resolve_type(scope.mod, file, node)
+    (isnothing(type) || type === Any || type === Type) && return false
+    return !settled(type)
+end
+
+"""
+Whether container stores values of `type` inline or as tagged union: concrete type, union of such types, or tuple of
+such types (`Tuple{Union{Nothing, Int}, Int}` is union of two concrete tuples).
+"""
+function settled(type::Type)::Bool
+    isconcretetype(type) && return true
+    type isa Union && return all(settled, Base.uniontypes(type))
+    return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
+end
+
+"""Type that head `node` of `T[…]` names when Base builds literal from it; `nothing` for indexing and for own `getindex`."""
+function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Union{Nothing, Type}
+    head = kind_name(node) == "curly" ? children_of(node)[1] : node
+    kind_name(head) == "Identifier" && Symbol(source(file, head)) in scope.variables && return nothing
+    type = resolve_type(scope.mod, file, head)
+    isnothing(type) && return nothing
+    # `SA[1, 2]` of StaticArrays runs own `getindex`: no `Vector{SA}`.
+    return invoked_method(Tuple{typeof(getindex), Type{type}}, world).module === Base ? type : nothing
+end
+
+"""Element type nodes of construction `node` that are not concrete in `scope`."""
+function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Vector{SyntaxNode}
+    kind, parts = kind_name(node), children_of(node)
+    if kind == "ref" || kind in TYPED_LITERALS
+        return !isnothing(literal_type(scope, file, parts[1], world)) && vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
+    end
+    kind == "call" || return SyntaxNode[]
+    if call_head(node) == "similar"
+        arguments = filter(part -> kind_name(part) != "parameters", parts[2:end])
+        return length(arguments) >= 2 && vague(scope, file, arguments[2]) ? [arguments[2]] : SyntaxNode[]
+    end
+    callee = parts[1]
+    kind_name(callee) == "curly" || return SyntaxNode[]
+    head = resolve_type(scope.mod, file, children_of(callee)[1])
+    held = isnothing(head) ? 0 : get(HELD, Base.unwrap_unionall(head).name, 0)
+    return SyntaxNode[part for part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)]
+end
+
+"""Finding for element type `node` of construction in `file`."""
+function element_finding(file::SyntaxFile, node::SyntaxNode)::Finding
+    text = source(file, node)
+    return finding(
+        NAME, file, node; kind = :abstract_element, confidence = Confidence.definite,
+        message = "container holds `$text`, which is not concrete", label = "abstract element type",
+        why = "container boxes each element, and each read infers as `$text`",
+        fix = manual_fix("name concrete element type, or type parameter of method; write `Any` where elements share no type"),
+    )
+end
+
+"""Scope of each method definition node of `package`: module of method and its type parameter names."""
+function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode, Scope}
+    scopes = IdDict{SyntaxNode, Scope}()
+    for site in package.methods
+        definition = site.node
+        isnothing(definition) || get!(() -> Scope(site.method.module, parameter_names(site.method)), scopes, definition)
+    end
+    return scopes
+end
+
+"""Scope of innermost method definition around `node`; `nothing` outside method bodies."""
+function enclosing_scope(scopes::IdDict{SyntaxNode, Scope}, node::SyntaxNode)::Union{Nothing, Scope}
+    around = parent_of(node)
+    while !isnothing(around)
+        haskey(scopes, around) && return scopes[around]
+        around = parent_of(around)
+    end
+    return nothing
+end
+
+"""Findings for containers that package methods build with element type that is not concrete."""
+function findings(facts::FactSet)::Vector{Finding}
+    package = facts.package
+    isnothing(package) && return Finding[]
+    scopes, found = definition_scopes(package), Finding[]
+    for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
+        scope = enclosing_scope(scopes, node)
+        isnothing(scope) && continue
+        append!(found, [element_finding(file, element) for element in vague_elements(scope, file, node, package.world)])
+    end
+    return found
+end
+
+const ENTRY = RuleEntry(NAME, Group.performance, [122], Stage.package, findings)
+
+end

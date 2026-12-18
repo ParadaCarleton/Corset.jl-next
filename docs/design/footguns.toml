@@ -964,3 +964,12 @@ example = "`[k for k in keys]` over empty `Vector{Key}` is `Vector{Any}` when `K
 group = "correctness"
 stage = "inference"
 note = "Empty input takes element type from inference: abstract or `UnionAll` result gives `Vector{Any}`. Non-empty input takes typejoin of values, which can drop bounds: `[Dict(k => Effect(1)), Dict{K, Effect}()]` is `Vector{Dict{K}}`. Typed callee then throws `MethodError`, often on empty input only. Same for `map`, `collect` of generator, and array literal of mixed types. Rust takes element type from code alone. Inferred element type that is not concrete reports. Fix `likely`: prefix inferred element type (`Key[k for k in keys]`). Non-empty result then holds that type in place of typejoin of values. F21 covers empty literal."
+
+[[footgun]]
+id = 122
+area = "containers"
+text = "Container built with abstract element type boxes each element"
+example = "`Real[]`, `Vector{Number}()`, `Dict{String, AbstractVector}()`: each read infers as abstract type"
+group = "performance"
+stage = "package"
+note = "Element, key or value type that is not concrete: abstract type, bare or partial parametric type (`Vector`, `Array{Int}`), bound (`Vector{<:Real}`), union with such member. Container stores pointer to boxed value; each read dispatches at run time. `Any` and `Type` are approved opt-outs. Union of concrete types stores inline. Typed literal with own `getindex` (`SA[1, 2]` of StaticArrays) builds no container."
