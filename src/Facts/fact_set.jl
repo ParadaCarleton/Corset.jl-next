@@ -1,11 +1,10 @@
 """
-Facts of one run: parsed files, entry files Julia loads directly (empty for directory walk, where any file may be included),
-project bans from config, enclosing package project (`nothing` outside project with `name`), stages that ran, loaded
-package, inference facts, effects facts, lifecycle facts and external tool output.
+Facts of one run include parsed files, entry files, project bans and stage results.
+Entry files are files Julia loads directly. A directory walk has no entry files.
+`project` holds enclosing package project, or `nothing` outside named project.
 
-Stage that did not run holds empty facts: rule of that stage then finds nothing, with no check. Package stage does not
-run for scripts, nameless projects, failed load, or run without package rules; later stages need loaded package and
-their rules. Constructor takes `nothing` for stage that did not run.
+Syntax and scope always run. Other stages require a loaded package and enabled rules that use their facts.
+Skipped stages hold empty facts. Pass `nothing` for each skipped stage.
 """
 struct FactSet
     files::Vector{SyntaxFile}
