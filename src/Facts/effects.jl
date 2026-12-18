@@ -498,4 +498,4 @@ struct EffectsFacts
 end
 
 """Effects facts of run without `effects` stage: no method effects."""
-EffectsFacts() = EffectsFacts(MethodEffects[], MethodEffects[])
+EffectsFacts()::EffectsFacts = EffectsFacts(MethodEffects[], MethodEffects[])

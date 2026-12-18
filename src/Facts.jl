@@ -347,7 +347,7 @@ struct InferenceFacts
 end
 
 """Inference facts of run without `inference` stage: no inferred method."""
-InferenceFacts() = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[])
+InferenceFacts()::InferenceFacts = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[])
 
 include("Facts/effects.jl")
 include("Facts/lifecycle.jl")
@@ -399,7 +399,7 @@ struct ExternalFacts
 end
 
 """External facts of run without `external` stage: no findings of any tool."""
-ExternalFacts() = ExternalFacts(Tuple{MethodSite, MethodSite}[], MethodSite[], InternalAccess[], BareUsing[], ExplicitImport[], BlindSpot[])
+ExternalFacts()::ExternalFacts = ExternalFacts(Tuple{MethodSite, MethodSite}[], MethodSite[], InternalAccess[], BareUsing[], ExplicitImport[], BlindSpot[])
 
 include("Facts/fact_set.jl")
 

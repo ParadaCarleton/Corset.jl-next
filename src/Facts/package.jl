@@ -67,7 +67,7 @@ end
 Package facts of run without loaded package: no modules, methods or structs. World is current world, so rules that look
 up Base methods before they walk package code still find them.
 """
-PackageFacts() = PackageFacts(
+PackageFacts()::PackageFacts = PackageFacts(
     Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[],
     Base.IdSet{Any}(), IdDict{Method, Dict{Int, ArgumentUse}}(),
 )

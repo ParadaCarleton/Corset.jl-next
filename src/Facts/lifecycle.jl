@@ -105,4 +105,4 @@ struct LifecycleFacts
 end
 
 """Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
-LifecycleFacts() = LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot[])
+LifecycleFacts()::LifecycleFacts = LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot[])
