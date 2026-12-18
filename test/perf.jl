@@ -47,6 +47,21 @@ function fastest(f::Function, runs::Int)::Float64
 end
 
 @testset "speed" begin
+    @testset "fact set allocates defaults only for skipped stages" begin
+        files, entries, bans = Corset.Facts.SyntaxFile[], String[], Corset.Facts.Ban[]
+        saved = Ref{FactSet}()
+        function save_facts!(stages::NamedTuple)::Nothing
+            saved[] = FactSet(files, entries, bans, nothing, stages.package, stages.inference, stages.effects, stages.lifecycle, stages.external)
+            return nothing
+        end
+        skipped = (; package = nothing, inference = nothing, effects = nothing, lifecycle = nothing, external = nothing)
+        save_facts!(skipped)
+        skipped_facts = saved[]
+        supplied = (; skipped_facts.package, skipped_facts.inference, skipped_facts.effects, skipped_facts.lifecycle, skipped_facts.external)
+        save_facts!(supplied)
+        @test all(stage -> Corset.Facts.built(saved[], stage), instances(Corset.Facts.Stage.T))
+        @test (@allocated save_facts!(supplied)) < (@allocated save_facts!(skipped))
+    end
     @testset "syntax run inside budget" begin
         # Budget: 2 s per 10,000 lines (plan.md). Measured 0.04 s.
         sources = Corset.Discovery.discover(joinpath(dirname(@__DIR__), "src"); environment = nothing)

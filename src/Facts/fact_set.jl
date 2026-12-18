@@ -26,8 +26,8 @@ struct FactSet
         ran = (Stage.package => package, Stage.inference => inference, Stage.effects => effects, Stage.lifecycle => lifecycle, Stage.external => external)
         return new(
             files, entries, bans, project, Set(Stage.T[Stage.syntax; Stage.scope; Stage.T[stage for (stage, found) in ran if !isnothing(found)]]),
-            something(package, PackageFacts()), something(inference, InferenceFacts()), something(effects, EffectsFacts()),
-            something(lifecycle, LifecycleFacts()), something(external, ExternalFacts()),
+            @something(package, PackageFacts()), @something(inference, InferenceFacts()), @something(effects, EffectsFacts()),
+            @something(lifecycle, LifecycleFacts()), @something(external, ExternalFacts()),
         )
     end
 end
