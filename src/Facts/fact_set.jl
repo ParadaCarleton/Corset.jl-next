@@ -18,7 +18,7 @@ struct FactSet
     lifecycle::LifecycleFacts
     external::ExternalFacts
     function FactSet(
-            files::AbstractVector, entries::AbstractVector, bans::AbstractVector,
+            files::AbstractVector{SyntaxFile}, entries::AbstractVector{String}, bans::AbstractVector{Ban},
             project::Union{Nothing, ProjectFacts}, package::Union{Nothing, PackageFacts}, inference::Union{Nothing, InferenceFacts},
             effects::Union{Nothing, EffectsFacts}, lifecycle::Union{Nothing, LifecycleFacts}, external::Union{Nothing, ExternalFacts},
         )::FactSet

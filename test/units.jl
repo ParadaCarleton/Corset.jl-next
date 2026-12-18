@@ -895,15 +895,6 @@ f() = 1
     @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
 end
 
-@testset "fact set converts source vectors" begin
-    file = Corset.Syntax.parse_file("first.jl", "f() = 1", Role.package)
-    entries = split("first.jl second.jl")
-    facts = Facts.FactSet(Any[file], entries, Any[], nothing, nothing, nothing, nothing, nothing, nothing)
-    @test facts.files == [file]
-    @test facts.entries == entries
-    @test isempty(facts.bans)
-end
-
 @testset "baseline" begin
     nested = Corset.Syntax.parse_file("d.jl", "module M\nstruct S{T} <: A\n    x::T\nend\nf(x::T)::T where {T} = x\nend\n", Role.package)
     @test Corset.Baseline.definition_name(Corset.Baseline.Definitions(nested), first(findfirst("x::T\nend", nested.text))) == "S"
