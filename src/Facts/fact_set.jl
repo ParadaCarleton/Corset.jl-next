@@ -1,9 +1,9 @@
 """
 Facts of one run include parsed files, entry files, project bans and stage results.
-Entry files are files Julia loads directly. A directory walk has no entry files.
+Entry files are files Julia loads directly. Directory walk has no entry files.
 `project` holds enclosing package project, or `nothing` outside named project.
 
-Syntax and scope always run. Other stages require a loaded package and enabled rules that use their facts.
+Syntax and scope always run. Other stages need loaded package and enabled rules that read their facts.
 Skipped stages hold empty facts. Pass `nothing` for each skipped stage.
 """
 struct FactSet
