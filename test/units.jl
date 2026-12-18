@@ -878,11 +878,20 @@ f() = 1
     unbuilt = Facts.FactSet([hidden], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
     @test Facts.built(unbuilt, Facts.Stage.syntax)
     @test !Facts.built(unbuilt, Facts.Stage.effects)
-    # Stage that did not run holds empty facts: every rule runs on them and finds nothing.
+    # Rules also accept empty facts when called directly.
     @test isempty(unbuilt.package.methods)
     @test isempty(unbuilt.effects.methods)
     @test isempty(unbuilt.external.blind_spots)
-    @test isempty(Corset.Engine.run_rules(unbuilt, [entry for entry in Corset.Rules.REGISTRY if entry.stage != Facts.Stage.syntax]))
+    @test all(rule -> rule.stage == Facts.Stage.syntax || isempty(rule.run(unbuilt)), REGISTRY)
+    syntax_rule = Facts.RuleEntry(
+        :syntax_rule, Group.correctness, Int[], Facts.Stage.syntax, Facts.Stage.inference,
+        (::Facts.FactSet) -> [sample_finding(1:1)],
+    )
+    skipped_rule = Facts.RuleEntry(
+        :skipped_rule, Group.correctness, Int[], Facts.Stage.effects,
+        (::Facts.FactSet) -> error("rule with unbuilt stage ran"),
+    )
+    @test only(Corset.Engine.run_rules(unbuilt, [skipped_rule, syntax_rule])).rule == :sample
     @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
 end
 
