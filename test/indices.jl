@@ -202,10 +202,46 @@ end
     @test apart[1] != Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{Int}})
 end
 
-"""Index proof for calls that need only operand types and axes roots."""
+"""Index proof for statements that need only operand types, claims, and axes roots."""
 function proof_for_index_calls(ir::Effects.CC.IRCode)::Effects.Proof
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Effects.Place.Type, Set{Effects.Place.Type}}(), Set{Module}(), Base.get_world_counter())
-    return Effects.Proof(walk, Effects.ClaimState.Type[], Dict{Any, Any}(), IdDict{Any, Bool}())
+    return Effects.Proof(walk, fill(Effects.ClaimState.Pending(), length(ir.stmts)), Dict{Any, Any}(), IdDict{Any, Bool}())
+end
+
+@testset "index proof reports unsettled loop claims" begin
+    compiler = Effects.CC
+    depth = Effects.ROUNDS + 1
+    xs, ys, stop = Core.Argument(1), Core.Argument(2), Core.Argument(3)
+    first_phi, last_phi = 3, depth + 2
+    read, back_edge = last_phi + 1, last_phi + 2
+    statements = compiler.InstructionStream(back_edge + 1)
+    fill!(statements.type, Int)
+    statements.stmt[1] = Expr(:call, firstindex, xs)
+    statements.stmt[2] = Expr(:call, firstindex, ys)
+    for index in first_phi:last_phi
+        carried = Core.SSAValue(index == last_phi ? 2 : index + 1)
+        statements.stmt[index] = Core.PhiNode(Int32[2, back_edge], Any[Core.SSAValue(1), carried])
+    end
+    statements.stmt[read] = Expr(:call, getindex, xs, Core.SSAValue(first_phi))
+    statements.stmt[back_edge] = Core.GotoIfNot(stop, first_phi)
+    statements.stmt[end] = Core.ReturnNode(Core.SSAValue(read))
+    cfg = compiler.compute_basic_blocks(statements.stmt)
+    debug = compiler.DebugInfoStream(statements.line)
+    array = OffsetArray{Int, 1, ArrayStandIn{Int, 1}}
+    ir = compiler.IRCode(statements, cfg, debug, Any[array, array, Bool], Expr[], compiler.VarState[])
+    proof = proof_for_index_calls(ir)
+
+    @test !Effects.settle_claims!(proof)
+    @test !isempty(Effects.known_claims(proof.claims[first_phi]))
+    @test Effects.settle_claims!(proof)
+    @test isempty(Effects.known_claims(proof.claims[first_phi]))
+
+    file = parse_file("loop.jl", "read_index(xs, ys, stop)\n", Role.package)
+    spot = Span(file.path, 1, 1, Precision.line)
+    site = Effects.MethodSite(only(methods(dense_sum)), file, nothing, spot)
+    _, blind_spots = Effects.index_facts(proof.walk, site, ones(Int, length(statements)), [spot])
+    @test only(blind_spots).cause == Effects.INDEX_CLAIM_LIMIT
+    @test only(blind_spots).span == spot
 end
 
 @testset "materialize shares axes only in unary form" begin
