@@ -13,6 +13,7 @@ module ElementCases
     two_literals(x) = (Holder[Holder(x)], Holder[Holder(x)])
     promoting(x) = Real[x, 2.0]
     comprehension(xs) = Holder[Holder(x) for x in xs if x > 0]
+    shaped(xs) = Holder[Holder(x) for x in xs]
     function filled(xs)
         out = Holder[]
         for x in xs
@@ -141,6 +142,9 @@ end
     @test any(edge -> edge isa Core.MethodInstance && edge.def.name === :vect, edges)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
+    shaped = only(built(ElementCases.shaped, Tuple{Matrix{Int}}))
+    @test shaped.declared == Matrix{ElementCases.Holder}
+    @test shaped.contents.type == Matrix{holder}
     table = only(built(ElementCases.pairs_table, Tuple{Vector{Int}}))
     @test table.contents.type == Dict{Int, holder}
     @test table.declared == Dict{Int, ElementCases.Holder}
