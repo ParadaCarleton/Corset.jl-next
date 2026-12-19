@@ -40,12 +40,12 @@ function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{Loop
     return unique!(found), unique!(spots)
 end
 
-"""Operands of `iterate` call at statement `index` of `walk`; empty for other statement."""
-function iterate_operands(walk::Walk, index::Integer)::Vector{Any}
+"""Known operands of `iterate` call at statement `index`; empty for splat or other statement."""
+function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{}, Vector{Any}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return Any[]
+    (statement isa Expr && statement.head === :call) || return ()
     callee, operands = call_parts(walk, statement)
-    return callee === iterate ? operands : Any[]
+    return callee === iterate && !isnothing(operands) ? operands : ()
 end
 
 """
