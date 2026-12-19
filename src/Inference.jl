@@ -209,8 +209,9 @@ function instance(method::Method, signature::Type)::Union{Nothing, Core.MethodIn
 end
 
 """
-Output of `infer`: method instance, unoptimized typed code, result type, compiler edges, and inference frame.
-One concrete struct type lets callers compile once across result types (`DataType`, `UnionAll`, `Union`).
+Output of `infer`: method instance, unoptimized typed code, result type, compiler edges (callees result depends on),
+and inference frame. Struct has one concrete type for every result type, so callers compile once; tuple of these took
+concrete type of each result (`DataType`, `UnionAll`, `Union`).
 """
 struct Output
     instance::Core.MethodInstance
@@ -220,7 +221,10 @@ struct Output
     frame::CC.InferenceState
 end
 
-"""Control flow of inference `frame` for narrowing scan. Use empty table for each unreached block."""
+"""
+Control flow of inference `frame` (`Narrowing.Flow`) for narrowing scan only: compiler keeps `nothing` table of
+unreached block, flow empty one.
+"""
 block_flow(frame::CC.InferenceState)::Narrowing.Flow =
     Narrowing.Flow(frame.cfg, Vector{CC.VarState}[isnothing(table) ? CC.VarState[] : table for table in frame.bb_vartables])
 

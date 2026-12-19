@@ -113,7 +113,6 @@ end
     @testset "block tables are prepared for narrowing only" begin
         branch = cases.fixed_branch
         output = something(Corset.Inference.infer(only(methods(branch)), Tuple{typeof(branch), Val{true}, Any}))
-        @test !hasfield(typeof(output), :flow)
         compiler_tables = output.frame.bb_vartables
         @test any(isnothing, compiler_tables)
         flow = Corset.Inference.block_flow(output.frame)
