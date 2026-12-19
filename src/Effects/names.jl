@@ -1298,14 +1298,10 @@ function done_missing!(
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
     found = if isnothing(parts)
-        missing_result(
-            Base.infer_return_type(
-                Base.isdone,
-                Tuple{type};
-                world=walk.world,
-                interp=Interpreter(walk.world),
-            ),
-        )  # corset: allow inference-dependent -- wide result gives `possible`
+        world = walk.world
+        interp = Interpreter(world)
+        done_type = Base.infer_return_type(Base.isdone, Tuple{type}; world, interp)  # corset: allow inference-dependent -- wide result gives `possible`
+        missing_result(done_type)
     else
         answers = Union{Nothing,Confidence.T}[done_missing!(memo, walk, part) for part in parts]
         if all(isnothing, answers)

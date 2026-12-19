@@ -85,9 +85,8 @@ function offset_axes!(cache::IdDict{Any,Bool}, @nospecialize(type::Any))::Bool
     type isa Type || return false
     (type !== Union{} && type <: AbstractArray) || return false
     return get!(cache, type) do
-        axes_type = Base.infer_return_type(
-            axes, Tuple{type}; interp=Interpreter(Base.get_world_counter())
-        )  # corset: allow inference-dependent -- inferred axes type decides proof need by design
+        world = Base.get_world_counter()
+        axes_type = Base.infer_return_type(axes, Tuple{type}; interp=Interpreter(world))  # corset: allow inference-dependent -- inferred axes type decides proof need by design
         !(axes_type !== Union{} && axes_type <: Tuple{Vararg{Base.OneTo}})
     end
 end
