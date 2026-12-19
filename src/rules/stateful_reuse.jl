@@ -73,7 +73,6 @@ end
 """Findings for each iterator that method starts twice or lets escape after start."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, reuse in method.stateful_reuses
         message, label, cause = wording(reuse)

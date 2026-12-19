@@ -83,7 +83,6 @@ end
 """Findings for each loop broadcast that replaces buffer, keeps its type and axes, and that loop alone sees."""
 function findings(facts::FactSet)::Vector{Finding}
     lifecycle = facts.lifecycle
-    isnothing(lifecycle) && return Finding[]
     files, found = Dict(file.path => file for file in facts.files), Finding[]
     for method in lifecycle.methods, array in method.arrays
         isnothing(array.rebind) && continue

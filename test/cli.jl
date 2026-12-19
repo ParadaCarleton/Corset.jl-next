@@ -376,11 +376,13 @@ end
         # Access in file outside checked path drops.
         @test !occursin("internal-access", corset("check", joinpath(package, "src", "side.jl"))[2])
         # External checks run only when some `external` rule is enabled.
-        external(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing)).external
-        @test length(external(Corset.Config.Flags()).ambiguities) == 1
+        analyzed(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing))
+        external_ran(flags::Corset.Config.Flags)::Bool = Corset.Facts.built(analyzed(flags), Corset.Facts.Stage.external)
+        @test length(analyzed(Corset.Config.Flags()).external.ambiguities) == 1
         allowed = [string(entry.name) => Corset.Config.Level.allow for entry in Corset.Rules.REGISTRY if entry.stage == Corset.Facts.Stage.external]
-        @test length(allowed) > 1 && isnothing(external(Corset.Config.Flags(; levels = allowed)))
-        @test !isnothing(external(Corset.Config.Flags(; levels = allowed[2:end])))
+        @test length(allowed) > 1
+        @test !external_ran(Corset.Config.Flags(; levels = allowed))
+        @test external_ran(Corset.Config.Flags(; levels = allowed[2:end]))
         # Path through symlink finds same method sites.
         mktempdir(@__DIR__; prefix = ".jl_") do directory
             link = joinpath(directory, "link")

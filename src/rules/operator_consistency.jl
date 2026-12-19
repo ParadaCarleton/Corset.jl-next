@@ -303,7 +303,6 @@ end
 """Findings for package methods on derived operators, and for package types whose equality, `hash` and `isless` disagree."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     modules = Set(package.modules)
     skipped = fallbacks(package.world)
     found = Finding[]

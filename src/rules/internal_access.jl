@@ -32,7 +32,6 @@ const NAME = Symbol("internal-access")
 """Findings for each internal access, at name or name chain."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     return map(external.internal_accesses) do access
         return Finding(
             NAME, :internal_access, Confidence.definite, "`$(access.owner).$(access.name)` is internal to `$(access.owner)`",

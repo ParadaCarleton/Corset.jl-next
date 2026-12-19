@@ -203,7 +203,6 @@ end
 """Findings of package methods that break `!` convention, in method order."""
 function findings(facts::FactSet)::Vector{Finding}
     effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
-    (isnothing(effects) || isnothing(package) || isnothing(lifecycle)) && return Finding[]
     modules, found, scratch = package.modules, Finding[], Set{FieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods

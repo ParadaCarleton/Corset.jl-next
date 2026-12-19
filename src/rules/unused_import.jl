@@ -120,7 +120,6 @@ end
 """Findings for each explicit import statement with names its module never uses."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     files = Dict(file.path => file for file in facts.files)
     counts = Dict{Tuple{Role.T, String}, Int}()
     for file in facts.files, kind in ("using", "import"), statement in forms(file, kind), package in loaded_packages(file, statement)

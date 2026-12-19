@@ -66,7 +66,6 @@ be exact: only discarded call statement that spells IR callee reference gets one
 """
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found, sources = Finding[], statements(facts.files)
     for method in effects.methods, call in method.calls
         no_effect(call) && call.span.precision == Precision.exact || continue

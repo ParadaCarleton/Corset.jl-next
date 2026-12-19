@@ -71,7 +71,6 @@ end
 """Findings for each filled array of package method that method only reads."""
 function findings(facts::FactSet)::Vector{Finding}
     lifecycle = facts.lifecycle
-    isnothing(lifecycle) && return Finding[]
     files, found = Dict(file.path => file for file in facts.files), Finding[]
     for method in lifecycle.methods, array in method.arrays
         constant(array) || continue

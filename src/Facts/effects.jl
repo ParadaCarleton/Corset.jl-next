@@ -496,3 +496,6 @@ struct EffectsFacts
     methods::Vector{MethodEffects}
     keyword_bodies::Vector{MethodEffects}
 end
+
+"""Effects facts of run without `effects` stage: no method effects."""
+EffectsFacts()::EffectsFacts = EffectsFacts(MethodEffects[], MethodEffects[])

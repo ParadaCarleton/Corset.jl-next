@@ -46,11 +46,12 @@ struct Report
     end
 end
 
-"""Findings of `rules` on `facts`, sorted by file and position."""
+"""Findings of `rules` with built stages, sorted by file and position."""
 function run_rules(facts::FactSet, rules::AbstractVector{RuleEntry} = REGISTRY)::Vector{Finding}
     # Accumulator keeps result type `Vector{Finding}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
     findings = Finding[]
     for entry in rules
+        Facts.built(facts, entry.stage) || continue
         append!(findings, entry.run(facts))
     end
     return sort!(findings; by = finding -> (finding.primary.span.file, finding.primary.span.first_byte, finding.rule))
@@ -273,8 +274,7 @@ function analyze_loaded(path::String, settings::Settings, cache::Union{Nothing, 
         [Diagnostic(problem, Level.deny, OptOuts.SOURCE) for problem in problems]
     ]
     blind_spots = [
-        sources.blind_spots; loaded.blind_spots; inference_spots; effects_spots; isnothing(lifecycle) ? BlindSpot[] : lifecycle.blind_spots;
-        isnothing(external) ? BlindSpot[] : external.blind_spots
+        sources.blind_spots; loaded.blind_spots; inference_spots; effects_spots; facts.lifecycle.blind_spots; facts.external.blind_spots
     ]
     return facts, Analysis(root, [file.path for file in sources.files], leveled, keys, checks, blind_spots)
 end

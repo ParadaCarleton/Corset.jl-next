@@ -98,7 +98,6 @@ end
 """Findings for functions package modules create under exported Base names; one per function, at its first method."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     modules = Set(package.modules)
     found = Finding[]
     for mod in package.modules, name in names(mod; all = true)

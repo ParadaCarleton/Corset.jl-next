@@ -145,7 +145,6 @@ end
 """Findings for each temporary array of package method that one reduction consumes."""
 function findings(facts::FactSet)::Vector{Finding}
     lifecycle = facts.lifecycle
-    isnothing(lifecycle) && return Finding[]
     files, found = Dict(file.path => file for file in facts.files), Finding[]
     for method in lifecycle.methods, array in method.arrays
         read = single_reduction(array)
