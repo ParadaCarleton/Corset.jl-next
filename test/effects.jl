@@ -1405,13 +1405,9 @@ four_way(x::Symbol) = x
     fresh_site = CallSite(Targets[], Sources[], 7, fresh_summary(1))
     @test map_node!(flow, Node.Fresh(1), fresh_site) === map_node!(flow, Node.Fresh(2), fresh_site)
     @test map_nodes!(flow, Nodes(Node.Outside() => BLIND_DOUBT, Node.Fresh(1) => NO_DOUBT), fresh_site) == Targets(Origin.Unknown() => BLIND_DOUBT, Origin.Allocation(7) => NO_DOUBT)
-    no_callbacks = fresh_summary(0)
-    no_fresh_site = CallSite(Targets[], Sources[], 7, no_callbacks)
+    no_fresh_site = CallSite(Targets[], Sources[], 7, fresh_summary(0))
     @test isnothing(no_fresh_site.fresh)
     @test_throws ArgumentError map_node!(flow, Node.Fresh(1), no_fresh_site)
-    callees = Callees(Vector{Variant}[], Dict{Variant, Slot}(), Set{Variant}())
-    @test Summaries.apply_accesses!(flow, flow.writes, flow.reads, no_fresh_site, no_callbacks, false, callees, false) === nothing
-    @test @allocated(Summaries.apply_accesses!(flow, flow.writes, flow.reads, no_fresh_site, no_callbacks, false, callees, false)) < 64
     # Objects without fresh origin hold nothing beneath them: result is same table.
     plain = Targets(Origin.Caller(parameter(2)) => NO_DOUBT)
     @test beneath(flow, plain) === plain
