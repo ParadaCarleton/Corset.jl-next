@@ -144,33 +144,11 @@ end
 """Table under `keys` in TOML `file`; empty table when file or key is missing."""
 read_table(file::String, keys::Tuple{Vararg{String}})::Table = parse_table(table_data(file, keys), file)
 
-"""
-Config fields of preference table `data` from `source`. Validate and omit Preferences.jl clear directives.
-Keep original table intact for merge.
-"""
-function preference_fields(data::AbstractDict{String}, source::String)::AbstractDict{String}
-    fields = data
-    if haskey(data, "__clear__")
-        data["__clear__"] isa AbstractVector{<:AbstractString} || throw(ConfigError("$source: `__clear__` must list preference names"))
-        fields = copy(data)
-        delete!(fields, "__clear__")
-    end
-    for (name, section) in data
-        section isa AbstractDict{String} || continue
-        nested = preference_fields(section, source)
-        nested === section && continue
-        fields === data && (fields = copy(data))
-        fields[name] = nested
-    end
-    return fields
-end
-
 """Table of TOML `data`; error names `source`."""
-function parse_table(data::AbstractDict{String}, source::String)::Table
-    fields = preference_fields(data, source)
+function parse_table(data::Dict{String, Any}, source::String)::Table
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
-        return Base.inferencebarrier(from_dict)(Table, fields)::Table
+        return Base.inferencebarrier(from_dict)(Table, data)::Table
     catch error
         throw(ConfigError("$source: $(sprint(showerror, error))"))
     end

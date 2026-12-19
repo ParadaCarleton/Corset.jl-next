@@ -797,12 +797,6 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         @test Config.project_table(directory).levels == Dict("a" => "warn", "b" => "deny")
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = []\n")
         @test isempty(Config.project_table(directory).banned)
-        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n__clear__ = [\"banned\"]\n[Corset.levels]\n__clear__ = [\"a\"]\nb = \"deny\"\n")
-        cleared = Config.project_table(directory)
-        @test isempty(cleared.banned)
-        @test cleared.levels == Dict("b" => "deny")
-        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n__clear__ = [1]\n")
-        @test_throws "LocalPreferences.toml: `__clear__` must list preference names" Config.project_table(directory)
         # Error in one file names that file.
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nkind = 1\n")
         @test_throws "LocalPreferences.toml: " Config.project_table(directory)
