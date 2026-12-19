@@ -278,6 +278,9 @@ function with_swaps(types::AbstractVector, swaps::AbstractDict{<:Integer}, posit
     return converted
 end
 
+"""Whether argument has no direct weak value or weak assignment origins."""
+untracked_argument(@nospecialize(weak_value::Any), origins::AbstractVector)::Bool = isnothing(weak_value) && isempty(origins)
+
 """
 Add to `found` weak values of typed `code` that meet input, except `dropped` keys; whether any is new. Call meets
 input when argument holds float stand-in, weak value converts, result type changes with weak values converted, and
@@ -298,7 +301,7 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
         values = Union{Nothing, Tuple{Any, Weak.T}}[weak(code, argument) for argument in call.args]
         # Argument other than slot, or slot without weak assignment, holds no origin.
         held = Vector{Tuple{Int, Any, Weak.T}}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, Tuple{Int, Any, Weak.T}[]) : Tuple{Int, Any, Weak.T}[]) for argument in call.args]
-        any(position -> isnothing(values[position]) && isempty(held[position]) && holds_float(types[position]), eachindex(types)) || continue
+        any(position -> untracked_argument(values[position], held[position]) && holds_float(types[position]), eachindex(types)) || continue
         # Origins by call position, and type each position takes once its weak value converts.
         new, swaps, named = Pair{Int, Origin}[], Dict{Int, Any}(), false
         for position in eachindex(call.args)
@@ -336,7 +339,7 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
             # Variable type itself changes (`s = 0` then `s += x`), so call result need not. Lazy broadcast type holds
             # argument types, so `xs .+ 1` changes it; array it materializes to stays same.
             all(pair -> last(pair).position > 0, new) && materialized!(edges, result) == materialized!(edges, statement_type(code, index)) && continue
-            wide = Any[(isnothing(values[position]) && isnothing(held[position])) ? swapped(types[position]) : types[position] for position in eachindex(types)]
+            wide = Any[untracked_argument(values[position], held[position]) ? swapped(types[position]) : types[position] for position in eachindex(types)]
             any(isnothing, wide) && continue
             absorbed = call_result!(edges, wide)
             known(absorbed) && materialized!(edges, absorbed) == materialized!(edges, call_result!(edges, with_swaps(wide, swaps, positions))) || continue

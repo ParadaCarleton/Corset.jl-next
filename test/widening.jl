@@ -27,6 +27,7 @@ module WideningCases
     narrowly(x) = narrow(x, 0.5)
     scaled_all(xs) = xs .* 0.5
     scaled(x) = x * 0.5
+    scaled_sum(x, y) = (x + y) * 0.5
     doubled(x) = 2x
     named(x) = Float64(x) + x
     narrowed(x) = Float32(x)
@@ -210,6 +211,7 @@ end
     cases = WideningCases
     @testset "weak values that escape" begin
         @test scan(cases.scaled, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
+        @test scan(cases.scaled_sum, F, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
         @test reported(cases.named, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.converted, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.broadcast_named, FV) == [(Weak.name, Float64, Exit.returned)]
