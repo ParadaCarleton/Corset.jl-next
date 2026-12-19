@@ -135,8 +135,8 @@ function choice_claims(claims::AbstractVector{Claims})::Claims
 end
 
 """
-Claims of IR statement during index proof: `Pending` before proof computes any input of it, else `Computed`. Meet with
-`Pending` keeps other side.
+Claims of IR statement during index proof: `Pending` before proof computes any input of it, else `Computed`, which
+can hold no claim. Meet with `Pending` keeps other side.
 """
 @data ClaimState begin
     Pending()
@@ -405,27 +405,38 @@ end
 """Rounds of claim propagation: each round carries claims over one more loop back edge."""
 const ROUNDS = 16
 
-"""
-Index facts of unit `walk` of `method` inferred with offset stand-ins (`types.md`, Index proof): indices into arrays
-with offset axes that have no proof, contracts of index arguments, and package calls that pass arrays with offset axes.
-`lines` gives source statement of each IR statement, `spans` span of each source statement in `file`. One unproven fact
-per indexing call: its first unproven index; update reads and writes one element (`one_per_element`). Call compiler
-inserts gives none. Blind spots come from `index_contracts`.
-"""
-function index_facts(walk::Walk, method::Method, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, file::SyntaxFile)::Tuple{IndexFacts, Vector{BlindSpot}}
-    Base.require_one_based_indexing(lines, spans)
-    span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
-    count = length(walk.ir.stmts)
-    proof = Proof(walk, fill(ClaimState.Pending(), count), Dict{Any, Any}(), IdDict{Any, Bool}())
+"""Blind spot cause when index claims keep changing past propagation limit."""
+const INDEX_CLAIM_LIMIT = "index claims did not converge"
+
+"""Propagate `proof` claims for up to `ROUNDS` rounds; whether they settled."""
+function settle_claims!(proof::Proof)::Bool
     for _ in 1:ROUNDS
         changed = false
-        for index in 1:count
+        for index in eachindex(proof.claims)
             claims = statement_claims!(proof, index)
             claims == proof.claims[index] && continue
             proof.claims[index], changed = claims, true
         end
-        changed || break
+        changed || return true
     end
+    return false
+end
+
+"""
+Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof): unproven indices
+into arrays with offset axes, contracts of index arguments, and package calls that pass arrays with offset axes.
+`lines` gives source statement of each IR statement, `spans` span of each source statement. One unproven fact per
+indexing call: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
+inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and `index_contracts`.
+"""
+function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
+    Base.require_one_based_indexing(lines, spans)
+    method, file = method_site.method, method_site.file
+    span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
+    count = length(walk.ir.stmts)
+    proof = Proof(walk, fill(ClaimState.Pending(), count), Dict{Any, Any}(), IdDict{Any, Bool}())
+    # A later back edge can still invalidate an apparent proof.
+    settle_claims!(proof) || return IndexFacts(), [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks), one_based_guards(proof), axes_agreements(proof)
     found, contracts, calls, spots = Tuple{UnprovenIndex, Any, Any}[], IndexContract[], IndexCall[], BlindSpot[]
     for index in 1:count
@@ -877,7 +888,7 @@ drop its indexing branch.
 """
 function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
-    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
+    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
     signature = offset_signature(method, typed.signature)
     isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]
@@ -887,5 +898,5 @@ function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, jo
     inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, method, lines, typed.spans, typed.site.file)..., inferred.edges
+    return index_facts(offset_walk, typed.site, lines, typed.spans)..., inferred.edges
 end

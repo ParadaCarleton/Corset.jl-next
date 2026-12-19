@@ -1,21 +1,17 @@
 # Lowered-code prefilter of offset inference: lowered calls that pass stand-in array or index. Typed code can miss them.
 
 """
-Whether lowered code of `method` passes array argument whose `signature` type holds stand-in to function of `modules`
-or function they add method to. Typed code can miss call, as `lowered_indexing` explains. Aliases (`g = f`, `ys = xs`)
-count.
+Whether lowered `calls` pass array stand-in to open callee, function of `modules`, or function they add method to.
+`aliases` (`lowered_aliases`) resolve array and callee aliases. `signature` gives argument types.
 """
-function lowered_passes(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
-    isdefined(method, :source) || return true
+function lowered_passes(aliases::AbstractDict{Any, <:AbstractSet{Any}}, calls::AbstractVector{Expr}, arguments::Integer, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     parameters = (Base.unwrap_unionall(signature)::DataType).parameters
     arrays = Set{Any}(Core.SlotNumber(position) for position in eachindex(parameters) if array_stand_in_type(parameters[position]))
     isempty(arrays) && return false
-    code = Base.uncompressed_ast(method).code
-    aliases = lowered_aliases(code)
     # Only callee that takes array resolves, so check stays cheap.
-    for call in lowered_calls(code)
+    for call in calls
         any(@nospecialize(operand) -> !isdisjoint(lowered_roots(aliases, operand), arrays), @view(call.args[2:end])) || continue
-        callees = callee_globals(aliases, call.args[1], method.nargs)
+        callees = callee_globals(aliases, call.args[1], arguments)
         # Callee that can be call result or argument (`getfield(M, :f)(xs, 1)`) can be package function.
         isa_variant(callees, CalleeGlobals.Open) && return true
         any(callee -> isdefined(callee.mod, callee.name) && package_function(getglobal(callee.mod, callee.name), modules), known_globals(callees)) && return true
@@ -25,8 +21,8 @@ end
 
 """
 Globals and slots that each slot or SSA value of lowered `code` can hold: function alias (`g = getindex`) and array
-alias (`ys = xs`) through slot assignments, slot reads and SSA values. Call result holds slots of its operands, since
-it can keep their axes (`copy(xs)`), and `COMPUTED`. Rounds run until no set grows, so loops count.
+alias (`ys = xs`) through slot assignments and reads. Call result holds slots of its operands: it can keep their axes
+(`copy(xs)`). Rounds run until no set grows, so loops count.
 """
 function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
     aliases = Dict{Any, Set{Any}}()
@@ -45,21 +41,22 @@ function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
     return aliases
 end
 
-"""Root that call result holds in `lowered_aliases`: value that no global names, as `getfield(M, :f)` gives."""
+"""Root of computed value with no known global name, such as `getfield(M, :f)` result or closure."""
 struct Computed end
 
 """Only `Computed` value."""
 const COMPUTED = Computed()
 
 """
-Globals and slots that lowered `operand` can hold through `aliases` (`lowered_aliases`), and `COMPUTED` for call
-result; slot holds itself too.
+Globals and slots reachable from lowered `operand` through `aliases` (`lowered_aliases`). Slots also hold themselves.
+Call results and constructed objects hold `COMPUTED`.
 """
 function lowered_roots(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(operand::Any))::Set{Any}
     operand isa GlobalRef && return Set{Any}([operand])
     operand isa Core.SlotNumber && return union(Set{Any}([operand]), get(aliases, operand, Set{Any}()))
     operand isa Core.SSAValue && return get(aliases, operand, Set{Any}())
     operand isa Expr || return Set{Any}()
+    operand.head in (:new, :splatnew) && return Set{Any}([COMPUTED])
     operand.head === :call || return Set{Any}()
     # Nested loop keeps `Set` iteration state `Int`; `Iterators.Flatten` state infers `Any`, which package methods invalidate.
     roots = Set{Any}([COMPUTED])
@@ -74,11 +71,10 @@ lowered_calls(code::AbstractVector{Any})::Vector{Expr} =
     Expr[call for statement in code for call in (statement isa Expr && statement.head === :(=) ? statement.args[2] : statement,) if call isa Expr && call.head === :call]
 
 """
-Globals lowered callee operand can be: `Only` these globals, or `Open` when one alternative is no global (call result,
-argument slot, or value that aliases do not follow).
+Known globals of lowered callee. `Open` also allows unknown alternatives, such as call results or argument slots.
 """
 @data CalleeGlobals begin
-    Open()
+    Open(Set{GlobalRef})
     Only(Set{GlobalRef})
 end
 
@@ -86,16 +82,16 @@ end
 function callee_globals(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(callee::Any), arguments::Integer)::CalleeGlobals.Type
     roots = lowered_roots(aliases, callee)
     globals = Set{GlobalRef}(root for root in roots if root isa GlobalRef)
-    isempty(globals) && return CalleeGlobals.Open()
+    isempty(globals) && return CalleeGlobals.Open(globals)
     unresolved = any(root -> root === COMPUTED || (root isa Core.SlotNumber && root.id <= arguments), roots)
-    return unresolved ? CalleeGlobals.Open() : CalleeGlobals.Only(globals)
+    return unresolved ? CalleeGlobals.Open(globals) : CalleeGlobals.Only(globals)
 end
 
-"""Globals of `found`; none for `Open` callee."""
-function known_globals(found::CalleeGlobals.Type)::Union{Tuple{}, Set{GlobalRef}}
+"""Known globals of `found`, including when callee is open."""
+function known_globals(found::CalleeGlobals.Type)::Set{GlobalRef}
     return @match found begin
         CalleeGlobals.Only(globals) => globals
-        CalleeGlobals.Open() => ()
+        CalleeGlobals.Open(globals) => globals
     end
 end
 
@@ -110,15 +106,18 @@ function package_function(@nospecialize(callee::Any), modules::AbstractSet{Modul
 end
 
 """
-Whether lowered code of `method` calls indexing function (`INDEXING`). Typed code can miss it: inference with one-based
-stand-in drops branch on `firstindex(x) == 1`. Alias (`g = getindex`) counts.
+Whether lowered code of `method` calls indexing function (`INDEXING`) or passes array stand-in to open or package call
+(`lowered_passes`). Typed code can miss both: inference with one-based stand-in drops branch on `firstindex(x) == 1`.
+Both checks share one alias analysis.
 """
-function lowered_indexing(method::Method)::Bool
+function lowered_reaches(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     # Method without source (built from `CodeInfo`) can index: infer again.
     isdefined(method, :source) || return true
     code = Base.uncompressed_ast(method).code
     aliases = lowered_aliases(code)
+    calls = lowered_calls(code)
     indexing(callee::GlobalRef)::Bool = isdefined(callee.mod, callee.name) && haskey(INDEXING, getglobal(callee.mod, callee.name))
-    # Unresolved callee counts as no indexing: function argument `f(xs)` would infer every higher-order method again.
-    return any(call -> any(indexing, known_globals(callee_globals(aliases, call.args[1], method.nargs))), lowered_calls(code))
+    # Unknown alternatives alone do not imply indexing. Known indexing alternatives still count.
+    any(call -> any(indexing, known_globals(callee_globals(aliases, call.args[1], method.nargs))), calls) && return true
+    return lowered_passes(aliases, calls, method.nargs, signature, modules)
 end
