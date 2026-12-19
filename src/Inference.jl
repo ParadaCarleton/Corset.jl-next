@@ -222,6 +222,10 @@ struct Output
     frame::CC.InferenceState
 end
 
+"""Control flow of inference `frame` (`Narrowing.Flow`): compiler keeps `nothing` table of unreached block, flow empty one."""
+block_flow(frame::CC.InferenceState)::Narrowing.Flow =
+    Narrowing.Flow(frame.cfg, Vector{CC.VarState}[something(table, CC.VarState[]) for table in frame.bb_vartables])
+
 """Output of inference of `method` on `signature`; `nothing` when inference gives none."""
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
     specialized = instance(method, signature)
@@ -229,7 +233,7 @@ function infer(method::Method, signature::Type)::Union{Nothing, Output}
     # Barrier: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
     frame = Base.inferencebarrier(CC.typeinf_frame)(Interpreter(Base.get_world_counter()), specialized, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) && return nothing
-    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, Narrowing.Flow(frame.cfg, frame.bb_vartables), frame)
+    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, block_flow(frame), frame)
 end
 
 """
