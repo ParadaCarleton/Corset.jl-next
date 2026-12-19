@@ -575,9 +575,10 @@ dependencies of untyped constructions to `edges`. Construction with `line` span 
 construction of unit gets none: rule could not tell them apart.
 """
 function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance)::Vector{ElementValues}
-    built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance))
     # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
-    return placed_elements(built, typed.site, typed.spans, !(typed.site.method.sig <: typed.signature))
+    chosen = !(typed.site.method.sig <: typed.signature)
+    built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen)
+    return placed_elements(built, typed.site, typed.spans, chosen)
 end
 
 """

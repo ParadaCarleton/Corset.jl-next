@@ -31,15 +31,15 @@ const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
 Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
-Add dependencies of untyped constructions to `edges`.
+Add dependencies of untyped constructions to `edges`. `chosen`: unit signature is narrower than method signature.
 """
-function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Built}
+function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, chosen::Bool)::Vector{Built}
     found = Built[]
     uses = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        construction = contents!(edges, call, code, parameters, index)
+        construction = contents!(edges, call, code, parameters, index, chosen)
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
         narrowed = isa_variant(construction.contents, Contents.Untyped) ? construction.contents.type : nothing
@@ -102,9 +102,10 @@ end
 """
 Container type that `call` declares and values it puts in container (`Declared`).
 Return `nothing` for call that builds no container, or one with `settled` element type.
-Infer construction without element type for `Untyped`, and add its dependencies to `edges`.
+Infer construction without element type for `Untyped`, and add its dependencies to `edges`. In `chosen` unit, other
+callers can give literal values of other types, so literal of several values counts as `Promoting`.
 """
-function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer)::Union{Nothing, Declared}
+function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, chosen::Bool)::Union{Nothing, Declared}
     argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee = constant(call.args[1], code, parameters)
     element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
@@ -113,7 +114,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
-        allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
+        (allequal(values) && (length(values) == 1 || !chosen)) || return (declared = Vector{element}, contents = Contents.Promoting())
         return (declared = Vector{element}, contents = untyped!(edges, Base.vect, values))
     end
     if callee === collect && !isnothing(element) && length(call.args) == 3
@@ -199,6 +200,22 @@ function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeI
 end
 
 """
+Whether each one-value write that variadic writer `call` delegates to reaches Base or Core methods, at container type
+before and after fix (`narrowed`): `append!(out, xs, ys)` calls `append!(out, xs)`, then `append!(out, ys)`. Add
+lookups to `edges`.
+"""
+function delegated_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
+    length(call.args) <= 3 && return true
+    callee = argument_type(code, call.args[1], parameters)
+    containers = Type[argument_type(code, call.args[2], parameters)]
+    isnothing(narrowed) || push!(containers, narrowed)
+    for container in containers, position in 3:length(call.args)
+        base_methods!(edges, Tuple{callee, container, argument_type(code, call.args[position], parameters)}) || return false
+    end
+    return true
+end
+
+"""
 Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
@@ -245,7 +262,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
-                narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                (narrowed_base!(edges, call, code, parameters, tracked, narrowed) && delegated_base!(edges, call, code, parameters, narrowed)) || (overloaded = true)
                 if !isempty(uses.value_users[position]) || Meta.isexpr(code.code[position], :(=))
                     push!(written, Any)
                     escapes = true

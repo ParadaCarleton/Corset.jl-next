@@ -131,6 +131,13 @@ module ElementCases
     struct Tagged <: Marker end
     Base.length(::Vector{Tagged}) = 0
     counted_tags() = length(Marker[Tagged()])
+    struct Counted <: Marker end
+    Base.append!(items::Vector{Counted}, ::Vector{Int}) = items
+    function appended()
+        out = Marker[Counted()]
+        append!(out, Int[], Int[])
+        return length(out)
+    end
     struct Converted <: Marker end
     Base.convert(::Type{AbstractVector}, ::Vector{Converted}) = Converted[]
     converted_markers() = convert(AbstractVector, Marker[Converted()])
@@ -148,9 +155,9 @@ module ElementCases
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
-function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[])::Vector{Corset.Elements.Built}
+function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[]; chosen::Bool = false)::Vector{Corset.Elements.Built}
     code = first(only(code_typed(f, types; optimize = false)))
-    return constructions!(edges, code, Core.Compiler.VarState[])
+    return constructions!(edges, code, Core.Compiler.VarState[], chosen)
 end
 
 @testset "constructions with values give untyped type" begin
@@ -282,7 +289,7 @@ end
 @testset "unrelated calls skip operand types" begin
     code = first(only(code_typed(ElementCases.literal, Tuple{Int}; optimize = false)))
     call = Expr(:call, tuple, 1, Expr(:call, sin, 2))
-    @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1))
+    @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1, false))
 end
 
 @testset "package method of untyped construction gives overloaded contents" begin
@@ -329,4 +336,13 @@ end
     aliased = only(built(ElementCases.written_through_push_result, Tuple{Int}))
     @test aliased.written == [Int, Any]
     @test aliased.escapes
+end
+
+@testset "variadic writer checks each delegated write after narrowing" begin
+    @test isa_variant(only(built(ElementCases.appended, Tuple{})).contents, Contents.Overloaded)
+end
+
+@testset "literal of several values in chosen unit can promote" begin
+    @test isa_variant(only(built(ElementCases.literal, Tuple{Int}; chosen = true)).contents, Contents.Promoting)
+    @test isa_variant(only(built(ElementCases.annotated, Tuple{Int}; chosen = true)).contents, Contents.Untyped)
 end
