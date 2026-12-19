@@ -203,6 +203,7 @@ Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
 `converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
+Used result of writer can alias container. Record unknown write until scan can follow that result.
 Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
 Otherwise mark construction `overloaded`.
 """
@@ -245,6 +246,10 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
                 narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                if !isempty(uses.value_users[position]) || Meta.isexpr(code.code[position], :(=))
+                    push!(written, Any)
+                    escapes = true
+                end
             else
                 push!(written, Any)
                 escapes = true

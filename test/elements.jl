@@ -139,6 +139,12 @@ module ElementCases
     Base.length(::Vector{Record}) = 0
     counted_records() = length(Record[Entry()])
     sliced(x::Int) = Real[x][:]
+    function written_through_push_result(x::Int)
+        out = Real[x]
+        alias = push!(out, x)
+        push!(alias, 0.5)
+        return length(out)
+    end
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -317,4 +323,10 @@ end
     sliced = only(built(ElementCases.sliced, Tuple{Int}))
     @test isa_variant(sliced.contents, Contents.Untyped)
     @test sliced.escapes
+end
+
+@testset "used writer result can alias container" begin
+    aliased = only(built(ElementCases.written_through_push_result, Tuple{Int}))
+    @test aliased.written == [Int, Any]
+    @test aliased.escapes
 end
