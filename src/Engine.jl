@@ -128,7 +128,10 @@ Key of method store of checked `path` with `package` and analyzed `files` in cac
 """
 function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Vector{UInt8}}
     key = store_key(path, package, files, cache)
-    return key, something(Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing), UInt8[])
+    saved = Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
+    isnothing(saved) && return key, UInt8[]
+    isempty(saved) && throw(ArgumentError("method store entry for $path holds no saved bytes"))
+    return key, saved
 end
 
 """

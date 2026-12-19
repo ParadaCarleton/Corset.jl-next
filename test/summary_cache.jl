@@ -511,6 +511,11 @@ end
             staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, effects ? nothing : unread, nothing, nothing)
             entry = Corset.Engine.method_entry(CASE)
             saved() = something(Cache.lookup(Vector{UInt8}, cache, entry, readline(Cache.entry(cache, entry)); root = nothing))
+            key, missing_bytes = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test isempty(missing_bytes)
+            Cache.store!(cache, entry, key, UInt8[]; root = nothing)
+            @test_throws "holds no saved bytes" staged(false)
+            rm(Cache.entry(cache, entry))
             # Inference run keeps no records; effects run infers their units again.
             @test isnothing(staged(false)[3]) && !isempty(stored_keys(saved(), unit_summary!)) && isempty(stored_keys(saved(), effects_record!))
             _, _, facts, spots = staged(true)
