@@ -151,7 +151,10 @@ function parse_table(data::AbstractDict{String, Any}, source::String)::Table
     fields = Dict{String, Any}()
     fields["levels"] = Dict{String, Any}()
     fields["banned"] = Any[]
-    merge!(fields, data)
+    # Read by key: ImmutableDict iteration includes shadowed entries.
+    for key in keys(data)
+        fields[key] = data[key]
+    end
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
         return Base.inferencebarrier(from_dict)(Table, fields)::Table

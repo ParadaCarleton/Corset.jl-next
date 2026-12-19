@@ -793,6 +793,9 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     first_table, second_table = Config.parse_table(Dict{String, Any}(), "first.toml"), Config.parse_table(Dict{String, Any}(), "second.toml")
     @test first_table.banned !== second_table.banned
     @test first_table.levels !== second_table.levels
+    initial = Base.ImmutableDict{String, Any}("kind", "library")
+    overridden = Base.ImmutableDict(initial, "kind" => "script")
+    @test Config.parse_table(overridden, "settings.toml").kind == "script"
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         # LocalPreferences.toml merges as in Preferences.jl: `levels` name by name, `banned` list whole.
         write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
