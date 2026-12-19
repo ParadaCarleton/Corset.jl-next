@@ -1606,7 +1606,9 @@ four_way(x::Symbol) = x
     @test JOIN_LIMIT >= Summaries.CC.InferenceParams().max_methods
     world = Base.get_world_counter()
     @test length(known_instances(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
-    @test isa_variant(dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT), Instances.TooMany)
+    capped = dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT)
+    @test isa_variant(capped, Instances.TooMany)
+    @test known_instances(capped) === ()
     # Package code joins; library code keeps run-time dispatch open.
     @test isa_variant(dispatch(Any[typeof(three_way), Any], world, 1), Instances.TooMany)
     package_run = start_run(nothing, [@__MODULE__])

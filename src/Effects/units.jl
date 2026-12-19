@@ -157,9 +157,9 @@ function call_matches(walk::Walk, statement::Expr)::Matches.Type
 end
 
 """Matches of `lookup`; none past `DISPATCH_LIMIT`. Reader that calls this answers "no" for call with too many methods."""
-known_matches(lookup::Matches.Type)::Vector{Core.MethodMatch} = @match lookup begin
+known_matches(lookup::Matches.Type)::Union{Tuple{}, Vector{Core.MethodMatch}} = @match lookup begin
     Matches.Found(matches) => matches
-    Matches.TooMany() => Core.MethodMatch[]
+    Matches.TooMany() => ()
 end
 
 """

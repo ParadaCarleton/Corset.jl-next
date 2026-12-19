@@ -354,9 +354,9 @@ function dispatch(types::AbstractVector{Any}, world::UInt, limit::Integer)::Inst
 end
 
 """Instances of `lookup`; none past limit. Reader that calls this answers "no" for call with too many methods."""
-known_instances(lookup::Instances.Type)::Vector{Core.MethodInstance} = @match lookup begin
+known_instances(lookup::Instances.Type)::Union{Tuple{}, Vector{Core.MethodInstance}} = @match lookup begin
     Instances.Found(instances) => instances
-    Instances.TooMany() => Core.MethodInstance[]
+    Instances.TooMany() => ()
 end
 
 """

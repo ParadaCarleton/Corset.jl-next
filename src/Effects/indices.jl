@@ -608,7 +608,9 @@ function index_call(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
     _, operands = call_parts(proof.walk, statement)
     isnothing(operands) && return nothing
-    callees = Type[match.method.sig for match in known_matches(call_matches(proof.walk, statement)) if match.method.module in proof.walk.modules]
+    matches = known_matches(call_matches(proof.walk, statement))
+    isempty(matches) && return nothing
+    callees = Type[match.method.sig for match in matches if match.method.module in proof.walk.modules]
     isempty(callees) && return nothing
     arrays = ArrayOperand[]
     for (position, operand) in enumerate(operands)

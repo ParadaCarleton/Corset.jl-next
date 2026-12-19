@@ -581,6 +581,17 @@ end
     @test count(spot -> spot.cause == ALWAYS_THROWS, SPOTS) == 1
 end
 
+@testset "name-tier callee lookup" begin
+    world = Base.get_world_counter()
+    typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
+    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
+    matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
+    unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
+    @test callee_methods(matched) == [which(identity, (Int,))]
+    @test isempty(something(callee_methods(unmatched)))
+    @test Effects.known_matches(Effects.Matches.TooMany()) === ()
+end
+
 @testset "walk widens past round limit" begin
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
