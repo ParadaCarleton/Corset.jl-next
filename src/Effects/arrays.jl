@@ -159,7 +159,8 @@ function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Dimensi
         constant = constant_value(walk, operand)
         dimensions = constant isa Tuple ? constant : (constant,)
         for dimension in dimensions
-            (dimension isa Union{Base.BitInteger, Bool, BigInt} && 0 <= dimension <= typemax(Int)) || return Dimensions.Unknown()
+            dimension isa Union{Base.BitInteger, Bool, BigInt} || return Dimensions.Unknown()
+            0 <= dimension <= typemax(Int) || return Dimensions.Unknown()
             push!(found, Int(dimension))
         end
     end
