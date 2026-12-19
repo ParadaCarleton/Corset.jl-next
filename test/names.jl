@@ -209,11 +209,11 @@ end
         return !isnothing(instance) && instance.def isa Method && instance.def.name === :offset_helper
     end
     # Only offset inference takes branch to `offset_helper`, so store entry must read it through effects stage edges.
-    @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position])
+    @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position].edges)
     files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
     entry = Corset.Inference.Entry(Corset.Inference.Source("file", Corset.Inference.Scope.file, "hash"), Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
     memo = Corset.Inference.store_context(RUNTIME).memo
-    extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position], files, nothing))
+    extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position].edges, files, nothing))
     @test Corset.Inference.method_id(only(methods(CASES.offset_helper))) in first.(extended.methods)
     @test "call $(CASES).offset_helper" in first.(extended.names)
     @test Corset.Inference.with_edges!(memo, entry, Any[], files, nothing) === entry
@@ -224,7 +224,8 @@ end
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set([offset_key]), Set{String}())
         record, unknown = Effects.unit_effects(typed, Set(PACKAGE.modules), world, crashed, true)
         close(crashed.io)
-        @test isnothing(unknown) && any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
+        @test isa_variant(unknown, Effects.OffsetEdges.Failed)
+        @test any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
     end
     # Suspect offset inference runs alone; others run beside each other. Repeat instance gets no record.
     head = only(index for (index, unit) in enumerate(UNITS.typed) if unit.site.method.name == :generated_head)
@@ -233,13 +234,15 @@ end
         @test Effects.offset_suspect(typed, suspected) && !Effects.offset_suspect(UNITS.typed[head], suspected) && !Effects.offset_suspect(typed, nothing)
         found, found_edges = Effects.name_records(UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected)
         close(suspected.io)
-        @test !isnothing(found[1]) && isnothing(found[2]) && found_edges[2] == Any[] && !isnothing(found[3])
+        @test !isnothing(found[1])
+        @test isnothing(found[2])
+        @test isempty(found_edges[2].edges)
+        @test !isnothing(found[3])
         starts = [record for record in Corset.Inference.records(directory) if !record.finished]
         @test length(starts) == 2 && all(record -> record.alone == (record.key == offset_key || Threads.nthreads(:default) == 1), starts)
     end
-    @test isnothing(Corset.Inference.with_edges!(memo, entry, nothing, files, nothing))
     key, failed = Corset.Inference.entry_key(typed.site.method, typed.signature), copy(EDGES)
-    failed[position] = nothing
+    failed[position] = Effects.OffsetEdges.Failed()
     failed_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, failed, RUN.ordered, RUN.library, RUN.hits)
     salsa = Corset.Inference.Salsa
     recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
