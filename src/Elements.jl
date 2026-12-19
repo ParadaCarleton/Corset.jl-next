@@ -200,23 +200,11 @@ function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeI
 end
 
 """
-Whether each write that variadic writer `call` can delegate to reaches Base or Core methods, at container type before
-and after fix (`narrowed`). Each contiguous run of its values counts: `append!(out, xs, ys)` calls `append!(out, xs)`;
-`push!(out, a, b, c)` calls `push!(out, a, b)`. Add lookups to `edges`.
+Whether `call` to writer `callee` stores more than one value (`push!(out, a, b)`, `append!(out, xs, ys)`). Base
+delegates such call through other writers (`push!` of fewer values, `append!`), which package can overload once
+container narrows.
 """
-function delegated_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
-    last_value = length(call.args)
-    last_value <= 3 && return true
-    callee = argument_type(code, call.args[1], parameters)
-    values = Type[argument_type(code, call.args[position], parameters) for position in 3:last_value]
-    containers = Type[argument_type(code, call.args[2], parameters)]
-    isnothing(narrowed) || push!(containers, narrowed)
-    runs = ((first_run, last_run) for first_run in eachindex(values) for last_run in first_run:lastindex(values) if last_run - first_run + 1 < length(values))
-    for container in containers, (first_run, last_run) in runs
-        base_methods!(edges, Tuple{callee, container, values[first_run:last_run]...}) || return false
-    end
-    return true
-end
+variadic(@nospecialize(callee::Any), call::Expr)::Bool = length(call.args) > 3 && callee in (push!, pushfirst!, append!, prepend!)
 
 """
 Types that statements of `code` write into container at statement `index`.
@@ -265,7 +253,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
-                (narrowed_base!(edges, call, code, parameters, tracked, narrowed) && delegated_base!(edges, call, code, parameters, narrowed)) || (overloaded = true)
+                (narrowed_base!(edges, call, code, parameters, tracked, narrowed) && (isnothing(narrowed) || !variadic(callee, call))) || (overloaded = true)
                 if !isempty(uses.value_users[position]) || Meta.isexpr(code.code[position], :(=))
                     push!(written, Any)
                     escapes = true
