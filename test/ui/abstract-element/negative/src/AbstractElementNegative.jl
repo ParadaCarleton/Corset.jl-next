@@ -45,6 +45,9 @@ end
 """Call an argument whose name also denotes a Base function."""
 call_local(similar::F, values::Vector{Int}) where {F} = similar(values, Real)
 
+"""Type expression fits signature, outside method body."""
+signature_only(values::typeof(Real[]))::Int = length(values)
+
 """Point with own `getindex` on its type: `Pair2[1, 2]` builds no vector."""
 struct Pair2{T}
     first::T

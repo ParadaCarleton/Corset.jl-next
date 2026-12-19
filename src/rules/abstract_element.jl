@@ -168,12 +168,12 @@ function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode, Scope}
     return scopes
 end
 
-"""Scope of innermost method definition around `node`; `nothing` outside method bodies."""
-function enclosing_scope(scopes::IdDict{SyntaxNode, Scope}, node::SyntaxNode)::Union{Nothing, Scope}
-    around = parent_of(node)
+"""Innermost loaded method definition around `node` and its child on path to `node`."""
+function enclosing_definition(scopes::IdDict{SyntaxNode, Scope}, node::SyntaxNode)::Union{Nothing, @NamedTuple{definition::SyntaxNode, child::SyntaxNode}}
+    child, around = node, parent_of(node)
     while !isnothing(around)
-        haskey(scopes, around) && return scopes[around]
-        around = parent_of(around)
+        haskey(scopes, around) && return (definition = around, child = child)
+        child, around = around, parent_of(around)
     end
     return nothing
 end
@@ -182,10 +182,10 @@ end
 function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{SyntaxFile})::Nothing
     for file in files, binding in file.bindings
         binding.kind == BindingKind.field && continue
-        scope = enclosing_scope(scopes, binding.name)
-        isnothing(scope) && continue
+        owner = enclosing_definition(scopes, binding.name)
+        isnothing(owner) && continue
         name = identifier_name(binding.name)
-        isnothing(name) || push!(scope.variables, Symbol(name))
+        isnothing(name) || push!(scopes[owner.definition].variables, Symbol(name))
     end
     return nothing
 end
@@ -197,8 +197,10 @@ function findings(facts::FactSet)::Vector{Finding}
     scopes, found = definition_scopes(package), Finding[]
     bind_locals!(scopes, facts.files)
     for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
-        scope = enclosing_scope(scopes, node)
-        isnothing(scope) && continue
+        owner = enclosing_definition(scopes, node)
+        isnothing(owner) && continue
+        owner.child === first(children_of(owner.definition)) && continue
+        scope = scopes[owner.definition]
         append!(found, [element_finding(file, element) for element in vague_elements(scope, file, node, package.world)])
     end
     return found
