@@ -87,6 +87,15 @@ module ElementCases
         push!(selected, Holder(0.5))
         return length(out)
     end
+    struct MutationKey end
+    function Base.haskey(table::Dict{Int, Holder}, ::MutationKey)
+        table[1] = Holder(0.5)
+        return true
+    end
+    function overloaded_read()
+        table = Dict{Int, Holder}()
+        return haskey(table, MutationKey())
+    end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
@@ -173,6 +182,10 @@ end
 @testset "using a container as lookup default can return it" begin
     table = Dict{Symbol, Vector{ElementCases.Holder}}
     @test only(built(ElementCases.aliased_default, Tuple{table})).escapes
+end
+
+@testset "reader overload may write into its argument" begin
+    @test only(built(ElementCases.overloaded_read, Tuple{})).escapes
 end
 
 @testset "settled element types and bare constructors give no construction" begin

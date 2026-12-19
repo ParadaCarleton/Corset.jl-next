@@ -61,7 +61,7 @@ function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), argum
 end
 
 """Whether all known dispatch of `call` uses Base methods. Open lookup gives no proof."""
-function base_construction(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+function base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
     types = Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args]
     matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
@@ -77,7 +77,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee = constant(call.args[1], code, parameters)
     if callee === getindex && length(call.args) >= 2 && vague_type(call.args[2], code, parameters)
-        base_construction(call, code, parameters) || return nothing
+        base_dispatch(call, code, parameters) || return nothing
         values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return Contents.Empty()
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
@@ -85,13 +85,13 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         return Contents.Untyped(returned!(edges, Base.vect, values))
     end
     if callee === collect && length(call.args) == 3 && vague_type(call.args[2], code, parameters)
-        base_construction(call, code, parameters) || return nothing
+        base_dispatch(call, code, parameters) || return nothing
         return Contents.Untyped(returned!(edges, collect, Type[argument(3)]))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
-    base_construction(call, code, parameters) || return nothing
+    base_dispatch(call, code, parameters) || return nothing
     length(call.args) == 1 && return Contents.Empty()
     argument(2) === UndefInitializer && return Contents.Empty()
     length(call.args) == 2 || return nothing
@@ -190,8 +190,13 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         end
         callee = constant(call.args[1], code, parameters)
         if callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
-            append!(written, written_types!(edges, callee, call, code, parameters))
-        elseif !(callee in READERS)
+            if base_dispatch(call, code, parameters)
+                append!(written, written_types!(edges, callee, call, code, parameters))
+            else
+                push!(written, Any)
+                escapes = true
+            end
+        elseif !(callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters)))
             escapes = true
         end
     end
