@@ -165,17 +165,15 @@ function size_parts(walk::Walk, sizes::Sizes.Type)::@NamedTuple{source::Any, siz
     end
 end
 
-"""Dimensions that size `operands` give: integers or one tuple of them; `Unknown` when one is not constant."""
+"""Constant Base integer dimensions of size `operands`. Return `Unknown` if any dimension fails to fit in `Int`."""
 function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Dimensions.Type
     found = Int[]
     for operand in operands
         constant = constant_value(walk, operand)
-        if constant isa Int
-            push!(found, constant)
-        elseif constant isa Tuple{Vararg{Int}}
-            append!(found, constant)
-        else
-            return Dimensions.Unknown()
+        dimensions = constant isa Tuple ? constant : (constant,)
+        for dimension in dimensions
+            dimension isa Union{Base.BitInteger, Bool, BigInt} && 0 <= dimension <= typemax(Int) || return Dimensions.Unknown()
+            push!(found, Int(dimension))
         end
     end
     return Dimensions.Constant(found)

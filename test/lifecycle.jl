@@ -52,9 +52,11 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     @test only(arrays(:filled_constant)).dimensions == Dimensions.Constant([3])
     @test only(arrays(:filled_whole)).dimensions == Dimensions.Constant([3])
     @test only(arrays(:resized)).dimensions == Dimensions.Constant([0])
+    @test only(arrays(:undef_read)).dimensions == Dimensions.Unknown()
     # `similar(x)` copies size of `x`.
     @test only(arrays(:similar_sum)).dimensions == Dimensions.Unknown()
     @test only(arrays(:tuple_size)).dimensions == Dimensions.Constant([2, 3])
+    @test only(arrays(:mixed_integer_size)).dimensions == Dimensions.Constant([2, 3])
     # Package call result is no allocation of caller; package method reports its own.
     @test !any(found -> found.site.method.name == :from_helper, FACTS.methods)
     # Generated method lowers other code per unit: its arrays are blind spot.
@@ -68,6 +70,7 @@ end
     rule = Corset.Rules.UnwrittenElement
     @test isnothing(rule.placeholder_read(only(arrays(:filled_matrix))))
     @test isnothing(rule.unwritten_read(only(arrays(:written_scalar))))
+    @test !isnothing(rule.placeholder_read(only(arrays(:mixed_integer_size))))
     # Linear and Cartesian spellings of the first element leave the second element unwritten.
     @test !rule.every_element(Set([[1], [1, 1], [1, 2], [4]]), Dimensions.Constant([2, 2]))
     @test !rule.every_element(Set([[1, 1], [2], [1, 2], [2, 3]]), Dimensions.Constant([2, 2]))
