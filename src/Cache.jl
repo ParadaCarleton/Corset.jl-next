@@ -8,7 +8,6 @@ checked path and environment shares.
 module Cache
 
 using Moshi.Data: @data
-using Moshi.Derive: @derive
 using Moshi.Match: @match
 using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
@@ -298,16 +297,20 @@ function key(path::String, flags::String, root::Union{Nothing, String}, files::A
 end
 
 """
-Content text of package `id` at `root` for library entry key: name, UUID, then `root` below standard library
-(`stdlib/Dates`) or below `packages` directory of one of `depots` (`packages/Dates/slug`): Pkg derives slug from
-Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
-by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
+Content text of package `id` at `root` for library entry key: name, UUID and preferences. Package in standard library
+or depot gives its relative path (`stdlib/Dates`, `packages/Dates/slug`): Pkg derives slug from Manifest tree hash, so
+path matches on any machine. Path or developed package gives digest of its project files, `src`, `ext` and `deps`.
 """
-function package_content(id::Base.PkgId, root::String, depots::AbstractVector{String})::String
+function package_content(id::Base.PkgId, root::AbstractString, depots::AbstractVector{String})::String
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
     store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
     # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
-    content = isnothing(store) ? digest(String[], found_files([joinpath(root, "Project.toml")], joinpath.(root, ["src", "ext", "deps"]), "")) : first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    content = if isnothing(store)
+        projects = String[joinpath(root, name) for name in Base.project_names]
+        digest(String[], found_files(projects, joinpath.(root, ["src", "ext", "deps"]), ""))
+    else
+        first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    end
     preferences = Base.get_preferences(id.uuid)
     return "$(id.name) $(id.uuid) $content" * (isempty(preferences) ? "" : "\n" * sprint(io -> TOML.print(io, preferences; sorted = true)))
 end
@@ -346,9 +349,8 @@ function local_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
-Content texts that inference of module code depends on: `Known` texts, or `Untracked` when code can change without
-text: module without package root or project file on disk (`Main`), package without precompile cache, or module
-that depends on such module.
+Content texts that inference of module code depends on: `Known` texts (none for Base), or `Untracked`. Untracked
+module: no package root or project file on disk (`Main`), no precompile cache, or dependency on untracked module.
 """
 @data OwnerTexts begin
     struct Known
@@ -356,20 +358,28 @@ that depends on such module.
     end
     Untracked()
 end
-@derive OwnerTexts[Eq, Show]
 
 """
-Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core
-and compiler of system image (root module of its own, without package directory), as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
-it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
-parent and triggers. `texts` caches answers by root module.
+Content texts of package of `mod` and of its loaded dependencies (`engine.md`, Solve and cache). Julia version covers
+Base, Core and compiler of system image. Partition key holds Corset source, so Corset gives texts of its dependencies
+only. Extension gives texts of its parent and triggers. `texts` caches answers by root module.
 """
-function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
+function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
     root = Base.moduleroot(mod)
     (root === Base || root === Core || root === Base.Compiler) && return OwnerTexts.Known(String[])
     haskey(texts, root) && return texts[root]
     # Placeholder answers cycle, which package loading forbids.
     texts[root] = OwnerTexts.Untracked()
+    try
+        return texts[root] = collect_owner_texts!(texts, root, depots)
+    catch
+        delete!(texts, root)
+        rethrow()
+    end
+end
+
+"""Owner texts of root module `root` (`owner_texts!`); `texts` keeps answers of its dependencies."""
+function collect_owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, root::Module, depots::AbstractVector{String})::OwnerTexts.Type
     id = Base.PkgId(root)
     extension = haskey(Base.EXT_PRIMED, id)
     directory = pkgdir(root)
@@ -378,8 +388,8 @@ function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depot
     dependencies = if extension
         Base.EXT_PRIMED[id]
     else
-        project = project_file(something(directory))
-        isnothing(project) && return OwnerTexts.Untracked()
+        project = Base.locate_project_file(something(directory))
+        project isa AbstractString || return OwnerTexts.Untracked()
         dependency_ids(project)
     end
     own = root === Base.moduleroot(@__MODULE__)
@@ -394,7 +404,7 @@ function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depot
             OwnerTexts.Untracked() => return OwnerTexts.Untracked()
         end
     end
-    return texts[root] = OwnerTexts.Known(sort!(unique!(found)))
+    return OwnerTexts.Known(sort!(unique!(found)))
 end
 
 """
@@ -406,14 +416,8 @@ function precompiled(id::Base.PkgId)::Bool
     return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
-"""Project file of package `root` (`Project.toml` or `JuliaProject.toml`); `nothing` without one."""
-function project_file(root::String)::Union{Nothing, String}
-    found = findfirst(isfile, joinpath.(root, Base.project_names))
-    return isnothing(found) ? nothing : joinpath(root, Base.project_names[found])
-end
-
 """Packages in `deps` of `project` file."""
-function dependency_ids(project::String)::Vector{Base.PkgId}
+function dependency_ids(project::AbstractString)::Vector{Base.PkgId}
     deps = get(TOML.parsefile(project), "deps", Dict{String, Any}())::Dict{String, Any}
     return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
 end
@@ -817,7 +821,6 @@ in owned file. Such bytes would not survive edit or copy.
     end
     Outside()
 end
-@derive Framed[Eq, Show]
 
 """
 Bytes of `data` with spans counted from `frame` (`Frame`); `Outside` when span of data lies outside frame in one of

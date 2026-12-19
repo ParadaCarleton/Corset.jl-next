@@ -10,6 +10,7 @@ using Corset.Effects.Summaries:
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
     record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, loaded_callee!, WORK_LIMIT
 using EvilArrays: EvilArray
+using Moshi.Data: isa_variant
 using Moshi.Match: @match
 using Random: RandomDevice
 
@@ -415,7 +416,7 @@ end
         drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
         loaded = unit_record!(record_bytes(drawn, frame, owned).bytes, lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
         @test first(something(loaded).writes).site == site
-        @test record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)) == Cache.Framed.Outside()
+        @test isa_variant(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)), Cache.Framed.Outside)
     end
 
     @testset "stored units" begin
