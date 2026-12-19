@@ -141,20 +141,33 @@ struct ValueReach
     escapes::BitSet
 end
 
-"""Reach of fresh resource values of one walk, kept per value; `users` of each root, built on first use, serve all."""
+"""Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
+@data RootUsers begin
+    Unbuilt()
+    Built(Dict{Any, Vector{Int}})
+end
+
+"""Reach of fresh resource values of one walk, kept per value; `users` of each root serve all."""
 mutable struct Reaches
-    users::Union{Nothing, Dict{Any, Vector{Int}}}
+    users::RootUsers.Type
     values::Dict{Int, ValueReach}
 end
 
 """Reaches of walk before any value asks."""
-Reaches()::Reaches = Reaches(nothing, Dict{Int, ValueReach}())
+Reaches()::Reaches = Reaches(RootUsers.Unbuilt(), Dict{Int, ValueReach}())
 
 """Reach of resource value `identity` of `walk` that `reaches` keeps; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, walk::Walk, identity::Integer)::ValueReach
     haskey(reaches.values, identity) && return reaches.values[identity]
-    isnothing(reaches.users) && (reaches.users = root_users(walk))
-    return reaches.values[identity] = value_reach(walk, identity, something(reaches.users))
+    return reaches.values[identity] = value_reach(walk, identity, built_users!(reaches, walk))
+end
+
+"""Statement users of each root of `walk` that `reaches` keeps; builds them on first call."""
+function built_users!(reaches::Reaches, walk::Walk)::Dict{Any, Vector{Int}}
+    return @match reaches.users begin
+        RootUsers.Built(users) => users
+        RootUsers.Unbuilt() => (built = root_users(walk); reaches.users = RootUsers.Built(built); built)
+    end
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
