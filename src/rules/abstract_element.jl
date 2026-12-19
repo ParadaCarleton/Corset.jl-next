@@ -214,10 +214,11 @@ function fits(untyped::Type, fact::ElementValues)::Bool
 end
 
 """
-Edit that drops written element type of construction `node`: type of literal or comprehension, or parameters of
-constructor callee whose count matches held parameters of `declared`; `nothing` for other syntax.
+Edit that drops written element type of construction `node` in `scope`.
+Constructor head must name same untyped constructor inference used, with parameters for held types only.
+Return `nothing` for other syntax.
 """
-function drop_edit(file::SyntaxFile, node::SyntaxNode, declared::DataType)::Union{Nothing, Edit}
+function drop_edit(scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::DataType)::Union{Nothing, Edit}
     kind, parts = kind_name(node), children_of(node)
     kind in ("ref", "typed_comprehension") && return Edit(span(file, parts[1]), "")
     kind == "call" || return nothing
@@ -225,16 +226,19 @@ function drop_edit(file::SyntaxFile, node::SyntaxNode, declared::DataType)::Unio
     kind_name(callee) == "curly" || return nothing
     pieces = children_of(callee)
     length(pieces) - 1 == Facts.HELD[declared.name] || return nothing
-    return Edit(span(file, callee), source(file, pieces[1]))
+    head = first(pieces)
+    constructor = scoped_type(scope, file, head)
+    (constructor === declared.name.wrapper || (constructor === Vector && declared <: Vector) || (constructor === Matrix && declared <: Matrix)) || return nothing
+    return Edit(span(file, callee), source(file, head))
 end
 
 """
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
 unit (`typed_by_values`). `safe` when container stays in method, `likely` when it escapes. Else `manual`.
 """
-function construction_fix(file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
+function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
     (isempty(facts) || !all(typed_by_values, facts) || !allequal(fact.declared for fact in facts)) && return manual_fix(MANUAL)
-    edit = drop_edit(file, node, first(facts).declared::DataType)
+    edit = drop_edit(scope, file, node, first(facts).declared::DataType)
     isnothing(edit) && return manual_fix(MANUAL)
     tier = any(fact -> fact.escapes, facts) ? Tier.likely : Tier.safe
     return Fix("drop element type: values give concrete one", [edit], tier)
@@ -330,7 +334,7 @@ function findings(facts::FactSet)::Vector{Finding}
     by_span, found = facts_by_span(facts.inference), Finding[]
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(span(file, node), line, declared_head(scope, file, node), by_span, lines[line] == 1)
-        fix = construction_fix(file, node, matched)
+        fix = construction_fix(scope, file, node, matched)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

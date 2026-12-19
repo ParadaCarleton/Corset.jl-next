@@ -217,6 +217,7 @@ end
 module ElementFixCases
     abstract type Item end
     struct Sample <: Item end
+    const IntegralDict = Dict{K, V} where {K <: Integer, V}
     Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
 end
 
@@ -258,6 +259,17 @@ end
     head = Base.unwrap_unionall(Array).name
     @test rule.construction_facts(exact, line, head, by_span, true) == [known, ambiguous]
     @test isempty(rule.construction_facts(exact, line, head, by_span, false))
+end
+
+@testset "abstract-element edits preserve constructor identity" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    file = Corset.Syntax.parse_file("elements.jl", "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)", Role.package)
+    alias, table, vector = Corset.Facts.children_of(file.tree)
+    @test ElementFixCases.IntegralDict{Int, Real} === Dict{Int, Real}
+    @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int, Real}))
+    @test rule.drop_edit(scope, file, table, Dict{Int, Real}).replacement == "Dict"
+    @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
 end
 
 @testset "overspecified-type checks siblings without signature edits" begin
