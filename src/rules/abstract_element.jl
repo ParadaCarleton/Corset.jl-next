@@ -26,8 +26,8 @@ where elements share no type. Type parameter of method passes. Union of concrete
 tuple of such types pass. Code outside method bodies passes.
 
 ## Fix
-Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values):
-`Real[result for result in results]` becomes `[result for result in results]`, and `Dict{Int, Real}(pairs)` becomes
+Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
+`Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
 `Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `likely`
 for one that escapes. Empty container, literal of mixed value types and other sites stay `manual`.
 """
@@ -200,8 +200,9 @@ typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
 end
 
 """
-Whether `untyped` type of values can replace declared container type of `fact`: same container with `settled` held
-parameters, each subtype of declared one, other parameters equal, and each later write stores its element type.
+Whether `untyped` type of values can replace declared container type of `fact`.
+Container name and parameters outside held types must match. Each held type must be `settled` and subtype its declared type.
+Each later write must store its element type.
 """
 function fits(untyped::Type, fact::ElementValues)::Bool
     declared = fact.declared
@@ -245,9 +246,9 @@ function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, fact
 end
 
 """
-Element facts of construction `node`: facts at its exact span, and facts at line span of its line. Units of one method
-can place one construction both ways. Line facts count only when node is only construction with vague element on its
-line (`alone`) and their container type name matches `head`; else none, so fix stays `manual`.
+Element facts at exact and line spans of construction. Units of one method can place one construction both ways.
+Line facts require one vague construction on that line (`alone`) and matching container type name (`head`).
+Return no facts for ambiguous or mismatched line facts, so fix stays `manual`.
 """
 function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::AbstractDict{Span, <:AbstractVector{ElementValues}}, alone::Bool)::AbstractVector{ElementValues}
     on_line = get(by_span, line, ElementValues[])
