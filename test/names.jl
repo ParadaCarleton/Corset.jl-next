@@ -3,6 +3,7 @@ using Corset: Corset
 using Corset.Facts: Facts, MethodEffects, Access, Callee, Place, Root, Step, Confidence, EffectKind, BlindSpot, ArrayOperand, OperandIndex, IndexSource, callee_name, place_text, root_global, subject_position, step_child, current_objects
 using Corset.Inference: infer_package
 using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
+using Moshi.Data: isa_variant
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
@@ -305,6 +306,29 @@ hold_shape(name::Symbol)::Vector{Tuple{EffectKind.T, Confidence.T}} = [(hold.kin
     visited = Set{Int}()
     @test !Effects.may_depend!(visited, ir, condition, Set{Any}([Core.Argument(3)]), 64)
     @test 40 <= length(visited) <= length(ir.stmts)
+end
+
+@testset "release balance builds root-user index once" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    cache = Effects.Reaches(walk)
+    @test isa_variant(cache.users, Effects.RootUsers.Unbuilt)
+    users = Effects.built_users!(cache)
+    @test isa_variant(cache.users, Effects.RootUsers.Built)
+    @test Effects.built_users!(cache) === users
+end
+
+@testset "release balance binds each root-user index to its walk" begin
+    arg = Core.Argument(2)
+    for statement in (Core.ReturnNode(nothing), Core.ReturnNode(arg))
+        ir = Effects.CC.IRCode()
+        ir.stmts[1][:stmt] = statement
+        walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+        cache = Effects.Reaches(walk)
+        @test cache.walk === walk
+        @test haskey(Effects.built_users!(cache), arg) == (statement.val === arg)
+        @test !applicable(Effects.built_users!, cache, walk)
+    end
 end
 
 @testset "release balance" begin
