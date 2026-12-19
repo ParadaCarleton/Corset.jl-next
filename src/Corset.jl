@@ -108,7 +108,7 @@ function package_workload()::Nothing
     # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off by default.
     mktempdir() do cache
         Engine.stage_facts(path, package, files, true, false, false, cache, nothing, nothing, nothing)
-        _, saved = Engine.read_store(path, package, files, cache)
+        saved = Engine.read_store(path, package, files, cache).saved
         isempty(Inference.stored_keys(saved, Inference.unit_summary!)) && error("precompile workload: inference stage stored no sample method")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.
         project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], Facts.TestLoads.Unresolved())
