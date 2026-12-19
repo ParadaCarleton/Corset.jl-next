@@ -619,7 +619,7 @@ end
             original_extension, id = Base.get_extension(original, :EditedExt), Base.PkgId(original)
             # Unchanged package that session loaded before: facts of loaded module.
             @test first(Corset.Package.load(sources()).facts.modules) === original
-            # Loaded package keeps the path of an image that may have been pruned.
+            # Loaded package keeps path of image that cache cleanup can delete.
             origin = Base.pkgorigins[id]
             image = origin.cachepath
             without_image = try

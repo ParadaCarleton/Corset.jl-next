@@ -15,8 +15,8 @@ struct Copy
 end
 
 """
-Whether loaded package or extension `id` needs a copy. Missing image prevents validation. Missing source, changed size,
-or changed CRC-32c makes image stale.
+Whether loaded package or extension `id` needs copy. Missing image prevents check. Missing source, changed size or
+changed CRC-32c makes image stale.
 """
 function edited_since_image(id::Base.PkgId)::Bool
     origin = get(Base.pkgorigins, id, nothing)
@@ -24,7 +24,7 @@ function edited_since_image(id::Base.PkgId)::Bool
     header = try
         Base.parse_cache_header(origin.cachepath)
     catch failure
-        failure isa SystemError && failure.errnum == Base.Libc.ENOENT || rethrow()
+        (failure isa SystemError && failure.errnum == Base.Libc.ENOENT) || rethrow()
         return true
     end
     _, (_, sources, _) = header

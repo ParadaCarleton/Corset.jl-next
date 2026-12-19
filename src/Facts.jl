@@ -519,7 +519,7 @@ function include_path(directory::String, node::SyntaxNode)::Union{Nothing, Strin
     kind == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return leaf_value(pieces[1])
     kind == "macrocall" && length(pieces) == 2 && leaf_value(pieces[1]) == "@raw_str" && return include_path(directory, pieces[2])
     kind == "macrocall" && length(pieces) == 1 && leaf_value(pieces[1]) == "@__DIR__" && return directory
-    call_head(node) == "joinpath" && length(pieces) > 1 || return nothing
+    (call_head(node) == "joinpath" && length(pieces) > 1) || return nothing
     parts = String[]
     for piece in @view(pieces[2:end])
         part = include_path(directory, piece)
