@@ -209,22 +209,20 @@ function instance(method::Method, signature::Type)::Union{Nothing, Core.MethodIn
 end
 
 """
-Output of `infer`: method instance, unoptimized typed code, result type, compiler edges (callees result depends on),
-control flow with variable types per block, and inference frame. Struct has one concrete type for every result type, so
-callers compile once; tuple of these took concrete type of each result (`DataType`, `UnionAll`, `Union`).
+Output of `infer`: method instance, unoptimized typed code, result type, compiler edges, and inference frame.
+One concrete struct type lets callers compile once across result types (`DataType`, `UnionAll`, `Union`).
 """
 struct Output
     instance::Core.MethodInstance
     code::Core.CodeInfo
     returned::Type
     edges::Vector{Any}
-    flow::Narrowing.Flow
     frame::CC.InferenceState
 end
 
-"""Control flow of inference `frame` (`Narrowing.Flow`): compiler keeps `nothing` table of unreached block, flow empty one."""
+"""Control flow of inference `frame` for narrowing scan. Use empty table for each unreached block."""
 block_flow(frame::CC.InferenceState)::Narrowing.Flow =
-    Narrowing.Flow(frame.cfg, Vector{CC.VarState}[something(table, CC.VarState[]) for table in frame.bb_vartables])
+    Narrowing.Flow(frame.cfg, Vector{CC.VarState}[isnothing(table) ? CC.VarState[] : table for table in frame.bb_vartables])
 
 """Output of inference of `method` on `signature`; `nothing` when inference gives none."""
 function infer(method::Method, signature::Type)::Union{Nothing, Output}
@@ -233,7 +231,7 @@ function infer(method::Method, signature::Type)::Union{Nothing, Output}
     # Barrier: other interpreter type (Mooncake `cache_owner`) invalidates Compiler instances behind typed call.
     frame = Base.inferencebarrier(CC.typeinf_frame)(Interpreter(Base.get_world_counter()), specialized, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) && return nothing
-    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, block_flow(frame), frame)
+    return Output(specialized, frame.src, CC.widenconst(CC.ignorelimited(frame.result.result)), frame.edges, frame)
 end
 
 """
@@ -860,7 +858,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
                 else
                     (; output, verdicts, verdict_edges, endless, endless_edges) = result
-                    (; instance, code, returned, flow, frame) = output
+                    (; instance, code, returned, frame) = output
                     append!(edges, output.edges, call_signatures(code, instance))
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
                     opted = [position for position in 1:(site.method.nargs - 1) if explicit_any(site, code.slotnames[position + 1])]
@@ -872,7 +870,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                     append!(last(typed).cuts, cuts!(declared, site.method, call_signature, code, stand_in_only))
                     changes, branch = Widening.changes!(edges, instance, code)
                     constructions, array_branch = HardArrays.changes!(edges, instance, code)
-                    lost = narrowings(last(typed), nodes, Narrowing.losses(code, flow, CC.sptypes_from_meth_instance(instance)))
+                    lost = narrowings(last(typed), nodes, Narrowing.losses(code, block_flow(frame), CC.sptypes_from_meth_instance(instance)))
                     calls = single_calls(code, instance, by_path)
                     called = package_calls(code, calls, modules)
                     stuck = isnothing(endless) ? Pair{Span, Type}[] : Pair{Span, Type}[last(typed).spans[index] => signature for (index, signature, result) in called if result === Union{}]
