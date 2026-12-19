@@ -151,6 +151,15 @@ end
     @test incomplete.written == [Any]
 end
 
+@testset "use index tracks local reads and assignments separately" begin
+    code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize = false)))
+    slot = something(findfirst(isequal(:out), code.slotnames))
+    uses = Corset.Elements.use_index(code)
+    @test uses.assignments[slot] == 1
+    @test !isempty(uses.slot_users[slot])
+    @test all(position -> !(code.code[position] isa Expr && code.code[position].head === :(=) && code.code[position].args[1] === Core.SlotNumber(slot)), uses.slot_users[slot])
+end
+
 @testset "using a container as lookup default can return it" begin
     table = Dict{Symbol, Vector{ElementCases.Holder}}
     @test only(built(ElementCases.aliased_default, Tuple{table})).escapes

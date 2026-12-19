@@ -9,7 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
-using ..Widening: statement_call, code_argextype, call_result!
+using ..Widening: statement_call, code_argextype, call_result!, reads!
 
 const CC = Core.Compiler
 
@@ -28,12 +28,14 @@ Add dependencies of untyped constructions to `edges`.
 """
 function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Built}
     found = Built[]
+    uses = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
         construction = contents!(edges, call, code, parameters)
         isnothing(construction) && continue
-        (; written, escapes) = writes!(edges, code, parameters, index)
+        isnothing(uses) && (uses = use_index(code))
+        (; written, escapes) = writes!(edges, code, parameters, index, uses)
         push!(found, (index = index, contents = construction, written = written, escapes = escapes))
     end
     return found
@@ -85,13 +87,40 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     return Contents.Untyped(returned!(edges, callee.name.wrapper, Type[argument(2)]))
 end
 
-"""
-Whether `statement` of unoptimized code reads one of `held` values: container or its slot. Unoptimized code has slots,
-no φ or π nodes; condition of branch is `Bool`.
-"""
-function mentions(@nospecialize(statement::Any), held::AbstractVector{Any})::Bool
-    statement isa Expr && return any(argument -> argument in held || mentions(argument, held), statement.args)
-    return statement isa Core.ReturnNode && isdefined(statement, :val) && statement.val in held
+"""Statements reading each SSA value or slot, and assignment count of each slot."""
+struct UseIndex
+    value_users::Vector{Vector{Int}}
+    slot_users::Vector{Vector{Int}}
+    assignments::Vector{Int}
+end
+
+"""Index reads and assignments in unoptimized `code` once per unit."""
+function use_index(code::Core.CodeInfo)::UseIndex
+    value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
+    assignments = zeros(Int, length(code.slotnames))
+    values, slots, lengths = Int[], Int[], BitSet()
+    for (position, statement) in enumerate(code.code)
+        empty!(values)
+        empty!(slots)
+        if statement isa Core.ReturnNode && isdefined(statement, :val)
+            reads!(values, slots, statement.val, lengths)
+        elseif statement isa Core.GotoIfNot
+            reads!(values, slots, statement.cond, lengths)
+        else
+            if statement isa Expr && statement.head === :(=)
+                target = statement.args[1]
+                target isa Core.SlotNumber && (assignments[target.id] += 1)
+            end
+            reads!(values, slots, statement, lengths)
+        end
+        for id in values
+            push!(value_users[id], position)
+        end
+        for id in slots
+            push!(slot_users[id], position)
+        end
+    end
+    return UseIndex(value_users, slot_users, assignments)
 end
 
 """Element type inference proves for iterable `type`. Add lookup dependencies to `edges`."""
@@ -119,27 +148,35 @@ Types that later statements of `code` write into container that statement `index
 reaches statement other than read or write of `READERS` and `WRITERS` at first argument. Container in slot that
 code assigns twice escapes, since later reads can see other value.
 """
-function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer)::@NamedTuple{written::Vector{Type}, escapes::Bool}
-    written, held, statement = Type[], Any[Core.SSAValue(index)], code.code[index]
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, escapes::Bool}
+    written = Type[]
+    held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
+    users = Set{Int}(uses.value_users[index])
+    statement = code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
-        assignments = count(other -> other isa Expr && other.head === :(=) && other.args[1] == slot, code.code)
-        (slot isa Core.SlotNumber && assignments == 1) || return (written = written, escapes = true)
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, escapes = true)
         push!(held, slot)
-        # Unoptimized code loads slot into SSA value before each use.
-        append!(held, Core.SSAValue(position) for (position, other) in enumerate(code.code) if other == slot)
+        for position in uses.slot_users[slot.id]
+            if code.code[position] === slot
+                push!(held, Core.SSAValue(position))
+                union!(users, uses.value_users[position])
+            else
+                push!(users, position)
+            end
+        end
     end
+    tracked(@nospecialize(operand::Any))::Bool = operand isa Union{Core.SlotNumber, Core.SSAValue} && operand in held
     escapes = false
-    for (position, other) in enumerate(code.code)
-        (position == index || other in held || !mentions(other, held)) && continue
-        call = statement_call(other)
+    for position in sort!(collect(users))
+        position == index && continue
+        call = statement_call(code.code[position])
         if isnothing(call)
             escapes = true
             continue
         end
         callee = constant(call.args[1], code, parameters)
-        operands = [operand for operand in 2:length(call.args) if call.args[operand] in held]
-        if callee in WRITERS && operands == [2]
+        if callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             append!(written, written_types!(edges, callee, call, code, parameters))
         elseif !(callee in READERS)
             escapes = true
