@@ -26,7 +26,8 @@ end
 """
 Values that container holds when built. `Empty`: none (`T[]`, `Vector{T}()`, `Vector{T}(undef, n)`). `Untyped`:
 construction without element type gives `type`, from inference. `Promoting`: literal values differ in type, so literal
-without element type converts them to common type.
+without element type converts them to common type. `Overloaded`: package method can take construction without element
+type, so inferred type of Base method does not apply.
 """
 @data Contents begin
     Empty()
@@ -34,13 +35,15 @@ without element type converts them to common type.
         type::Type
     end
     Promoting()
+    Overloaded()
 end
 
 """
 Construction in package unit of container whose element type is not `settled` (`inference` stage fact).
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
-`written` holds types that known writes of unit store. `escapes` marks uses beyond known reads and writes.
+`written` holds types that known writes of unit store. `converted` holds target types of `convert` calls on it.
+`escapes` marks uses beyond known reads and writes.
 Field stores and returns are such uses. Units of one method can disagree, so each unit keeps own fact.
 """
 struct ElementValues
@@ -48,5 +51,6 @@ struct ElementValues
     declared::Type
     contents::Contents.Type
     written::Vector{Type}
+    converted::Vector{Type}
     escapes::Bool
 end

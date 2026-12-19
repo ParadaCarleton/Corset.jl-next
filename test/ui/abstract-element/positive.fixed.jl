@@ -3,7 +3,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, mixed
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, mixed
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -30,7 +30,7 @@ maybe()::Vector{Union{Nothing, Number}} = Union{Nothing, Number}[nothing, 1]
 scaled(data::Vector{Int})::Vector{Integer} = Base.similar(data, Integer)
 
 """Values pair, typed by values."""
-pair(x::Float64)::Vector{Real} = [x, 2x]
+pair(x::Float64)::Vector{Float64} = [x, 2x]
 
 """Count of positive values, from list kept in method."""
 function positives(values::Vector{Int})::Int
@@ -39,7 +39,14 @@ function positives(values::Vector{Int})::Int
 end
 
 """Halves of `keys`, by key."""
-halves(keys::Vector{Int})::Dict{Int, Real} = Dict(key => key / 2 for key in keys)
+halves(keys::Vector{Int})::Dict{Int, Float64} = Dict(key => key / 2 for key in keys)
+
+"""Count of values and one more: write stores element type values give."""
+function extended(values::Vector{Int})::Int
+    out = [value for value in values]
+    push!(out, 0)
+    return length(out)
+end
 
 """List whose later write stores other type: fix stays manual."""
 function mixed(x::Int)::Vector{Real}

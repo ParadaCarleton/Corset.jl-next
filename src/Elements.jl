@@ -23,7 +23,7 @@ const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, fir
 Construction at statement `index`: container type it declares, values when built, types that later writes store, and
 whether container escapes.
 """
-const Built = @NamedTuple{index::Int, declared::Type, contents::Contents.Type, written::Vector{Type}, escapes::Bool}
+const Built = @NamedTuple{index::Int, declared::Type, contents::Contents.Type, written::Vector{Type}, converted::Vector{Type}, escapes::Bool}
 
 """Container type that construction declares, and values it holds when built."""
 const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
@@ -41,8 +41,8 @@ function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, paramet
         construction = contents!(edges, call, code, parameters, index)
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
-        (; written, escapes) = writes!(edges, code, parameters, index, uses)
-        push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, escapes = escapes))
+        (; written, converted, escapes) = writes!(edges, code, parameters, index, uses)
+        push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, converted = converted, escapes = escapes))
     end
     return found
 end
@@ -73,11 +73,23 @@ function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), argum
 end
 
 """Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof."""
-function base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
-    types = Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args]
+base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool =
+    base_methods(Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+
+"""Whether all known dispatch of call with callee and argument `types` uses Base or Core methods."""
+function base_methods(types::AbstractVector{Any})::Bool
     matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
     return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
+end
+
+"""
+Values of construction without element type: call of `callee` on argument `types`. `Overloaded` when package method
+can take call, since its result need not match inferred container. Add dependencies to `edges`.
+"""
+function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{Type})::Contents.Type
+    base_methods(Any[Core.Typeof(callee); types]) || return Contents.Overloaded()
+    return Contents.Untyped(returned!(edges, callee, types))
 end
 
 """
@@ -95,13 +107,13 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
         allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
-        return (declared = Vector{element}, contents = Contents.Untyped(returned!(edges, Base.vect, values)))
+        return (declared = Vector{element}, contents = untyped!(edges, Base.vect, values))
     end
     if callee === collect && !isnothing(element) && length(call.args) == 3
         base_dispatch(call, code, parameters) || return nothing
         declared = statement_type(code, index)
         declared isa DataType && declared <: Array{element} || return nothing
-        return (declared = declared, contents = Contents.Untyped(returned!(edges, collect, Type[argument(3)])))
+        return (declared = declared, contents = untyped!(edges, collect, Type[argument(3)]))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
@@ -109,7 +121,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     base_dispatch(call, code, parameters) || return nothing
     (length(call.args) == 1 || argument(2) === UndefInitializer) && return (declared = callee, contents = Contents.Empty())
     values = Type[argument(position) for position in 2:length(call.args)]
-    return (declared = callee, contents = Contents.Untyped(returned!(edges, untyped_constructor(callee, held), values)))
+    return (declared = callee, contents = untyped!(edges, untyped_constructor(callee, held), values))
 end
 
 """Statements reading each SSA value or slot, and assignment count of each slot."""
@@ -174,15 +186,16 @@ end
 Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
+`converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
 """
-function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, escapes::Bool}
-    written = Type[]
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool}
+    written, converted = Type[], Type[]
     held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
     users = Set{Int}(uses.value_users[index])
     statement = code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
-        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, escapes = true)
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, converted = converted, escapes = true)
         push!(held, slot)
         for position in uses.slot_users[slot.id]
             if code.code[position] === slot
@@ -203,7 +216,11 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             continue
         end
         callee = constant(call.args[1], code, parameters)
-        if callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
+        if callee === convert && length(call.args) == 3 && tracked(call.args[3]) && !tracked(call.args[2])
+            target = constant(call.args[2], code, parameters)
+            push!(converted, target isa Type ? target : Any)
+            escapes = true
+        elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch(call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
             else
@@ -214,7 +231,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             escapes = true
         end
     end
-    return (; written, escapes)
+    return (; written, converted, escapes)
 end
 
 end

@@ -81,10 +81,10 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:32:34
+  --> src/AbstractElementPositive.jl:32:37
    |
-32 | pair(x::Float64)::Vector{Real} = Real[x, 2x]
-   |                                  ^^^^ abstract element type
+32 | pair(x::Float64)::Vector{Float64} = Real[x, 2x]
+   |                                     ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: drop element type: values give concrete one   [likely]
@@ -101,19 +101,29 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:41:56
+  --> src/AbstractElementPositive.jl:41:59
    |
-41 | halves(keys::Vector{Int})::Dict{Int, Real} = Dict{Int, Real}(key => key / 2 for key in keys)
-   |                                                        ^^^^ abstract element type
+41 | halves(keys::Vector{Int})::Dict{Int, Float64} = Dict{Int, Real}(key => key / 2 for key in keys)
+   |                                                           ^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type: values give concrete one   [likely]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementPositive.jl:45:11
+   |
+45 |     out = Integer[value for value in values]
+   |           ^^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: drop element type: values give concrete one   [likely]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:45:11
+  --> src/AbstractElementPositive.jl:52:11
    |
-45 |     out = Real[x]
+52 |     out = Real[x]
    |           ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read

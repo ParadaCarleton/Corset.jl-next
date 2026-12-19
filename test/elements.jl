@@ -122,6 +122,11 @@ module ElementCases
     struct CustomIndex{T} end
     Base.getindex(::Type{CustomIndex}, number::Int) = string(number)
     indexed(number) = CustomIndex[number]
+    abstract type Item end
+    struct Sample <: Item end
+    Base.vect(::Sample...) = Sample[]
+    listed(sample::Sample) = Item[sample]
+    annotated(x::Int)::Vector{Integer} = Integer[x]
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -259,4 +264,17 @@ end
     code = first(only(code_typed(ElementCases.literal, Tuple{Int}; optimize = false)))
     call = Expr(:call, tuple, 1, Expr(:call, sin, 2))
     @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1))
+end
+
+@testset "package method of untyped construction gives overloaded contents" begin
+    listed = only(built(ElementCases.listed, Tuple{ElementCases.Sample}))
+    @test isa_variant(listed.contents, Contents.Overloaded)
+    @test listed.declared == Vector{ElementCases.Item}
+end
+
+@testset "result annotation records conversion target" begin
+    annotated = only(built(ElementCases.annotated, Tuple{Int}))
+    @test annotated.converted == [Vector{Integer}]
+    @test annotated.escapes
+    @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
 end

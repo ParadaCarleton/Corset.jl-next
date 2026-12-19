@@ -28,8 +28,9 @@ tuple of such types pass. Code outside method bodies passes.
 ## Fix
 Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
-`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `likely`
-for one that escapes. Empty container, literal of mixed value types and other sites stay `manual`.
+`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method without
+writes; else `likely`. Container that result annotation converts to other type stays `manual`: fix would add copy.
+Empty container, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
 
@@ -192,17 +193,19 @@ function facts_by_span(inference::InferenceFacts)::Dict{Span, Vector{ElementValu
     return found
 end
 
-"""Whether `fact` lets construction drop element type: values give type that `fits`; empty and promoting contents do not."""
+"""Whether `fact` lets construction drop element type: values give type that `fits`; other contents do not."""
 typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
     Contents.Untyped(untyped) => fits(untyped, fact)
     Contents.Empty() => false
     Contents.Promoting() => false
+    Contents.Overloaded() => false
 end
 
 """
 Whether `untyped` type of values can replace declared container type of `fact`.
 Container name and parameters outside held types must match. Each held type must be `settled` and subtype its declared type.
-Each later write must store its element type.
+Each later write must store its element type. Each `convert` of container must keep it: conversion to declared type
+would copy it back.
 """
 function fits(untyped::Type, fact::ElementValues)::Bool
     declared = fact.declared
@@ -211,7 +214,8 @@ function fits(untyped::Type, fact::ElementValues)::Bool
     all(position -> Facts.settled(untyped.parameters[position]) && untyped.parameters[position] <: declared.parameters[position], 1:held) || return false
     untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] || return false
     element = held == 1 ? untyped.parameters[1] : Pair{untyped.parameters[1], untyped.parameters[2]}
-    return all(written -> written <: element, fact.written)
+    all(written -> written <: element, fact.written) || return false
+    return all(target -> untyped <: target, fact.converted)
 end
 
 """
@@ -235,13 +239,14 @@ end
 
 """
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
-unit (`typed_by_values`). `safe` when container stays in method, `likely` when it escapes. Else `manual`.
+unit (`typed_by_values`). `safe` when container stays in method and unit writes nothing into it. Write types come from
+stand-in units, and escape lets callers write: either gives `likely`. Else `manual`.
 """
 function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
     (isempty(facts) || !all(typed_by_values, facts) || !allequal(fact.declared for fact in facts)) && return manual_fix(MANUAL)
     edit = drop_edit(scope, file, node, first(facts).declared::DataType)
     isnothing(edit) && return manual_fix(MANUAL)
-    tier = any(fact -> fact.escapes, facts) ? Tier.likely : Tier.safe
+    tier = any(fact -> fact.escapes || !isempty(fact.written), facts) ? Tier.likely : Tier.safe
     return Fix("drop element type: values give concrete one", [edit], tier)
 end
 
