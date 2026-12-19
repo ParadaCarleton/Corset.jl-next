@@ -399,7 +399,9 @@ aliased(values::Vector{ComplexF64})::Int = length(values)
     method.source = nothing
     @test claims!(run, method)
     # Callee without inferred code counts as untrusted. Search that finds none marks instances it visited; other edges skip.
-    @test reaches_untrusted!(run, Any[Base.method_instance(never_called, (Int,))])
+    missing = Base.method_instance(never_called, (Int,))
+    @test reaches_untrusted!(run, Any[missing])
+    @test reaches_untrusted!(run, [missing])
     plus = Base.method_instance(+, (Int, Int))
     @test !reaches_untrusted!(run, Any[1, Int, plus]) && plus in run.trusted && !reaches_untrusted!(run, Core.svec(plus))
 end
