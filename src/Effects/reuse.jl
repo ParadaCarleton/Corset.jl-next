@@ -283,16 +283,13 @@ function joint_starts!(found::AbstractVector{IteratorEvent}, counts::AbstractDic
 end
 
 """
-Operands of `zip` or `Iterators.product` call that IR `operand` of `walk` is, after `π` nodes; none for other value.
-`zip()` iterates nothing, as value of other call with no stateful iterator does.
+Operands of direct `zip` or `Iterators.product` call behind IR `operand` in `walk`. Empty call has no operand to track.
 """
 function joint_operands(walk::Walk, @nospecialize(operand::Any))::Union{Tuple{}, Vector{Any}}
-    root = underlying(walk, operand)
-    root isa Core.SSAValue || return ()
-    statement = walk.ir.stmts[root.id][:stmt]
-    (statement isa Expr && statement.head === :call) || return ()
-    callee, operands = call_parts(walk, statement)
-    return callee in JOINT_FUNCTIONS && !isnothing(operands) ? operands : ()
+    call = call_of(walk, operand)
+    isnothing(call) && return ()
+    callee, operands = something(call)
+    return callee in JOINT_FUNCTIONS ? operands : ()
 end
 
 """
