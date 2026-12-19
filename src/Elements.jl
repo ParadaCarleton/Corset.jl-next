@@ -256,6 +256,9 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
                     isnothing(narrowed) || (overloaded = true)
                 else
                     narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                    if callee === getindex && typeintersect(statement_type(code, position), AbstractArray) !== Union{}
+                        escapes = true
+                    end
                 end
             end
         else

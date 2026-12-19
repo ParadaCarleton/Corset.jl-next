@@ -138,6 +138,7 @@ module ElementCases
     struct Entry <: Record end
     Base.length(::Vector{Record}) = 0
     counted_records() = length(Record[Entry()])
+    sliced(x::Int) = Real[x][:]
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -310,4 +311,10 @@ end
     record = only(built(ElementCases.counted_records, Tuple{}))
     @test isa_variant(record.contents, Contents.Overloaded)
     @test record.escapes
+end
+
+@testset "slice of narrowed container can expose its element type" begin
+    sliced = only(built(ElementCases.sliced, Tuple{Int}))
+    @test isa_variant(sliced.contents, Contents.Untyped)
+    @test sliced.escapes
 end
