@@ -153,7 +153,7 @@ function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index
     summary.cut && (flow.cut = true)
     flow.settled || apply_stores!(flow, site, summary, task)
     if defers && deferred(arguments)
-        defer!(flow, index, (variant, arguments))
+        defer!(flow, index, (variant = variant, arguments = arguments))
     else
         flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduler_access(flow, method, operands))
         # Most calls have no callback: only calls with one make set of resolved records.
@@ -173,6 +173,11 @@ function scheduler_access(flow::Flow, method::Method, operands::AbstractVector{O
     return !isnothing(field) && scheduler_field(operand_type(flow.ir, operands[2]), something(field))
 end
 
+"""Record of `callback` at call `site`: its variant, and caller targets of each callback parameter (`map_nodes!`)."""
+function callback_record!(flow::Flow, site::CallSite, callback::Callback)::Deferred
+    return (variant = callback.variant, arguments = Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
+end
+
 """
 Callback records of callee `summary` at `site`: record waits again when `defers` and callable still holds caller object,
 else resolves here into `writes` and `reads`. `seen` holds records resolved at site. Every round resolves records, so
@@ -181,8 +186,8 @@ empties them first.
 """
 function apply_callbacks!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
     for callback in summary.callbacks
-        record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
-        if defers && deferred(last(record))
+        record = callback_record!(flow, site, callback)
+        if defers && deferred(record.arguments)
             defer!(flow, site.index, record)
         else
             resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
@@ -250,7 +255,7 @@ that kept record took `closed_world` of variant already (`apply!`). Record keeps
 function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, record::Deferred, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
     record in seen && return nothing
     push!(seen, record)
-    variant, arguments = record
+    (; variant, arguments) = record
     summary = summary!(callees, variant)
     # Draw paths read drawing callbacks of settled round only (`draw_paths!`).
     if flow.settled && summary.rng.draws
@@ -265,7 +270,7 @@ end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""
 function defer!(flow::Flow, index::Integer, record::Deferred)::Nothing
-    push!(get!(Vector{Deferred}, flow.callbacks, index), (first(record), map(copy, last(record))))
+    push!(get!(Vector{Deferred}, flow.callbacks, index), (variant = record.variant, arguments = map(copy, record.arguments)))
     return nothing
 end
 
