@@ -135,8 +135,8 @@ function choice_claims(claims::AbstractVector{Claims})::Claims
 end
 
 """
-Claims of IR statement during index proof. `Pending` means proof has yet to compute claims.
-Meet ignores `Pending` inputs. `Computed` can hold an empty claim set.
+Claims of IR statement during index proof: `Pending` before proof computes any input of it, else `Computed`, which
+can hold no claim. Meet with `Pending` keeps other side.
 """
 @data ClaimState begin
     Pending()
@@ -408,7 +408,7 @@ const ROUNDS = 16
 """Blind spot cause when index claims keep changing past propagation limit."""
 const INDEX_CLAIM_LIMIT = "index claims did not converge"
 
-"""Propagate `proof` claims. Return whether they settled before round limit."""
+"""Propagate `proof` claims for up to `ROUNDS` rounds; whether they settled."""
 function settle_claims!(proof::Proof)::Bool
     for _ in 1:ROUNDS
         changed = false
@@ -423,11 +423,11 @@ function settle_claims!(proof::Proof)::Bool
 end
 
 """
-Index facts for unit `walk` of `method_site` with offset stand-ins (`types.md`, Index proof).
-Facts record unproven offset indices, index argument contracts, and package calls that pass offset arrays.
-`lines` maps IR statements to source statements. `spans` gives their source spans.
-Record first unproven index of each indexing call. Merge reads and writes of one element (`one_per_element`). Skip compiler-inserted calls.
-Report blind spots from claim propagation and `index_contracts`.
+Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof): unproven indices
+into arrays with offset axes, contracts of index arguments, and package calls that pass arrays with offset axes.
+`lines` gives source statement of each IR statement, `spans` span of each source statement. One unproven fact per
+indexing call: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
+inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and `index_contracts`.
 """
 function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
     Base.require_one_based_indexing(lines, spans)

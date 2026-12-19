@@ -1,10 +1,10 @@
 # Lowered-code prefilter of offset inference: lowered calls that pass stand-in array or index. Typed code can miss them.
 
 """
-Whether lowered code passes array stand-in to an open call or function of `modules`, including extensions to other functions.
-Resolve array and callee aliases in `aliases`. Read argument types from `signature`.
+Whether lowered `calls` pass array stand-in to open callee, function of `modules`, or function they add method to.
+`aliases` (`lowered_aliases`) resolve array and callee aliases. `signature` gives argument types.
 """
-function lowered_passes(aliases::AbstractDict, calls::AbstractVector{Expr}, arguments::Integer, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
+function lowered_passes(aliases::AbstractDict{Any, <:AbstractSet{Any}}, calls::AbstractVector{Expr}, arguments::Integer, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     parameters = (Base.unwrap_unionall(signature)::DataType).parameters
     arrays = Set{Any}(Core.SlotNumber(position) for position in eachindex(parameters) if array_stand_in_type(parameters[position]))
     isempty(arrays) && return false
@@ -20,9 +20,9 @@ function lowered_passes(aliases::AbstractDict, calls::AbstractVector{Expr}, argu
 end
 
 """
-Globals and slots reachable from each slot or SSA value in lowered `code`.
-Follow slot assignments and reads to find function and array aliases. Call results hold operand slots because they can keep their axes.
-Repeat until all sets settle to include aliases from loops.
+Globals and slots that each slot or SSA value of lowered `code` can hold: function alias (`g = getindex`) and array
+alias (`ys = xs`) through slot assignments and reads. Call result holds slots of its operands: it can keep their axes
+(`copy(xs)`). Rounds run until no set grows, so loops count.
 """
 function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
     aliases = Dict{Any, Set{Any}}()
@@ -106,8 +106,9 @@ function package_function(@nospecialize(callee::Any), modules::AbstractSet{Modul
 end
 
 """
-Whether lowered code of `method` calls indexing function or passes array stand-in to open or package call.
-Inference with one-based stand-in can drop an indexing branch. Reuse alias analysis for both checks.
+Whether lowered code of `method` calls indexing function (`INDEXING`) or passes array stand-in to open or package call
+(`lowered_passes`). Typed code can miss both: inference with one-based stand-in drops branch on `firstindex(x) == 1`.
+Both checks share one alias analysis.
 """
 function lowered_reaches(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     # Method without source (built from `CodeInfo`) can index: infer again.
