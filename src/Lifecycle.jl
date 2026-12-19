@@ -2,7 +2,7 @@
 module Lifecycle
 
 using AutoHashEquals: @auto_hash_equals
-using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, OpenLoad, PackageFacts, Rebind, Span, StructSite, argument_type, tuple_parameters, type_key
+using ..Facts: AllocationKind, ArrayEvent, ArrayEventKind, ArrayLife, Dimensions, ArrayPath, BlindSpot, Coverage, FieldKey, LifecycleFacts, MethodArrays, MethodSite, OpenLoad, PackageFacts, Rebind, Span, StructSite, argument_type, tuple_parameters, type_key
 using ..Effects: HOLD_DEPTH, UnitEffects, can_hold
 
 """Blind spot cause of array in generated method: units lower other code, so no statement names one array over them."""
@@ -78,7 +78,7 @@ function merged_array(units::AbstractVector{ArrayLife})::ArrayLife
         events[key] = ArrayEvent(event.span, event.kind, event.coverage, event.indices, ArrayPath.branch, event.callee, event.position, event.operator, event.view, event.order)
     end
     ordered = sort!(collect(values(events)); by = event -> (event.order, event.span.first_byte, event.span.last_byte, Int(event.kind)))
-    dimensions = allequal(unit.dimensions for unit in units) ? first(units).dimensions : nothing
+    dimensions = allequal(unit.dimensions for unit in units) ? first(units).dimensions : Dimensions.Unknown()
     return ArrayLife(first(units).site, first(units).statement, first(units).kind, first(units).field, dimensions, ordered, merged_rebind(Union{Nothing, Rebind}[unit.rebind for unit in units]))
 end
 

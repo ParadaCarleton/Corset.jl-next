@@ -852,9 +852,24 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         @test_throws ConfigError Config.ban(Config.BanTable(; pattern, name, reason))
     end
     @test_throws "banned name \"(\": PCRE compilation error" Config.ban(Config.BanTable(; name = "(", reason = "r"))
-    project, local_bans = Config.Table(; banned = [Config.BanTable(; name = "a", reason = "r")]), Config.Table(; banned = Config.BanTable[])
-    @test isempty(Config.overlay(project, local_bans).banned) && length(Config.overlay(project, Config.Table()).banned) == 1
+    # Tables that omit `levels` and `banned` get own collections.
+    first_table, second_table = Config.parse_table(Dict{String, Any}(), "first.toml"), Config.parse_table(Dict{String, Any}(), "second.toml")
+    @test first_table.banned !== second_table.banned
+    @test first_table.levels !== second_table.levels
+    initial = Base.ImmutableDict{String, Any}("kind", "library")
+    overridden = Base.ImmutableDict(initial, "kind" => "script")
+    @test Config.parse_table(overridden, "settings.toml").kind == "script"
     mktempdir(@__DIR__; prefix = ".jl_") do directory
+        # LocalPreferences.toml merges as in Preferences.jl: `levels` name by name, `banned` list whole.
+        write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nlevels = { b = \"deny\" }\n")
+        @test length(Config.project_table(directory).banned) == 1
+        @test Config.project_table(directory).levels == Dict("a" => "warn", "b" => "deny")
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = []\n")
+        @test isempty(Config.project_table(directory).banned)
+        # Error in one file names that file.
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nkind = 1\n")
+        @test_throws "LocalPreferences.toml: " Config.project_table(directory)
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = [{ name = \"x\", reason = \"r\", group = \"correctness\" }]\n")
         @test_throws ConfigError Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",))
         # PrecompileTools switch shares table: config reads past it.

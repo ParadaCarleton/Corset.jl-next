@@ -1,7 +1,6 @@
 # Name tier walk over one unit (`effects.md`, Name trust): roots, writes, reads and call facts.
 
 using ..StandIns: StandIns
-using Moshi.Data: isa_variant
 
 """
 Caller-visible places one IR value can be or lie beneath (`places`), places stored inside it (`inner`: fresh object
@@ -147,16 +146,21 @@ end
 """Constant that IR `operand` holds in `walk`, or `nothing` when not constant (`constant`)."""
 constant_value(walk::Walk, @nospecialize(operand::Any))::Any = (found = constant(walk.ir, operand); isnothing(found) ? nothing : something(found))
 
+"""Function that call `call` calls, splatted call included; `nothing` when inference does not know callee."""
+called_function(walk::Walk, call::Expr)::Any = called(walk.ir, call, walk.ir.sptypes)
+
+"""Callee and positional operands of call with known operand positions."""
+const CallParts = @NamedTuple{callee::Any, operands::Vector{Any}}
+
 """
-Called function and its operands of call `call`: keyword call drops keyword tuple; splatted call (`_apply_iterate`)
-gives `nothing` operands, since splat hides positions. `nothing` function when inference does not know callee.
+Called function and positional operands of `call`. Keyword call drops keyword tuple.
+Splat hides operand positions, so result is `nothing`.
 """
-function call_parts(walk::Walk, call::Expr)::Tuple{Any, Union{Nothing, Vector{Any}}}
-    callee = called(walk.ir, call, walk.ir.sptypes)
+function call_parts(walk::Walk, call::Expr)::Union{Nothing, CallParts}
     head = constant_value(walk, call.args[1])
-    head === Core._apply_iterate && return callee, nothing
-    head === Core.kwcall && return callee, call.args[4:end]
-    return callee, call.args[2:end]
+    head === Core._apply_iterate && return nothing
+    operands = head === Core.kwcall ? call.args[4:end] : call.args[2:end]
+    return CallParts((called_function(walk, call), operands))
 end
 
 """Step that constant field operand `field` names: field name, tuple position, or `nothing` when not constant."""
@@ -261,8 +265,9 @@ Value of call `call` with result of `type`: type assertion gives operand, field 
 iteration and element functions give elements, constructors hold operands, others give fresh object.
 """
 function call_value(walk::Walk, call::Expr, @nospecialize(type::Any))::Value
-    callee, operands = call_parts(walk, call)
-    isnothing(operands) && return fresh_value(Set{Place.Type}(), true)
+    parts = call_parts(walk, call)
+    isnothing(parts) && return fresh_value(Set{Place.Type}(), true)
+    (; callee, operands) = parts
     # Constructor without operands builds new object that holds nothing (`IOBuffer()`).
     isempty(operands) && return fresh_value(Set{Place.Type}(), !(callee isa Type))
     # Array literal: `[a, b]` (`vect`), or `T[a, b]` (element type operand, then elements).
@@ -430,8 +435,10 @@ function store_target(walk::Walk, index::Integer)::Union{Nothing, Tuple{Any, Val
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands)) && return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
+    isempty(operands) && return nothing
     position = callee in STORE_BUILTINS ? 1 : bang_function(callee) ? written_position(walk, callee, operands) : nothing
     isnothing(position) && return nothing
     return operands[position], holding_value(walk, Any[operand for (other, operand) in enumerate(operands) if other != position])
@@ -663,8 +670,9 @@ Events of call `call`, statement `index` (`effects.md`, Writes, sources 1 to 3, 
 package closures it invokes. Call that compiler proves `effect_free` invokes no closure that writes caller state.
 """
 function call_events(walk::Walk, call::Expr, index::Integer)::Tuple{Vector{Event}, Vector{ClosureWrite}}
-    callee, operands = call_parts(walk, call)
-    isnothing(operands) && return splat_events(walk, callee, call), ClosureWrite[]
+    parts = call_parts(walk, call)
+    isnothing(parts) && return splat_events(walk, called_function(walk, call), call), ClosureWrite[]
+    (; callee, operands) = parts
     found = Event[]
     if callee in STORE_BUILTINS
         append!(found, value_events(walk, operand_value(walk, operands[1]), EffectKind.memory, true, false))
@@ -772,7 +780,7 @@ function consumed_events!(seen::AbstractSet{Any}, walk::Walk, @nospecialize(oper
     push!(seen, key)
     parts = joint_operands(walk, operand)
     # Positions: generator closure over part would compile once per part type.
-    isnothing(parts) || return Event[event for position in eachindex(parts) for event in consumed_events!(seen, walk, parts[position])]
+    isempty(parts) || return Event[event for position in eachindex(parts) for event in consumed_events!(seen, walk, parts[position])]
     stateful_iterator(operand_type(walk, operand)) || return Event[]
     return value_events(walk, operand_value(walk, operand), EffectKind.memory, true, true)
 end
@@ -869,7 +877,7 @@ done_missing(walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
 function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
-    found = if isnothing(parts)
+    found = if isempty(parts)
         missing_result(Base.infer_return_type(Base.isdone, Tuple{type}; world = walk.world, interp = Interpreter(walk.world)))  # corset: allow inference-dependent -- wide result gives `possible`
     else
         answers = Union{Nothing, Confidence.T}[done_missing!(memo, walk, part) for part in parts]
@@ -879,10 +887,13 @@ function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Wa
     return found
 end
 
-"""Part types of `zip` or product type; `nothing` for other type. Open part tuple gives one `Any` part."""
-function joint_parts(@nospecialize(type::Any))::Union{Nothing, Vector{Any}}
-    type isa Type || return nothing
-    type !== Union{} && type <: Union{Iterators.Zip, Iterators.ProductIterator} || return nothing
+"""
+Part types of `zip` or product type; none for other type. Open part tuple gives one `Any` part. `zip()` type has no
+part, and inferred `isdone` of it gives no `missing`, as no part does.
+"""
+function joint_parts(@nospecialize(type::Any))::Union{Tuple{}, Vector{Any}}
+    type isa Type || return ()
+    type !== Union{} && type <: Union{Iterators.Zip, Iterators.ProductIterator} || return ()
     parts = type isa DataType ? only(type.parameters) : Any
     return parts isa DataType && parts <: Tuple && !any(Base.isvarargtype, parts.parameters) ? Any[parts.parameters...] : Any[Any]
 end

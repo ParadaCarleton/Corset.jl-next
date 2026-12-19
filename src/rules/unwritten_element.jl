@@ -41,9 +41,26 @@ const NAME = Symbol("unwritten-element")
 """Event kinds after which uses of array stay unseen."""
 const UNSEEN = (ArrayEventKind.escape, ArrayEventKind.resize, ArrayEventKind.joined)
 
-"""Whether element writes `elements` cover every element of vector with constant `dimensions` (`nothing`: unknown)."""
-every_element(elements::AbstractSet{<:AbstractVector{<:Integer}}, dimensions::Union{Nothing, AbstractVector{<:Integer}})::Bool =
-    !isnothing(dimensions) && length(dimensions) == 1 && all(index -> [index] in elements, 1:only(dimensions))
+"""Whether writes `elements` cover every element of array with constant `dimensions`."""
+function every_element(elements::AbstractSet{<:AbstractVector{<:Integer}}, dimensions::Dimensions.Type)::Bool
+    return @match dimensions begin
+        Dimensions.Constant(sizes) => covers(elements, sizes)
+        Dimensions.Unknown() => false
+    end
+end
+
+"""Whether writes `elements` cover array of `sizes`. Linear and Cartesian subscripts of one element count once."""
+function covers(elements::AbstractSet{<:AbstractVector{<:Integer}}, sizes::AbstractVector{<:Integer})::Bool
+    indices = LinearIndices(Tuple(sizes))
+    count = length(indices)
+    length(elements) >= count || return false
+    written = Set{Int}()
+    for subscripts in elements
+        checkbounds(Bool, indices, subscripts...) || continue
+        push!(written, indices[subscripts...])
+    end
+    return length(written) == count
+end
 
 """
 First read of `undef` `array` that no earlier write covers, with confidence; `nothing` when none. Only `sure` direct
@@ -77,7 +94,7 @@ Whole read of filled `array` of constant size after `sure` element writes cover 
 write comes first, or when uses stay unseen.
 """
 function placeholder_read(array::ArrayLife)::Union{Nothing, ArrayEvent}
-    (array.kind == AllocationKind.filled && !isnothing(array.dimensions)) || return nothing
+    (array.kind == AllocationKind.filled && array.dimensions != Dimensions.Unknown()) || return nothing
     elements = Set{Vector{Int}}()
     for event in array.events
         event.kind in UNSEEN && return nothing

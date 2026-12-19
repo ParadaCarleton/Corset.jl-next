@@ -5,8 +5,10 @@ include("helpers.jl")
 using Corset: Corset
 using Corset.Cache: Cache
 using Corset.Config: Flags
+using Moshi.Data: isa_variant
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
+using TOML: TOML
 using Random: RandomDevice
 using Serialization: serialize
 
@@ -262,6 +264,11 @@ Core.eval(
             write_files(developed, "src/Developed.jl" => "module Developed f() = 1 end\n")
             edited = contents()
             @test edited[1] == original[1] && edited[2] != original[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"1.0.0\"\n")
+            julia_project = Cache.package_content(ids[2], SubString(developed), [depot])
+            @test julia_project == contents()[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"2.0.0\"\n")
+            @test contents()[2] != julia_project
             # Preferences of package count too.
             write_files(environment, "Project.toml" => "[deps]\nDeveloped = \"$(ids[2].uuid)\"\n\n[preferences.Developed]\nmode = \"fast\"\n")
             push!(LOAD_PATH, environment)
@@ -289,11 +296,19 @@ Core.eval(
     end
 
     @testset "owner texts" begin
-        texts(mod::Module)::Union{Nothing, Vector{String}} = Cache.owner_texts!(IdDict{Module, Union{Nothing, Vector{String}}}(), mod, DEPOT_PATH)
+        texts(mod::Module)::Cache.OwnerTexts.Type = Cache.owner_texts!(IdDict{Module, Cache.OwnerTexts.Type}(), mod, DEPOT_PATH)
         # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
-        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == String[] && isnothing(texts(Main))
+        for mod in (Base, Core, Base.Iterators, Base.Compiler, Base.Compiler.EscapeAnalysis)
+            outcome = texts(mod)
+            @test isa_variant(outcome, Cache.OwnerTexts.Known)
+            @test isempty(outcome.texts)
+        end
+        @test isa_variant(texts(Main), Cache.OwnerTexts.Untracked)
+        memo = Dict{Module, Cache.OwnerTexts.Type}()
+        @test isa_variant(Cache.owner_texts!(memo, Main, DEPOT_PATH), Cache.OwnerTexts.Untracked)
+        @test isa_variant(memo[Main], Cache.OwnerTexts.Untracked)
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
-        own = something(texts(Corset))
+        own = texts(Corset).texts
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             uuids = Dict(name => Base.UUID(rand(RandomDevice(), UInt128)) for name in ["Lib", "User", "Host", "Trigger", "Absent", "Fresh"])
@@ -302,7 +317,12 @@ Core.eval(
             write_files(roots["Lib"], "Project.toml" => project("Lib"), "src/Lib.jl" => "module Lib\nf(x) = x\nend\n")
             # Dependency that never loads adds no text.
             deps = "\n[deps]\nLib = \"$(uuids["Lib"])\"\nAbsent = \"$(uuids["Absent"])\"\n"
-            write_files(roots["User"], "Project.toml" => project("User", deps), "src/User.jl" => "module User\nusing Lib: Lib\nend\n")
+            write_files(
+                roots["User"], "JuliaProject.toml" => project("User", deps), "Project.toml" => project("User"),
+                "src/User.jl" => "module User\nusing Lib: Lib\nend\n",
+            )
+            @test Set(Cache.dependency_ids(SubString(joinpath(roots["User"], "JuliaProject.toml")))) ==
+                Set([Base.PkgId(uuids["Lib"], "Lib"), Base.PkgId(uuids["Absent"], "Absent")])
             extension = "\n[weakdeps]\nTrigger = \"$(uuids["Trigger"])\"\n\n[extensions]\nHostTriggerExt = \"Trigger\"\n"
             write_files(roots["Host"], "Project.toml" => project("Host", extension), "src/Host.jl" => "module Host\nf(x) = 1\nend\n")
             write_files(roots["Host"], "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n")
@@ -316,18 +336,28 @@ Core.eval(
             finally
                 filter!(path -> !startswith(path, scratch), LOAD_PATH)
             end
-            lib, user = texts(loaded["Lib"]), texts(loaded["User"])
+            lib, user = texts(loaded["Lib"]).texts, texts(loaded["User"]).texts
             @test length(lib) == 1 && startswith(only(lib), "Lib ") && sort!([lib; filter(startswith("User "), user)]) == user
+            # Failed dependency read leaves both roots available for retry.
+            retry = IdDict{Module, Cache.OwnerTexts.Type}()
+            write_files(roots["Lib"], "Project.toml" => "[deps\n")
+            @test_throws TOML.ParserError Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH)
+            @test !haskey(retry, loaded["User"])
+            @test !haskey(retry, loaded["Lib"])
+            write_files(roots["Lib"], "Project.toml" => project("Lib"))
+            @test Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH).texts == user
             # Extension depends on its parent and trigger, and has no own text.
             hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
-            @test texts(hosted) == sort!([texts(loaded["Host"]); texts(loaded["Trigger"])])
+            @test texts(hosted).texts == sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
             # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
-            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath) && isnothing(texts(loaded["Fresh"]))
+            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath)
+            @test isa_variant(texts(loaded["Fresh"]), Cache.OwnerTexts.Untracked)
             # Root without project file or gone from disk has no texts, nor has package that depends on it.
             rm(joinpath(roots["Lib"], "Project.toml"))
-            @test isnothing(texts(loaded["Lib"])) && isnothing(texts(loaded["User"]))
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
+            @test isa_variant(texts(loaded["User"]), Cache.OwnerTexts.Untracked)
             rm(roots["Lib"]; recursive = true)
-            @test isnothing(texts(loaded["Lib"]))
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
         end
     end
 
@@ -443,17 +473,17 @@ Core.eval(
         exact = Corset.Facts.Precision.exact
         Span(file::String, first_byte::Int, last_byte::Int) = Corset.Facts.Span(file, first_byte, last_byte, exact)
         frame, inside, owned = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15), Cache.Owned(Set(["/x/a.jl", "/elsewhere/b.jl"]), "/x")
-        bytes = something(Cache.framed(Any[inside, inside => 1], frame, owned))
+        bytes = Cache.framed(Any[inside, inside => 1], frame, owned).bytes
         # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
         @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
         @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame, Cache.Roots()) == Any[inside, inside => 1]
         # Span before frame, past frame end, in other analyzed file or in other file below root cannot move with frame.
         outside = [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/elsewhere/b.jl", 12, 15), Span("/x/test/c.jl", 12, 15)]
-        @test all(span -> isnothing(Cache.framed([inside, span], frame, owned)), outside)
-        @test !isnothing(Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned))
+        @test all(span -> isa_variant(Cache.framed([inside, span], frame, owned), Cache.Framed.Outside), outside)
+        @test isa_variant(Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned), Cache.Framed.Kept)
         # Span in file outside run (dependency line) keeps its bytes at any frame: store key counts that file by content.
         dependency = Span("/dependency/c.jl", 5, 8)
-        kept = something(Cache.framed(Any[inside, dependency], frame, owned))
+        kept = Cache.framed(Any[inside, dependency], frame, owned).bytes
         @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), dependency]
         # Dependency file in depot names depot of read: same Manifest can load package from other depot.
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
@@ -463,7 +493,7 @@ Core.eval(
             saved = copy(DEPOT_PATH)
             try
                 pushfirst!(DEPOT_PATH, written)
-                portable = something(Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned))
+                portable = Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned).bytes
                 @test !occursin(written, String(copy(portable)))
                 DEPOT_PATH[1] = other
                 @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame, Cache.Roots()) == Any[Span(joinpath(other, relative), 1, 1)]

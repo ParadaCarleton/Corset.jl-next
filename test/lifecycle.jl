@@ -1,6 +1,6 @@
 using Test: @test, @test_throws, @testset
 using Corset: Corset
-using Corset.Facts: Facts, ArrayLife, AllocationKind, ArrayEventKind, Coverage, ArrayPath
+using Corset.Facts: Facts, ArrayLife, Dimensions, AllocationKind, ArrayEventKind, Coverage, ArrayPath
 using Corset.Inference: infer_package
 using Corset.Effects: Effects
 using Corset.Lifecycle: lifecycle_facts
@@ -49,9 +49,15 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     for (name, kind) in kinds
         @test only(arrays(name)).kind == kind
     end
-    @test only(arrays(:filled_constant)).dimensions == [3] && only(arrays(:filled_whole)).dimensions == [3]
-    @test only(arrays(:resized)).dimensions == [0] && isnothing(only(arrays(:similar_sum)).dimensions)
-    @test only(arrays(:tuple_size)).dimensions == [2, 3]
+    @test only(arrays(:filled_constant)).dimensions == Dimensions.Constant([3])
+    @test only(arrays(:filled_whole)).dimensions == Dimensions.Constant([3])
+    @test only(arrays(:resized)).dimensions == Dimensions.Constant([0])
+    @test only(arrays(:undef_read)).dimensions == Dimensions.Unknown()
+    # `similar(x)` copies size of `x`.
+    @test only(arrays(:similar_sum)).dimensions == Dimensions.Unknown()
+    @test only(arrays(:similar_scalar)).dimensions == Dimensions.Constant(Int[])
+    @test only(arrays(:tuple_size)).dimensions == Dimensions.Constant([2, 3])
+    @test only(arrays(:mixed_integer_size)).dimensions == Dimensions.Constant([2, 3])
     # Package call result is no allocation of caller; package method reports its own.
     @test !any(found -> found.site.method.name == :from_helper, FACTS.methods)
     # Generated method lowers other code per unit: its arrays are blind spot.
@@ -59,6 +65,17 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     @test [spot.cause for spot in FACTS.blind_spots] == fill(Corset.Lifecycle.GENERATED_ARRAY, 2)
     @test only_events(:helper) == [(ESCAPE, UNKNOWN, Int[], SURE, false)]
     @test all(found -> all(array -> issorted(event.order for event in array.events), found.arrays), FACTS.methods)
+end
+
+@testset "whole-array reads after element writes" begin
+    rule = Corset.Rules.UnwrittenElement
+    @test isnothing(rule.placeholder_read(only(arrays(:filled_matrix))))
+    @test isnothing(rule.unwritten_read(only(arrays(:written_scalar))))
+    @test !isnothing(rule.placeholder_read(only(arrays(:mixed_integer_size))))
+    # Linear and Cartesian spellings of first element leave second element unwritten.
+    @test !rule.every_element(Set([[1], [1, 1], [1, 2], [4]]), Dimensions.Constant([2, 2]))
+    @test !rule.every_element(Set([[1, 1], [2], [1, 2], [2, 3]]), Dimensions.Constant([2, 2]))
+    @test rule.every_element(Set{Vector{Int}}(), Dimensions.Constant([0]))
 end
 
 @testset "event kinds" begin
@@ -179,7 +196,7 @@ end
     event(path::ArrayPath.T)::Facts.ArrayEvent = Facts.ArrayEvent(span(5), READ, WHOLE, Int[], path, :sum, 1, nothing, false, 2)
     write = Facts.ArrayEvent(span(3), WRITE, ELEMENT, [1], SURE, :setindex!, 1, nothing, false, 1)
     life(dimensions::Vector{Int}, events::Vector{Facts.ArrayEvent}, rebind::Union{Nothing, Facts.Rebind})::ArrayLife =
-        ArrayLife(span(1), 1, AllocationKind.filled, nothing, dimensions, events, rebind)
+        ArrayLife(span(1), 1, AllocationKind.filled, nothing, Dimensions.Constant(dimensions), events, rebind)
     merged = Corset.Lifecycle.merged_array([life([2], [event(SURE)], Facts.Rebind(span(9), true, true, false)), life([3], [event(LOOP), write], Facts.Rebind(span(9), false, true, true))])
     # Each event once with its worst path, in statement order; event that one unit lacks is `branch` at best.
     @test events(merged) == [(WRITE, ELEMENT, [1], BRANCH, false), (READ, WHOLE, Int[], LOOP, false)]
@@ -191,10 +208,11 @@ end
     @test specializations(Corset, Base) == before
     @test events(merged_bare) == [(WRITE, ELEMENT, [2], SURE, false)]
     # Source statement tells apart allocations of one span, also when unit lacks one of them.
-    @test Corset.Lifecycle.array_key(life([2], [write], nothing)) != Corset.Lifecycle.array_key(ArrayLife(span(1), 2, AllocationKind.filled, nothing, [2], [write], nothing))
+    @test Corset.Lifecycle.array_key(life([2], [write], nothing)) != Corset.Lifecycle.array_key(ArrayLife(span(1), 2, AllocationKind.filled, nothing, Dimensions.Constant([2]), [write], nothing))
     # Dimensions only when units agree.
-    @test isnothing(merged.dimensions) && merged.rebind == Facts.Rebind(span(9), false, true, false)
-    @test Corset.Lifecycle.merged_array([life([2], [event(BRANCH)], nothing), life([2], [event(SURE)], nothing)]).dimensions == [2]
+    @test merged.dimensions == Dimensions.Unknown()
+    @test merged.rebind == Facts.Rebind(span(9), false, true, false)
+    @test Corset.Lifecycle.merged_array([life([2], [event(BRANCH)], nothing), life([2], [event(SURE)], nothing)]).dimensions == Dimensions.Constant([2])
     @test isnothing(Corset.Lifecycle.merged_rebind(Union{Nothing, Facts.Rebind}[Facts.Rebind(span(9), true, true, true), nothing]))
     @test isnothing(Corset.Lifecycle.merged_rebind(Union{Nothing, Facts.Rebind}[Facts.Rebind(span(9), true, true, true), Facts.Rebind(span(8), true, true, true)]))
 end
@@ -202,7 +220,7 @@ end
 @testset "field arrays" begin
     key(type::String, name::Union{Nothing, Symbol})::Facts.FieldKey = Facts.FieldKey("LifecycleCases.$type", name)
     loaded = only(arrays(:scratch_sum))
-    @test loaded.kind == AllocationKind.field && loaded.field == key("Work", :buffer) && isnothing(loaded.dimensions)
+    @test loaded.kind == AllocationKind.field && loaded.field == key("Work", :buffer) && loaded.dimensions == Dimensions.Unknown()
     @test events(loaded) == [(SHAPE, UNKNOWN, Int[], SURE, false), (WRITE, WHOLE, Int[], SURE, false), (WRITE, ELEMENT, [1], SURE, false), (WRITE, WHOLE, Int[], SURE, false), (READ, WHOLE, Int[], SURE, false)]
     # Position names field too; source of other extent writes unknown part.
     again = only(arrays(:scratch_again))

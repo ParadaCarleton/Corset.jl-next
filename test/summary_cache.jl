@@ -10,6 +10,7 @@ using Corset.Effects.Summaries:
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
     record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, loaded_callee!, WORK_LIMIT
 using EvilArrays: EvilArray
+using Moshi.Data: isa_variant
 using Moshi.Match: @match
 using Random: RandomDevice
 
@@ -29,8 +30,8 @@ end
 
 const CASES, FILES, PACKAGE = case_package()
 
-"""Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
-function inferred(saved::Union{Nothing, Vector{UInt8}})::Tuple{Inference.Units, Inference.StoreRuntime}
+"""Units and runtime for inference that needs records. Empty `saved` bytes start a fresh store."""
+function inferred(saved::AbstractVector{UInt8})::Tuple{Inference.Units, Inference.StoreRuntime}
     _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE)), nothing)
     return units, something(runtime)
 end
@@ -54,7 +55,7 @@ function mismatches(left::Vector{Union{Nothing, UnitVerdict}}, right::Vector{Uni
     return [(index, differing(x, y)) for (index, (x, y)) in enumerate(zip(left, right)) if repr(x) != repr(y)]
 end
 
-const UNITS, RUNTIME = inferred(nothing)
+const UNITS, RUNTIME = inferred(UInt8[])
 const FACTS, SPOTS, RECORDS, LIBRARY = cached_effects(PACKAGE, UNITS, NONE_STORED, nothing, Library())
 
 """`effects` stage run of every unit without library cache: name tier records with engine verdicts."""
@@ -297,6 +298,36 @@ end
         end
     end
 
+    @testset "empty stored parameters skip body scan" begin
+        corset_precompile(push!, Vector{Int}, Int)
+        instance = instance_of(push!, Vector{Int}, Int)
+        cold = start_run(nothing, Module[])
+        key = something(Summaries.instance_entry_key!(cold, cold.cache.closure, "parameters", instance))
+        listing = instance_key!(cold, instance)
+        bytes = serialized(LibraryEntry(Set{Int}(), Pair{Any, Bool}[]))
+        entry = Cache.Stamped(listing, bytes, 0.0)
+
+        hit = start_run(nothing, Module[], Library(Dict(key => entry)))
+        parameters = Summaries.variant_parameters!(hit, instance)
+        @test isempty(parameters)
+        @test key in hit.cache.hits
+        @test !haskey(hit.bodies, instance)
+
+        push!(parameters, 2)
+        another = start_run(nothing, Module[], hit.cache.library)
+        @test isempty(Summaries.variant_parameters!(another, instance))
+        @test key in another.cache.hits
+
+        miss = start_run(nothing, Module[], Library(Dict("other" => entry)))
+        @test Summaries.listed!(miss, instance)
+        ir = Summaries.CC.IRCode()
+        operands = Summaries.Operand.Type[Summaries.Operand.Value(Core.Argument(2)), Summaries.Operand.Value(QuoteNode(:field))]
+        outcome = Summaries.Outcome.Builtin(Core.getfield, operands)
+        miss.bodies[instance] = Summaries.Body(ir, Int[], nothing, Union{Nothing, Summaries.Outcome.Type}[outcome], [false], [false], false, false, true)
+        @test Summaries.variant_parameters!(miss, instance) == Set([2])
+        @test isempty(miss.cache.hits)
+    end
+
     @testset "portable entries" begin
         # Entry marks depot of RNG site file, so summary built under other depot reads file of local depot.
         mktempdir(@__DIR__; prefix = ".jl_") do depot
@@ -373,11 +404,11 @@ end
         lookup = MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
         frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
         owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
-        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
+        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame)
         @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in known_methods(fact.callee))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, owned)), lookup, frame), RECORDS, frames)
+        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame), RECORDS, frames)
         decode_all(lookup)
         # Warm decode allocates 7.1 MB on 1, 4 and 16 threads; bound keeps twice that.
         @test @allocated(decode_all(lookup)) < 14_000_000
@@ -413,12 +444,16 @@ end
         access, site = first(verdict.writes), Facts.DrawSite(Facts.Span("/dependency/Draws.jl", 40, 40, Facts.Precision.line), false)
         drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site, access.through); verdict.writes[2:end]]
         drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
-        loaded = unit_record!(something(record_bytes(drawn, frame, owned)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
+        loaded = unit_record!(record_bytes(drawn, frame, owned).bytes, lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
         @test first(something(loaded).writes).site == site
-        @test isnothing(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)))
+        @test isa_variant(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)), Cache.Framed.Outside)
     end
 
     @testset "stored units" begin
+        @test !isempty(UNITS.typed)
+        @test isempty(UNITS.stored)
+        @test isempty(stored_keys(UInt8[], unit_summary!))
+        @test isempty(stored_keys(UInt8[], effects_record!))
         # Run that keeps records needs store: check before stages run.
         @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
         @test isempty(stored_keys(saved_store!(RUNTIME), effects_record!))
@@ -454,10 +489,10 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Vector{UInt8}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
             uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
-            _, _, units, runtime = stage(package, files, nothing)
+            _, _, units, runtime = stage(package, files, UInt8[])
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
             invokelatest(Corset.Effects.store_records!, something(runtime), units, run)
             context, filled = Inference.store_context(something(runtime)), invokelatest(saved_store!, something(runtime))
@@ -508,8 +543,15 @@ end
             staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, effects ? nothing : unread, nothing, nothing)
             entry = Corset.Engine.method_entry(CASE)
             saved() = something(Cache.lookup(Vector{UInt8}, cache, entry, readline(Cache.entry(cache, entry)); root = nothing))
+            miss = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test isempty(miss.saved)
+            Cache.store!(cache, entry, miss.key, UInt8[]; root = nothing)
+            @test_throws "holds no saved bytes" staged(false)
+            rm(Cache.entry(cache, entry))
             # Inference run keeps no records; effects run infers their units again.
             @test isnothing(staged(false)[3]) && !isempty(stored_keys(saved(), unit_summary!)) && isempty(stored_keys(saved(), effects_record!))
+            hit = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test hit.key == miss.key && hit.saved == saved()
             _, _, facts, spots = staged(true)
             @test fact_text(facts) == fact_text(RUN.facts) && spots == RUN.spots && stored_keys(saved(), effects_record!) == stored_keys(saved(), unit_summary!)
             @test length(readdir(Cache.library_directory(cache))) == 1

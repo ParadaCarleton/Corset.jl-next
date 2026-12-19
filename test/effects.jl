@@ -12,7 +12,7 @@ using Corset.Effects.Summaries:
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
     special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Balance, empty_balance, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
-    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
+    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keywords_hold_no_callable, over_budget, outside_targets!, unknown, Slot, held_summary,
     after_successors, component_graph, DispatchLookup, known_candidates
 using Supposition: Supposition, Data, @check, @composed
 using Moshi.Data: isa_variant
@@ -343,6 +343,15 @@ end
     @test_broken shape(named(:pick_setter!).writes) == [(parameter(2, box), false, definite)]
     # Record waits for caller only when callable holds object below caller parameter, beside no fresh object.
     held, fresh = Targets(Origin.Caller(parameter(2)) => NO_DOUBT), Targets(Origin.Allocation(1) => NO_DOUBT)
+    flow = start_flow(Summaries.CC.IRCode(), Union{Nothing, Outcome.Type}[nothing], Bool[false], false, false, Sources[], false, false, 100)
+    callback = only(raw.callbacks)
+    site = CallSite(Targets[Targets(), held, Targets()], zeros(Sources, 3), 1, raw)
+    record = Summaries.callback_record!(flow, site, callback)
+    Summaries.defer!(flow, site.index, record)
+    waiting = only(flow.callbacks[site.index])
+    @test waiting.variant == callback.variant
+    @test first(waiting.arguments) == held
+    @test first(waiting.arguments) !== first(record.arguments)
     @test deferred([held, Targets()]) && !deferred([held, fresh]) && !deferred([fresh])
     @test !deferred([Targets(Origin.Caller(Place.Deep(Root.Parameter(2))) => BLIND_DOUBT)])
     @test !deferred([Targets(Origin.Caller(global_place(CASES, :COUNTER)) => NO_DOUBT)]) && !deferred([Targets(Origin.Unknown() => CODE_DOUBT)])
@@ -1210,8 +1219,13 @@ end
     @test doubts(summary_of(rounded_any, Any, Any).writes) == Dict((parameter(2), true) => sourced(2, 3), (parameter(3), true) => sourced(2, 3))
     @test doubts(summary_of(hinted!, Any).writes) == Dict((parameter(2), true) => sourced(2))
     # Keyword tuple with abstract value takes upper bound of its value tuple.
-    @test keyword_types(NamedTuple{(:a,), <:Tuple{Tuple{Any}}}) == [Tuple{Any}] && keyword_types(@NamedTuple{a::Int}) == [Int]
-    @test isnothing(keyword_types(Int)) && isnothing(keyword_types(NamedTuple))
+    @test keywords_hold_no_callable(NamedTuple{(:a,), <:Tuple{Tuple{Any}}})
+    @test keywords_hold_no_callable(@NamedTuple{a::Int})
+    @test !keywords_hold_no_callable(@NamedTuple{by::typeof(sin)})
+    @test !keywords_hold_no_callable(@NamedTuple{by::Union{Int, typeof(sin)}})
+    # Open fields can hold callable.
+    @test !keywords_hold_no_callable(Int)
+    @test !keywords_hold_no_callable(NamedTuple)
     # Logger interface: `handle_message` writes logger as IO; logged value takes no write. `@warn` uses global logger.
     @test doubts(summary_of(logged!, Base.AbstractLogger, Vector{Int}).writes) == Dict((parameter(2), false, EffectKind.io) => none)
     logger = (Place.At(Root.Global(GlobalRef(Base.CoreLogging, :_global_logstate)), Step.Type[Step.Field(:logger)]), false, EffectKind.io)
@@ -2844,6 +2858,20 @@ holds(table::HoldCounts)::Dict{Tuple{Node.Type, Resource.T}, Tuple{Int, Level.T}
 
 """Node at parameter `position` and `steps`."""
 placed(position::Int, steps::Step.Type...)::Node.Type = Node.Placed(parameter(position, steps...))
+
+@testset "release balance joins read-only exit states" begin
+    key = (Origin.Caller(parameter(2)), Resource.lock)
+    acquired = HoldCount(1, Level.none, 1, "")
+    holds_lock = Base.ImmutableDict(key => acquired)
+    holds_none = Base.ImmutableDict{typeof(key), HoldCount}()
+    unreached = Summaries.ExitState.Unreached()
+    @test isempty(Summaries.exit_counts(unreached))
+    reached = Summaries.join_into(unreached, holds_lock)
+    @test Summaries.exit_counts(reached)[key] == acquired
+    reached_empty = Summaries.join_into(unreached, holds_none)
+    joined = Summaries.join_into(reached_empty, holds_lock)
+    @test Summaries.exit_counts(joined)[key] == HoldCount(0, Level.code, 1, "")
+end
 
 @testset "release balance" begin
     lock_, file, none, code, blind = Resource.lock, Resource.file, Level.none, Level.code, Level.blind
