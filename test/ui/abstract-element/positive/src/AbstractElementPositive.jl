@@ -25,4 +25,7 @@ bounded()::Vector{Vector{<:Real}} = Vector{<:Real}[]
 """Union with abstract member."""
 maybe()::Vector{Union{Nothing, Number}} = Union{Nothing, Number}[nothing, 1]
 
+"""Buffer like `data` through qualified `Base.similar`."""
+scaled(data::Vector{Int})::Vector{Integer} = Base.similar(data, Integer)
+
 end

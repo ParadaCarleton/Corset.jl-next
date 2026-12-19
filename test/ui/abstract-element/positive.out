@@ -70,3 +70,13 @@ warning[abstract-element]: container holds `Union{Nothing, Number}`, which is no
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementPositive.jl:29:65
+   |
+29 | scaled(data::Vector{Int})::Vector{Integer} = Base.similar(data, Integer)
+   |                                                                 ^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
