@@ -451,23 +451,19 @@ function contract_call(ir::CC.IRCode, callee::Union{Nothing, Some{Any}}, operand
     return Outcome.Contract(contract.effects, arguments, Int[position for (position, type) in contract.breaches if admits(position, type)])
 end
 
-"""
-Whether keyword tuple, last of `arguments`, falls in rest role of `effects` that reads only, and holds no callable:
-keyword callable (`by`) runs as callback.
-"""
+"""Whether keyword tuple, last of `arguments`, takes read-only rest role and its fields exclude `Base.Callable`."""
 function keyword_role(ir::CC.IRCode, effects::CallEffects, arguments::AbstractVector{Operand.Type})::Bool
     rest = effects.rest
     0 < rest <= length(arguments) && rest in effects.reads || return false
     any(roles -> rest in roles, (effects.writes, effects.result, effects.elements, effects.aliases)) && return false
     any(pair -> rest in pair, [effects.stores; effects.copies]) && return false
-    return keywords_hold_no_callable(operand_type(ir, last(arguments)))
+    return keyword_fields_exclude_base_callable(operand_type(ir, last(arguments)))
 end
 
 """
-Whether values of keyword tuple of `type` cannot be callable: upper bound of its value tuple has fixed fields
-(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`), and no field type meets `Base.Callable`. Open fields can hold callable.
+Whether upper bound of keyword tuple of `type` has fixed fields. Require each field type to exclude `Base.Callable`.
 """
-function keywords_hold_no_callable(@nospecialize(type::Any))::Bool
+function keyword_fields_exclude_base_callable(@nospecialize(type::Any))::Bool
     body = Base.unwrap_unionall(type)
     body isa DataType || return false
     body.name === Base.typename(NamedTuple) || return false
