@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws
 using Corset: Corset
-using Corset.Narrowing: Narrowing, Flow, losses, meet, Proven
+using Corset.Narrowing: Narrowing, Flow, losses, meet, Outcome, Proven, same
 
 """Methods whose narrowing `Narrowing.losses` scans; `Main` callers see them through this module."""
 module NarrowingCases
@@ -68,9 +68,44 @@ end
         @test isempty(scanned(cases.dynamic, Any, Type))
     end
     @testset "join" begin
-        left, right = Proven(1 => (Int, 3), 2 => (Expr, 4)), Proven(1 => (Float64, 2))
-        @test meet(left, right) == Proven(1 => (Union{Int, Float64}, 2))
-        @test meet(nothing, right) === right && meet(left, nothing) === left
+        left = Proven(1 => (type = Int, test = 3), 2 => (type = Expr, test = 4))
+        right = Proven(1 => (type = Float64, test = 2))
+        joined = only(values(meet(left, right)))
+        @test joined.type == Union{Int, Float64}
+        @test joined.test == 2
+        left_outcome, right_outcome = Outcome.Proves(left), Outcome.Proves(right)
+        @test meet(Outcome.Never(), right_outcome) === right_outcome
+        @test meet(left_outcome, Outcome.Never()) === left_outcome
+        @test same(meet(left_outcome, right_outcome), Outcome.Proves(meet(left, right)))
+        # Outcomes come from vector: constant arguments let compiler fold `same`, so its lines never run.
+        outcomes = Outcome.Type[Outcome.Never(), Outcome.Proves(Proven())]
+        @test [same(one, other) for one in outcomes, other in outcomes] == [true false; false true]
+    end
+    @testset "branch uses named condition outcomes" begin
+        code = only(code_lowered(cases.guarded, (Any,)))
+        state = (proven = Proven(), stored = Narrowing.StoredConditions())
+        parameters, table = Core.Compiler.VarState[], Core.Compiler.VarState[]
+        assigned = Dict{Int, Type}()
+        for (condition, next_block) in ((true, 2), (false, 3))
+            branch = Narrowing.outcomes(code, condition, 1, state, parameters, table, assigned)
+            edges = Narrowing.branch_states((UInt(2) => branch.when_true, 3 => branch.when_false), state.stored)
+            @test first(only(edges)) === next_block
+        end
+    end
+    @testset "weaker tests preserve stronger type proof" begin
+        narrow = Proven(2 => (type = Int, test = 3))
+        broader = Proven(2 => (type = Real, test = 1))
+        @test same(Narrowing.combined(narrow, Outcome.Proves(broader)), Outcome.Proves(narrow))
+        @test same(Narrowing.combined(broader, Outcome.Proves(narrow)), Outcome.Proves(narrow))
+        @test same(Narrowing.narrowed(narrow, 2, Real, 4), narrow)
+        @test same(Narrowing.narrowed(broader, 2, Int, 3), narrow)
+    end
+    @testset "forget copies only proofs of assigned slot" begin
+        facts = Proven(2 => (type = Int, test = 3))
+        outcome = Outcome.Proves(facts)
+        @test Narrowing.forget(outcome, 4) === outcome
+        @test same(Narrowing.forget(outcome, 2), Outcome.Proves(Proven()))
+        @test haskey(facts, 2)
     end
     @testset "graph must cover code" begin
         (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
