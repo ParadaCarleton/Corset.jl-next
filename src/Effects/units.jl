@@ -138,14 +138,28 @@ function call_callee(walk::Walk, statement::Expr)::Callee.Type
     head === Core._apply_iterate && return Callee.Open()
     head isa Core.Builtin && return Callee.Builtin(head)
     holds_stand_in(operand_type(walk, statement.args[1])) && return Callee.Open()
-    matches = call_matches(walk, statement)
-    return isnothing(matches) ? Callee.Open() : methods_callee(Method[match.method for match in matches])
+    return @match call_matches(walk, statement) begin
+        Matches.Found(matches) => methods_callee(Method[match.method for match in matches])
+        Matches.TooMany() => Callee.Open()
+    end
 end
 
-"""Method matches of call `statement` in `walk` by operand types, up to `DISPATCH_LIMIT`; `nothing` when more match."""
-function call_matches(walk::Walk, statement::Expr)::Union{Nothing, Vector{Core.MethodMatch}}
+"""Method matches of call: `Found` up to `DISPATCH_LIMIT` (empty: call throws), `TooMany` past it."""
+@data Matches begin
+    Found(Vector{Core.MethodMatch})
+    TooMany()
+end
+
+"""Method matches of call `statement` in `walk` by operand types (`Matches`)."""
+function call_matches(walk::Walk, statement::Expr)::Matches.Type
     matches = Base._methods_by_ftype(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...}, DISPATCH_LIMIT, walk.world)
-    return matches isa Vector ? Core.MethodMatch[match for match in matches] : nothing
+    return matches isa Vector ? Matches.Found(Core.MethodMatch[match for match in matches]) : Matches.TooMany()
+end
+
+"""Matches of `lookup`; none past `DISPATCH_LIMIT`. Reader that calls this answers "no" for call with too many methods."""
+known_matches(lookup::Matches.Type)::Vector{Core.MethodMatch} = @match lookup begin
+    Matches.Found(matches) => matches
+    Matches.TooMany() => Core.MethodMatch[]
 end
 
 """
