@@ -132,11 +132,7 @@ end
 """Table under `keys` in TOML `file`; empty table when file or key is missing. Key holding other value is config error."""
 function read_table(file::String, keys::Tuple{Vararg{String}})::Table
     isfile(file) || return Table()
-    return read_table(parse_toml(file), file, keys)
-end
-
-"""Config table under `keys` in parsed `data` from `file`."""
-function read_table(data::AbstractDict, file::String, keys::Tuple{Vararg{String}})::Table
+    data = parse_toml(file)
     for (depth, key) in enumerate(keys)
         haskey(data, key) || return Table()
         data = data[key]
@@ -201,10 +197,11 @@ function parse_enum(::Type{T}, name::String, key::String)::T where {T <: Enum}
     return instances(T)[index]
 end
 
-"""Kind from `setting` or `default_kind`. Require explicit kind when default is absent."""
-function project_kind(setting::Union{Nothing, String}, default_kind::Union{Nothing, Kind.T})::Kind.T
+"""Kind from `setting`; without setting, `script` outside any project (`root` is `nothing`) and `application` for nameless project."""
+function project_kind(setting::Union{Nothing, String}, root::Union{Nothing, String})::Kind.T
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
-    isnothing(default_kind) || return default_kind
+    isnothing(root) && return Kind.script
+    haskey(parse_toml(joinpath(root, "Project.toml")), "name") || return Kind.application
     throw(ConfigError("package needs kind in [preferences.Corset] or --kind: \"library\" or \"application\""))
 end
 
@@ -219,17 +216,11 @@ function project_root(path::String)::Union{Nothing, String}
     return directory
 end
 
-"""
-Config table and default kind from project at `root`. Apply LocalPreferences.toml over Project.toml.
-Use script defaults outside project and application defaults for nameless project. Named package requires explicit kind.
-"""
-function project_config(root::Union{Nothing, String})::@NamedTuple{table::Table, default_kind::Union{Nothing, Kind.T}}
-    isnothing(root) && return (table = Table(), default_kind = Kind.script)
-    file = joinpath(root, "Project.toml")
-    data = parse_toml(file)
-    table = overlay(read_table(data, file, ("preferences", "Corset")), read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)))
-    return (table = table, default_kind = haskey(data, "name") ? nothing : Kind.application)
-end
+"""Config table of project at `root`: Project.toml table overlaid by LocalPreferences.toml table."""
+project_table(root::String)::Table = overlay(
+    read_table(joinpath(root, "Project.toml"), ("preferences", "Corset")),
+    read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)),
+)
 
 """Stages of effects engine: lifecycle stage reads effects. Run with engine off sets their rules to `allow` (`level_of`)."""
 const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
@@ -239,9 +230,8 @@ const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
-    project = project_config(root)
-    table = project.table
-    kind = isnothing(flags.kind) ? project_kind(table.kind, project.default_kind) : something(flags.kind)
+    table = isnothing(root) ? Table() : project_table(root)
+    kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)
     names = Set([map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]])
     levels = Dict{String, LevelSetting}()
     written = [name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels]
