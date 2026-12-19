@@ -4,7 +4,7 @@ warning[abstract-element]: container holds `Real`, which is not concrete
 8 | scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
   |                                                  ^^^^ abstract element type
   |
-  = why: container boxes each element, and each read infers as `Real`
+  = why: abstract storage can box elements and leave concrete types unknown on read
   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
   = docs: corset explain abstract-element
   = note: warn from performance group, library preset
@@ -16,7 +16,7 @@ warning[abstract-element]: container holds `AbstractVector{Int}`, which is not c
 11 | groups()::Dict{String, AbstractVector{Int}} = Dict{String, AbstractVector{Int}}()
    |                                                            ^^^^^^^^^^^^^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `AbstractVector{Int}`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
@@ -26,7 +26,7 @@ warning[abstract-element]: container holds `Function`, which is not concrete
 14 | handlers()::Set{Function} = Set{Function}()
    |                                 ^^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `Function`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
@@ -36,7 +36,7 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
 17 | buffer(data::Vector{Int})::Vector{Integer} = similar(data, Integer)
    |                                                            ^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `Integer`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
@@ -46,7 +46,7 @@ warning[abstract-element]: container holds `Array{Int}`, which is not concrete
 20 | grid()::Vector{Array{Int}} = Array{Int}[]
    |                              ^^^^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `Array{Int}`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
@@ -56,7 +56,7 @@ warning[abstract-element]: container holds `Vector{<:Real}`, which is not concre
 23 | bounded()::Vector{Vector{<:Real}} = Vector{<:Real}[]
    |                                     ^^^^^^^^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `Vector{<:Real}`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
@@ -66,7 +66,7 @@ warning[abstract-element]: container holds `Union{Nothing, Number}`, which is no
 26 | maybe()::Vector{Union{Nothing, Number}} = Union{Nothing, Number}[nothing, 1]
    |                                           ^^^^^^^^^^^^^^^^^^^^^^ abstract element type
    |
-   = why: container boxes each element, and each read infers as `Union{Nothing, Number}`
+   = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 

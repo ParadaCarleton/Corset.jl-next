@@ -7,8 +7,8 @@ Checks typed literals, comprehensions, container constructors and `similar`.
 Bare and partial parametric types count, as do bounds and unions with abstract members.
 
 ## Rationale
-Container of abstract element type boxes each element, and each read infers as abstract type: calls on it dispatch at
-run time. Concrete element type stores values inline, and code that reads them compiles once.
+Abstract element types can require boxed storage and leave concrete types unknown on read.
+Concrete element types can help compiler specialize code that reads elements.
 
 ## Example
 ```julia
@@ -17,7 +17,7 @@ scores(results) = Real[result.score for result in results]
 
 ## Alternative
 ```julia
-scores(results) = Float64[result.score for result in results]
+scores(results, ::Type{T}) where {T} = T[result.score for result in results]
 ```
 
 ## Limitations
@@ -168,7 +168,7 @@ function element_finding(file::SyntaxFile, node::SyntaxNode)::Finding
     return finding(
         NAME, file, node; kind = :abstract_element, confidence = Confidence.definite,
         message = "container holds `$text`, which is not concrete", label = "abstract element type",
-        why = "container boxes each element, and each read infers as `$text`",
+        why = "abstract storage can box elements and leave concrete types unknown on read",
         fix = manual_fix("name concrete element type, or type parameter of method; write `Any` where elements share no type"),
     )
 end
