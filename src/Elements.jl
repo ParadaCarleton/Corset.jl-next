@@ -20,8 +20,14 @@ const WRITERS = Base.IdSet{Any}([push!, pushfirst!, append!, prepend!, insert!, 
 """Calls that only read container at their arguments: container stays tracked."""
 const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, get, in, keys, values, pairs, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
 
-"""Construction at statement `index`: values when built, types that later writes store, and whether container escapes."""
-const Built = @NamedTuple{index::Int, contents::Contents.Type, written::Vector{Type}, escapes::Bool}
+"""
+Construction at statement `index`: container type it declares, values when built, types that later writes store, and
+whether container escapes.
+"""
+const Built = @NamedTuple{index::Int, declared::Type, contents::Contents.Type, written::Vector{Type}, escapes::Bool}
+
+"""Container type that construction declares, and values it holds when built."""
+const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
 Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order. `interpreter` infers
@@ -35,7 +41,7 @@ function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarSta
         construction = contents(call, code, parameters, interpreter)
         isnothing(construction) && continue
         (; written, escapes) = writes(code, parameters, index)
-        push!(found, (index = index, contents = construction, written = written, escapes = escapes))
+        push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, escapes = escapes))
     end
     return found
 end
@@ -46,10 +52,18 @@ function constant(@nospecialize(argument::Any), code::Core.CodeInfo, parameters:
     return found isa Core.Const ? found.val : nothing
 end
 
-"""Element type value of `argument` that is not `settled`: written element type of literal or comprehension."""
-function vague_type(@nospecialize(argument::Any), code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+"""
+Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`.
+"""
+function vague_type(@nospecialize(argument::Any), code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Union{Nothing, Type}
     type = constant(argument, code, parameters)
-    return type isa Type && !Facts.settled(type)
+    return type isa Type && !Facts.settled(type) ? type : nothing
+end
+
+"""Constructor `callee` with its `held` parameters free: `Vector{T}` gives `Vector`, `Dict{K, V}` gives `Dict`."""
+function untyped_constructor(callee::DataType, held::Int)::Type
+    variables = [TypeVar(Symbol(:held, position)) for position in 1:held]
+    return foldr(UnionAll, variables; init = callee.name.wrapper{variables..., callee.parameters[(held + 1):end]...})
 end
 
 """Type that `interpreter` infers for call of `callee` with argument types `arguments`."""
@@ -59,30 +73,30 @@ function returned(interpreter::Interpreter, @nospecialize(callee::Any), argument
 end
 
 """
-Values that `call` puts in container it builds (`Contents`); `nothing` when `call` builds no container with written
-element type that is not `settled`. `Untyped` type comes from inference by `interpreter` of construction without
-element type.
+Container type that `call` declares and values it puts in container (`Declared`); `nothing` when `call` builds no
+container with written element type that is not `settled`. `Untyped` type comes from inference by `interpreter` of
+construction without element type.
 """
-function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Union{Nothing, Contents.Type}
+function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Union{Nothing, Declared}
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
+    values = Type[argument(position) for position in 3:length(call.args)]
     callee = constant(call.args[1], code, parameters)
-    if callee === getindex && length(call.args) >= 2 && vague_type(call.args[2], code, parameters)
-        values = Type[argument(position) for position in 3:length(call.args)]
-        isempty(values) && return Contents.Empty()
+    element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
+    if callee === getindex && !isnothing(element)
+        isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
-        allequal(values) || return Contents.Promoting()
-        return Contents.Untyped(returned(interpreter, Base.vect, values))
+        allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
+        return (declared = Vector{element}, contents = Contents.Untyped(returned(interpreter, Base.vect, values)))
     end
-    if callee === collect && length(call.args) == 3 && vague_type(call.args[2], code, parameters)
-        return Contents.Untyped(returned(interpreter, collect, Type[argument(3)]))
+    if callee === collect && !isnothing(element) && length(values) == 1
+        return (declared = Vector{element}, contents = Contents.Untyped(returned(interpreter, collect, values)))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
-    length(call.args) == 1 && return Contents.Empty()
-    argument(2) === UndefInitializer && return Contents.Empty()
-    length(call.args) == 2 || return nothing
-    return Contents.Untyped(returned(interpreter, callee.name.wrapper, Type[argument(2)]))
+    (length(call.args) == 1 || argument(2) === UndefInitializer) && return (declared = callee, contents = Contents.Empty())
+    pushfirst!(values, argument(2))
+    return (declared = callee, contents = Contents.Untyped(returned(interpreter, untyped_constructor(callee, held), values)))
 end
 
 """

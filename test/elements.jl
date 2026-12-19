@@ -28,6 +28,8 @@ module ElementCases
         return length(out)
     end
     pairs_table(xs) = Dict{Int, Holder}(x => Holder(x) for x in xs)
+    two_pairs(x) = Dict{Int, Holder}(1 => Holder(x), 2 => Holder(x))
+    square(n) = Matrix{Holder}(undef, n, n)
     function keyed(xs)
         table = Dict{Int, Holder}()
         for x in xs
@@ -67,12 +69,15 @@ end
     literal = only(built(ElementCases.literal, Tuple{Int}))
     @test isa_variant(literal.contents, Contents.Untyped)
     @test literal.contents.type == Vector{holder}
+    @test literal.declared == Vector{ElementCases.Holder}
     @test literal.escapes
     @test isempty(literal.written)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
     table = only(built(ElementCases.pairs_table, Tuple{Vector{Int}}))
     @test table.contents.type == Dict{Int, holder}
+    @test table.declared == Dict{Int, ElementCases.Holder}
+    @test only(built(ElementCases.two_pairs, Tuple{Int})).contents.type == Dict{Int, holder}
     @test isa_variant(only(built(ElementCases.promoting, Tuple{Int})).contents, Contents.Promoting)
 end
 
@@ -82,6 +87,9 @@ end
     @test isa_variant(filled.contents, Contents.Empty)
     @test filled.written == [holder]
     @test filled.escapes
+    square = only(built(ElementCases.square, Tuple{Int}))
+    @test isa_variant(square.contents, Contents.Empty)
+    @test square.declared == Matrix{ElementCases.Holder}
     counted = only(built(ElementCases.counted, Tuple{Vector{Int}}))
     @test counted.written == [holder, holder]
     @test !counted.escapes
@@ -99,6 +107,11 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
+end
+
+@testset "untyped constructor frees held parameters only" begin
+    @test Corset.Elements.untyped_constructor(Matrix{ElementCases.Holder}, 1) == Matrix
+    @test Corset.Elements.untyped_constructor(Dict{Int, ElementCases.Holder}, 2) == Dict
 end
 
 @testset "settled element types and bare constructors give no construction" begin

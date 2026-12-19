@@ -156,6 +156,7 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type, so untyped literal converts them (`Real[1, 2.0]` gives `[1.0, 2.0]`). `Empty`: no values when built.
 - Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Other use escapes: call outside known reads, field store, return, alias slot, closure capture. Slot assigned twice escapes.
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
+- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
 - Rule keeps `package` stage; `fix_stage = inference`.
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type. Tier `safe` without escape; `likely` with escape, since callers can write other types.
 - Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.

@@ -38,12 +38,15 @@ end
 
 """
 Construction in package unit of container whose element type is not `settled` (`inference` stage fact): `span` of
-construction, values it holds when built (`Contents`), types that later writes of unit store (`written`), and whether
-container reaches use that can write into it unseen (`escapes`): call outside known reads and writes, field, return.
-One fact per unit: units of one method can disagree.
+construction, container type it declares (`Vector{Real}` for `Real[]`), values it holds when built (`Contents`), types
+that later writes of unit store (`written`), and whether container reaches use that can write into it unseen
+(`escapes`): call outside known reads and writes, field, return. One fact per unit: units of one method can disagree.
+Span is exact where syntax node spells construction; else `line` precision, kept only for construction alone on its
+line in unit.
 """
 struct ElementValues
     span::Span
+    declared::Type
     contents::Contents.Type
     written::Vector{Type}
     escapes::Bool
