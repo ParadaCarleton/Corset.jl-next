@@ -192,7 +192,7 @@ end
 """Index proof for calls that need only operand types and axes roots."""
 function proof_for_index_calls(ir::Effects.CC.IRCode)::Effects.Proof
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Effects.Place.Type, Set{Effects.Place.Type}}(), Set{Module}(), Base.get_world_counter())
-    return Effects.Proof(walk, Union{Nothing, Effects.Claims}[], Dict{Any, Any}(), IdDict{Any, Bool}())
+    return Effects.Proof(walk, Effects.ClaimState.Type[], Dict{Any, Any}(), IdDict{Any, Bool}())
 end
 
 @testset "materialize shares axes only in unary form" begin
