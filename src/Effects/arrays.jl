@@ -135,31 +135,36 @@ function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLo
 end
 
 """
-Size operands of `undef` or `filled` allocation call `callee` with `operands`: operands after array, value, `undef`
-and element type operands. `nothing` for other kind, or `similar` that copies size of its array.
+Size facts of allocation call: source for size-copying `similar`, sole size operand when present, and constant dimensions.
+Other allocation kinds give unknown dimensions.
 """
-function size_operands(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::Union{Nothing, Vector{Any}}
-    kind in (AllocationKind.undef, AllocationKind.filled) || return nothing
+function allocation_sizes(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::@NamedTuple{source::Any, size::Any, dimensions::Dimensions.Type}
+    kind in (AllocationKind.undef, AllocationKind.filled) || return (source = nothing, size = nothing, dimensions = Dimensions.Unknown())
     Base.require_one_based_indexing(operands)
     skipped = callee === similar || callee === fill ? 1 : 0
     found = Any[operand for operand in @view(operands[(skipped + 1):end]) if !(operand_type(walk, operand) <: Union{Type, UndefInitializer})]
-    return callee === similar && isempty(found) ? nothing : found
+    if callee === similar && isempty(found)
+        return (source = operands[1], size = nothing, dimensions = Dimensions.Unknown())
+    end
+    return (source = nothing, size = length(found) == 1 ? only(found) : nothing, dimensions = constant_dimensions(walk, found))
 end
 
-"""Constant dimensions that size `operands` give: integers or one tuple of them; `nothing` when one is not constant."""
-function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Union{Nothing, Vector{Int}}
+"""
+Dimensions that size `operands` give: Base integers or one tuple of them. `Unknown` when one is not constant, negative,
+or past `typemax(Int)`.
+"""
+function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Dimensions.Type
     found = Int[]
     for operand in operands
         constant = constant_value(walk, operand)
-        if constant isa Int
-            push!(found, constant)
-        elseif constant isa Tuple{Vararg{Int}}
-            append!(found, constant)
-        else
-            return nothing
+        dimensions = constant isa Tuple ? constant : (constant,)
+        for dimension in dimensions
+            dimension isa Union{Base.BitInteger, Bool, BigInt} || return Dimensions.Unknown()
+            0 <= dimension <= typemax(Int) || return Dimensions.Unknown()
+            push!(found, Int(dimension))
         end
     end
-    return found
+    return Dimensions.Constant(found)
 end
 
 """Control flow of `ir` (`Flow`)."""
@@ -644,9 +649,8 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
     ir, value = walk.ir, Core.SSAValue(index)
     block = CC.block_for_inst(ir.cfg, index)
     path_of(statement::Integer)::ArrayPath.T = event_path(flow, block, CC.block_for_inst(ir.cfg, statement))
-    sizes = size_operands(walk, kind, callee, operands)
-    source = callee === similar && isnothing(sizes) ? operands[1] : nothing
-    extent = Extent(value, source, !isnothing(sizes) && length(something(sizes)) == 1 ? only(something(sizes)) : nothing, written)
+    sizes = allocation_sizes(walk, kind, callee, operands)
+    extent = Extent(value, sizes.source, sizes.size, written)
     # Each pending value: whether events through it act through view, and whether it is array itself.
     events, same, pending, seen = Tuple{Int, ArrayEvent}[], Core.SSAValue[], [(value, false, true)], Set{Int}(index)
     while !isempty(pending)
@@ -670,9 +674,8 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
         push!(events, (step, ArrayEvent(spans[start], ArrayEventKind.write, Coverage.whole, Int[], path_of(start), nothing, nothing, nothing, false, lines[step])))
     end
     sort!(events; by = ((statement, event),) -> (event.order, statement))
-    dimensions = isnothing(sizes) ? nothing : constant_dimensions(walk, something(sizes))
     pair = kind == AllocationKind.broadcast ? rebind_pair(walk, flow, users, spans, written, index, block) : nothing
-    return ArrayLife(spans[index], lines[index], kind, field, dimensions, ArrayEvent[event for (_, event) in events], pair)
+    return ArrayLife(spans[index], lines[index], kind, field, sizes.dimensions, ArrayEvent[event for (_, event) in events], pair)
 end
 
 """Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
