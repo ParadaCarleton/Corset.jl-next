@@ -3,6 +3,7 @@ using Corset: Corset
 using Corset.Facts: Facts, MethodEffects, Access, Callee, Place, Root, Step, Confidence, EffectKind, BlindSpot, ArrayOperand, OperandIndex, IndexSource, callee_name, place_text, root_global, subject_position, step_child, current_objects
 using Corset.Inference: infer_package
 using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
+using Moshi.Data: isa_variant
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
@@ -306,13 +307,13 @@ hold_shape(name::Symbol)::Vector{Tuple{EffectKind.T, Confidence.T}} = [(hold.kin
     @test 40 <= length(visited) <= length(ir.stmts)
 end
 
-@testset "release balance stores root-user index directly" begin
+@testset "release balance builds root-user index once" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
     cache = Effects.Reaches(walk)
-    @test cache.users isa Effects.UnbuiltRootUsers
+    @test isa_variant(cache.users, Effects.RootUsers.Unbuilt)
     users = Effects.built_users!(cache)
-    @test cache.users === users
+    @test isa_variant(cache.users, Effects.RootUsers.Built)
     @test Effects.built_users!(cache) === users
 end
 

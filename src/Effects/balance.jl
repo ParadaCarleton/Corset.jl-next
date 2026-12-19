@@ -141,38 +141,39 @@ struct ValueReach
     escapes::BitSet
 end
 
-"""Root users are still unbuilt. A built index can be empty."""
-struct UnbuiltRootUsers end
-
-"""Statement users by root."""
-const RootUsers = Dict{Any, Vector{Int}}
+"""Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
+@data RootUsers begin
+    Unbuilt()
+    Built(Dict{Any, Vector{Int}})
+end
 
 """Reach of fresh resource values of `walk`, kept per value; `users` of each root serve all."""
 mutable struct Reaches
     const walk::Walk
-    users::Union{UnbuiltRootUsers, RootUsers}
+    users::RootUsers.Type
     values::Dict{Int, ValueReach}
 end
 
 """Reaches of `walk` before any value asks."""
-Reaches(walk::Walk)::Reaches = Reaches(walk, UnbuiltRootUsers(), Dict{Int, ValueReach}())
+Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int, ValueReach}())
 
-"""Reach of resource value `identity` in cached walk. Compute it on first use."""
+"""Reach of resource value `identity` of walk of `reaches`; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, identity::Integer)::ValueReach
     haskey(reaches.values, identity) && return reaches.values[identity]
     return reaches.values[identity] = value_reach(reaches.walk, identity, built_users!(reaches))
 end
 
-"""Statement users of each root in cached walk. Build them on first use."""
-function built_users!(reaches::Reaches)::RootUsers
-    users = reaches.users
-    users isa UnbuiltRootUsers || return users
-    return reaches.users = root_users(reaches.walk)
+"""Statement users of each root of walk of `reaches`; builds them on first call."""
+function built_users!(reaches::Reaches)::Dict{Any, Vector{Int}}
+    return @match reaches.users begin
+        RootUsers.Built(users) => users
+        RootUsers.Unbuilt() => (built = root_users(reaches.walk); reaches.users = RootUsers.Built(built); built)
+    end
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
-function root_users(walk::Walk)::RootUsers
-    users = RootUsers()
+function root_users(walk::Walk)::Dict{Any, Vector{Int}}
+    users = Dict{Any, Vector{Int}}()
     for index in 1:length(walk.ir.stmts), reference in CC.userefs(walk.ir.stmts[index][:stmt])
         push!(get!(Vector{Int}, users, resource_root(walk, reference[])), index)
     end
@@ -215,7 +216,7 @@ end
 
 # corset: allow bang-convention -- memo of reach answers; result never changes
 """
-Whether IR `operand` of cached walk can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
+Whether IR `operand` of walk of `reach` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
 `reach`), or caller place at or above resource place, or above place of resource value (`locks` reaches `locks[1]`).
 """
 function reaches(reach::Reaches, @nospecialize(operand::Any), resource::Resource)::Bool
@@ -283,7 +284,7 @@ function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
 end
 
 """
-Resources of `counts` that call or allocation statement `index` of cached walk hands on: callee can release them. Trusted
+Resources of `counts` that call or allocation statement `index` of walk of `reach` hands on: callee can release them. Trusted
 call (`trusted_call`) hands on only what operands that run code reach (`runs_code`); `trusted` keeps answer per statement, `reach`
 holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
 and global resource: package code reaches global without operand.
