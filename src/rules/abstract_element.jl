@@ -245,7 +245,7 @@ Element facts of construction `node`: facts at its exact span, and facts at line
 can place one construction both ways. Line facts count only when node is only construction with vague element on its
 line (`alone`) and their container type name matches `head`; else none, so fix stays `manual`.
 """
-function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::Dict{Span, Vector{ElementValues}}, alone::Bool)::Vector{ElementValues}
+function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::AbstractDict{Span, <:AbstractVector{ElementValues}}, alone::Bool)::AbstractVector{ElementValues}
     on_line = get(by_span, line, ElementValues[])
     isempty(on_line) && return get(by_span, exact, ElementValues[])
     (alone && !isnothing(head) && all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)) || return ElementValues[]

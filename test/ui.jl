@@ -247,6 +247,19 @@ end
     @test rule.line_counts(constructions) == Dict(line => 2, next => 1, elsewhere => 1)
 end
 
+@testset "abstract-element span lookup accepts dictionary interfaces" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    exact = Span("elements.jl", 3, 9, Precision.exact)
+    line = Span(exact.file, 1, 1, Precision.line)
+    known = ElementValues(exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], false)
+    ambiguous = ElementValues(line, Vector{Real}, Contents.Promoting(), Type[], false)
+    by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
+    head = Base.unwrap_unionall(Array).name
+    @test rule.construction_facts(exact, line, head, by_span, true) == [known, ambiguous]
+    @test isempty(rule.construction_facts(exact, line, head, by_span, false))
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
