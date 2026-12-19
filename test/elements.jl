@@ -44,6 +44,15 @@ module ElementCases
         append!(out, items)
         return length(out)
     end
+    function incomplete_insert()
+        out = Holder[]
+        try
+            insert!(out, 1)
+        catch err
+            err isa MethodError || rethrow()
+        end
+        return length(out)
+    end
     function placed(xs)
         out = Vector{Holder}(undef, length(xs))
         for (index, x) in enumerate(xs)
@@ -118,6 +127,11 @@ end
     opaque = only(built(ElementCases.opaque_items, Tuple{ElementCases.ThrowingEltype}, edges))
     @test opaque.written == [Any]
     @test Tuple{typeof(eltype), Type{ElementCases.ThrowingEltype}} in edges
+end
+
+@testset "write scan handles reached calls with missing operands" begin
+    incomplete = only(built(ElementCases.incomplete_insert, Tuple{}))
+    @test incomplete.written == [Any]
 end
 
 @testset "settled element types and bare constructors give no construction" begin

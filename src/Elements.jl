@@ -107,8 +107,9 @@ function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), 
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee in (push!, pushfirst!) && return Type[argument(position) for position in 3:length(call.args)]
     callee in (append!, prepend!) && return Type[iterable_element!(edges, argument(position)) for position in 3:length(call.args)]
-    callee === insert! && return Type[argument(4)]
+    callee === insert! && return Type[length(call.args) == 4 ? argument(4) : Any]
     # `setindex!(d, v, k)` stores pair into dict, value into array.
+    length(call.args) >= 3 || return Type[Any]
     argument(2) <: AbstractDict && return Type[length(call.args) == 4 ? Pair{argument(4), argument(3)} : Any]
     return Type[argument(3)]
 end
