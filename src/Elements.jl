@@ -9,8 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
-using ..Interpreters: Interpreter
-using ..Widening: statement_call, code_argextype
+using ..Widening: statement_call, code_argextype, call_result!
 
 const CC = Core.Compiler
 
@@ -24,15 +23,15 @@ const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, get
 const Built = @NamedTuple{index::Int, contents::Contents.Type, written::Vector{Type}, escapes::Bool}
 
 """
-Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order. `interpreter` infers
-constructions without element type.
+Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
+Add dependencies of untyped constructions to `edges`.
 """
-function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Vector{Built}
+function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Built}
     found = Built[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        construction = contents(call, code, parameters, interpreter)
+        construction = contents!(edges, call, code, parameters)
         isnothing(construction) && continue
         (; written, escapes) = writes(code, parameters, index)
         push!(found, (index = index, contents = construction, written = written, escapes = escapes))
@@ -52,18 +51,19 @@ function vague_type(@nospecialize(argument::Any), code::Core.CodeInfo, parameter
     return type isa Type && !Facts.settled(type)
 end
 
-"""Type that `interpreter` infers for call of `callee` with argument types `arguments`."""
-function returned(interpreter::Interpreter, @nospecialize(callee::Any), arguments::AbstractVector{Type})::Type
-    # Barrier: inferred call of compiler entry joins invalidation edges of every package that extends compiler.
-    return Base.inferencebarrier(CC._return_type)(interpreter, Tuple{Core.Typeof(callee), arguments...})::Type
+"""Inferred result of `callee` on argument types `arguments`. Add lookup and method dependencies to `edges`."""
+function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), arguments::AbstractVector{Type})::Type
+    types = Any[Core.Typeof(callee); arguments]
+    push!(edges, Tuple{types...})
+    return call_result!(edges, types)
 end
 
 """
-Values that `call` puts in container it builds (`Contents`); `nothing` when `call` builds no container with written
-element type that is not `settled`. `Untyped` type comes from inference by `interpreter` of construction without
-element type.
+Values that `call` puts in container it builds (`Contents`).
+Return `nothing` for a non-construction or a settled element type.
+Infer construction without element type for `Untyped`, and add its dependencies to `edges`.
 """
-function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Union{Nothing, Contents.Type}
+function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Union{Nothing, Contents.Type}
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee = constant(call.args[1], code, parameters)
     if callee === getindex && length(call.args) >= 2 && vague_type(call.args[2], code, parameters)
@@ -71,10 +71,10 @@ function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC
         isempty(values) && return Contents.Empty()
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
         allequal(values) || return Contents.Promoting()
-        return Contents.Untyped(returned(interpreter, Base.vect, values))
+        return Contents.Untyped(returned!(edges, Base.vect, values))
     end
     if callee === collect && length(call.args) == 3 && vague_type(call.args[2], code, parameters)
-        return Contents.Untyped(returned(interpreter, collect, Type[argument(3)]))
+        return Contents.Untyped(returned!(edges, collect, Type[argument(3)]))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
@@ -82,7 +82,7 @@ function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC
     length(call.args) == 1 && return Contents.Empty()
     argument(2) === UndefInitializer && return Contents.Empty()
     length(call.args) == 2 || return nothing
-    return Contents.Untyped(returned(interpreter, callee.name.wrapper, Type[argument(2)]))
+    return Contents.Untyped(returned!(edges, callee.name.wrapper, Type[argument(2)]))
 end
 
 """

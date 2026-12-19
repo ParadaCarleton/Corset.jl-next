@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Contents
-using Corset.Elements: constructions
+using Corset.Elements: constructions!
 using Moshi.Data: isa_variant
 
 """Methods that `Elements` scans: containers built with written element type that is not concrete."""
@@ -57,18 +57,21 @@ module ElementCases
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
-function built(f::Function, types::Type)::Vector{Corset.Elements.Built}
+function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[])::Vector{Corset.Elements.Built}
     code = first(only(code_typed(f, types; optimize = false)))
-    return constructions(code, Core.Compiler.VarState[], Corset.Interpreters.Interpreter(Base.get_world_counter()))
+    return constructions!(edges, code, Core.Compiler.VarState[])
 end
 
 @testset "constructions with values give untyped type" begin
     holder = ElementCases.Holder{Int}
-    literal = only(built(ElementCases.literal, Tuple{Int}))
+    edges = Any[]
+    literal = only(built(ElementCases.literal, Tuple{Int}, edges))
     @test isa_variant(literal.contents, Contents.Untyped)
     @test literal.contents.type == Vector{holder}
     @test literal.escapes
     @test isempty(literal.written)
+    @test Tuple{typeof(Base.vect), holder, holder} in edges
+    @test any(edge -> edge isa Core.MethodInstance && edge.def.name === :vect, edges)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
     table = only(built(ElementCases.pairs_table, Tuple{Vector{Int}}))

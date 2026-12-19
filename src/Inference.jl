@@ -570,13 +570,13 @@ function stateful_iterates(typed::TypedCode, instance::Core.MethodInstance, node
 end
 
 """
-Element facts of `typed` code of `instance` (`Elements.constructions`); `nodes` are its statement nodes. Construction
+Element facts of `typed` code of `instance` (`Elements.constructions!`); `nodes` are its statement nodes. Construction
 without node gets none: fix of `abstract-element` needs exact span.
 """
-function element_values(typed::TypedCode, instance::Core.MethodInstance, nodes::AbstractVector{Union{Nothing, SyntaxNode}})::Vector{ElementValues}
+function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance, nodes::AbstractVector{Union{Nothing, SyntaxNode}})::Vector{ElementValues}
     Base.require_one_based_indexing(nodes)
     found, file = ElementValues[], typed.site.file
-    for built in Elements.constructions(typed.code, CC.sptypes_from_meth_instance(instance), Interpreter(Base.get_world_counter()))
+    for built in Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance))
         node = nodes[built.index]
         isnothing(node) || push!(found, ElementValues(Facts.span(file, node), built.contents, built.written, built.escapes))
     end
@@ -899,7 +899,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                         returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(calls), failures, endless, stuck, true,
                         Widening.type_branch(code, instance), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
-                        element_values(last(typed), instance, nodes),
+                        element_values!(edges, last(typed), instance, nodes),
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
