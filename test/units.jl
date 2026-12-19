@@ -206,6 +206,10 @@ end
     @test [Facts.source(grouped, node) for node in Facts.children_of(call)] == ["f", "(x)", "y", "(( a + b ))", "(c, d)", "(p)(q)"]
     @test [Facts.source(grouped, node) for node in Facts.children_of(Facts.children_of(call)[6])] == ["(p)", "q"]
     @test Facts.span(grouped, Facts.children_of(call)[2]).first_byte == 4
+    wrapped = "( #= é =# ((answer)) )"
+    parens = Corset.Syntax.JS.parsestmt(Corset.Syntax.JS.GreenNode, wrapped)
+    @test Corset.Syntax.content(wrapped, parens, 1) == findfirst("answer", wrapped)
+    @test @allocated(Corset.Syntax.content(wrapped, parens, 1)) < 64
     # Parse error leaves empty parentheses: they group nothing.
     @test isempty(Corset.Syntax.parse_file("e.jl", "x = (end)\n", Role.package).groups)
     # Children are shared with tree: mutation must fail loud.
