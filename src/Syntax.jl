@@ -117,8 +117,8 @@ function groups!(found::IdDict{SyntaxNode, <:UnitRange{<:Integer}}, text::String
 end
 
 """Bytes of only code inside `parens` node `green` at byte `offset`, through nested parentheses; `nothing` for other contents."""
-function content(text::String, green::JS.GreenNode, offset::Integer)::Union{Nothing, UnitRange{Int}}
-    parts = Tuple{JS.GreenNode, Int}[]
+function content(text::String, green::Green, offset::Integer)::Union{Nothing, UnitRange{Int}} where {Green <: JS.GreenNode}
+    parts = Tuple{Green, Int}[]
     for part in JS.children(green)
         JS.is_trivia(part) || push!(parts, (part, offset))
         offset += JS.span(part)
