@@ -297,10 +297,9 @@ function key(path::String, flags::String, root::Union{Nothing, String}, files::A
 end
 
 """
-Content text of package `id` at `root` for library entry key: name, UUID, then `root` below standard library
-(`stdlib/Dates`) or below `packages` directory of one of `depots` (`packages/Dates/slug`): Pkg derives slug from
-Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
-by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
+Content text of package `id` at `root` for library entry key. Include name, UUID, and preferences.
+Packages in standard library or depot use relative path. Pkg derives depot slug from Manifest tree hash.
+Developed packages contribute project files and code under `src`, `ext`, and `deps` by real path and content.
 """
 function package_content(id::Base.PkgId, root::AbstractString, depots::AbstractVector{String})::String
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
@@ -350,9 +349,8 @@ function local_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
-Content texts that inference of module code depends on: `Known` texts, or `Untracked` when code can change without
-text: module without package root or project file on disk (`Main`), package without precompile cache, or module
-that depends on such module.
+Content texts used by inference of module code. `Known` holds texts and can be empty.
+`Untracked` covers modules without package roots or project files, packages without precompile cache, and their dependents.
 """
 @data OwnerTexts begin
     struct Known
@@ -362,10 +360,9 @@ that depends on such module.
 end
 
 """
-Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core
-and compiler of system image (root module of its own, without package directory), as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
-it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
-parent and triggers. `texts` caches answers by root module.
+Content texts from package of `mod` and its loaded dependencies (`engine.md`, Solve and cache).
+Julia version covers Base, Core, and system-image compiler. Partition key covers Corset producer source.
+Extensions contribute texts of their parent and triggers. Cache answers in `texts` by root module.
 """
 function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
     root = Base.moduleroot(mod)
