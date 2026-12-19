@@ -1,6 +1,7 @@
 # Index proof of `one-based-range` (F36; `types.md`, Index proof): index into array with offset axes comes from them.
 
 using ..StandIns: StandIns
+using Moshi.Derive: @derive
 using OffsetArrays: OffsetArray, IdOffsetRange
 
 """Root of absolute index: literal, `length`, `size`, `enumerate` counter. It indexes no array."""
@@ -142,7 +143,7 @@ first visit. φ node stays `Pending` while every input does. `Computed` can hold
     Pending()
     Computed(Claims)
 end
-@derive ClaimState[Eq]
+@derive ClaimState[Eq, Hash]
 
 """State of index proof over one unit: claims per IR statement, same-axes root of values."""
 struct Proof
