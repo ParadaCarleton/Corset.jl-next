@@ -353,11 +353,12 @@ end
 include("Facts/elements.jl")
 
 """
-`inference` stage facts: calls that never return, one per statement, without explicit throws and calls of package
-methods (their own frame reports); package methods that never return nor throw, one per cycle; weak values that change input type, one per span; hard-coded arrays, one per span;
-type tests whose narrowing guard drops, one per test; annotation guesses, one per cause; `iterate` calls on
-`Iterators.Stateful`, one per span; containers built with element type that is not concrete, one per unit. Typed
-code stays inside stage.
+`inference` stage facts. Typed code stays inside stage.
+`failing` holds nonreturning calls by statement. Explicit throws and calls of package methods stay out.
+`endless` holds package methods that neither return nor throw, one per cycle.
+Report weak values, hard-coded arrays, and `Iterators.Stateful` calls by span.
+Keep lost narrowing by type test and annotation guesses by cause.
+`element_values` holds facts about each construction with unsettled element type, one per unit.
 """
 struct InferenceFacts
     failing::Vector{FailingCall}

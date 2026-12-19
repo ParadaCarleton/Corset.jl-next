@@ -37,10 +37,10 @@ without element type converts them to common type.
 end
 
 """
-Construction in package unit of container whose element type is not `settled` (`inference` stage fact): `span` of
-construction, values it holds when built (`Contents`), types that later writes of unit store (`written`), and whether
-container reaches use that can write into it unseen (`escapes`): call outside known reads and writes, field, return.
-One fact per unit: units of one method can disagree.
+Construction in package unit of container whose element type is not `settled`.
+`span` locates construction. `contents` describes values at construction. `written` holds types of known writes.
+`escapes` marks uses beyond known reads and writes, including field stores and returns.
+Units of one method can disagree, so keep one fact per construction per unit.
 """
 struct ElementValues
     span::Span

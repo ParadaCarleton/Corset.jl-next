@@ -78,12 +78,12 @@ struct SingleCall
 end
 
 """
-Result of inferring one method on one signature, as method store keeps it: call signatures of package methods its calls
-reach, call statements that never return by statement index (`call_failures`), confidence that unit never returns nor
-throws (`endless_verdict`) with its package calls that never return (call span => signature), whether inference gave code and whether
-code tests type, weak values that change input type (`disruptions`), type tests whose narrowing guard drops
-(`narrowings`), `iterate` calls on `Iterators.Stateful` (`stateful_iterates`), and containers built with element type
-that is not concrete (`element_values`).
+Result of inferring one method on one signature, as method store keeps it.
+`calls` and `reached` hold package call information. `failures` lists calls that never return by statement index.
+`endless` rates confidence that unit neither returns nor throws. `endless_calls` holds spans and signatures of its nonreturning package calls.
+`coded` marks whether inference gave code. `tests_type` marks type tests.
+Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterators.Stateful` calls.
+`element_values` holds facts about containers built with unsettled element type.
 """
 struct Inferred
     returned::Type

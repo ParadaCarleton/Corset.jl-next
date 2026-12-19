@@ -157,9 +157,9 @@ function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), 
 end
 
 """
-Types that later statements of `code` write into container that statement `index` builds, and whether it escapes:
-reaches statement other than read or write of `READERS` and `WRITERS` at first argument. Container in slot that
-code assigns twice escapes, since later reads can see other value.
+Types that statements of `code` write into container at statement `index`.
+Use `uses` to check whether container escapes beyond known reads and writes.
+Container in reassigned slot escapes because later reads can see another value.
 """
 function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, escapes::Bool}
     written = Type[]
