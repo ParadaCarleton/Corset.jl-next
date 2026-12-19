@@ -5147,6 +5147,20 @@ holds(table::HoldCounts)::Dict{Tuple{Node.Type,Resource.T},Tuple{Int,Level.T}} =
 placed(position::Int, steps::Step.Type...)::Node.Type =
     Node.Placed(parameter(position, steps...))
 
+@testset "release balance joins read-only exit states" begin
+    key = (Origin.Caller(parameter(2)), Resource.lock)
+    acquired = HoldCount(1, Level.none, 1, "")
+    holds_lock = Base.ImmutableDict(key => acquired)
+    holds_none = Base.ImmutableDict{typeof(key),HoldCount}()
+    unreached = Summaries.ExitState.Unreached()
+    @test isempty(Summaries.exit_counts(unreached))
+    reached = Summaries.join_into(unreached, holds_lock)
+    @test Summaries.exit_counts(reached)[key] == acquired
+    reached_empty = Summaries.join_into(unreached, holds_none)
+    joined = Summaries.join_into(reached_empty, holds_lock)
+    @test Summaries.exit_counts(joined)[key] == HoldCount(0, Level.code, 1, "")
+end
+
 @testset "release balance" begin
     lock_, file, none, code, blind = Resource.lock,
     Resource.file, Level.none, Level.code,

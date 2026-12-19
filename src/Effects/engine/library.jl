@@ -487,15 +487,25 @@ stored_summary!(run::Run, variant::Variant)::Union{Nothing,Summary} =
         run, Summary, variant_key!(run, run.cache.closure, variant), first(variant)
     ) : nothing
 
-"""Variant parameters of library cache for `instance` (`stored_value!`)."""
-stored_parameters!(run::Run, instance::Core.MethodInstance)::Union{Nothing,Set{Int}} =
-    listed!(run, instance) ?
-    stored_value!(
+"""Variant parameters that library cache holds for method instance: `Hit` parameters, none included, or `Miss`."""
+@data StoredParameters begin
+    struct Hit
+        parameters::Set{Int}
+    end
+    Miss()
+end
+
+"""Variant parameters of library cache for `instance` (`stored_value!`). Each hit deserializes its own set."""
+function stored_parameters!(run::Run, instance::Core.MethodInstance)::StoredParameters.Type
+    listed!(run, instance) || return StoredParameters.Miss()
+    stored = stored_value!(
         run,
         Set{Int},
         instance_entry_key!(run, run.cache.closure, "parameters", instance),
         instance,
-    ) : nothing
+    )
+    return isnothing(stored) ? StoredParameters.Miss() : StoredParameters.Hit(stored)
+end
 
 """Whether stand-ins cut `instance`, as library cache holds (`stored_value!`)."""
 stored_cut!(run::Run, instance::Core.MethodInstance)::Union{Nothing,Bool} =

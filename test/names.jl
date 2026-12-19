@@ -22,6 +22,7 @@ using Corset.Facts:
     current_objects
 using Corset.Inference: infer_package
 using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
+using Moshi.Data: isa_variant
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
@@ -454,6 +455,42 @@ end
         salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)),
     )
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
+    short_run = Effects.StageRun(
+        RUN.facts,
+        RUN.spots,
+        RUN.fresh,
+        RUN.verdicts[1:(end - 1)],
+        EDGES,
+        RUN.ordered,
+        RUN.library,
+        RUN.hits,
+    )
+    @test_throws DimensionMismatch Effects.store_records!(RUNTIME, UNITS, short_run)
+    @test !recorded()
+    outside_records = copy(RUN.fresh)
+    offset_record = something(outside_records[position])
+    outside = BlindSpot(
+        "outside entry frame",
+        Facts.Span(joinpath(realpath(CASE), "other.jl"), 1, 1, Facts.Precision.exact),
+    )
+    outside_records[position] = Effects.UnitEffects(
+        (
+            name === :spots ? [outside] : getfield(offset_record, name) for
+            name in fieldnames(Effects.UnitEffects)
+        )...,
+    )
+    outside_run = Effects.StageRun(
+        RUN.facts,
+        RUN.spots,
+        outside_records,
+        RUN.verdicts,
+        EDGES,
+        RUN.ordered,
+        RUN.library,
+        RUN.hits,
+    )
+    Effects.store_records!(RUNTIME, UNITS, outside_run)
+    @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, failed_run)
     @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, RUN)
@@ -537,6 +574,43 @@ hold_shape(name::Symbol)::Vector{Tuple{EffectKind.T,Confidence.T}} =
     visited = Set{Int}()
     @test !Effects.may_depend!(visited, ir, condition, Set{Any}([Core.Argument(3)]), 64)
     @test 40 <= length(visited) <= length(ir.stmts)
+end
+
+@testset "release balance builds root-user index once" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    cache = Effects.Reaches(walk)
+    @test isa_variant(cache.users, Effects.RootUsers.Unbuilt)
+    users = Effects.built_users!(cache)
+    @test isa_variant(cache.users, Effects.RootUsers.Built)
+    @test Effects.built_users!(cache) === users
+end
+
+@testset "release balance binds each root-user index to its walk" begin
+    arg = Core.Argument(2)
+    for statement in (Core.ReturnNode(nothing), Core.ReturnNode(arg))
+        ir = Effects.CC.IRCode()
+        ir.stmts[1][:stmt] = statement
+        walk = Effects.Walk(
+            ir,
+            Effects.Value[],
+            Bool[],
+            Dict{Place.Type,Set{Place.Type}}(),
+            Set{Module}(),
+            Base.get_world_counter(),
+        )
+        cache = Effects.Reaches(walk)
+        @test cache.walk === walk
+        @test haskey(Effects.built_users!(cache), arg) == (statement.val === arg)
+        @test !applicable(Effects.built_users!, cache, walk)
+    end
 end
 
 @testset "release balance" begin
@@ -1212,20 +1286,20 @@ end
         frame = Corset.Cache.Frame(
             typed.site.file.path, something(Corset.Inference.region(typed.site))
         )
-        bytes = something(record_bytes(record, verdict, frame, owned))
+        bytes = record_bytes(record, verdict, frame, owned).bytes
         loaded, loaded_verdict = something(unit_record!(bytes, lookup, frame))
-        @test record_bytes(loaded, loaded_verdict, frame, owned) == bytes
+        @test record_bytes(loaded, loaded_verdict, frame, owned).bytes == bytes
         @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
         # Method lines that start later move every span with them.
         moved = Corset.Cache.Frame(frame.path, frame.bytes .+ 7)
         shifted, shifted_verdict = something(unit_record!(bytes, lookup, moved))
-        @test record_bytes(shifted, shifted_verdict, moved, owned) == bytes
+        @test record_bytes(shifted, shifted_verdict, moved, owned).bytes == bytes
         @test [span.first_byte for ((_, span), _) in shifted.calls] == [span.first_byte + 7 for ((_, span), _) in record.calls]
     end
     file = first(UNITS.typed).site.file
     frame = Corset.Cache.Frame(file.path, 1:ncodeunits(file.text))
     @test isnothing(
-        unit_record!(record_bytes(nothing, nothing, frame, owned), lookup, frame)
+        unit_record!(record_bytes(nothing, nothing, frame, owned).bytes, lookup, frame)
     )
     # Both tiers judge same units: record without verdict fails loud.
     position = findfirst(record -> !isnothing(record) && !isempty(record.calls), RECORDS)
@@ -1234,13 +1308,14 @@ end
     @test_throws ArgumentError record_bytes(nothing, verdict, frame, owned)
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
-    @test isnothing(
+    @test isa_variant(
         record_bytes(
             record,
             verdict,
             Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0),
             owned,
         ),
+        Corset.Cache.Framed.Outside,
     )
     # Decode on threads gives each stored unit record of serial decode, in unit order.
     frames = [
@@ -1252,7 +1327,7 @@ end
         Corset.Inference.StoredUnit(
             typed.site,
             typed.signature,
-            something(record_bytes(record, verdict, frame, owned)),
+            record_bytes(record, verdict, frame, owned).bytes,
             frame,
             position,
         ) for (position, (typed, record, verdict, frame)) in
@@ -1264,17 +1339,13 @@ end
         Corset.Inference.StoredUnit(
             first_typed.site,
             first_typed.signature,
-            record_bytes(nothing, nothing, first(frames), owned),
+            record_bytes(nothing, nothing, first(frames), owned).bytes,
             first(frames),
             0,
         ),
     )
     again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} =
-        something(
-            record_bytes(
-                (isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned
-            ),
-        )
+        record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned).bytes
     @test [
         again(kept, unit) for (kept, unit) in zip(
             Effects.stored_records(stored, Base.get_world_counter(), Corset.Cache.Roots()),

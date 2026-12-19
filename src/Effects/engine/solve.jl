@@ -697,9 +697,10 @@ callee. Library cache entry gives parameters at once, without code.
 """
 function parameters_frame!(run::Run, instance::Core.MethodInstance)::ParametersFrame
     stored = stored_parameters!(run, instance)
-    found = run.parameters[instance] = isnothing(stored) ? Set{Int}() : copy(stored)
+    hit = isa_variant(stored, StoredParameters.Hit)
+    found = run.parameters[instance] = hit ? stored.parameters : Set{Int}()
     frame = ParametersFrame(found, Pair{Vector{Operand.Type},Core.MethodInstance}[], 1)
-    isnothing(stored) || return frame
+    hit && return frame
     body = body!(run, instance)
     body isa Body || return frame
     for index in 1:length(body.ir.stmts)

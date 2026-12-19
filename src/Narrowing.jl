@@ -28,10 +28,13 @@ using Moshi.Match: @match
 
 const CC = Core.Compiler
 
-"""Control flow graph of typed code, and variable types inference gives at start of each block; `nothing` for unreached block."""
+"""
+Control flow graph of typed code, and variable types inference gives at start of each block. Unreached block has
+empty table: reached block holds slot of function itself at least.
+"""
 struct Flow
     graph::CC.CFG
-    tables::Vector{Union{Nothing,Vector{CC.VarState}}}
+    tables::Vector{Vector{CC.VarState}}
 end
 
 """
@@ -303,7 +306,7 @@ function transfer!(
     block::Integer,
     state::State,
 )::Vector{Pair{Int,State}}
-    table = something(flow.tables[block])
+    table = flow.tables[block]
     proven, stored, assigned = copy(state.proven), copy(state.stored), Dict{Int,Type}()
     for index in flow.graph.blocks[block].stmts
         statement = code.code[index]
@@ -385,7 +388,7 @@ function losses(
     pending, ignored = [1], Loss[]
     while !isempty(pending)
         block = popfirst!(pending)
-        isnothing(flow.tables[block]) && continue
+        isempty(flow.tables[block]) && continue
         for (next, state) in
             transfer!(ignored, code, flow, parameters, block, something(states[block]))
             previous = states[next]
@@ -398,7 +401,7 @@ function losses(
     found = Loss[]
     for (block, state) in enumerate(states)
         isnothing(state) ||
-            isnothing(flow.tables[block]) ||
+            isempty(flow.tables[block]) ||
             transfer!(found, code, flow, parameters, block, state)
     end
     return unique!(loss -> loss.test, sort!(found; by=loss -> loss.read))

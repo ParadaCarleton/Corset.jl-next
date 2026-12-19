@@ -407,6 +407,10 @@ end
     @test Corset.Lifecycle.sort_key(
         Corset.Lifecycle.array_key(only(arrays(:rack_read)))
     )[5:end] == (1, string(CASES.Tray), "rim")
+    # Open load sorts after field loads, by receiver text.
+    @test Corset.Lifecycle.sort_key(
+        Corset.Lifecycle.array_key(only(arrays(:rack_read)))
+    )[5:end] == (1, string(CASES.Tray), "rim")
     @test open_field(:union_read).custom == Union{} &&
         open_field(:any_read) == Facts.OpenLoad(Any, :lid, CASES.Knob)
     @test open_field(:panel_fill) == Facts.OpenLoad(CASES.Dial, :knob, CASES.Knob) &&

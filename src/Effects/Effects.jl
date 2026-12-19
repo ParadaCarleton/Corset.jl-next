@@ -4,6 +4,7 @@ gives per-unit records and other method facts.
 """
 module Effects
 
+using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
 using ..Facts:
     text_order,
@@ -87,6 +88,7 @@ include("loops.jl")
 include("aliasing.jl")
 include("reuse.jl")
 include("indices.jl")
+include("lowered.jl")
 include("balance.jl")
 include("arrays.jl")
 include("units.jl")

@@ -71,7 +71,10 @@ function apply_changes!(state::Counts, changes::Counts)::Nothing
 end
 
 """Join of hold states `first` and `second`, absent key 0."""
-function join_counts(first::Counts, second::Counts)::Counts
+function join_counts(
+    first::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
+    second::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
+)::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
         set_hold!(
@@ -81,9 +84,32 @@ function join_counts(first::Counts, second::Counts)::Counts
     return found
 end
 
-"""Join of `state` into `found`; `nothing` found takes `state`."""
-join_into(found::Union{Nothing,Counts}, state::Counts)::Counts =
-    isnothing(found) ? copy(state) : join_counts(found, state)
+"""
+Join of hold states at one exit so far: `Unreached` before any path reaches exit, else `Reached`. Join with empty
+counts differs: hold on one side only becomes unknown count.
+"""
+@data ExitState begin
+    Unreached()
+    Reached(Counts)
+end
+
+"""Join of `state` into `found`; `Unreached` found takes `state`."""
+function join_into(
+    found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount}
+)::ExitState.Type
+    return @match found begin
+        ExitState.Reached(counts) => ExitState.Reached(join_counts(counts, state))
+        ExitState.Unreached() => ExitState.Reached(Counts(state))
+    end
+end
+
+"""Hold counts of exit `found`; unreached exit holds none."""
+function exit_counts(found::ExitState.Type)::Counts
+    return @match found begin
+        ExitState.Reached(counts) => counts
+        ExitState.Unreached() => Counts()
+    end
+end
 
 """
 Origin that resource operand with `targets` names (`engine.md`, Release balance): one caller object at exact path, or
@@ -370,8 +396,8 @@ function balance!(
     entries = [Path[] for _ in blocks]
     push!(entries[1], (Counts(), Dict{Any,Bool}()))
     pending, changes = BitSet(1), Dict{Int,Tuple{Counts,Counts}}()
-    normal, thrown, unguarded = nothing,
-    nothing,
+    normal, thrown, unguarded = ExitState.Unreached(),
+    ExitState.Unreached(),
     Dict{Tuple{Origin.Type,Resource.T},Unguarded}()
     while !isempty(pending)
         block = popfirst!(pending)
@@ -411,7 +437,7 @@ function balance!(
             )
         end
     end
-    return something(normal, Counts()), something(thrown, Counts()), unguarded
+    return exit_counts(normal), exit_counts(thrown), unguarded
 end
 
 """Hold counts of `counts` on nodes caller can see: fresh origin counts only when it escapes (`escaping`)."""

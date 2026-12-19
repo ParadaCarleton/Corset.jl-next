@@ -52,6 +52,7 @@ using Corset.Effects.Summaries:
     loaded_callee!,
     WORK_LIMIT
 using EvilArrays: EvilArray
+using Moshi.Data: isa_variant
 using Moshi.Match: @match
 using Random: RandomDevice
 
@@ -486,6 +487,51 @@ end
         end
     end
 
+    @testset "empty stored parameters skip body scan" begin
+        corset_precompile(push!, Vector{Int}, Int)
+        instance = instance_of(push!, Vector{Int}, Int)
+        cold = start_run(nothing, Module[])
+        key = something(
+            Summaries.instance_entry_key!(cold, cold.cache.closure, "parameters", instance)
+        )
+        listing = instance_key!(cold, instance)
+        bytes = serialized(LibraryEntry(Set{Int}(), Pair{Any,Bool}[]))
+        entry = Cache.Stamped(listing, bytes, 0.0)
+
+        hit = start_run(nothing, Module[], Library(Dict(key => entry)))
+        parameters = Summaries.variant_parameters!(hit, instance)
+        @test isempty(parameters)
+        @test key in hit.cache.hits
+        @test !haskey(hit.bodies, instance)
+
+        push!(parameters, 2)
+        another = start_run(nothing, Module[], hit.cache.library)
+        @test isempty(Summaries.variant_parameters!(another, instance))
+        @test key in another.cache.hits
+
+        miss = start_run(nothing, Module[], Library(Dict("other" => entry)))
+        @test Summaries.listed!(miss, instance)
+        ir = Summaries.CC.IRCode()
+        operands = Summaries.Operand.Type[
+            Summaries.Operand.Value(Core.Argument(2)),
+            Summaries.Operand.Value(QuoteNode(:field)),
+        ]
+        outcome = Summaries.Outcome.Builtin(Core.getfield, operands)
+        miss.bodies[instance] = Summaries.Body(
+            ir,
+            Int[],
+            nothing,
+            Union{Nothing,Summaries.Outcome.Type}[outcome],
+            [false],
+            [false],
+            false,
+            false,
+            true,
+        )
+        @test Summaries.variant_parameters!(miss, instance) == Set([2])
+        @test isempty(miss.cache.hits)
+    end
+
     @testset "portable entries" begin
         # Entry marks depot of RNG site file, so summary built under other depot reads file of local depot.
         mktempdir(@__DIR__; prefix=".jl_") do depot
@@ -621,7 +667,7 @@ end
         ]
         owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
         round_trip(record::Union{Nothing,UnitVerdict}, frame::Cache.Frame) =
-            unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
+            unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame)
         @test all(
             repr(round_trip(record, frame)) == repr(record) for
             (record, frame) in zip(RECORDS, frames)
@@ -632,9 +678,8 @@ end
         )
         @test !isempty(signatures) && keys(lookup.methods) == signatures
         decode_all(lookup::MethodLookup)::Nothing = foreach(
-            (record, frame) -> unit_record!(
-                something(record_bytes(record, frame, owned)), lookup, frame
-            ),
+            (record, frame) ->
+                unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame),
             RECORDS,
             frames,
         )
@@ -714,17 +759,18 @@ end
             )...,
         )
         loaded = unit_record!(
-            something(record_bytes(drawn, frame, owned)),
+            record_bytes(drawn, frame, owned).bytes,
             lookup,
             Cache.Frame(frame.path, frame.bytes .+ 7),
         )
         @test first(something(loaded).writes).site == site
-        @test isnothing(
+        @test isa_variant(
             record_bytes(
                 drawn,
                 frame,
                 Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root),
             ),
+            Cache.Framed.Outside,
         )
     end
 

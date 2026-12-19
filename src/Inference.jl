@@ -305,17 +305,27 @@ end
 
 """
 Output of `infer`: method instance, unoptimized typed code, result type, compiler edges (callees result depends on),
-control flow with variable types per block, and inference frame. Struct has one concrete type for every result type, so
-callers compile once; tuple of these took concrete type of each result (`DataType`, `UnionAll`, `Union`).
+and inference frame. Struct has one concrete type for every result type, so callers compile once; tuple of these took
+concrete type of each result (`DataType`, `UnionAll`, `Union`).
 """
 struct Output
     instance::Core.MethodInstance
     code::Core.CodeInfo
     returned::Type
     edges::Vector{Any}
-    flow::Narrowing.Flow
     frame::CC.InferenceState
 end
+
+"""
+Control flow of inference `frame` (`Narrowing.Flow`) for narrowing scan only: compiler keeps `nothing` table of
+unreached block, flow empty one.
+"""
+block_flow(frame::CC.InferenceState)::Narrowing.Flow = Narrowing.Flow(
+    frame.cfg,
+    Vector{CC.VarState}[
+        isnothing(table) ? CC.VarState[] : table for table in frame.bb_vartables
+    ],
+)
 
 """Output of inference of `method` on `signature`; `nothing` when inference gives none."""
 function infer(method::Method, signature::Type)::Union{Nothing,Output}
@@ -331,7 +341,6 @@ function infer(method::Method, signature::Type)::Union{Nothing,Output}
         frame.src,
         CC.widenconst(CC.ignorelimited(frame.result.result)),
         frame.edges,
-        Narrowing.Flow(frame.cfg, frame.bb_vartables),
         frame,
     )
 end
@@ -1283,7 +1292,7 @@ function infer_package(
                     )
                 else
                     (; output, verdicts, verdict_edges, endless, endless_edges) = result
-                    (; instance, code, returned, flow, frame) = output
+                    (; instance, code, returned, frame) = output
                     append!(edges, output.edges, call_signatures(code, instance))
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
                     opted = [
@@ -1319,7 +1328,9 @@ function infer_package(
                         last(typed),
                         nodes,
                         Narrowing.losses(
-                            code, flow, CC.sptypes_from_meth_instance(instance)
+                            code,
+                            block_flow(frame),
+                            CC.sptypes_from_meth_instance(instance),
                         ),
                     )
                     calls = single_calls(code, instance, by_path)

@@ -788,7 +788,7 @@ end))
         frame, inside, owned = Cache.Frame("/x/a.jl", 11:30),
         Span("/x/a.jl", 12, 15),
         Cache.Owned(Set(["/x/a.jl", "/elsewhere/b.jl"]), "/x")
-        bytes = something(Cache.framed(Any[inside, inside => 1], frame, owned))
+        bytes = Cache.framed(Any[inside, inside => 1], frame, owned).bytes
         # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
         @test Cache.deserialized(
             Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()
@@ -802,11 +802,19 @@ end))
             Span("/elsewhere/b.jl", 12, 15),
             Span("/x/test/c.jl", 12, 15),
         ]
-        @test all(span -> isnothing(Cache.framed([inside, span], frame, owned)), outside)
-        @test !isnothing(Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned))
+        @test all(
+            span -> isa_variant(
+                Cache.framed([inside, span], frame, owned), Cache.Framed.Outside
+            ),
+            outside,
+        )
+        @test isa_variant(
+            Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned),
+            Cache.Framed.Kept,
+        )
         # Span in file outside run (dependency line) keeps its bytes at any frame: store key counts that file by content.
         dependency = Span("/dependency/c.jl", 5, 8)
-        kept = something(Cache.framed(Any[inside, dependency], frame, owned))
+        kept = Cache.framed(Any[inside, dependency], frame, owned).bytes
         @test Cache.deserialized(
             Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()
         ) == Any[Span("/y/a.jl", 22, 25), dependency]
@@ -824,9 +832,8 @@ end))
             saved = copy(DEPOT_PATH)
             try
                 pushfirst!(DEPOT_PATH, written)
-                portable = something(
-                    Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned)
-                )
+                portable =
+                    Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned).bytes
                 @test !occursin(written, String(copy(portable)))
                 DEPOT_PATH[1] = other
                 @test Cache.deserialized(
