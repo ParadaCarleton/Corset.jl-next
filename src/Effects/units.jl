@@ -128,12 +128,6 @@ function call_operands(statement::Expr)::Vector{Any}
     return statement.args[6:(5 + length(statement.args[3]::Core.SimpleVector))]
 end
 
-"""Method matches of call (`@match` needs type before use): `Found` up to `DISPATCH_LIMIT` (empty: call throws), `TooMany` past it."""
-@data Matches begin
-    Found(Vector{Core.MethodMatch})
-    TooMany()
-end
-
 """
 Callee of call `statement` in `walk` (`Callee`): builtin, foreign function, methods of up to `DISPATCH_LIMIT` matches,
 else open. Splatted call and call of function stand-in, which stands for any function, are open.
@@ -145,21 +139,15 @@ function call_callee(walk::Walk, statement::Expr)::Callee.Type
     head isa Core.Builtin && return Callee.Builtin(head)
     holds_stand_in(operand_type(walk, statement.args[1])) && return Callee.Open()
     return @match call_matches(walk, statement) begin
-        Matches.Found(matches) => methods_callee(Method[match.method for match in matches])
-        Matches.TooMany() => Callee.Open()
+        DispatchLookup.Found(matches) => methods_callee(Method[match.method for match in matches])
+        DispatchLookup.TooMany() => Callee.Open()
     end
 end
 
-"""Method matches of call `statement` in `walk` by operand types (`Matches`)."""
-function call_matches(walk::Walk, statement::Expr)::Matches.Type
+"""Method matches of call `statement` in `walk` by operand types."""
+function call_matches(walk::Walk, statement::Expr)::DispatchLookup.Type{Core.MethodMatch}
     matches = Base._methods_by_ftype(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...}, DISPATCH_LIMIT, walk.world)
-    return matches isa Vector ? Matches.Found(Core.MethodMatch[match for match in matches]) : Matches.TooMany()
-end
-
-"""Matches of `lookup`; none past `DISPATCH_LIMIT`. Reader that calls this answers "no" for call with too many methods."""
-known_matches(lookup::Matches.Type)::Union{Tuple{}, Vector{Core.MethodMatch}} = @match lookup begin
-    Matches.Found(matches) => matches
-    Matches.TooMany() => ()
+    return matches isa Vector ? DispatchLookup.Found{Core.MethodMatch}(Core.MethodMatch[match for match in matches]) : DispatchLookup.TooMany{Core.MethodMatch}()
 end
 
 """

@@ -6,7 +6,7 @@ using Corset.Cache: Cache, serialized, deserialized
 using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, callee_methods
 using Corset.Inference: Inference, infer_package, StoreRequest, saved_store!, stored_keys, unit_summary!, effects_record!, entry_key, edge_instance
 using Corset.Effects.Summaries:
-    Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, known_instances, root_summary!, same, cached_effects,
+    Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, known_candidates, root_summary!, same, cached_effects,
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
     record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, loaded_callee!, WORK_LIMIT
 using EvilArrays: EvilArray
@@ -76,7 +76,7 @@ intrinsic_callee(callee::Callee.Type)::Bool = @match callee begin
 end
 
 """Instance of method of `f` on argument `types`."""
-instance_of(f::Any, types::Type...)::Core.MethodInstance = only(known_instances(dispatch(Any[typeof(f), types...], Base.get_world_counter(), 1)))
+instance_of(f::Any, types::Type...)::Core.MethodInstance = only(known_candidates(dispatch(Any[typeof(f), types...], Base.get_world_counter(), 1)))
 
 """Run with library cache `library` for package `modules`, solved from instance of `f` on `types`, and its root."""
 function solved(library::Library, modules::Vector{Module}, f::Any, types::Type...)::Tuple{Run, Variant}

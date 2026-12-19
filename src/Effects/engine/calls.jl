@@ -330,33 +330,33 @@ function specialized(match::Core.MethodMatch)::Core.MethodInstance
     return CC.specialize_method(method, signature, match.sparams)
 end
 
-"""Instances that call can reach: `Found` up to limit of methods (empty: call throws), `TooMany` past it."""
-@data Instances begin
-    Found(Vector{Core.MethodInstance})
+"""Bounded dispatch result: `Found` contains matches or instances, and `TooMany` marks a capped lookup."""
+@data DispatchLookup{T} begin
+    Found(Vector{T})
     TooMany()
 end
 
 """
 Instances of methods call with argument `types` can reach in `world`, as native inference specializes them
-(`specialized`), up to `limit` methods (`Instances`). Union arguments that native inference splits give instance per
+(`specialized`), up to `limit` methods. Union arguments that native inference splits give instance per
 member combination, so library cache closure keys (native edges) name them.
 """
-function dispatch(types::AbstractVector, world::UInt, limit::Integer)::Instances.Type
+function dispatch(types::AbstractVector, world::UInt, limit::Integer)::DispatchLookup.Type{Core.MethodInstance}
     matches = Base._methods_by_ftype(Tuple{types...}, limit, world)
-    matches isa Vector || return Instances.TooMany()
+    matches isa Vector || return DispatchLookup.TooMany{Core.MethodInstance}()
     # CC takes `Vector{Any}`; `convert` returns `types` itself when it is one.
     arguments = convert(Vector{Any}, types)
-    CC.is_union_split_eligible(CC.fallback_lattice, arguments, UNION_SPLITS) || return Instances.Found(Core.MethodInstance[specialized(match) for match in matches])
+    CC.is_union_split_eligible(CC.fallback_lattice, arguments, UNION_SPLITS) || return DispatchLookup.Found{Core.MethodInstance}(Core.MethodInstance[specialized(match) for match in matches])
     # Combination matches subset of methods of unsplit call, so it stays within `limit`. Split mutates
     # its input while it runs, so it takes copy: caller vector can be shared between tasks.
     splits = (Base._methods_by_ftype(CC.argtypes_to_type(combination), limit, world)::Vector for combination in CC.switchtupleunion(CC.fallback_lattice, copy(arguments)))
-    return Instances.Found(unique!(Core.MethodInstance[specialized(match) for found in splits for match in found]))
+    return DispatchLookup.Found{Core.MethodInstance}(unique!(Core.MethodInstance[specialized(match) for found in splits for match in found]))
 end
 
-"""Instances of `lookup`; none past limit. Reader that calls this answers "no" for call with too many methods."""
-known_instances(lookup::Instances.Type)::Union{Tuple{}, Vector{Core.MethodInstance}} = @match lookup begin
-    Instances.Found(instances) => instances
-    Instances.TooMany() => ()
+"""Known candidates of `lookup`. A capped lookup gives no evidence about its candidates."""
+known_candidates(lookup::DispatchLookup.Type{T})::Union{Tuple{}, Vector{T}} where {T} = @match lookup begin
+    DispatchLookup.Found(candidates) => candidates
+    DispatchLookup.TooMany() => ()
 end
 
 """
@@ -392,9 +392,9 @@ function resolve(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::U
         isnothing(spawned) || return spawned
     end
     return @match dispatch(call_types(ir, operands), world, limit) begin
-        Instances.TooMany() => contract_call(ir, callee, operands)
+        DispatchLookup.TooMany() => contract_call(ir, callee, operands)
         # No matching method: call throws `MethodError`.
-        Instances.Found(instances) => isempty(instances) ? Outcome.Dead() : Outcome.Dispatch(instances, operands)
+        DispatchLookup.Found(instances) => isempty(instances) ? Outcome.Dead() : Outcome.Dispatch(instances, operands)
     end
 end
 
@@ -571,7 +571,7 @@ instances of body call on argument `types`, callable first. Body takes no operan
 function spawn_call(operands::AbstractVector{Operand.Type}, types::AbstractVector, world::UInt, limit::Integer)::Union{Nothing, Outcome.Type}
     Base.require_one_based_indexing(operands)
     (any(is_rest, operands) || first(types) === FunctionStandIn) && return nothing
-    instances = known_instances(dispatch(types, world, limit))
+    instances = known_candidates(dispatch(types, world, limit))
     return isempty(instances) ? nothing : Outcome.Spawn(instances, operands)
 end
 

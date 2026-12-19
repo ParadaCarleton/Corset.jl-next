@@ -589,7 +589,7 @@ end
     unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
     @test callee_methods(matched) == [which(identity, (Int,))]
     @test isempty(something(callee_methods(unmatched)))
-    @test Effects.known_matches(Effects.Matches.TooMany()) === ()
+    @test Effects.known_candidates(Effects.DispatchLookup.TooMany{Core.MethodMatch}()) === ()
 end
 
 @testset "walk widens past round limit" begin

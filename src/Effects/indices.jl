@@ -608,7 +608,7 @@ function index_call(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
     _, operands = call_parts(proof.walk, statement)
     isnothing(operands) && return nothing
-    matches = known_matches(call_matches(proof.walk, statement))
+    matches = known_candidates(call_matches(proof.walk, statement))
     isempty(matches) && return nothing
     callees = Type[match.method.sig for match in matches if match.method.module in proof.walk.modules]
     isempty(callees) && return nothing
@@ -797,7 +797,7 @@ function passes_stand_in(walk::Walk)::Bool
         _, operands = call_parts(walk, statement)
         isnothing(operands) && continue
         any(@nospecialize(operand) -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
-        any(match -> match.method.module in walk.modules, known_matches(call_matches(walk, statement))) && return true
+        any(match -> match.method.module in walk.modules, known_candidates(call_matches(walk, statement))) && return true
     end
     return false
 end
