@@ -197,11 +197,11 @@ function parse_enum(::Type{T}, name::String, key::String)::T where {T <: Enum}
     return instances(T)[index]
 end
 
-"""Kind from `setting`; without setting, `script` outside any project and `application` for nameless project."""
-function project_kind(setting::Union{Nothing, String}, project::Union{Nothing, AbstractDict{String, Any}})::Kind.T
+"""Kind from `setting`; without setting, `script` outside any project (`root` is `nothing`) and `application` for nameless project."""
+function project_kind(setting::Union{Nothing, String}, root::Union{Nothing, String})::Kind.T
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
-    isnothing(project) && return Kind.script
-    haskey(project, "name") || return Kind.application
+    isnothing(root) && return Kind.script
+    haskey(parse_toml(joinpath(root, "Project.toml")), "name") || return Kind.application
     throw(ConfigError("package needs kind in [preferences.Corset] or --kind: \"library\" or \"application\""))
 end
 
@@ -230,9 +230,8 @@ const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
-    project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
     table = isnothing(root) ? Table() : project_table(root)
-    kind = isnothing(flags.kind) ? project_kind(table.kind, project) : something(flags.kind)
+    kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)
     names = Set([map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]])
     levels = Dict{String, LevelSetting}()
     written = [name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels]

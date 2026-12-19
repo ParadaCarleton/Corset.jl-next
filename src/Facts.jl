@@ -504,25 +504,24 @@ end
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
 function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
-    parts = path_parts(file, children_of(call)[end])
-    return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
+    parts = String[]
+    return path_parts!(parts, file, children_of(call)[end]) ? normpath(joinpath(dirname(file.path), parts...)) : nothing
 end
 
-"""Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{String}}
+"""
+Push path pieces of `node` to `parts`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those. Whether path
+is one of these: `false` for computed path leaves `parts` partial.
+"""
+function path_parts!(parts::AbstractVector{String}, file::SyntaxFile, node::SyntaxNode)::Bool
     pieces = children_of(node)
-    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && return [dirname(file.path)]
-    call_head(node) == "joinpath" || return nothing
-    parts = String[]
-    # Loop: recursive call infers `Any` inside comprehension, and `reduce` result then converts at run time.
+    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && (push!(parts, leaf_value(pieces[1])); return true)
+    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts!(parts, file, pieces[2])
+    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && (push!(parts, dirname(file.path)); return true)
+    call_head(node) == "joinpath" || return false
     for piece in pieces[2:end]
-        found = path_parts(file, piece)
-        isnothing(found) && return nothing
-        append!(parts, found)
+        path_parts!(parts, file, piece) || return false
     end
-    return parts
+    return true
 end
 
 """Name of node kind as string; Argus pattern forms start with `~`."""
