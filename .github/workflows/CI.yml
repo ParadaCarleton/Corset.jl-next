@@ -89,4 +89,5 @@ jobs:
       # Pin JuliaFormatter: its output changes between releases. Update this pin together with a reformat.
       - run: julia -e 'using Pkg; Pkg.add(name="JuliaFormatter", version="2.14.12")'
       # `format` returns false when a file needs formatting; `overwrite=false` leaves files untouched.
-      - run: julia -e 'using JuliaFormatter; exit(format(".", overwrite=false, verbose=true) ? 0 : 1)'
+      - run: |
+          julia -e 'using JuliaFormatter; exit(format(".", overwrite=false, verbose=true) ? 0 : 1)'

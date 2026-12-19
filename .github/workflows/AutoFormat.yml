@@ -8,7 +8,7 @@ permissions:
   contents: write
   actions: write
 jobs:
-  format:
+  autoformat:
     # Fork PRs give a read-only token; CI's `format` job still reports on them.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
