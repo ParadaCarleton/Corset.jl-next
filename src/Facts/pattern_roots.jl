@@ -57,7 +57,7 @@ function IndexedPattern(pattern::Pattern)::IndexedPattern
     for kind in unfiltered
         delete!(heads, kind)
     end
-    return IndexedPattern(pattern, Roots.Kinds(unfiltered, heads))
+    return IndexedPattern(pattern, Roots.Kinds(; unfiltered, heads))
 end
 
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
@@ -69,7 +69,7 @@ function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
                 try_match!(found, indexed, node)
             end
         end
-        Roots.Kinds(unfiltered, heads) => begin
+        Roots.Kinds(; unfiltered, heads) => begin
             for index in (file.forms, file.leaves)
                 for kind in unfiltered, node in get(index, kind, ())
                     try_match!(found, indexed, node)

@@ -155,7 +155,10 @@ any node; other kind takes nodes whose `root_head` (last name of callee, macro, 
 """
 @data Roots begin
     Every()
-    Kinds(Set{Kind}, Dict{Kind, Set{Symbol}})
+    struct Kinds
+        unfiltered::Set{Kind}
+        heads::Dict{Kind, Set{Symbol}}
+    end
 end
 
 """Argus pattern plus filter on root nodes it can match (`pattern_roots.jl`)."""

@@ -176,7 +176,7 @@ end
 """Kinds of `indexed` roots that take any node, and head names of each other kind; throws for `Every`."""
 function root_kinds(indexed::IndexedPattern)::@NamedTuple{unfiltered::Set{Corset.Syntax.JS.Kind}, heads::Dict{Corset.Syntax.JS.Kind, Set{Symbol}}}
     return @match indexed.roots begin
-        Facts.Roots.Kinds(unfiltered, heads) => (; unfiltered, heads)
+        Facts.Roots.Kinds(; unfiltered, heads) => (; unfiltered, heads)
     end
 end
 
@@ -187,8 +187,8 @@ end
     @test mixed.heads[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
     # Root keys on last written name, so module path keeps filter: `Dates.now()` alternative once tried every call.
     stamped = IndexedPattern(@pattern ~or(now(), Dates.now(), ENV[{_}], Sys.CPU_THREADS, Turing.@addlogprob!({_}...), raw"x"))
-    @test isempty(root_kinds(stamped).unfiltered)
-    @test root_kinds(stamped).heads == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
+    @test isempty(stamped.roots.unfiltered)
+    @test stamped.roots.heads == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
     @test root_kinds(IndexedPattern(@pattern {f}(1))).unfiltered == Set([Corset.Syntax.JS.K"call"])
     @test root_kinds(IndexedPattern(@pattern {a}.{b})).unfiltered == Set([Corset.Syntax.JS.K"."])
     # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
