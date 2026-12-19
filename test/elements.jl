@@ -131,6 +131,10 @@ module ElementCases
     struct Tagged <: Marker end
     Base.length(::Vector{Tagged}) = 0
     counted_tags() = length(Marker[Tagged()])
+    abstract type Record end
+    struct Entry <: Record end
+    Base.length(::Vector{Record}) = 0
+    counted_records() = length(Record[Entry()])
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -288,4 +292,10 @@ end
     tags = only(built(ElementCases.counted_tags, Tuple{}))
     @test isa_variant(tags.contents, Contents.Overloaded)
     @test !tags.escapes
+end
+
+@testset "read that package overloads on original type gives overloaded contents" begin
+    record = only(built(ElementCases.counted_records, Tuple{}))
+    @test isa_variant(record.contents, Contents.Overloaded)
+    @test record.escapes
 end

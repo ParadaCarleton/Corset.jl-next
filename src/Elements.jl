@@ -245,8 +245,15 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
                 push!(written, Any)
                 escapes = true
             end
-        elseif callee in READERS && (callee isa Core.Builtin || base_dispatch!(edges, call, code, parameters))
-            callee isa Core.Builtin || narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+        elseif callee in READERS
+            if !(callee isa Core.Builtin)
+                if !base_dispatch!(edges, call, code, parameters)
+                    escapes = true
+                    isnothing(narrowed) || (overloaded = true)
+                else
+                    narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                end
+            end
         else
             escapes = true
         end
