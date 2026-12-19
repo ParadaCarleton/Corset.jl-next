@@ -127,6 +127,10 @@ module ElementCases
     Base.vect(::Sample...) = Sample[]
     listed(sample::Sample) = Item[sample]
     annotated(x::Int)::Vector{Integer} = Integer[x]
+    abstract type Marker end
+    struct Tagged <: Marker end
+    Base.length(::Vector{Tagged}) = 0
+    counted_tags() = length(Marker[Tagged()])
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -191,13 +195,14 @@ end
     file = Corset.Syntax.parse_file("elements.jl", repeat(" ", 38) * "\nx\n", Role.package)
     definition = Span(file.path, 1, 40, Precision.exact)
     site = MethodSite(only(methods(ElementCases.two_literals)), file, nothing, definition)
-    @test isempty(Corset.Inference.placed_elements(constructions, site, spans))
+    @test isempty(Corset.Inference.placed_elements(constructions, site, spans, false))
     spans[first(constructions).index] = exact
-    @test only(Corset.Inference.placed_elements(constructions, site, spans)).span == exact
+    @test only(Corset.Inference.placed_elements(constructions, site, spans, false)).span == exact
     spans[last(constructions).index] = second_line
-    @test [fact.span for fact in Corset.Inference.placed_elements(constructions, site, spans)] == [exact, second_line]
+    @test [fact.span for fact in Corset.Inference.placed_elements(constructions, site, spans, false)] == [exact, second_line]
     spans[first(constructions).index] = definition
-    @test only(Corset.Inference.placed_elements(constructions, site, spans)).span == second_line
+    @test only(Corset.Inference.placed_elements(constructions, site, spans, false)).span == second_line
+    @test only(Corset.Inference.placed_elements(constructions, site, spans, true)).chosen
 end
 
 @testset "aliased or captured containers escape" begin
@@ -277,4 +282,10 @@ end
     @test annotated.converted == [Vector{Integer}]
     @test annotated.escapes
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
+end
+
+@testset "read that package overloads on narrowed type escapes" begin
+    tags = only(built(ElementCases.counted_tags, Tuple{}))
+    @test tags.contents.type == Vector{ElementCases.Tagged}
+    @test tags.escapes
 end
