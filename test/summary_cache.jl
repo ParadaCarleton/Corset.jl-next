@@ -29,8 +29,8 @@ end
 
 const CASES, FILES, PACKAGE = case_package()
 
-"""Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
-function inferred(saved::Union{Nothing, Vector{UInt8}})::Tuple{Inference.Units, Inference.StoreRuntime}
+"""Units and runtime for inference that needs records. Empty `saved` bytes start a fresh store."""
+function inferred(saved::AbstractVector{UInt8})::Tuple{Inference.Units, Inference.StoreRuntime}
     _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE)), nothing)
     return units, something(runtime)
 end
@@ -54,7 +54,7 @@ function mismatches(left::Vector{Union{Nothing, UnitVerdict}}, right::Vector{Uni
     return [(index, differing(x, y)) for (index, (x, y)) in enumerate(zip(left, right)) if repr(x) != repr(y)]
 end
 
-const UNITS, RUNTIME = inferred(nothing)
+const UNITS, RUNTIME = inferred(UInt8[])
 const FACTS, SPOTS, RECORDS, LIBRARY = cached_effects(PACKAGE, UNITS, NONE_STORED, nothing, Library())
 
 """`effects` stage run of every unit without library cache: name tier records with engine verdicts."""
@@ -419,6 +419,10 @@ end
     end
 
     @testset "stored units" begin
+        @test !isempty(UNITS.typed)
+        @test isempty(UNITS.stored)
+        @test isempty(stored_keys(UInt8[], unit_summary!))
+        @test isempty(stored_keys(UInt8[], effects_record!))
         # Run that keeps records needs store: check before stages run.
         @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
         @test isempty(stored_keys(saved_store!(RUNTIME), effects_record!))
@@ -454,10 +458,10 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Union{Nothing, Vector{UInt8}}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Vector{UInt8}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
             uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
-            _, _, units, runtime = stage(package, files, nothing)
+            _, _, units, runtime = stage(package, files, UInt8[])
             run = invokelatest(Corset.Effects.effects_facts, package, units, nothing, Library())
             invokelatest(Corset.Effects.store_records!, something(runtime), units, run)
             context, filled = Inference.store_context(something(runtime)), invokelatest(saved_store!, something(runtime))
@@ -508,8 +512,15 @@ end
             staged(effects::Bool)::Tuple = Corset.Engine.stage_facts(CASE, PACKAGE, FILES, true, effects, false, cache, effects ? nothing : unread, nothing, nothing)
             entry = Corset.Engine.method_entry(CASE)
             saved() = something(Cache.lookup(Vector{UInt8}, cache, entry, readline(Cache.entry(cache, entry)); root = nothing))
+            miss = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test isempty(miss.saved)
+            Cache.store!(cache, entry, miss.key, UInt8[]; root = nothing)
+            @test_throws "holds no saved bytes" staged(false)
+            rm(Cache.entry(cache, entry))
             # Inference run keeps no records; effects run infers their units again.
             @test isnothing(staged(false)[3]) && !isempty(stored_keys(saved(), unit_summary!)) && isempty(stored_keys(saved(), effects_record!))
+            hit = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test hit.key == miss.key && hit.saved == saved()
             _, _, facts, spots = staged(true)
             @test fact_text(facts) == fact_text(RUN.facts) && spots == RUN.spots && stored_keys(saved(), effects_record!) == stored_keys(saved(), unit_summary!)
             @test length(readdir(Cache.library_directory(cache))) == 1
