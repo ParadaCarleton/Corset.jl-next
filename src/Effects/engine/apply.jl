@@ -149,7 +149,7 @@ function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index
     if defers && deferred(arguments)
         defer!(flow, index, (variant, arguments))
     else
-        apply_accesses!(flow, writes, reads, site, summary, defers, callees, Set{Deferred}(), scheduler_access(flow, method, operands))
+        apply_accesses!(flow, writes, reads, site, summary, defers, callees, scheduler_access(flow, method, operands))
     end
     return nothing
 end
@@ -166,18 +166,20 @@ function scheduler_access(flow::Flow, method::Method, operands::AbstractVector{O
 end
 
 """
-Accesses of callee `summary` at `site` into `writes` and `reads`, and its callback records: record waits again when
-`defers` and callable still holds caller object, else resolves here. `seen` holds records resolved at site. Only settled round (`Flow`) maps accesses: round empties them
-first. Every round resolves records, so variants of records count as read (`summary!`). `scheduled`: task state access
-of callee is scheduler access of caller (`scheduler_access`).
+Map accesses of callee `summary` at `site` into `writes` and `reads` during settled round.
+When `scheduled` is true, map callee task state access to caller scheduler access.
+A callback waits again when `defers` and its callable still holds caller object.
+Every round resolves remaining callbacks and records each variant read.
+Allocate `seen` at first resolution and share it with nested resolutions.
 """
-function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred}, scheduled::Bool)::Nothing
+function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, scheduled::Bool, seen::Union{Nothing, AbstractSet{Deferred}} = nothing)::Nothing
     flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
     for callback in summary.callbacks
         record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
         if defers && deferred(last(record))
             defer!(flow, site.index, record)
         else
+            isnothing(seen) && (seen = Set{Deferred}())
             resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
         end
     end
@@ -251,7 +253,7 @@ function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, ind
         variant in resolved || push!(resolved, variant)
     end
     site = CallSite(arguments, zeros(Sources, length(arguments)), index, summary)
-    apply_accesses!(flow, writes, reads, site, summary, defers, callees, seen, false)
+    apply_accesses!(flow, writes, reads, site, summary, defers, callees, false, seen)
     return nothing
 end
 
