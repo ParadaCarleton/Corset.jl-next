@@ -63,8 +63,8 @@ function annotation_binding(mod::Module, node::SyntaxNode)::Union{Nothing, Globa
     return isnothing(defining) ? nothing : GlobalRef(defining, name)
 end
 
-"""Add union members named by `node` to `members`. Return false if a member cannot be resolved."""
-function union_members!(members::AbstractVector{Type}, mod::Module, file::SyntaxFile, node::SyntaxNode)::Bool
+"""Add union members that `node` names to `members`; false when member does not resolve."""
+function union_members!(members::AbstractVector{<:Type}, mod::Module, file::SyntaxFile, node::SyntaxNode)::Bool
     if kind_name(node) == "curly"
         parts = children_of(node)
         type = resolve_type(mod, file, first(parts))
