@@ -789,6 +789,10 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         @test_throws ConfigError Config.ban(Config.BanTable(; pattern, name, reason))
     end
     @test_throws "banned name \"(\": PCRE compilation error" Config.ban(Config.BanTable(; name = "(", reason = "r"))
+    # Tables that omit `levels` and `banned` get own collections.
+    first_table, second_table = Config.parse_table(Dict{String, Any}(), "first.toml"), Config.parse_table(Dict{String, Any}(), "second.toml")
+    @test first_table.banned !== second_table.banned
+    @test first_table.levels !== second_table.levels
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         # LocalPreferences.toml merges as in Preferences.jl: `levels` name by name, `banned` list whole.
         write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
