@@ -128,12 +128,12 @@ function weak_data(@nospecialize(value::Any))::Bool
     return true
 end
 
-"""Weak data or type name with its origin kind."""
+"""Weak value of argument (`weak`): data or type name, with its kind."""
 const WeakValue = @NamedTuple{value::Any, kind::Weak.T}
 
 """
-Weak value `argument` of `code` holds, with its origin kind. Recognize literals, constants and folded calls of weak values.
-Concrete Base number type counts as weak name. Other arguments give `nothing`.
+Weak value `argument` of `code` holds, with its kind: number literal, constant, or call of weak values that inference
+folds (`sqrt(2)`, `2π`, `(1.0, 2.0)`); concrete Base number type for name. `nothing` for other argument.
 """
 function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing, WeakValue}
     argument = resolved(code, argument)
@@ -151,7 +151,7 @@ function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing,
         type isa Core.Const || return nothing
         weak_data(type.val) || return nothing
         reads_input(code, call.args[1]) && return nothing
-        # Typed vector avoids specialization on number types introduced by checked packages.
+        # Typed vector: vector typed by part values (`Tuple{Log2π, Weak.T}`) compiles once per package number type.
         parts = Union{Nothing, WeakValue}[weak(code, part) for part in call.args[2:end]]
         any(isnothing, parts) && return nothing
         # Tuple of literals (`@evalpoly` coefficients) reads as literal in source.
@@ -186,12 +186,13 @@ end
 """Whether `slot` of `code` is lowering temporary: value of `c ? 0.5 : 1.5`, or result before declared conversion."""
 temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool = (name = string(code.slotnames[slot.id]); isempty(name) || startswith(name, '#'))
 
-"""Weak value assigned at `statement`."""
+"""Weak value assigned to variable at `statement` (`variable_origins`), with its kind."""
 const AssignmentOrigin = @NamedTuple{statement::Int, value::Any, kind::Weak.T}
 
 """
-Weak assignment origins of each variable in `code`. Named variables use `Weak.variable`.
-Lowering temporaries keep kind of assigned weak value. Variables without weak assignments have no entry.
+Weak values each variable of `code` takes from assignment (`AssignmentOrigin`): `s = 0` makes `s` weak. Kind is
+`Weak.variable`; lowering temporary has no source name, so it keeps kind of its value. Variable without weak assignment
+has no entry, so no entry holds empty list.
 """
 function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{AssignmentOrigin}}
     found = Dict{Int, Vector{AssignmentOrigin}}()
@@ -209,7 +210,10 @@ function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{AssignmentOrigi
     return found
 end
 
-"""Weak assignment origins of `argument`. Reuse `empty_origins` when lookup finds none."""
+"""
+Weak assignment origins of `argument` (`variable_origins`); `empty_origins` for argument other than slot, or slot
+without weak assignment. Caller reads result only: it may be list of `variables` or shared `empty_origins`.
+"""
 function held_origins(code::Core.CodeInfo, variables::AbstractDict{<:Integer, <:AbstractVector{AssignmentOrigin}}, @nospecialize(argument::Any), empty_origins::AbstractVector{AssignmentOrigin})::AbstractVector{AssignmentOrigin}
     read = resolved(code, argument)
     return read isa Core.SlotNumber ? get(variables, read.id, empty_origins) : empty_origins
@@ -290,15 +294,15 @@ function with_swaps(types::AbstractVector, swaps::AbstractDict{<:Integer}, posit
     return converted
 end
 
-"""Whether argument has no direct weak value or weak assignment origins."""
+"""Whether argument has neither own weak value (`weak`) nor weak assignment origins (`variable_origins`)."""
 untracked_argument(@nospecialize(weak_value::Any), origins::AbstractVector)::Bool = isnothing(weak_value) && isempty(origins)
 
 """
-Add weak values of typed `code` that meet input to `found`. Skip `dropped` keys and return whether `found` grew.
-Call needs float stand-in input and weak values whose conversion changes result type.
-Test absorption by replacing input stand-in with `Float64`. Then conversion of weak values must preserve result type.
-For example, `x => 0.5` and `get(table, x, 0.5)` fail absorption. Converting type names meet input directly.
-Skip builtins. Add method instances inferred during the meeting test to `edges`.
+Add to `found` weak values of typed `code` that meet input, except `dropped` keys; whether any is new. Call meets
+input when argument holds float stand-in, weak value converts, result type changes with weak values converted, and
+input absorbs them: with input swapped to `Float64`, conversion changes nothing. So `x => 0.5` and `get(table, x, 0.5)`
+do not meet `x`. Name that converts input meets it at once. Builtins (`getfield(t, 2)`) change no result type, so scan
+skips them. Adds instances meeting test infers to compiler `edges`.
 """
 function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropped::AbstractSet{<:Tuple{Integer, Integer}}, edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
     variables = variable_origins(code)
