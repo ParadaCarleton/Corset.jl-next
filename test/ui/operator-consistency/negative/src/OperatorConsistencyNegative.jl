@@ -85,6 +85,15 @@ end
 Base.:(==)(a::Label, b::Label) = a.text == b.text && a.color == b.color
 Base.hash(label::Label, h::UInt) = hash(label.text, h)
 
+"""Record compared and hashed by integer ID."""
+struct Reading
+    id::Int
+    measurement::Float64
+end
+reading_id(reading::Reading) = reading.id
+Base.:(==)(a::Reading, b::Reading) = reading_id(a) == reading_id(b)
+Base.hash(reading::Reading, h::UInt) = hash(reading.id, h)
+
 """Frame compared by pixel; `hash` rebinds argument, so fields it reads after belong to pixel."""
 struct Frame
     pixel::Pixel

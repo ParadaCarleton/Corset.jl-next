@@ -42,7 +42,7 @@ Base.hash(span::Span, h::UInt) = hash(span.stop, hash(span.start, hash(Span, h))
 
 ## Limitations
 Field checks read `x.field` and `getfield(x, :field)` only; method that passes whole argument to call skips them.
-Float check reads declared field types and their parameters; it does not follow fields of nested structs.
+Float check requires known equality fields. It reads declared field types and their parameters and skips nested struct fields.
 `isless` check needs own equality whose fields are known.
 Method counts when its first package type argument is struct or abstract type; unions are skipped.
 """
@@ -305,7 +305,7 @@ function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{M
     floats = if by_eq
         Facts.@match equal begin
             FieldReads.Known(fields) => fields_float(type, fields)
-            FieldReads.Unknown() => fields_float(type, struct_fields(type))
+            FieldReads.Unknown() => nothing
         end
     else
         nothing
