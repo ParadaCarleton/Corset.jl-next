@@ -204,9 +204,15 @@ function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{AssignmentOrigi
         # Type name holds no number, so `replacement` drops it.
         isnothing(assigned_weak) && continue
         kind = temporary(code, slot) ? assigned_weak.kind : Weak.variable
-        push!(get!(found, slot.id, AssignmentOrigin[]), (statement = index, value = assigned_weak.value, kind = kind))
+        push!(get!(Vector{AssignmentOrigin}, found, slot.id), (statement = index, value = assigned_weak.value, kind = kind))
     end
     return found
+end
+
+"""Weak assignment origins of `argument`. Reuse `empty_origins` when lookup finds none."""
+function held_origins(code::Core.CodeInfo, variables::AbstractDict{<:Integer, <:AbstractVector{AssignmentOrigin}}, @nospecialize(argument::Any), empty_origins::AbstractVector{AssignmentOrigin})::AbstractVector{AssignmentOrigin}
+    read = resolved(code, argument)
+    return read isa Core.SlotNumber ? get(variables, read.id, empty_origins) : empty_origins
 end
 
 """
@@ -296,6 +302,7 @@ skips them. Adds instances meeting test infers to compiler `edges`.
 """
 function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropped::AbstractSet{<:Tuple{Integer, Integer}}, edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
     variables = variable_origins(code)
+    empty_origins = AssignmentOrigin[]
     count = length(found)
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
@@ -305,8 +312,7 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
         callee isa Core.Builtin && continue
         types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
         values = Union{Nothing, WeakValue}[weak(code, argument) for argument in call.args]
-        # Argument other than slot, or slot without weak assignment, holds no origin.
-        held = Vector{AssignmentOrigin}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, AssignmentOrigin[]) : AssignmentOrigin[]) for argument in call.args]
+        held = Vector{AssignmentOrigin}[held_origins(code, variables, argument, empty_origins) for argument in call.args]
         any(position -> untracked_argument(values[position], held[position]) && holds_float(types[position]), eachindex(types)) || continue
         # Origins by call position, and type each position takes once its weak value converts.
         new, swaps, named = Pair{Int, Origin}[], Dict{Int, Any}(), false

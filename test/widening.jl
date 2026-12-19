@@ -234,6 +234,12 @@ end
         (; code) = something(Corset.Inference.infer(only(methods(cases.summed)), Tuple{typeof(cases.summed), FV}))
         assignments = Corset.Widening.variable_origins(code)
         @test any(origin -> origin.value == 0 && origin.kind == Weak.variable, Iterators.flatten(values(assignments)))
+        empty_origins = Corset.Widening.AssignmentOrigin[]
+        missing_slot = Core.SlotNumber(length(code.slotnames) + 1)
+        @test Corset.Widening.held_origins(code, assignments, missing_slot, empty_origins) === empty_origins
+        @test Corset.Widening.held_origins(code, assignments, nothing, empty_origins) === empty_origins
+        assigned_slot = first(keys(assignments))
+        @test Corset.Widening.held_origins(code, assignments, Core.SlotNumber(assigned_slot), empty_origins) === assignments[assigned_slot]
         @test reported(cases.static, F) == [(Weak.literal, 0.5, Exit.returned)]
         # Row lengths of matrix literal cannot convert; elements still do.
         @test reported(cases.grid, F) == [(Weak.literal, 0.5, Exit.returned), (Weak.literal, 1.0, Exit.returned), (Weak.literal, 2.0, Exit.returned)]
