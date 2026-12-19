@@ -208,9 +208,11 @@ variadic(@nospecialize(callee::Any), call::Expr)::Bool = length(call.args) > 3 &
 
 """
 Whether value of statement `position` only reaches `return`, directly or through `typeassert`, as result annotation
-lowers: `convert(T, x)`, then `typeassert`, then `return`.
+lowers: `convert(T, x)`, then `typeassert`, then `return`. Value that statement assigns to slot does not qualify.
 """
 function returned_only(code::Core.CodeInfo, uses::UseIndex, position::Integer)::Bool
+    # Slot assignment (`copied = convert(T, x)`) keeps value where SSA users miss it.
+    Meta.isexpr(code.code[position], :(=)) && return false
     for user in uses.value_users[position]
         statement = code.code[user]
         statement isa Core.ReturnNode && continue
