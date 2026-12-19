@@ -150,8 +150,8 @@ struct SyntaxFile
 end
 
 """
-Root nodes Argus pattern can match. `Every` node when pattern variable sits at root. Else `Kinds`: kind in `unfiltered` takes
-any node; other kind takes nodes whose `root_head` (last name of callee, macro, indexed value or field) it lists.
+Root nodes Argus pattern can match. `Every` admits all nodes. `Kinds` admits every node of `unfiltered` kind.
+For other kinds, `heads` lists allowed root names. Root name is last written name of callee, macro, indexed value, or field.
 """
 @data Roots begin
     Every()
