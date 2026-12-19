@@ -576,11 +576,12 @@ construction of unit gets none: rule could not tell them apart.
 """
 function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance)::Vector{ElementValues}
     built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance))
-    return placed_elements(built, typed.site.file.starts, typed.spans)
+    return placed_elements(built, typed.site, typed.spans)
 end
 
-"""Keep exact construction spans and line spans on lines with one construction."""
-function placed_elements(built::AbstractVector{Elements.Built}, starts::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Vector{ElementValues}
+"""Keep exact construction spans and line spans on lines with one construction. Skip whole definition span."""
+function placed_elements(built::AbstractVector{Elements.Built}, site::MethodSite, spans::AbstractVector{Span})::Vector{ElementValues}
+    starts = site.file.starts
     lines = Dict{Int, Int}()
     if any(construction -> spans[construction.index].precision == Precision.line, built)
         for construction in built
@@ -591,6 +592,7 @@ function placed_elements(built::AbstractVector{Elements.Built}, starts::Abstract
     found = ElementValues[]
     for construction in built
         span = spans[construction.index]
+        span.precision == Precision.exact && span == site.span && continue
         span.precision == Precision.line && lines[searchsortedlast(starts, span.first_byte)] != 1 && continue
         push!(found, ElementValues(span, construction.declared, construction.contents, construction.written, construction.escapes))
     end

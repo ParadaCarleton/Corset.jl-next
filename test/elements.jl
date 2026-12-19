@@ -1,6 +1,6 @@
 using Test: @test, @testset
 using Corset: Corset
-using Corset.Facts: Contents, Precision, Span
+using Corset.Facts: Contents, MethodSite, Precision, Role, Span
 using Corset.Elements: constructions!
 using Moshi.Data: isa_variant
 
@@ -175,12 +175,16 @@ end
     second_line = Span("elements.jl", 40, 40, Precision.line)
     exact = Span("elements.jl", 10, 26, Precision.exact)
     spans = fill(first_line, last(constructions).index)
-    starts = [1, 40]
-    @test isempty(Corset.Inference.placed_elements(constructions, starts, spans))
+    file = Corset.Syntax.parse_file("elements.jl", repeat(" ", 38) * "\nx\n", Role.package)
+    definition = Span(file.path, 1, 40, Precision.exact)
+    site = MethodSite(only(methods(ElementCases.two_literals)), file, nothing, definition)
+    @test isempty(Corset.Inference.placed_elements(constructions, site, spans))
     spans[first(constructions).index] = exact
-    @test only(Corset.Inference.placed_elements(constructions, starts, spans)).span == exact
+    @test only(Corset.Inference.placed_elements(constructions, site, spans)).span == exact
     spans[last(constructions).index] = second_line
-    @test [fact.span for fact in Corset.Inference.placed_elements(constructions, starts, spans)] == [exact, second_line]
+    @test [fact.span for fact in Corset.Inference.placed_elements(constructions, site, spans)] == [exact, second_line]
+    spans[first(constructions).index] = definition
+    @test only(Corset.Inference.placed_elements(constructions, site, spans)).span == second_line
 end
 
 @testset "aliased or captured containers escape" begin
