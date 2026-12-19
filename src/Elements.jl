@@ -9,7 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
-using ..Widening: statement_call, code_argextype, argument_type, call_result!, reads!, MATCHES
+using ..Widening: statement_call, code_argextype, argument_type, statement_type, call_result!, reads!, MATCHES
 
 const CC = Core.Compiler
 
@@ -86,29 +86,29 @@ Return `nothing` for call that builds no container, or one with `settled` elemen
 Infer construction without element type for `Untyped`, and add its dependencies to `edges`.
 """
 function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer)::Union{Nothing, Declared}
-    argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
-    values = Type[argument(position) for position in 3:length(call.args)]
+    argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee = constant(call.args[1], code, parameters)
     element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
     if callee === getindex && !isnothing(element)
         base_dispatch(call, code, parameters) || return nothing
+        values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
         allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
         return (declared = Vector{element}, contents = Contents.Untyped(returned!(edges, Base.vect, values)))
     end
-    if callee === collect && !isnothing(element) && length(values) == 1
+    if callee === collect && !isnothing(element) && length(call.args) == 3
         base_dispatch(call, code, parameters) || return nothing
-        declared = argument_type(code, Core.SSAValue(index), parameters)
+        declared = statement_type(code, index)
         declared isa DataType && declared <: Array{element} || return nothing
-        return (declared = declared, contents = Contents.Untyped(returned!(edges, collect, values)))
+        return (declared = declared, contents = Contents.Untyped(returned!(edges, collect, Type[argument(3)])))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
     base_dispatch(call, code, parameters) || return nothing
     (length(call.args) == 1 || argument(2) === UndefInitializer) && return (declared = callee, contents = Contents.Empty())
-    pushfirst!(values, argument(2))
+    values = Type[argument(position) for position in 2:length(call.args)]
     return (declared = callee, contents = Contents.Untyped(returned!(edges, untyped_constructor(callee, held), values)))
 end
 

@@ -249,3 +249,9 @@ end
     @test isempty(built(ElementCases.bare, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.indexed, Tuple{Int}))
 end
+
+@testset "unrelated calls skip operand types" begin
+    code = first(only(code_typed(ElementCases.literal, Tuple{Int}; optimize = false)))
+    call = Expr(:call, tuple, 1, Expr(:call, sin, 2))
+    @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1))
+end
