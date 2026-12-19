@@ -7,6 +7,9 @@ checked path and environment shares.
 """
 module Cache
 
+using Moshi.Data: @data
+using Moshi.Derive: @derive
+using Moshi.Match: @match
 using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
 using SHA: SHA, sha256
@@ -343,37 +346,55 @@ function local_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
+Content texts that inference of module code depends on: `Known` texts, or `Untracked` when code can change without
+text: module without package root or project file on disk (`Main`), package without precompile cache, or module
+that depends on such module.
+"""
+@data OwnerTexts begin
+    struct Known
+        texts::Vector{String}
+    end
+    Untracked()
+end
+@derive OwnerTexts[Eq, Show]
+
+"""
 Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core
 and compiler of system image (root module of its own, without package directory), as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
 it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
-parent and triggers. `nothing` for module without package root on disk, such as `Main`. `texts` caches answers by root
-module.
+parent and triggers. `texts` caches answers by root module.
 """
-function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{String}}}, mod::Module, depots::AbstractVector{String})::Union{Nothing, Vector{String}}
+function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
     root = Base.moduleroot(mod)
-    (root === Base || root === Core || root === Base.Compiler) && return String[]
+    (root === Base || root === Core || root === Base.Compiler) && return OwnerTexts.Known(String[])
     haskey(texts, root) && return texts[root]
     # Placeholder answers cycle, which package loading forbids.
-    texts[root] = nothing
+    texts[root] = OwnerTexts.Untracked()
     id = Base.PkgId(root)
     extension = haskey(Base.EXT_PRIMED, id)
     directory = pkgdir(root)
-    isnothing(id.uuid) && return nothing
-    extension || (!isnothing(directory) && isdir(directory)) || return nothing
-    dependencies = extension ? Base.EXT_PRIMED[id] : dependency_ids(something(directory))
-    isnothing(dependencies) && return nothing
+    isnothing(id.uuid) && return OwnerTexts.Untracked()
+    extension || (!isnothing(directory) && isdir(directory)) || return OwnerTexts.Untracked()
+    dependencies = if extension
+        Base.EXT_PRIMED[id]
+    else
+        project = project_file(something(directory))
+        isnothing(project) && return OwnerTexts.Untracked()
+        dependency_ids(project)
+    end
     own = root === Base.moduleroot(@__MODULE__)
     # Package without precompile cache runs its top level at each load, so its constants can take host values.
-    own || precompiled(id) || return nothing
+    own || precompiled(id) || return OwnerTexts.Untracked()
     found = extension || own ? String[] : [package_content(id, something(directory), depots)]
     for dependency in dependencies
         # Dependency that is not loaded cannot change loaded code.
         Base.root_module_exists(dependency) || continue
-        inherited = owner_texts!(texts, Base.root_module(dependency), depots)
-        isnothing(inherited) && return nothing
-        append!(found, inherited)
+        @match owner_texts!(texts, Base.root_module(dependency), depots) begin
+            OwnerTexts.Known(; texts = inherited) => append!(found, inherited)
+            OwnerTexts.Untracked() => return OwnerTexts.Untracked()
+        end
     end
-    return texts[root] = sort!(unique!(found))
+    return texts[root] = OwnerTexts.Known(sort!(unique!(found)))
 end
 
 """
@@ -385,11 +406,15 @@ function precompiled(id::Base.PkgId)::Bool
     return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
-"""Packages in `deps` of project file at package `root`; `nothing` without project file."""
-function dependency_ids(root::String)::Union{Nothing, Vector{Base.PkgId}}
-    project = findfirst(isfile, joinpath.(root, Base.project_names))
-    isnothing(project) && return nothing
-    deps = get(TOML.parsefile(joinpath(root, Base.project_names[project])), "deps", Dict{String, Any}())::Dict{String, Any}
+"""Project file of package `root` (`Project.toml` or `JuliaProject.toml`); `nothing` without one."""
+function project_file(root::String)::Union{Nothing, String}
+    found = findfirst(isfile, joinpath.(root, Base.project_names))
+    return isnothing(found) ? nothing : joinpath(root, Base.project_names[found])
+end
+
+"""Packages in `deps` of `project` file."""
+function dependency_ids(project::String)::Vector{Base.PkgId}
+    deps = get(TOML.parsefile(project), "deps", Dict{String, Any}())::Dict{String, Any}
     return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
 end
 

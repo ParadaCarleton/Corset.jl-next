@@ -289,11 +289,13 @@ Core.eval(
     end
 
     @testset "owner texts" begin
-        texts(mod::Module)::Union{Nothing, Vector{String}} = Cache.owner_texts!(IdDict{Module, Union{Nothing, Vector{String}}}(), mod, DEPOT_PATH)
+        texts(mod::Module)::Cache.OwnerTexts.Type = Cache.owner_texts!(IdDict{Module, Cache.OwnerTexts.Type}(), mod, DEPOT_PATH)
+        untracked = Cache.OwnerTexts.Untracked()
         # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
-        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == String[] && isnothing(texts(Main))
+        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == Cache.OwnerTexts.Known(String[])
+        @test texts(Main) == untracked
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
-        own = something(texts(Corset))
+        own = texts(Corset).texts
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             uuids = Dict(name => Base.UUID(rand(RandomDevice(), UInt128)) for name in ["Lib", "User", "Host", "Trigger", "Absent", "Fresh"])
@@ -316,18 +318,19 @@ Core.eval(
             finally
                 filter!(path -> !startswith(path, scratch), LOAD_PATH)
             end
-            lib, user = texts(loaded["Lib"]), texts(loaded["User"])
+            lib, user = texts(loaded["Lib"]).texts, texts(loaded["User"]).texts
             @test length(lib) == 1 && startswith(only(lib), "Lib ") && sort!([lib; filter(startswith("User "), user)]) == user
             # Extension depends on its parent and trigger, and has no own text.
             hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
-            @test texts(hosted) == sort!([texts(loaded["Host"]); texts(loaded["Trigger"])])
+            @test texts(hosted).texts == sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
             # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
-            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath) && isnothing(texts(loaded["Fresh"]))
+            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath)
+            @test texts(loaded["Fresh"]) == untracked
             # Root without project file or gone from disk has no texts, nor has package that depends on it.
             rm(joinpath(roots["Lib"], "Project.toml"))
-            @test isnothing(texts(loaded["Lib"])) && isnothing(texts(loaded["User"]))
+            @test texts(loaded["Lib"]) == texts(loaded["User"]) == untracked
             rm(roots["Lib"]; recursive = true)
-            @test isnothing(texts(loaded["Lib"]))
+            @test texts(loaded["Lib"]) == untracked
         end
     end
 
