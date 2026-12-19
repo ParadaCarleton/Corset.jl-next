@@ -147,26 +147,27 @@ struct UnbuiltRootUsers end
 """Statement users by root."""
 const RootUsers = Dict{Any, Vector{Int}}
 
-"""Reach of fresh resource values of one walk, kept per value; `users` of each root serve all."""
+"""Reach of fresh resource values of `walk`, kept per value; `users` of each root serve all."""
 mutable struct Reaches
+    const walk::Walk
     users::Union{UnbuiltRootUsers, RootUsers}
     values::Dict{Int, ValueReach}
 end
 
-"""Reaches of walk before any value asks."""
-Reaches()::Reaches = Reaches(UnbuiltRootUsers(), Dict{Int, ValueReach}())
+"""Reaches of `walk` before any value asks."""
+Reaches(walk::Walk)::Reaches = Reaches(walk, UnbuiltRootUsers(), Dict{Int, ValueReach}())
 
-"""Reach of resource value `identity` of `walk` that `reaches` keeps; computes and keeps it first time."""
-function value_reach!(reaches::Reaches, walk::Walk, identity::Integer)::ValueReach
+"""Reach of resource value `identity` in cached walk. Compute it on first use."""
+function value_reach!(reaches::Reaches, identity::Integer)::ValueReach
     haskey(reaches.values, identity) && return reaches.values[identity]
-    return reaches.values[identity] = value_reach(walk, identity, built_users!(reaches, walk))
+    return reaches.values[identity] = value_reach(reaches.walk, identity, built_users!(reaches))
 end
 
-"""Statement users of each root of `walk` that `reaches` keeps; builds them on first call."""
-function built_users!(reaches::Reaches, walk::Walk)::RootUsers
+"""Statement users of each root in cached walk. Build them on first use."""
+function built_users!(reaches::Reaches)::RootUsers
     users = reaches.users
     users isa UnbuiltRootUsers || return users
-    return reaches.users = root_users(walk)
+    return reaches.users = root_users(reaches.walk)
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
@@ -214,12 +215,13 @@ end
 
 # corset: allow bang-convention -- memo of reach answers; result never changes
 """
-Whether IR `operand` of `walk` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
+Whether IR `operand` of cached walk can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
 `reach`), or caller place at or above resource place, or above place of resource value (`locks` reaches `locks[1]`).
 """
-function reaches(walk::Walk, @nospecialize(operand::Any), resource::Resource, reach::Reaches)::Bool
+function reaches(reach::Reaches, @nospecialize(operand::Any), resource::Resource)::Bool
+    walk = reach.walk
     identity = first(resource)
-    identity isa Int && resource_root(walk, operand) in value_reach!(reach, walk, identity).holders && return true
+    identity isa Int && resource_root(walk, operand) in value_reach!(reach, identity).holders && return true
     targets = identity isa Int ? walk.values[identity].places : Set{Place.Type}([identity])
     value = operand_value(walk, operand)
     return any(place -> any(target -> covers(place, target), targets), Iterators.flatten((value.places, value.inner)))
@@ -281,12 +283,13 @@ function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
 end
 
 """
-Resources of `counts` that call or allocation statement `index` of `walk` hands on: callee can release them. Trusted
+Resources of `counts` that call or allocation statement `index` of cached walk hands on: callee can release them. Trusted
 call (`trusted_call`) hands on only what operands that run code reach (`runs_code`); `trusted` keeps answer per statement, `reach`
 holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
 and global resource: package code reaches global without operand.
 """
-function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool}, reach::Reaches)::Vector{Resource}
+function handed(reach::Reaches, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool})::Vector{Resource}
+    walk = reach.walk
     isempty(counts) && return Resource[]
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return Resource[]
@@ -302,12 +305,12 @@ function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDic
     function escaped(resource::Resource)::Bool
         identity = first(resource)
         identity isa Int || return !isnothing(root_global(identity))
-        return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, walk, identity).escapes)
+        return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, identity).escapes)
     end
     # Loop, not comprehension: comprehension would capture `operands` and `runs`, which code above assigns twice.
     found = Resource[]
     for resource in keys(counts)
-        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(walk, operand, resource, reach), operands)) && push!(found, resource)
+        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(reach, operand, resource), operands)) && push!(found, resource)
     end
     return found
 end
@@ -475,7 +478,7 @@ per resource, `definite` first, stays.
 function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{UnguardedHold}
     ir = walk.ir
     blocks, handlers = ir.cfg.blocks, CC.compute_trycatch(ir)
-    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int, Bool}(), Reaches()
+    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int, Bool}(), Reaches(walk)
     push!(entries[1], Path(Counts(), Dict{Any, Bool}(), Set{Any}(), false))
     pending, found = BitSet(1), Dict{Resource, Tuple{Confidence.T, Int, Int}}()
     while !isempty(pending)
@@ -492,7 +495,7 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                     change = hold_change(walk, index)
                     target = isnothing(change) ? nothing : change.resource
                     untracked = !isnothing(change) && something(change.step, 0) < 0 && !haskey(state, target)
-                    foreach(resource -> resource == target || forget!(state, resource), handed(walk, index, state, trusted, reach))
+                    foreach(resource -> resource == target || forget!(state, resource), handed(reach, index, state, trusted))
                     if may_throw(ir, index) && !isempty(state)
                         destination = catch_block(ir, handlers, index)
                         if destination == 0

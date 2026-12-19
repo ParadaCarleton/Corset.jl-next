@@ -309,11 +309,24 @@ end
 @testset "release balance stores root-user index directly" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
-    cache = Effects.Reaches()
+    cache = Effects.Reaches(walk)
     @test cache.users isa Effects.UnbuiltRootUsers
-    users = Effects.built_users!(cache, walk)
+    users = Effects.built_users!(cache)
     @test cache.users === users
-    @test Effects.built_users!(cache, walk) === users
+    @test Effects.built_users!(cache) === users
+end
+
+@testset "release balance binds each root-user index to its walk" begin
+    arg = Core.Argument(2)
+    for statement in (Core.ReturnNode(nothing), Core.ReturnNode(arg))
+        ir = Effects.CC.IRCode()
+        ir.stmts[1][:stmt] = statement
+        walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+        cache = Effects.Reaches(walk)
+        @test cache.walk === walk
+        @test haskey(Effects.built_users!(cache), arg) == (statement.val === arg)
+        @test !applicable(Effects.built_users!, cache, walk)
+    end
 end
 
 @testset "release balance" begin
