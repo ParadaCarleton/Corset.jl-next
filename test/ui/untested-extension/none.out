@@ -2,7 +2,7 @@ warning[untested-extension]: test dependencies lack `Absent`, trigger of extensi
  --> ext/BareExt.jl:1:1
   |
 1 | #! format: off
-  | ^^^^^^^^^^^^ tests skip this extension
+  | ^^^^^^^^^^^^^^ tests skip this extension
   |
   = why: extension loads only after every trigger loads, so tests skip its code
   = fix: add test/Project.toml with `Absent` in `[deps]`   [manual]

@@ -15,4 +15,7 @@ ignore = [
     "test/lifecycle/LifecycleCases",
     "test/config/library",
     "test/private",
+    # Tests read line numbers and source text of these packages.
+    "test/effects/DrawCases",
+    "test/effects/EffectsCases",
 ]

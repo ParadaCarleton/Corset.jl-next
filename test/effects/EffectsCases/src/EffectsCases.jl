@@ -31,16 +31,15 @@ const COUNTER = Ref(0)
 
 global total::Int = 0
 
-set_value!(box::Box, value::Int)::Nothing = (box.value=value; nothing)
+set_value!(box::Box, value::Int)::Nothing = (box.value = value; nothing)
 
-set_inner!(holder::Holder, value::Int)::Nothing = (holder.box.value=value; nothing)
+set_inner!(holder::Holder, value::Int)::Nothing = (holder.box.value = value; nothing)
 
-set_deep!(chain::Chain, value::Int)::Nothing = (chain.next.box.value=value; nothing)
+set_deep!(chain::Chain, value::Int)::Nothing = (chain.next.box.value = value; nothing)
 
-set_deeper!(wrapper::Wrapper, value::Int)::Nothing =
-    (wrapper.chain.next.box.value=value; nothing)
+set_deeper!(wrapper::Wrapper, value::Int)::Nothing = (wrapper.chain.next.box.value = value; nothing)
 
-fill_first!(values::Vector{Int})::Nothing = (values[1]=0; nothing)
+fill_first!(values::Vector{Int})::Nothing = (values[1] = 0; nothing)
 
 first_value(values::Vector{Int})::Int = values[1]
 
@@ -64,13 +63,13 @@ push_box!(boxes::Vector{Box}, box::Box)::Nothing = (push!(boxes, box); nothing)
 
 first_view(values::Vector{Int}) = view(values, 1:2)
 
-zero_view!(values::Vector{Int})::Nothing = (first_view(values)[1]=0; nothing)
+zero_view!(values::Vector{Int})::Nothing = (first_view(values)[1] = 0; nothing)
 
-zero_head!(values::Vector{Int})::Nothing = (values[1:2].=0; nothing)
+zero_head!(values::Vector{Int})::Nothing = (values[1:2] .= 0; nothing)
 
 counter_ref()::Base.RefValue{Int} = COUNTER
 
-reset_counter!()::Nothing = (counter_ref()[]=0; nothing)
+reset_counter!()::Nothing = (counter_ref()[] = 0; nothing)
 
 function countdown!(box::Box, n::Int)::Nothing
     n <= 0 && return nothing
@@ -80,7 +79,7 @@ end
 
 ping!(box::Box, n::Int)::Nothing = n <= 0 ? nothing : pong!(box, n - 1)
 
-pong!(box::Box, n::Int)::Nothing = (box.value=n; ping!(box, n))
+pong!(box::Box, n::Int)::Nothing = (box.value = n; ping!(box, n))
 
 fail(x::Int)::Int = error("fail $x")
 
@@ -88,14 +87,13 @@ increment!(counter::Counter)::Nothing = (@atomic counter.count += 1; nothing)
 
 swap_count!(counter::Counter, count::Int)::Int = @atomicswap counter.count = count
 
-touch!(box::Box)::Nothing = (box.value=0; nothing)
-touch!(values::Vector{Int})::Nothing = (values[1]=0; nothing)
+touch!(box::Box)::Nothing = (box.value = 0; nothing)
+touch!(values::Vector{Int})::Nothing = (values[1] = 0; nothing)
 touch!(text::String)::Nothing = nothing
 
 poke!(loose::Loose)::Nothing = (touch!(loose.content); nothing)
 
-store_pointer!(values::Vector{Int})::Nothing =
-    (GC.@preserve values unsafe_store!(pointer(values), 1); nothing)
+store_pointer!(values::Vector{Int})::Nothing = (GC.@preserve values unsafe_store!(pointer(values), 1); nothing)
 
 load_pointer(values::Vector{Int})::Int = GC.@preserve values unsafe_load(pointer(values))
 
@@ -110,7 +108,7 @@ boxes_of(box::Box)::Vector{Box} = [box]
 
 const NEST = Ref(Ref(Ref([1])))
 
-bump_nest!()::Nothing = (NEST[][][][1]=2; nothing)
+bump_nest!()::Nothing = (NEST[][][][1] = 2; nothing)
 
 call_nest!()::Nothing = bump_nest!()
 
@@ -122,7 +120,7 @@ mutable struct Link
     next::Link
 end
 
-relink!(link::Link)::Nothing = (link.next.next=link; nothing)
+relink!(link::Link)::Nothing = (link.next.next = link; nothing)
 
 """Recursive node that holds `IO`: kind below collapsed path comes from written object type."""
 mutable struct IOLink
@@ -130,7 +128,7 @@ mutable struct IOLink
     next::IOLink
 end
 
-relink_io!(link::IOLink)::Nothing = (link.next.next=link; nothing)
+relink_io!(link::IOLink)::Nothing = (link.next.next = link; nothing)
 
 rewind_io!(link::IOLink)::Nothing = (seekstart(link.next.io); nothing)
 
@@ -139,34 +137,29 @@ clear_io!(link::IOLink)::Nothing = (fill!(link.next.io.data, 0x00); nothing)
 
 read_module()::Int = getproperty(EffectsCases, :total)
 
-stamp!(cell::Base.RefValue{Int})::Nothing = (cell[]=1; nothing)
-stamp!(cell::Base.RefValue{Float64})::Nothing = (cell[]=1.0; nothing)
+stamp!(cell::Base.RefValue{Int})::Nothing = (cell[] = 1; nothing)
+stamp!(cell::Base.RefValue{Float64})::Nothing = (cell[] = 1.0; nothing)
 
-stamp_either!(cell::Union{Base.RefValue{Int},Base.RefValue{Float64}})::Nothing =
-    stamp!(cell)
+stamp_either!(cell::Union{Base.RefValue{Int}, Base.RefValue{Float64}})::Nothing = stamp!(cell)
 
 measure(cell::Base.RefValue{Int})::Float64 = cell[]
 measure(cell::Base.RefValue{Float64})::Float64 = cell[]
 
-measure_either(cell::Union{Base.RefValue{Int},Base.RefValue{Float64}})::Float64 =
-    measure(cell)
+measure_either(cell::Union{Base.RefValue{Int}, Base.RefValue{Float64}})::Float64 = measure(cell)
 
-copy_into!(target::Vector{Int}, source::Vector{Int})::Nothing =
-    (copyto!(target, source); nothing)
+copy_into!(target::Vector{Int}, source::Vector{Int})::Nothing = (copyto!(target, source); nothing)
 
-copy_boxes!(target::Vector{Box}, source::Vector{Box})::Nothing =
-    (copyto!(target, source); target[1].value=0; nothing)
+copy_boxes!(target::Vector{Box}, source::Vector{Box})::Nothing = (copyto!(target, source); target[1].value = 0; nothing)
 
-remember!(table::IdDict{Int,Box}, box::Box)::Nothing =
-    (table[1]=box; table[1].value=0; nothing)
+remember!(table::IdDict{Int, Box}, box::Box)::Nothing = (table[1] = box; table[1].value = 0; nothing)
 
 call_on(f::Any, box::Box) = f(box)
 
 # Provenance: open dispatch whose open types code wrote, Corset chose, or code opted out of.
-reset!(box::Box)::Nothing = (box.value=0; nothing)
+reset!(box::Box)::Nothing = (box.value = 0; nothing)
 reset!(counter::Counter)::Nothing = (@atomic counter.count = 0; nothing)
-reset!(cell::Base.RefValue{Int})::Nothing = (cell[]=0; nothing)
-reset!(values::Vector{Int})::Nothing = (values[1]=0; nothing)
+reset!(cell::Base.RefValue{Int})::Nothing = (cell[] = 0; nothing)
+reset!(values::Vector{Int})::Nothing = (values[1] = 0; nothing)
 
 reset_first!(values::AbstractVector)::Nothing = (reset!(values[1]); nothing)
 
@@ -179,15 +172,15 @@ end
 
 reset_slot!(slot::Base.RefValue{Any})::Nothing = (reset!(slot[]); nothing)
 
-reset_default!(target::Any=nothing)::Nothing = (reset!(target); nothing)
+reset_default!(target::Any = nothing)::Nothing = (reset!(target); nothing)
 
 # Untyped method: only unit call reaches, with caller types; `Any` element type is code there.
 reset_items!(count, items) = (reset!(items[1]); count)
 fill_any!(count::Integer, box::Box)::Nothing = (reset_items!(count, Any[box]); nothing)
 
 # More `IO` methods than join takes: call on `IO` stays open.
-send!(io::IOBuffer, box::Box)::Nothing = (box.value=0; nothing)
-send!(io::IOStream, box::Box)::Nothing = (box.value=0; nothing)
+send!(io::IOBuffer, box::Box)::Nothing = (box.value = 0; nothing)
+send!(io::IOStream, box::Box)::Nothing = (box.value = 0; nothing)
 send!(io::Base.DevNull, box::Box)::Nothing = nothing
 send!(io::Base.TTY, box::Box)::Nothing = nothing
 
@@ -216,7 +209,7 @@ struct Setter
     box::Box
 end
 
-(setter::Setter)(value::Int)::Nothing = (setter.box.value=value; nothing)
+(setter::Setter)(value::Int)::Nothing = (setter.box.value = value; nothing)
 
 # Tuple `foreach` wraps closure in `foldl` reducers: path from reducer to box has 3 steps.
 fill_pair!(box::Box)::Nothing = foreach(value -> (box.value = value), (1, 2))
@@ -232,8 +225,7 @@ struct Countdown
     box::Box
 end
 
-(countdown::Countdown)(count::Int)::Nothing =
-    count <= 0 ? nothing : (countdown.box.value=count; countdown(count - 1))
+(countdown::Countdown)(count::Int)::Nothing = count <= 0 ? nothing : (countdown.box.value = count; countdown(count - 1))
 
 count_down!(box::Box)::Nothing = Countdown(box)(3)
 
@@ -243,7 +235,7 @@ end
 
 (relay::Relay)(value::Int)::Nothing = (relay.setter(value); nothing)
 
-act_either!(action::Union{Setter,Relay}, value::Int)::Nothing = (action(value); nothing)
+act_either!(action::Union{Setter, Relay}, value::Int)::Nothing = (action(value); nothing)
 
 # Call cycle: `restart!` resolves record of `Ticker` call, member of same cycle. `Ticker` call writes `second` only after
 # its summary takes write of `first` from `restart!`, which callees-first order solves after it.
@@ -251,11 +243,9 @@ struct Ticker
     box::Box
 end
 
-(ticker::Ticker)(count::Int)::Nothing =
-    count <= 0 ? nothing : restart!(ticker.box, Box(0), count - 1)
+(ticker::Ticker)(count::Int)::Nothing = count <= 0 ? nothing : restart!(ticker.box, Box(0), count - 1)
 
-restart!(first::Box, second::Box, count::Int)::Nothing =
-    (first.value=count; run_ticker(Ticker(second), count))
+restart!(first::Box, second::Box, count::Int)::Nothing = (first.value = count; run_ticker(Ticker(second), count))
 
 run_ticker(ticker::Ticker, count::Int)::Nothing = ticker(count)
 
@@ -279,14 +269,11 @@ memory_length(memory::Memory{Int})::Int = getfield(memory, :length)
 
 same_box(box::Box)::Box = box
 
-Base.@assume_effects :effect_free :inaccessiblememonly :notaskstate :nothrow :terminates_globally claim_bump!()::Nothing =
-    (COUNTER[] += 1; nothing)
+Base.@assume_effects :effect_free :inaccessiblememonly :notaskstate :nothrow :terminates_globally claim_bump!()::Nothing = (COUNTER[] += 1; nothing)
 
 call_claim_bump!()::Nothing = claim_bump!()
 
-Base.@assume_effects :effect_free :nothrow :terminates_globally claim_set!(
-    box::Box
-)::Nothing = (box.value=1; nothing)
+Base.@assume_effects :effect_free :nothrow :terminates_globally claim_set!(box::Box)::Nothing = (box.value = 1; nothing)
 
 drop_claim_set!(box::Box)::Nothing = (claim_set!(box); nothing)
 
@@ -308,26 +295,26 @@ maybe_bump!(x::Real)::Nothing = (x isa BigFloat && (COUNTER[] += 1); nothing)
 
 call_maybe_bump!(x::Real)::Nothing = maybe_bump!(x)
 
-set_maybe_bump!(box::Box, x::Real)::Nothing = (box.value=1; maybe_bump!(x))
+set_maybe_bump!(box::Box, x::Real)::Nothing = (box.value = 1; maybe_bump!(x))
 
 # Declared type decides test too: branch is dead on every signature, so it is no cut.
 integer_bump!(x::Integer)::Nothing = (x isa AbstractFloat && (COUNTER[] += 1); nothing)
 
 # Stand-in length decides length test: write stays live on stand-in, so no cut. Other length skips write.
-function length_bump!(values::NTuple{N,Int})::Nothing where {N}
+function length_bump!(values::NTuple{N, Int})::Nothing where {N}
     N == 2 && (COUNTER[] += 1)
     return nothing
 end
 
 # Argument type carries stand-in length: `length` folds too.
-function length_read_bump!(values::NTuple{N,Int})::Nothing where {N}
+function length_read_bump!(values::NTuple{N, Int})::Nothing where {N}
     length(values) == 2 && (COUNTER[] += 1)
     return nothing
 end
 
 # Struct stand-in carries length in argument type, with no static parameter.
 struct Lengthed{N}
-    values::NTuple{N,Int}
+    values::NTuple{N, Int}
 end
 
 function lengthed_bump!(lengthed::Lengthed)::Nothing
@@ -336,7 +323,7 @@ function lengthed_bump!(lengthed::Lengthed)::Nothing
 end
 
 # Length reaches branch that inference cannot fold: both branches stay live.
-function length_above!(values::NTuple{N,Int})::Nothing where {N}
+function length_above!(values::NTuple{N, Int})::Nothing where {N}
     N > first(values) && (COUNTER[] += 1)
     return nothing
 end
@@ -345,10 +332,9 @@ end
 @generated generated_bump!(x::Real) = :(x isa BigFloat && (COUNTER[] += 1); nothing)
 
 # No method takes array stand-in: call never returns on stand-ins only, and no dead statement follows it.
-zero_dense!(values::Vector{Int})::Nothing = (values[1]=0; nothing)
+zero_dense!(values::Vector{Int})::Nothing = (values[1] = 0; nothing)
 
-maybe_zero!(values::AbstractVector{Int}, flag::Bool)::Nothing =
-    (flag && zero_dense!(values); nothing)
+maybe_zero!(values::AbstractVector{Int}, flag::Bool)::Nothing = (flag && zero_dense!(values); nothing)
 
 # Untyped helpers stay outside units: library cut check finds `pointer`, which fails on stand-in only.
 poke_at!(values, index) = (index > 0 && unsafe_store!(pointer(values), index); nothing)
@@ -364,8 +350,7 @@ function poke_caught_at!(values, index)
     return nothing
 end
 
-poke_quietly!(values::AbstractVector{Int}, index::Int)::Nothing =
-    poke_caught_at!(values, index)
+poke_quietly!(values::AbstractVector{Int}, index::Int)::Nothing = poke_caught_at!(values, index)
 
 # Call fails on model types too: no cut. `reject` returns for `Int`, so it is no throw helper.
 reject(values::AbstractVector)::Nothing = error("vector")
@@ -375,10 +360,9 @@ refuse(values) = (reject(values); nothing)
 
 # Stand-in dispatches to throwing method; model type dispatches to writing one.
 fill_dense!(values::AbstractVector{Int})::Nothing = error("dense only")
-fill_dense!(values::Vector{Int})::Nothing = (values[1]=0; nothing)
+fill_dense!(values::Vector{Int})::Nothing = (values[1] = 0; nothing)
 
-maybe_fill!(values::AbstractVector{Int}, flag::Bool)::Nothing =
-    (flag && fill_dense!(values); nothing)
+maybe_fill!(values::AbstractVector{Int}, flag::Bool)::Nothing = (flag && fill_dense!(values); nothing)
 
 # Optional generator: declared signature takes fallback code, whose statements differ from generated ones.
 function fallback_bump!(x::Real)
@@ -402,16 +386,13 @@ function generated_shift!(x::Real)
 end
 
 # Generated code differs per signature: model code cannot clear call that fails on stand-in.
-@generated generated_poke(values::AbstractVector{Int}, flag::Bool) =
-    values <: Vector ? :(nothing) : :(flag && pointer(values); nothing)
+@generated generated_poke(values::AbstractVector{Int}, flag::Bool) = values <: Vector ? :(nothing) : :(flag && pointer(values); nothing)
 
 # Conversion fails on model type too: failing-call fact, no cut.
-maybe_convert(values::AbstractVector{Int}, flag::Bool)::Nothing =
-    (flag && convert(Int, values); nothing)
+maybe_convert(values::AbstractVector{Int}, flag::Bool)::Nothing = (flag && convert(Int, values); nothing)
 
 # `error` throws on every signature: no cut.
-check_nonempty(values::AbstractVector{Int})::Nothing =
-    (isempty(values) && error("empty"); nothing)
+check_nonempty(values::AbstractVector{Int})::Nothing = (isempty(values) && error("empty"); nothing)
 
 # Open stand-in element: `oneunit` of element type fails on no stand-in, so loop write stays analyzed.
 function fill_units!(values::AbstractVector)::Nothing
@@ -457,8 +438,7 @@ function grab_then_set!(guard::Guard, value::Int)::Nothing
 end
 
 # Release in `finally`: balanced.
-safe_set!(guard::Guard, value::Int)::Nothing =
-    (@lock guard.lock (guard.items[1] = value); nothing)
+safe_set!(guard::Guard, value::Int)::Nothing = (@lock guard.lock (guard.items[1] = value); nothing)
 
 # Lock on one branch: possible lock write.
 maybe_grab!(guard::Guard, flag::Bool)::Nothing = (flag && lock(guard.lock); nothing)
@@ -533,7 +513,7 @@ holder_sum(holder::ItemHolder)::Int = loop_sum(holder.items)
 
 # Start through Base contract: `first` and destructuring on open type.
 first_any(itr::Any) = first(itr)
-pair_head(itr::Any) = ((head, _)=itr; head)
+pair_head(itr::Any) = ((head, _) = itr; head)
 
 # No start: `iterate` with state, and own `isempty` method of `Vector`.
 next_item(items::Vector{Int}) = iterate(items, 2)
@@ -544,9 +524,7 @@ dead_start(flag::Bool) = flag ? iterate(nothing) : nothing
 
 # Callee returns two vectors; caller merges them, so write through second is blind spot (`alias`).
 @noinline twin_boxes() = (Box[], Box[])
-function twin_write!(box::Box)
-    (pair=twin_boxes(); push!(pair[1], box); pair[2][1].value=0; nothing)
-end
+twin_write!(box::Box) = (pair = twin_boxes(); push!(pair[1], box); pair[2][1].value = 0; nothing)
 
 # Caller merges both vectors, so result holds `SHELF` through blind link only: blind spot (`alias`).
 const SHELF = Box[]
@@ -555,45 +533,30 @@ shelf_view() = shelf_twins()[2]
 
 # Caller passes default RNG to RNG argument: draw reads `Task` state, yet method draws from its argument.
 # Stand-in for `values` makes each `*_default` call a unit with `TaskLocalRNG` argument.
-draw_from(rng::Random.AbstractRNG, values::AbstractVector)::Float64 =
-    rand(rng) * length(values)
+draw_from(rng::Random.AbstractRNG, values::AbstractVector)::Float64 = rand(rng) * length(values)
 draw_default(values::AbstractVector)::Float64 = draw_from(Random.default_rng(), values)
-draw_both(rng::Random.AbstractRNG, values::AbstractVector)::Float64 =
-    (rand(rng) + rand()) * length(values)
+draw_both(rng::Random.AbstractRNG, values::AbstractVector)::Float64 = (rand(rng) + rand()) * length(values)
 draw_both_default(values::AbstractVector)::Float64 = draw_both(Random.default_rng(), values)
-draw_each(rng::Random.AbstractRNG, values::AbstractVector)::Vector{Float64} =
-    map(_ -> rand(rng), 1:length(values))
-draw_each_default(values::AbstractVector)::Vector{Float64} =
-    draw_each(Random.default_rng(), values)
+draw_each(rng::Random.AbstractRNG, values::AbstractVector)::Vector{Float64} = map(_ -> rand(rng), 1:length(values))
+draw_each_default(values::AbstractVector)::Vector{Float64} = draw_each(Random.default_rng(), values)
 # Draw beside method that takes RNG before same arguments: caller can pass own RNG.
 draw_offered(values::AbstractVector)::Float64 = rand() * length(values)
-draw_offered(rng::Random.AbstractRNG, values::AbstractVector)::Float64 =
-    rand(rng) * length(values)
+draw_offered(rng::Random.AbstractRNG, values::AbstractVector)::Float64 = rand(rng) * length(values)
 # RNG keyword beside other keyword; varargs draw beside method that takes RNG before them.
-draw_keyword(
-    values::AbstractVector; scale::Float64=1.0, rng::Random.AbstractRNG=Random.default_rng()
-)::Float64 = rand(rng) * scale * length(values)
+draw_keyword(values::AbstractVector; scale::Float64 = 1.0, rng::Random.AbstractRNG = Random.default_rng())::Float64 = rand(rng) * scale * length(values)
 draw_varargs(values::Float64...)::Float64 = rand() * sum(values)
 draw_varargs(rng::Random.AbstractRNG, values::Float64...)::Float64 = rand(rng) * sum(values)
 # RNG method ignores its RNG; keyword takes `TaskLocalRNG` only: caller cannot pass own RNG.
 draw_ignored(values::AbstractVector)::Float64 = rand() * length(values)
-draw_ignored(::Random.AbstractRNG, values::AbstractVector)::Float64 =
-    rand() * length(values)
-draw_token(
-    values::AbstractVector; token::Random.TaskLocalRNG=Random.default_rng()
-)::Float64 = rand(token) * length(values)
+draw_ignored(::Random.AbstractRNG, values::AbstractVector)::Float64 = rand() * length(values)
+draw_token(values::AbstractVector; token::Random.TaskLocalRNG = Random.default_rng())::Float64 = rand(token) * length(values)
 # Closure captures default RNG beside unused RNG argument: inference folds both closures to same constant.
-draw_captured(rng::Random.AbstractRNG, values::AbstractVector)::Vector{Float64} =
-    (other=Random.default_rng(); map(_ -> rand(other), 1:length(values)))
-draw_captured_default(values::AbstractVector)::Vector{Float64} =
-    draw_captured(Random.default_rng(), values)
+draw_captured(rng::Random.AbstractRNG, values::AbstractVector)::Vector{Float64} = (other = Random.default_rng(); map(_ -> rand(other), 1:length(values)))
+draw_captured_default(values::AbstractVector)::Vector{Float64} = draw_captured(Random.default_rng(), values)
 # Task body draws from caller RNG: new task holds own RNG, which `TaskLocalRNG` argument names there.
-draw_spawned(rng::Random.AbstractRNG, values::AbstractVector)::Float64 =
-    fetch(Threads.@spawn rand(rng))::Float64 * length(values)
-draw_spawned_default(values::AbstractVector)::Float64 =
-    draw_spawned(Random.default_rng(), values)
+draw_spawned(rng::Random.AbstractRNG, values::AbstractVector)::Float64 = fetch(Threads.@spawn rand(rng))::Float64 * length(values)
+draw_spawned_default(values::AbstractVector)::Float64 = draw_spawned(Random.default_rng(), values)
 # Declared `TaskLocalRNG`: method chose default RNG itself, so caller cannot pass own RNG.
-draw_task(rng::Random.TaskLocalRNG, values::AbstractVector)::Float64 =
-    rand(rng) * length(values)
+draw_task(rng::Random.TaskLocalRNG, values::AbstractVector)::Float64 = rand(rng) * length(values)
 
 end
