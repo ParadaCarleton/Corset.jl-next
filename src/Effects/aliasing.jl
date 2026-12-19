@@ -74,7 +74,10 @@ function view_result(walk::Walk, @nospecialize(operand::Any))::Bool
     return called_function(walk, statement) in ALIAS_FUNCTIONS
 end
 
-"""IR value that `operand` passes on unchanged through `π` nodes or direct `identity` and `typeassert` calls."""
+"""
+IR value that `operand` passes on unchanged through `π` nodes and direct `identity` and `typeassert` calls, or
+`operand` itself. Splatted or keyword call hides which operand passes on.
+"""
 function underlying(walk::Walk, @nospecialize(operand::Any))::Any
     while operand isa Core.SSAValue
         statement = walk.ir.stmts[operand.id][:stmt]

@@ -627,8 +627,9 @@ end
 const ArrayCall = @NamedTuple{callee::Union{Nothing, Symbol}, position::Union{Nothing, Int}, operator::Union{Nothing, Symbol}}
 
 """
-Call metadata of statement `index` for array `current`. Splat hides operand position and operator.
-Operator is Base function passed first, such as `vcat` in `reduce(vcat, a)`.
+Call at statement `index` of `walk` that uses `current` (`ArrayCall`): Base function it calls, first position of
+`current` among its positional operands, and Base function it takes as first operand (`vcat` in `reduce(vcat, a)`).
+`nothing` for each part that statement lacks: other statement or callee, splat, operand that is no Base function.
 """
 function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::ArrayCall
     statement = walk.ir.stmts[index][:stmt]
