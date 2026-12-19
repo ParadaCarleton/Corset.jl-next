@@ -127,6 +127,12 @@ module ElementCases
     Base.vect(::Sample...) = Sample[]
     listed(sample::Sample) = Item[sample]
     annotated(x::Int)::Vector{Integer} = Integer[x]
+    function converted_copy(x::Int)
+        out = Real[x]
+        copied = convert(Vector{Int}, out)
+        push!(copied, 2)
+        return length(out)
+    end
     abstract type Marker end
     struct Tagged <: Marker end
     Base.length(::Vector{Tagged}) = 0
@@ -312,6 +318,9 @@ end
     @test annotated.converted == [Vector{Integer}]
     # Concrete target fixes result type, so conversion alone is no escape.
     @test !annotated.escapes
+    kept = only(built(ElementCases.converted_copy, Tuple{Int}))
+    @test kept.written == [Any]
+    @test kept.escapes
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
 end
 
