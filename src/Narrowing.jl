@@ -147,7 +147,7 @@ function forget(outcome::Outcome.Type, slot::Integer)::Outcome.Type
 end
 
 """State at each successor `next => outcome` of branch, with variable conditions `stored`; successor branch never takes gets none."""
-function branch_states(branches::Tuple{Vararg{Pair{Int, Outcome.Type}}}, stored::StoredConditions)::Vector{Pair{Int, State}}
+function branch_states(branches::Tuple{Vararg{Pair{<:Integer, Outcome.Type}}}, stored::StoredConditions)::Vector{Pair{Int, State}}
     found = Pair{Int, State}[]
     for (next, outcome) in branches
         @match outcome begin

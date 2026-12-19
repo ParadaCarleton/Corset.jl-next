@@ -86,8 +86,8 @@ end
         assigned = Dict{Int, Type}()
         for (condition, next_block) in ((true, 2), (false, 3))
             branch = Narrowing.outcomes(code, condition, 1, state, parameters, table, assigned)
-            edges = Narrowing.branch_states((2 => branch.when_true, 3 => branch.when_false), state.stored)
-            @test first(only(edges)) == next_block
+            edges = Narrowing.branch_states((UInt(2) => branch.when_true, 3 => branch.when_false), state.stored)
+            @test first(only(edges)) === next_block
         end
     end
     @testset "weaker tests preserve stronger type proof" begin
