@@ -888,7 +888,7 @@ drop its indexing branch.
 """
 function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
-    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
+    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
     signature = offset_signature(method, typed.signature)
     isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]

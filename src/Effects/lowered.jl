@@ -1,21 +1,17 @@
 # Lowered-code prefilter of offset inference: lowered calls that pass stand-in array or index. Typed code can miss them.
 
 """
-Whether lowered code of `method` passes array argument whose `signature` type holds stand-in to function of `modules`
-or function they add method to. Typed code can miss call, as `lowered_indexing` explains. Aliases (`g = f`, `ys = xs`)
-count.
+Whether lowered code passes array stand-in to an open call or function of `modules`, including extensions to other functions.
+Resolve array and callee aliases in `aliases`. Read argument types from `signature`.
 """
-function lowered_passes(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
-    isdefined(method, :source) || return true
+function lowered_passes(aliases::AbstractDict, calls::AbstractVector{Expr}, arguments::Integer, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     parameters = (Base.unwrap_unionall(signature)::DataType).parameters
     arrays = Set{Any}(Core.SlotNumber(position) for position in eachindex(parameters) if array_stand_in_type(parameters[position]))
     isempty(arrays) && return false
-    code = Base.uncompressed_ast(method).code
-    aliases = lowered_aliases(code)
     # Only callee that takes array resolves, so check stays cheap.
-    for call in lowered_calls(code)
+    for call in calls
         any(@nospecialize(operand) -> !isdisjoint(lowered_roots(aliases, operand), arrays), @view(call.args[2:end])) || continue
-        callees = callee_globals(aliases, call.args[1], method.nargs)
+        callees = callee_globals(aliases, call.args[1], arguments)
         # Callee that can be call result or argument (`getfield(M, :f)(xs, 1)`) can be package function.
         isa_variant(callees, CalleeGlobals.Open) && return true
         any(callee -> isdefined(callee.mod, callee.name) && package_function(getglobal(callee.mod, callee.name), modules), known_globals(callees)) && return true
@@ -110,15 +106,17 @@ function package_function(@nospecialize(callee::Any), modules::AbstractSet{Modul
 end
 
 """
-Whether lowered code of `method` calls indexing function (`INDEXING`). Typed code can miss it: inference with one-based
-stand-in drops branch on `firstindex(x) == 1`. Alias (`g = getindex`) counts.
+Whether lowered code of `method` calls indexing function or passes array stand-in to open or package call.
+Inference with one-based stand-in can drop an indexing branch. Reuse alias analysis for both checks.
 """
-function lowered_indexing(method::Method)::Bool
+function lowered_reaches(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
     # Method without source (built from `CodeInfo`) can index: infer again.
     isdefined(method, :source) || return true
     code = Base.uncompressed_ast(method).code
     aliases = lowered_aliases(code)
+    calls = lowered_calls(code)
     indexing(callee::GlobalRef)::Bool = isdefined(callee.mod, callee.name) && haskey(INDEXING, getglobal(callee.mod, callee.name))
     # Unknown alternatives alone do not imply indexing. Known indexing alternatives still count.
-    return any(call -> any(indexing, known_globals(callee_globals(aliases, call.args[1], method.nargs))), lowered_calls(code))
+    any(call -> any(indexing, known_globals(callee_globals(aliases, call.args[1], method.nargs))), calls) && return true
+    return lowered_passes(aliases, calls, method.nargs, signature, modules)
 end

@@ -128,22 +128,6 @@ end
     dense, plain = DenseStandIn{Float64, 1}, ArrayStandIn{Float64, 1}
     @test isnothing(offset_signature(only(methods(dense_sum)), Tuple{typeof(dense_sum), dense}))
     @test offset_signature(only(methods(any_sum)), Tuple{typeof(any_sum), plain, dense}) == Tuple{typeof(any_sum), OffsetArray{Float64, 1, plain}, dense}
-    # Lowered code keeps indexing that one-based stand-in drops.
-    @test Effects.lowered_indexing(only(methods(Positive.offset_only))) && !Effects.lowered_indexing(only(methods(dense_sum)))
-    @test Effects.lowered_indexing(only(methods(Positive.aliased_offset)))
-    @test Effects.lowered_indexing(only(methods(mixed_index)))
-    @test !Effects.lowered_indexing(only(methods(open_index)))
-    # Slot read of alias is its own SSA statement before call (`%8 = _3; (%8)(xs, 1)`).
-    aliased = Tuple{typeof(Positive.aliased_pick), ArrayStandIn{Int, 1}}
-    @test Effects.lowered_passes(only(methods(Positive.aliased_pick)), aliased, Set{Module}([Positive]))
-    @test !Effects.lowered_passes(only(methods(dense_sum)), Tuple{typeof(dense_sum), dense}, Set{Module}([Positive]))
-    # Slot alias of array argument (`ys = xs`) passes it too.
-    @test Effects.lowered_passes(only(methods(Positive.renamed_pick)), Tuple{typeof(Positive.renamed_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    @test Effects.lowered_passes(only(methods(Positive.copied_pick)), Tuple{typeof(Positive.copied_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    @test Effects.lowered_passes(only(methods(Positive.computed_pick)), Tuple{typeof(Positive.computed_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    # Callee slot that holds `copy` or computed function stays unresolved.
-    @test Effects.lowered_passes(only(methods(Positive.either_pick)), Tuple{typeof(Positive.either_pick), ArrayStandIn{Int, 1}, Bool}, Set{Module}([Positive]))
-    @test Effects.lowered_passes(only(methods(closure_index)), Tuple{typeof(closure_index), plain, Bool, Int}, Set{Module}([@__MODULE__]))
     # Arguments that share type variable change together.
     offset = OffsetArray{Float64, 1, plain}
     @test offset_signature(only(methods(same_sum)), Tuple{typeof(same_sum), plain, plain}) == Tuple{typeof(same_sum), offset, offset}
@@ -156,6 +140,24 @@ end
     @test !Effects.lower_bounded(only(methods(chained_sum)).sig)
     # No array stand-in to replace: no blind spot.
     @test isnothing(offset_signature(only(methods(bounded_sum)), Tuple{typeof(bounded_sum), Ref{Dict{Vector{Float64}, Int}}, Vector{Float64}}))
+end
+
+@testset "lowered prefilter recognizes direct indexing and stand-in passes" begin
+    modules = Set{Module}([Positive, @__MODULE__])
+    reaches(callee, arguments::Type...) = Effects.lowered_reaches(only(methods(callee)), Tuple{typeof(callee), arguments...}, modules)
+    array = ArrayStandIn{Int, 1}
+    @test reaches(Positive.offset_only, array)
+    @test reaches(Positive.aliased_offset, array)
+    @test reaches(mixed_index, Tuple{array}, Function, Bool)
+    @test !reaches(open_index, Tuple{array}, Function)
+    @test reaches(open_index, array, Function)
+    @test !reaches(dense_sum, DenseStandIn{Float64, 1})
+    @test reaches(Positive.aliased_pick, array)
+    @test reaches(Positive.renamed_pick, array)
+    @test reaches(Positive.copied_pick, array)
+    @test reaches(Positive.computed_pick, array)
+    @test reaches(Positive.either_pick, array, Bool)
+    @test reaches(closure_index, array, Bool, Int)
 end
 
 @testset "dimension count has no upper limit" begin
