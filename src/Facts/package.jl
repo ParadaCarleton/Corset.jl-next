@@ -128,8 +128,9 @@ Package facts of run without loaded package: no modules, methods or structs. Wor
 up Base methods before they walk package code still find them.
 """
 PackageFacts()::PackageFacts = PackageFacts(
-    Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[],
-    Base.IdSet{Any}(), IdDict{Method, Dict{Int, ArgumentUse}}(),
+    Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[], FieldIssue[],
+    (grown = Base.IdSet{Core.TypeName}(), issues = FieldIssue[], written = (selectors = Set{FieldName}(), computed = false), blocked = IdDict{Core.TypeName, String}()),
+    (values = Base.IdSet{Any}(), calls = GuardedCall[]), IdDict{Method, Dict{Int, ArgumentUse}}(),
 )
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
