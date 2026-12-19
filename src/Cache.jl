@@ -8,7 +8,6 @@ checked path and environment shares.
 module Cache
 
 using Moshi.Data: @data
-using Moshi.Derive: @derive
 using Moshi.Match: @match
 using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
@@ -361,7 +360,6 @@ that depends on such module.
     end
     Untracked()
 end
-@derive OwnerTexts[Eq, Show]
 
 """
 Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core

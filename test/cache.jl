@@ -5,6 +5,7 @@ include("helpers.jl")
 using Corset: Corset
 using Corset.Cache: Cache
 using Corset.Config: Flags
+using Moshi.Data: isa_variant
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
 using Random: RandomDevice
@@ -295,13 +296,16 @@ Core.eval(
 
     @testset "owner texts" begin
         texts(mod::Module)::Cache.OwnerTexts.Type = Cache.owner_texts!(IdDict{Module, Cache.OwnerTexts.Type}(), mod, DEPOT_PATH)
-        untracked = Cache.OwnerTexts.Untracked()
         # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
-        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == Cache.OwnerTexts.Known(String[])
-        @test texts(Main) == untracked
+        for mod in (Base, Core, Base.Iterators, Base.Compiler, Base.Compiler.EscapeAnalysis)
+            outcome = texts(mod)
+            @test isa_variant(outcome, Cache.OwnerTexts.Known)
+            @test isempty(outcome.texts)
+        end
+        @test isa_variant(texts(Main), Cache.OwnerTexts.Untracked)
         memo = Dict{Module, Cache.OwnerTexts.Type}()
-        @test Cache.owner_texts!(memo, Main, DEPOT_PATH) == untracked
-        @test memo[Main] == untracked
+        @test isa_variant(Cache.owner_texts!(memo, Main, DEPOT_PATH), Cache.OwnerTexts.Untracked)
+        @test isa_variant(memo[Main], Cache.OwnerTexts.Untracked)
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
         own = texts(Corset).texts
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
@@ -338,12 +342,13 @@ Core.eval(
             @test texts(hosted).texts == sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
             # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
             @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath)
-            @test texts(loaded["Fresh"]) == untracked
+            @test isa_variant(texts(loaded["Fresh"]), Cache.OwnerTexts.Untracked)
             # Root without project file or gone from disk has no texts, nor has package that depends on it.
             rm(joinpath(roots["Lib"], "Project.toml"))
-            @test texts(loaded["Lib"]) == texts(loaded["User"]) == untracked
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
+            @test isa_variant(texts(loaded["User"]), Cache.OwnerTexts.Untracked)
             rm(roots["Lib"]; recursive = true)
-            @test texts(loaded["Lib"]) == untracked
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
         end
     end
 
