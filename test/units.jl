@@ -214,6 +214,9 @@ end
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
     exact = only(Facts.matches(file, IndexedPattern(@pattern g({x}))))
     @test Facts.source(file, Facts.binding(exact, :x)) == "1"
+    call_kind = Corset.Syntax.JS.K"call"
+    overlapping = Facts.Roots.Kinds(; unfiltered = Set([call_kind]), heads = Dict(call_kind => Set([:g])))
+    @test length(Facts.matches(file, IndexedPattern(@pattern(g({x})), overlapping))) == 1
     # Parse keeps line starts, so line lookup scans no text: ExplicitImports.jl row once scanned whole file.
     long = Corset.Syntax.parse_file("long.jl", "x = 1\n"^1000, Role.package)
     rows = Corset.External.ImportFiles([long])

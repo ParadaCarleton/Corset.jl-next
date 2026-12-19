@@ -74,8 +74,11 @@ function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
                 for kind in unfiltered, node in get(index, kind, ())
                     try_match!(found, indexed, node)
                 end
-                for (kind, names) in heads, node in get(index, kind, ())
-                    root_head(node) in names && try_match!(found, indexed, node)
+                for (kind, names) in heads
+                    kind in unfiltered && continue
+                    for node in get(index, kind, ())
+                        root_head(node) in names && try_match!(found, indexed, node)
+                    end
                 end
             end
         end
