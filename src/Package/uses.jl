@@ -157,7 +157,8 @@ Skip closures, foreign types, fields with free type variables and calls without 
 """
 function push_field_uses!(fixed::AbstractVector{Tuple{Origin, ArgumentUse}}, @nospecialize(type::Any), held::AbstractVector{<:AbstractVector{Origin}}, modules::AbstractSet{Module})::Nothing
     wrapper = Base.unwrap_unionall(type)
-    (wrapper isa DataType && wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
+    wrapper isa DataType || return nothing
+    (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) || return nothing
     fields = fieldtypes(wrapper)
     length(fields) == length(held) || return nothing
     for (field, reached) in zip(fields, held)
