@@ -14,13 +14,14 @@ using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
 using TypedSyntax: TypedSyntax
-using ..Facts: Facts, PackageFacts, InferenceFacts, FailingCall, EndlessCycle, Label, Disruption, HardArray, NarrowingLoss, StatefulIterate, MethodSite, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Confidence, Weak, Exit
+using ..Facts: Facts, PackageFacts, InferenceFacts, FailingCall, EndlessCycle, Label, Disruption, HardArray, NarrowingLoss, StatefulIterate, ElementValues, MethodSite, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Confidence, Weak, Exit
 using ..Facts: children_of, kind_name, identifier_name, source, signature, callee_node, call_arguments, name_span, parent_of, ancestors, base_macro, resolve_type
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
+using ..Elements: Elements
 using ..Guesses: annotation_guesses
 using ..Interpreters: Interpreter, cached_code
 using ..Signatures: LIMIT, Provenance, method_signatures, struct_stand_ins, argument_provenance
@@ -81,7 +82,8 @@ Result of inferring one method on one signature, as method store keeps it: call 
 reach, call statements that never return by statement index (`call_failures`), confidence that unit never returns nor
 throws (`endless_verdict`) with its package calls that never return (call span => signature), whether inference gave code and whether
 code tests type, weak values that change input type (`disruptions`), type tests whose narrowing guard drops
-(`narrowings`), and `iterate` calls on `Iterators.Stateful` (`stateful_iterates`).
+(`narrowings`), `iterate` calls on `Iterators.Stateful` (`stateful_iterates`), and containers built with element type
+that is not concrete (`element_values`).
 """
 struct Inferred
     returned::Type
@@ -96,6 +98,7 @@ struct Inferred
     hard_arrays::Vector{HardArray}
     narrowings::Vector{NarrowingLoss}
     stateful_iterates::Vector{StatefulIterate}
+    element_values::Vector{ElementValues}
 end
 
 """
@@ -567,6 +570,20 @@ function stateful_iterates(typed::TypedCode, instance::Core.MethodInstance, node
 end
 
 """
+Element facts of `typed` code of `instance` (`Elements.constructions`); `nodes` are its statement nodes. Construction
+without node gets none: fix of `abstract-element` needs exact span.
+"""
+function element_values(typed::TypedCode, instance::Core.MethodInstance, nodes::AbstractVector{Union{Nothing, SyntaxNode}})::Vector{ElementValues}
+    Base.require_one_based_indexing(nodes)
+    found, file = ElementValues[], typed.site.file
+    for built in Elements.constructions(typed.code, CC.sptypes_from_meth_instance(instance), Interpreter(Base.get_world_counter()))
+        node = nodes[built.index]
+        isnothing(node) || push!(found, ElementValues(Facts.span(file, node), built.contents, built.written, built.escapes))
+    end
+    return found
+end
+
+"""
 Disruption facts of `typed` code of `instance` from weak value `changes` (`Widening.changes!`); `nodes` are its
 statement nodes. Finding is `possible` when method tests type (`branch`) or node cannot narrow to weak value.
 """
@@ -837,7 +854,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     saved = isnothing(tally) ? Dict{String, Tuple{Source, Vector{UInt8}}}() : saved_summaries(something(runtime))
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
-    hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
+    hard, iterates, elements, observed, declared = HardArray[], StatefulIterate[], ElementValues[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
     looping = EndlessUnits()
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
@@ -859,7 +876,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 edges = Any[]
                 result = outputs[position].output
                 inferred = if isnothing(result)
-                    Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
+                    Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[], ElementValues[])
                 else
                     (; output, verdicts, verdict_edges, endless, endless_edges) = result
                     (; instance, code, returned, frame) = output
@@ -882,6 +899,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                         returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(calls), failures, endless, stuck, true,
                         Widening.type_branch(code, instance), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
+                        element_values(last(typed), instance, nodes),
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
@@ -927,13 +945,14 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             append!(hard, inferred.hard_arrays)
             append!(narrowing, inferred.narrowings)
             append!(iterates, inferred.stateful_iterates)
+            append!(elements, inferred.element_values)
         end
     end
     append!(spots, BlindSpot("untyped method no call reaches", site.span) for site in skipped if !(site.method in coded))
     # One finding per weak value: escape before intermediate, definite before possible.
     sort!(disrupting; by = disruption -> (disruption.exit == Exit.intermediate, disruption.confidence == Confidence.possible))
     sort!(hard; by = array -> (array.exit == Exit.intermediate, array.confidence == Confidence.possible))
-    facts = InferenceFacts(failing, endless_cycles(looping), unique!(disruption -> disruption.span, disrupting), unique!(array -> array.span, hard), unique!(lost -> lost.test, narrowing), annotation_guesses(package, observed, incomplete), unique!(call -> call.span, iterates))
+    facts = InferenceFacts(failing, endless_cycles(looping), unique!(disruption -> disruption.span, disrupting), unique!(array -> array.span, hard), unique!(lost -> lost.test, narrowing), annotation_guesses(package, observed, incomplete), unique!(call -> call.span, iterates), elements)
     return facts, unique!(append!(spots, gaps)), Units(typed, incomplete, stored), runtime
 end
 

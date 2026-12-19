@@ -639,7 +639,7 @@ Core.eval(
                     source = first(held.value)
                     source.path == "@root/src/b.jl" || continue
                     fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)
-                    bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
+                    bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[], Corset.Facts.ElementValues[]))
                     held.value = (inference.Source(source.path, inference.Scope.file, source.digest), bytes)
                 end
                 forged = IOBuffer()

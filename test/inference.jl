@@ -611,7 +611,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test haskey(memo.ids, live)
         @test length(method_digests!(memo, [live])) == 1
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
-        spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
+        spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
         hashes, owned = Dict(site.file.path => "digest"), Corset.Cache.Owned(Set([site.file.path, "/elsewhere.jl"]), dirname(dirname(site.file.path)))
         outside_region = Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)
@@ -711,7 +711,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         end
         # Stderr of inference goes to crash log; normal end copies it to stderr.
         mktempdir() do directory
-            empty = (Corset.Facts.InferenceFacts(FailingCall[], Corset.Facts.EndlessCycle[], Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.AnnotationGuess[], Corset.Facts.StatefulIterate[]), Corset.Facts.BlindSpot[], Corset.Inference.Units(TypedCode[], Set{Method}(), Corset.Inference.StoredUnit[]), nothing)
+            empty = (Corset.Facts.InferenceFacts(FailingCall[], Corset.Facts.EndlessCycle[], Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.AnnotationGuess[], Corset.Facts.StatefulIterate[], Corset.Facts.ElementValues[]), Corset.Facts.BlindSpot[], Corset.Inference.Units(TypedCode[], Set{Method}(), Corset.Inference.StoredUnit[]), nothing)
             text = mktemp() do path, io
                 result = redirect_stderr(io) do
                     Corset.Engine.journaled((journal, sink) -> (println(stderr, "inner note"); empty), directory, nothing)
