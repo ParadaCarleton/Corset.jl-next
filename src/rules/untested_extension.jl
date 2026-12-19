@@ -46,7 +46,7 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     project = facts.project
     isnothing(project) && return Finding[]
-    installed = Set([project.deps; project.tests; something(project.test_loads, Base.PkgId[])])
+    installed = test_packages(project)
     by_path = Dict(file.path => file for file in facts.files)
     found = Finding[]
     for extension in project.extensions

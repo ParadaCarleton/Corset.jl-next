@@ -7,6 +7,8 @@ using Corset.Engine: Diagnostic, Report
 using Corset.Rules: REGISTRY, entry
 using EvilArrays: EvilArray
 using Logging: Logging, with_logger
+using Moshi.Data: isa_variant
+using Moshi.Match: @match
 using Test: @test, @testset, @test_throws, LogRecord, TestLogger
 
 include("helpers.jl")
@@ -162,25 +164,59 @@ end
     @test Corset.Widening.with_swaps([Int, Float64], Dict(1 => Float32), (1,)) == Any[Float32, Float64]
 end
 
+"""Match each call in `file` against `indexed` without collecting candidates."""
+function scan_call_matches(file::Facts.SyntaxFile, indexed::IndexedPattern)::Vector{Facts.Match}
+    found = Facts.Match[]
+    for node in Facts.forms(file, "call")
+        Facts.try_match!(found, indexed, node)
+    end
+    return found
+end
+
+"""Kinds of `indexed` roots that take any node, and head names of each other kind; throws for `Every`."""
+function root_kinds(indexed::IndexedPattern)::@NamedTuple{unfiltered::Set{Corset.Syntax.JS.Kind}, heads::Dict{Corset.Syntax.JS.Kind, Set{Symbol}}}
+    return @match indexed.roots begin
+        Facts.Roots.Kinds(; unfiltered, heads) => (; unfiltered, heads)
+    end
+end
+
 @testset "facts" begin
-    @test isnothing(IndexedPattern(@pattern {x}).roots)
-    @test isnothing(IndexedPattern(@pattern ~or(f({x}), {y})).roots)
-    mixed = IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x})))
-    @test mixed.roots[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
+    @test isa_variant(IndexedPattern(@pattern {x}).roots, Facts.Roots.Every)
+    @test isa_variant(IndexedPattern(@pattern ~or(f({x}), {y})).roots, Facts.Roots.Every)
+    mixed = root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x}))))
+    @test mixed.heads[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
     # Root keys on last written name, so module path keeps filter: `Dates.now()` alternative once tried every call.
     stamped = IndexedPattern(@pattern ~or(now(), Dates.now(), ENV[{_}], Sys.CPU_THREADS, Turing.@addlogprob!({_}...), raw"x"))
-    @test stamped.roots == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
-    @test IndexedPattern(@pattern {f}(1)).roots[Corset.Syntax.JS.K"call"] === nothing && IndexedPattern(@pattern {a}.{b}).roots[Corset.Syntax.JS.K"."] === nothing
+    @test isempty(stamped.roots.unfiltered)
+    @test stamped.roots.heads == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
+    @test root_kinds(IndexedPattern(@pattern {f}(1))).unfiltered == Set([Corset.Syntax.JS.K"call"])
+    @test root_kinds(IndexedPattern(@pattern {a}.{b})).unfiltered == Set([Corset.Syntax.JS.K"."])
     # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
     code = Corset.Syntax.parse_file("t.jl", "using ..Facts: x\nimport .A\nDates.now()\nnow()\nMine.later()\nENV[\"a\"]\nx[1]\nSys.CPU_THREADS\nTuring.@addlogprob!(1)\nraw\"x\"\n" * "f(1)\n"^1000, Role.package)
     dated = IndexedPattern(@pattern Dates.now())
     @test length(Facts.matches(code, stamped)) == 6 && length(Facts.matches(code, dated)) == 1
     # Unrelated calls cost no match attempt: 1000 Argus matches allocate megabytes.
     @test @allocated(Facts.matches(code, dated)) < 10_000
-    @test mixed.roots[Corset.Syntax.JS.K"vect"] === nothing
-    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set([:f, :g])
+    # All calls reach matcher, but none match. Compare allocation with a direct scan of same calls.
+    many_calls = Corset.Syntax.parse_file("calls.jl", "g(2)\n"^4096, Role.package)
+    any_head = IndexedPattern(@pattern {f}(1))
+    @test isempty(scan_call_matches(many_calls, any_head))
+    @test isempty(Facts.matches(many_calls, any_head))
+    @test @allocated(Facts.matches(many_calls, any_head)) <= @allocated(scan_call_matches(many_calls, any_head)) + 4096
+    @test mixed.unfiltered == Set([Corset.Syntax.JS.K"vect"])
+    @test root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x})))).heads[Corset.Syntax.JS.K"call"] == Set([:f, :g])
+    # Alternative with any head lifts head filter of its kind.
+    @test root_kinds(IndexedPattern(@pattern ~or(f({x}), {g}(1)))) == (unfiltered = Set([Corset.Syntax.JS.K"call"]), heads = Dict{Corset.Syntax.JS.Kind, Set{Symbol}}())
+    operator_pattern = @pattern {left} ≎ {right}
+    operator_code = Corset.Syntax.parse_file("operators.jl", "1 + 2\n3 * 4\n", Role.package)
+    @test [Facts.source(operator_code, match.node) for match in Facts.matches(operator_code, IndexedPattern(operator_pattern))] == ["1 + 2", "3 * 4"]
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
+    exact = only(Facts.matches(file, IndexedPattern(@pattern g({x}))))
+    @test Facts.source(file, Facts.binding(exact, :x)) == "1"
+    call_kind = Corset.Syntax.JS.K"call"
+    overlapping = Facts.Roots.Kinds(; unfiltered = Set([call_kind]), heads = Dict(call_kind => Set([:g])))
+    @test length(Facts.matches(file, IndexedPattern(@pattern(g({x})), overlapping))) == 1
     # Parse keeps line starts, so line lookup scans no text: ExplicitImports.jl row once scanned whole file.
     long = Corset.Syntax.parse_file("long.jl", "x = 1\n"^1000, Role.package)
     rows = Corset.External.ImportFiles([long])
@@ -225,6 +261,22 @@ end
     heads = Corset.Syntax.parse_file("h.jl", "error(1)\nBase.include(@__MODULE__, \"c.jl\")\nCore.Task(f)\nMine.error(1)\na == b\n", Role.package)
     @test [Facts.call_head(node) for node in Facts.forms(heads, "call")] == ["error", "include", "Task", nothing, "=="]
     @test length(Facts.include_calls(heads)) == 1
+    paths = Corset.Syntax.parse_file(
+        joinpath(@__DIR__, "paths.jl"),
+        """
+        include(joinpath(joinpath("sub", "nested"), "part.jl"))
+        include(joinpath())
+        include(joinpath("sub", name, "part.jl"))
+        """, Role.package,
+    )
+    @test [Facts.include_target(paths, call) for call in Facts.include_calls(paths)] ==
+        [joinpath(@__DIR__, "sub", "nested", "part.jl"), nothing, nothing]
+    if Sys.iswindows()
+        drive = Corset.Syntax.parse_file(
+            raw"C:\repo\src\entry.jl", raw"""include(joinpath(raw"D:\unused", raw"c:part.jl"))""", Role.package,
+        )
+        @test Facts.include_target(drive, only(Facts.include_calls(drive))) == raw"C:\repo\src\part.jl"
+    end
     # Version tests settle on running Julia and every later release; platform tests and future bounds stay open.
     conditions = [
         "isdefined(Base, :get_extension)" => true, "!isdefined(Core, :get_extension)" => nothing, "isdefined(Base, :no_such_name)" => nothing,
@@ -603,6 +655,17 @@ end
             original_extension, id = Base.get_extension(original, :EditedExt), Base.PkgId(original)
             # Unchanged package that session loaded before: facts of loaded module.
             @test first(Corset.Package.load(sources()).facts.modules) === original
+            # Loaded package keeps path of image that cache cleanup can delete.
+            origin = Base.pkgorigins[id]
+            image = origin.cachepath
+            without_image = try
+                origin.cachepath = joinpath(package, "pruned.ji")
+                Corset.Package.load(sources())
+            finally
+                origin.cachepath = image
+            end
+            @test length(without_image.copies) == 2
+            Corset.Package.retire!(without_image.copies)
             # Edit to extension alone: package image of root still matches, extension image does not.
             ext_file = joinpath(package, "ext", "EditedExt.jl")
             write(ext_file, replace(read(ext_file, String), "end\n" => "Edited.extended(::Int) = 0\nend\n"))
@@ -1109,6 +1172,12 @@ module UseCases
 end
 
 @testset "argument uses" begin
+    modules = Set([UseCases])
+    fixed = Tuple{Corset.Package.Origin, Facts.ArgumentUse}[]
+    held = [Corset.Package.Origin[1]]
+    Corset.Package.push_field_uses!(fixed, Set, held, modules)
+    @test isempty(fixed)
+    @test @allocated(Corset.Package.push_field_uses!(fixed, Set, held, modules)) < 64
     uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]))
     use(f::Function, position::Integer) = get(get(uses, only(Base.methods(f)), Dict{Int, Facts.ArgumentUse}()), position, nothing)
     stored(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.stored

@@ -128,7 +128,7 @@ end
 
 """
 Add hold changes at normal return of callee `summary` at `site` to `normal`, and of callback records it resolves here:
-record waits again when `defers` and callable still holds caller object (`apply_accesses!`). Gives change at throw:
+record waits again when `defers` and callable still holds caller object (`apply_callbacks!`). Gives change at throw:
 callee throw-exit count joined with throw of each record.
 """
 function summary_changes!(flow::Flow, normal::Counts, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Counts

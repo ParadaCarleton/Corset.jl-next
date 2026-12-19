@@ -19,7 +19,7 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units,
     finally
         pop!(LOAD_PATH)
     end
-    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(nothing, true, realpath(CASE)), nothing)
+    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(UInt8[], true, realpath(CASE)), nothing)
     return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()), something(runtime)
 end
 
@@ -244,6 +244,16 @@ end
     salsa = Corset.Inference.Salsa
     recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
+    short_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts[1:(end - 1)], EDGES, RUN.ordered, RUN.library, RUN.hits)
+    @test_throws DimensionMismatch Effects.store_records!(RUNTIME, UNITS, short_run)
+    @test !recorded()
+    outside_records = copy(RUN.fresh)
+    offset_record = something(outside_records[position])
+    outside = BlindSpot("outside entry frame", Facts.Span(joinpath(realpath(CASE), "other.jl"), 1, 1, Facts.Precision.exact))
+    outside_records[position] = Effects.UnitEffects((name === :spots ? [outside] : getfield(offset_record, name) for name in fieldnames(Effects.UnitEffects))...)
+    outside_run = Effects.StageRun(RUN.facts, RUN.spots, outside_records, RUN.verdicts, EDGES, RUN.ordered, RUN.library, RUN.hits)
+    Effects.store_records!(RUNTIME, UNITS, outside_run)
+    @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, failed_run)
     @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, RUN)
@@ -287,6 +297,7 @@ end
     # Field that name selects is `Deep` place: name tier cannot tell objects apart, so write is blind spot.
     @test isempty(loop_shape(:loop_named!)) && any(spot -> spot.cause == Effects.LOOP_UNKNOWN, SPOTS)
     @test isempty(loop_shape(:loop_literal!))
+    @test isempty(loop_shape(:splat_iterate))
     # Loop without `iterate(x)` starts at its step, after write in source.
     resume = only(effects(:loop_resume!).loop_writes)
     @test resume.callee == "push!" && resume.loop.first_byte > resume.write.first_byte
@@ -804,19 +815,19 @@ end
         isnothing(record) && continue
         # Spans of every record lie in lines of its method, so entry of region scope keeps record.
         frame = Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site)))
-        bytes = something(record_bytes(record, verdict, frame, owned))
+        bytes = record_bytes(record, verdict, frame, owned).bytes
         loaded, loaded_verdict = something(unit_record!(bytes, lookup, frame))
-        @test record_bytes(loaded, loaded_verdict, frame, owned) == bytes
+        @test record_bytes(loaded, loaded_verdict, frame, owned).bytes == bytes
         @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
         # Method lines that start later move every span with them.
         moved = Corset.Cache.Frame(frame.path, frame.bytes .+ 7)
         shifted, shifted_verdict = something(unit_record!(bytes, lookup, moved))
-        @test record_bytes(shifted, shifted_verdict, moved, owned) == bytes
+        @test record_bytes(shifted, shifted_verdict, moved, owned).bytes == bytes
         @test [span.first_byte for ((_, span), _) in shifted.calls] == [span.first_byte + 7 for ((_, span), _) in record.calls]
     end
     file = first(UNITS.typed).site.file
     frame = Corset.Cache.Frame(file.path, 1:ncodeunits(file.text))
-    @test isnothing(unit_record!(record_bytes(nothing, nothing, frame, owned), lookup, frame))
+    @test isnothing(unit_record!(record_bytes(nothing, nothing, frame, owned).bytes, lookup, frame))
     # Both tiers judge same units: record without verdict fails loud.
     position = findfirst(record -> !isnothing(record) && !isempty(record.calls), RECORDS)
     record, verdict = something(RECORDS[position]), something(VERDICTS[position])
@@ -824,16 +835,16 @@ end
     @test_throws ArgumentError record_bytes(nothing, verdict, frame, owned)
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
-    @test isnothing(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned))
+    @test isa_variant(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned), Corset.Cache.Framed.Outside)
     # Decode on threads gives each stored unit record of serial decode, in unit order.
     frames = [Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site))) for typed in UNITS.typed]
     stored = [
-        Corset.Inference.StoredUnit(typed.site, typed.signature, something(record_bytes(record, verdict, frame, owned)), frame, position)
+        Corset.Inference.StoredUnit(typed.site, typed.signature, record_bytes(record, verdict, frame, owned).bytes, frame, position)
             for (position, (typed, record, verdict, frame)) in enumerate(zip(UNITS.typed, RECORDS, VERDICTS, frames))
     ]
     first_typed = first(UNITS.typed)
-    pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames), owned), first(frames), 0))
-    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = something(record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned))
+    pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames), owned).bytes, first(frames), 0))
+    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned).bytes
     @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter(), Corset.Cache.Roots()), stored)] == [unit.effects for unit in stored]
     @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter(), Corset.Cache.Roots()))
 end

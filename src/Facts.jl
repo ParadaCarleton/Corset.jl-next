@@ -8,11 +8,14 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using Moshi.Data: @data
+using Moshi.Derive: @derive
+using Moshi.Match: @match
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
 using ..Interpreters: Interpreter
 
-export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, Weak, Exit, EffectKind
+export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, TestLoads, Weak, Exit, EffectKind
 export Span, Label, Edit, Fix, Finding, BlindSpot, RuleEntry
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
@@ -21,6 +24,7 @@ export @pattern, matches, binding, span, source, all_nodes, forms, leaves, child
 export name_span, tuple_parameters, source_arguments, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
 export takes_docstring, comment_lines_above, comments_in, discarded, literal, line_start, owned_lines, line_deletion, module_top_insertion
+export test_packages
 export negation, exits, terms, exit_guard, later_term, returning_function, CONDITION, operand, body_text, negated, none_text, Branch, if_text, statement_indent
 
 """Span precision: `exact` bytes, or `line` when only line is known."""
@@ -148,25 +152,21 @@ struct SyntaxFile
 end
 
 """
-Argus pattern plus filter on root nodes it can match: kind, then `root_head` (last name of callee, macro, indexed value
-or field). `nothing` filter means pattern variable sits at root; head set `nothing` means any head.
+Root nodes Argus pattern can match. `Every` admits all nodes. `Kinds` admits every node of `unfiltered` kind.
+For other kinds, `heads` lists allowed root names. Root name is last written name of callee, macro, indexed value, or field.
 """
-struct IndexedPattern
-    pattern::Pattern
-    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{Symbol}}}}
+@data Roots begin
+    Every()
+    struct Kinds
+        unfiltered::Set{Kind}
+        heads::Dict{Kind, Set{Symbol}}
+    end
 end
 
-"""`pattern` indexed by root alternatives, so matcher tries only candidate nodes."""
-function IndexedPattern(pattern::Pattern)::IndexedPattern
-    alternatives = root_alternatives(pattern.src)
-    any(node -> startswith(kind_name(node), "~"), alternatives) && return IndexedPattern(pattern, nothing)
-    roots = Dict{Kind, Union{Nothing, Set{Symbol}}}()
-    for node in alternatives
-        kind, head = JS.kind(node), root_head(node)
-        previous = get(roots, kind, Set{Symbol}())
-        roots[kind] = isnothing(head) || isnothing(previous) ? nothing : push!(previous, head)
-    end
-    return IndexedPattern(pattern, roots)
+"""Argus pattern plus filter on root nodes it can match (`pattern_roots.jl`)."""
+struct IndexedPattern
+    pattern::Pattern
+    roots::Roots.Type
 end
 
 """Indexed pattern from Argus pattern `text`, as config writes it; bad pattern throws `ArgumentError`."""
@@ -207,10 +207,19 @@ struct Extension
 end
 
 """
+Packages that load with package and its test dependencies. `Resolved`: from Manifest of environment that loads package,
+by name. `Unresolved`: run loads no environment, or its Manifest is missing or lacks package.
+"""
+@data TestLoads begin
+    Resolved(Vector{Base.PkgId})
+    Unresolved()
+end
+@derive TestLoads[Hash, Eq, Show]
+
+"""
 Project.toml facts of package (`syntax` stage, read before load): name, uuid (`nothing` when absent or invalid), root
-directory, module file, direct dependencies, extensions by name, where tests list dependencies, and test dependencies
-other than direct ones, by name. `test_loads`: packages that load with package and its test dependencies, by name, from
-Manifest of environment that loads package; `nothing` when that environment does not resolve package.
+directory, module file, direct dependencies, extensions by name, where tests list dependencies, test dependencies other
+than direct ones, by name, and packages that load in tests.
 """
 struct ProjectFacts
     name::String
@@ -221,7 +230,16 @@ struct ProjectFacts
     extensions::Vector{Extension}
     test_deps::TestDeps.T
     tests::Vector{Base.PkgId}
-    test_loads::Union{Nothing, Vector{Base.PkgId}}
+    test_loads::TestLoads.Type
+end
+
+"""Direct dependencies and packages known to load with the test environment."""
+function test_packages(project::ProjectFacts)::Set{Base.PkgId}
+    packages = union!(Set(project.deps), project.tests)
+    return @match project.test_loads begin
+        TestLoads.Resolved(loads) => union!(packages, loads)
+        TestLoads.Unresolved() => packages
+    end
 end
 
 """
@@ -405,8 +423,6 @@ ExternalFacts()::ExternalFacts = ExternalFacts(Tuple{MethodSite, MethodSite}[], 
 
 include("Facts/fact_set.jl")
 
-include("Facts/pattern_roots.jl")
-
 """
 Base function name call `node` calls, read as written (operator for infix call): `"error"` for `error(…)` and `Base.error(…)`.
 `nothing` for other nodes, computed callee, and function of module outside `BASE_MODULES`.
@@ -484,25 +500,29 @@ end
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
 function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
-    parts = path_parts(file, children_of(call)[end])
-    return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
+    directory = dirname(file.path)
+    path = include_path(directory, children_of(call)[end])
+    return isnothing(path) ? nothing : normpath(joinpath(directory, path))
 end
 
-"""Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{String}}
+"""
+Path of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those. Return `nothing` for unknown path.
+Join each call's arguments before passing its result to enclosing call.
+"""
+function include_path(directory::String, node::SyntaxNode)::Union{Nothing, String}
     pieces = children_of(node)
-    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && return [dirname(file.path)]
-    call_head(node) == "joinpath" || return nothing
+    kind = kind_name(node)
+    kind == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return leaf_value(pieces[1])
+    kind == "macrocall" && length(pieces) == 2 && leaf_value(pieces[1]) == "@raw_str" && return include_path(directory, pieces[2])
+    kind == "macrocall" && length(pieces) == 1 && leaf_value(pieces[1]) == "@__DIR__" && return directory
+    (call_head(node) == "joinpath" && length(pieces) > 1) || return nothing
     parts = String[]
-    # Loop: recursive call infers `Any` inside comprehension, and `reduce` result then converts at run time.
-    for piece in pieces[2:end]
-        found = path_parts(file, piece)
-        isnothing(found) && return nothing
-        append!(parts, found)
+    for piece in @view(pieces[2:end])
+        part = include_path(directory, piece)
+        isnothing(part) && return nothing
+        push!(parts, part)
     end
-    return parts
+    return joinpath(parts)
 end
 
 """Name of node kind as string; Argus pattern forms start with `~`."""
@@ -523,26 +543,7 @@ leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Ki
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
 
-"""Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
-function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
-    found = Match[]
-    if isnothing(indexed.roots)
-        foreach(node -> try_match!(found, indexed, node), all_nodes(file))
-    else
-        for (kind, heads) in indexed.roots, index in (file.forms, file.leaves), node in get(index, kind, SyntaxNode[])
-            isnothing(heads) || root_head(node) in heads || continue
-            try_match!(found, indexed, node)
-        end
-    end
-    return sort!(found; by = match -> JS.first_byte(match.node))
-end
-
-"""Push match of `indexed` at `node` to `found` when pattern matches."""
-function try_match!(found::AbstractVector{Match}, indexed::IndexedPattern, node::SyntaxNode)::Nothing
-    result = Base.inferencebarrier(syntax_match)(indexed.pattern, node)
-    result isa BindingSet && push!(found, Match(node, result))
-    return nothing
-end
+include("Facts/pattern_roots.jl")
 
 """Syntax node bound to pattern variable `name` in `match`."""
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src

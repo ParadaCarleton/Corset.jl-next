@@ -1,7 +1,7 @@
 """Choose files to analyze: package entry files and their include closure, like Cargo targets, or Julia files under directory."""
 module Discovery
 
-using ..Facts: SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Role, ProjectFacts, Extension, TestDeps, ancestors, include_calls, include_target, kind_name, span
+using ..Facts: SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Role, ProjectFacts, Extension, TestDeps, TestLoads, ancestors, include_calls, include_target, kind_name, span
 using ..Syntax: parse_file
 using ..Config: ConfigError, parse_toml, project_root
 
@@ -54,20 +54,20 @@ function project_facts(root::String; environment::Union{Nothing, String})::Union
     extensions = [extension(root, extension_name, trigger_names(extension_name, triggers), known) for (extension_name, triggers) in sort!(collect(table(project, "extensions")); by = first)]
     test_deps, tests = test_dependencies(root, project)
     uuid = tryparse(Base.UUID, string(get(project, "uuid", "")))
-    loads = isnothing(uuid) || isnothing(environment) ? nothing : test_loads(environment, uuid, tests)
+    loads = isnothing(uuid) || isnothing(environment) ? TestLoads.Unresolved() : test_loads(environment, uuid, tests)
     return ProjectFacts(name, uuid, root, entry, ids(table(project, "deps")), extensions, test_deps, tests, loads)
 end
 
 """
 Packages that load with package `uuid` and its test dependencies `tests`: their transitive `[deps]` in Manifest of
-`environment` project file, sorted by name. `nothing` when Manifest is missing or lacks package.
+`environment` project file, sorted by name. `Unresolved` when Manifest is missing or lacks package.
 """
-function test_loads(environment::String, uuid::Base.UUID, tests::AbstractVector{Base.PkgId})::Union{Nothing, Vector{Base.PkgId}}
+function test_loads(environment::String, uuid::Base.UUID, tests::AbstractVector{Base.PkgId})::TestLoads.Type
     manifest = Base.project_file_manifest_path(environment)
-    isnothing(manifest) && return nothing
+    isnothing(manifest) && return TestLoads.Unresolved()
     entries = table(parse_toml(manifest), "deps")
     found = Dict(Base.UUID(entry["uuid"]) => (name, entry) for (name, list) in entries for entry in list)
-    haskey(found, uuid) || return nothing
+    haskey(found, uuid) || return TestLoads.Unresolved()
     pending, seen = [uuid; [test.uuid for test in tests]], Set{Base.UUID}()
     while !isempty(pending)
         next = pop!(pending)
@@ -77,7 +77,7 @@ function test_loads(environment::String, uuid::Base.UUID, tests::AbstractVector{
         # Manifest lists dependency names; it maps name to uuid only where names repeat.
         append!(pending, deps isa AbstractDict ? Base.UUID.(values(deps)) : [Base.UUID(only(entries[dep])["uuid"]) for dep in deps])
     end
-    return sort!([Base.PkgId(id, first(found[id])) for id in seen]; by = id -> id.name)
+    return TestLoads.Resolved(sort!([Base.PkgId(id, first(found[id])) for id in seen]; by = id -> id.name))
 end
 
 """Trigger names of extension `name` from its `[extensions]` entry `triggers`: one name or list of names."""
