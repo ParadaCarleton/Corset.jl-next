@@ -370,6 +370,16 @@ function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module,
     haskey(texts, root) && return texts[root]
     # Placeholder answers cycle, which package loading forbids.
     texts[root] = OwnerTexts.Untracked()
+    try
+        return texts[root] = collect_owner_texts!(texts, root, depots)
+    catch
+        delete!(texts, root)
+        rethrow()
+    end
+end
+
+"""Compute owner texts of `root` and cache its dependencies in `texts`."""
+function collect_owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, root::Module, depots::AbstractVector{String})::OwnerTexts.Type
     id = Base.PkgId(root)
     extension = haskey(Base.EXT_PRIMED, id)
     directory = pkgdir(root)
@@ -394,7 +404,7 @@ function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module,
             OwnerTexts.Untracked() => return OwnerTexts.Untracked()
         end
     end
-    return texts[root] = OwnerTexts.Known(sort!(unique!(found)))
+    return OwnerTexts.Known(sort!(unique!(found)))
 end
 
 """

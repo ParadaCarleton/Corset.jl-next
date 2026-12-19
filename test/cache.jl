@@ -8,6 +8,7 @@ using Corset.Config: Flags
 using Moshi.Data: isa_variant
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
+using TOML: TOML
 using Random: RandomDevice
 using Serialization: serialize
 
@@ -337,6 +338,14 @@ Core.eval(
             end
             lib, user = texts(loaded["Lib"]).texts, texts(loaded["User"]).texts
             @test length(lib) == 1 && startswith(only(lib), "Lib ") && sort!([lib; filter(startswith("User "), user)]) == user
+            # Failed dependency read leaves both roots available for retry.
+            retry = IdDict{Module, Cache.OwnerTexts.Type}()
+            write_files(roots["Lib"], "Project.toml" => "[deps\n")
+            @test_throws TOML.ParserError Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH)
+            @test !haskey(retry, loaded["User"])
+            @test !haskey(retry, loaded["Lib"])
+            write_files(roots["Lib"], "Project.toml" => project("Lib"))
+            @test Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH).texts == user
             # Extension depends on its parent and trigger, and has no own text.
             hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
             @test texts(hosted).texts == sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
