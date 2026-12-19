@@ -31,6 +31,19 @@ failures()::Vector{Exception} = Exception[]
 """Callables of package."""
 callables()::Vector{Union{Function, Type}} = Union{Function, Type}[sin, Int]
 
+abstract type Handler <: Function end
+const HandlerUnion = Union{Function, Handler}
+
+"""Redundant subtype keeps its parent exemption."""
+written_handlers()::Vector{HandlerUnion} = Union{Function, Handler}[]
+aliased_handlers()::Vector{HandlerUnion} = HandlerUnion[]
+
+const NoValues = Union{}
+
+"""Empty union has no element to box."""
+empty_written()::Vector{NoValues} = Union{}[]
+empty_aliased()::Vector{NoValues} = NoValues[]
+
 """Rows with explicit `Any` cell, written out and through alias."""
 const Row = Tuple{Any, Int}
 rows()::Vector{Row} = Row[]

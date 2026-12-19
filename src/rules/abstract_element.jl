@@ -75,6 +75,17 @@ function free_parameters(type::Type)::Int
     return count
 end
 
+"""Union of resolved member types, or `nothing` when any member is unresolved."""
+function resolved_union(scope::Scope, file::SyntaxFile, members::AbstractVector{SyntaxNode})::Union{Nothing, Type}
+    types = Type[]
+    for member in members
+        type = scoped_type(scope, file, member)
+        isnothing(type) && return nothing
+        push!(types, type)
+    end
+    return Union{types...}
+end
+
 """
 Whether `node` names abstract element type in `scope`.
 Includes bare and partial parametric types, bounds and unions with abstract members.
@@ -86,7 +97,11 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         parts = children_of(node)
         head = scoped_type(scope, file, parts[1])
         isnothing(head) && return false
-        head === Union && return any(part -> vague(scope, file, part), parts[2:end])
+        if head === Union
+            members = @view parts[2:end]
+            type = resolved_union(scope, file, members)
+            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !settled(type)
+        end
         head <: Type && return false
         head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
         any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
@@ -103,11 +118,12 @@ Container of such values has no concrete element type to name.
 const OWN_TYPED = (Any, Type, Function, Exception)
 
 """
-Whether container of `type` needs no other element type: concrete type, `OWN_TYPED` type, or union of such types.
+Whether container of `type` needs no other element type.
+Empty union, concrete types, `OWN_TYPED` types and unions of such types qualify.
 Tuple qualifies when all its parameters qualify.
 """
 function settled(type::Type)::Bool
-    (isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
+    (type === Union{} || isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
     type isa Union && return all(settled, Base.uniontypes(type))
     return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
 end
@@ -120,9 +136,10 @@ function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::A
     selector = Type{type}
     if head !== node
         if type === Union
-            members = [scoped_type(scope, file, member) for member in children_of(node)[2:end]]
-            all(member -> member isa Type, members) || return false
-            selector = Type{Union{members...}}
+            parameters = children_of(node)
+            element = resolved_union(scope, file, @view(parameters[2:end]))
+            isnothing(element) && return false
+            selector = Type{element}
         else
             selector = Type{<:type}
         end
