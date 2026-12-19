@@ -27,6 +27,11 @@ function typed(::Type{T}, count::Int)::Vector{T} where {T}
     return Vector{T}(undef, count)
 end
 
+"""Type parameter binds in full method, even when default wrapper lacks it."""
+function default_type(values::Vector{Number} = Int[]) where {Number}
+    return Number[]
+end
+
 """Vector of vectors: each inner vector is concrete type."""
 nested()::Dict{String, Vector{Int}} = Dict{String, Vector{Int}}()
 

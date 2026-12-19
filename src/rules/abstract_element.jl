@@ -56,14 +56,14 @@ end
 scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type} =
     locally_bound(scope, file, node) ? nothing : resolve_type(scope.mod, file, node)
 
-"""Names of type parameters of method `method`: `T` of `f(x::T) where {T}`."""
-function parameter_names(method::Method)::Set{Symbol}
-    names, signature = Set{Symbol}(), method.sig
+"""Add type parameter names of `method` to `names`."""
+function parameter_names!(names::AbstractSet{Symbol}, method::Method)::Nothing
+    signature = method.sig
     while signature isa UnionAll
         push!(names, signature.var.name)
         signature = signature.body
     end
-    return names
+    return nothing
 end
 
 """Count of type parameters that `type` leaves free: 1 for `Vector`, 2 for `Array`, 0 for `Int`."""
@@ -178,7 +178,9 @@ function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode, Scope}
     scopes = IdDict{SyntaxNode, Scope}()
     for site in package.methods
         definition = site.node
-        isnothing(definition) || get!(() -> Scope(site.method.module, parameter_names(site.method)), scopes, definition)
+        isnothing(definition) && continue
+        scope = get!(() -> Scope(site.method.module, Set{Symbol}()), scopes, definition)
+        parameter_names!(scope.variables, site.method)
     end
     return scopes
 end
