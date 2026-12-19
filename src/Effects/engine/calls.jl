@@ -330,7 +330,7 @@ function specialized(match::Core.MethodMatch)::Core.MethodInstance
     return CC.specialize_method(method, signature, match.sparams)
 end
 
-"""Bounded dispatch result: `Found` contains matches or instances, and `TooMany` marks a capped lookup."""
+"""Method lookup up to limit: `Found` matches or instances (empty: call throws), `TooMany` past limit."""
 @data DispatchLookup{T} begin
     Found(Vector{T})
     TooMany()
@@ -353,10 +353,12 @@ function dispatch(types::AbstractVector, world::UInt, limit::Integer)::DispatchL
     return DispatchLookup.Found{Core.MethodInstance}(unique!(Core.MethodInstance[specialized(match) for found in splits for match in found]))
 end
 
-"""Known candidates of `lookup`. A capped lookup gives no evidence about its candidates."""
-known_candidates(lookup::DispatchLookup.Type{T})::Union{Tuple{}, Vector{T}} where {T} = @match lookup begin
-    DispatchLookup.Found(candidates) => candidates
-    DispatchLookup.TooMany() => ()
+"""Candidates of `lookup`; none past limit. Reader that calls this answers "no" for call with too many methods."""
+function known_candidates(lookup::DispatchLookup.Type{T})::Union{Tuple{}, Vector{T}} where {T}
+    return @match lookup begin
+        DispatchLookup.Found(candidates) => candidates
+        DispatchLookup.TooMany() => ()
+    end
 end
 
 """
