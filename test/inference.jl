@@ -566,7 +566,13 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test generated_code_now!(context, "ghost", id, ghost[1:(end - 4)]) == ""
         # Query reads only entry this run made; store key without one throws.
         @test_throws "run made no inference entry of store key gone" unit_summary!(Corset.Inference.StoreRuntime(context), "gone")
-        @test isnothing(method_digests!(context.memo, [only(methods(Redefined.f))]))
+        for unindexed in (Redefined.f, Redefined.leveled)
+            method = only(methods(unindexed))
+            specialized = something(instance(method, Tuple{typeof(unindexed), Int}))
+            files = Dict(string(method.file) => FILE)
+            @test isnothing(Corset.Inference.dependency_methods!(context.memo, Any[specialized], files))
+        end
+        @test_throws KeyError method_digests!(context.memo, [only(methods(Redefined.f))])
         @test isnothing(staged_record(context.memo, something(instance(only(methods(Redefined.leveled)), Tuple{typeof(Redefined.leveled), Int})), nothing))
         # Redefined method keeps its id, so stored entry finds it; its code digest changes.
         before = only(methods(Redefined.f))
@@ -601,7 +607,9 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test length(dead) == length(definitions) && only(values(index)) === live
         # Memo guard matches index, which store inputs read: digest of replaced or deleted method drops entry.
         memo = Corset.Inference.StoreMemo(PACKAGE, index, realpath(CASE))
-        @test all(method -> isnothing(method_digests!(memo, [method])), dead) && !isnothing(method_digests!(memo, [live]))
+        @test !any(method -> haskey(memo.ids, method), dead)
+        @test haskey(memo.ids, live)
+        @test length(method_digests!(memo, [live])) == 1
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
@@ -615,6 +623,29 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, owned))
         # Span in file outside run keeps region scope.
         @test something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, owned)).source.scope == Scope.region
+
+        @testset "store digests stop at previously crashed generator" begin
+            failed_method = only(methods(MODULE.refused))
+            ready_method = only(methods(MODULE.doubled))
+            failed = something(instance(failed_method, Tuple{typeof(MODULE.refused), Int}))
+            ready = something(instance(ready_method, Tuple{typeof(MODULE.doubled), Int}))
+            failed_key = entry_key(failed_method, failed.specTypes)
+            ready_key = entry_key(ready_method, ready.specTypes)
+            staged_memo = Corset.Inference.StoreMemo(PACKAGE, context.index, realpath(CASE))
+            mktempdir() do directory
+                journal = open_journal(directory)
+                try
+                    push!(journal.crashed, "staged " * failed_key)
+                    @test isnothing(Corset.Inference.entry_digests!(staged_memo, Method[], [failed, ready], journal))
+                    @test isempty(records(directory))
+                    @test !haskey(staged_memo.codes, ready_key)
+                    available = something(Corset.Inference.entry_digests!(staged_memo, Method[], [ready], journal))
+                    @test only(available.staged).key == ready_key
+                finally
+                    close(journal.io)
+                end
+            end
+        end
     end
     @testset "crash journal" begin
         mktempdir() do directory
