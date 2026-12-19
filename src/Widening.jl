@@ -185,7 +185,8 @@ temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool = (name = string(cod
 
 """
 Weak values each variable of `code` takes from assignment, as (statement, value, kind) triples: `s = 0` makes `s`
-weak. Kind is `Weak.variable`; lowering temporary has no source name, so it keeps kind of its value.
+weak. Kind is `Weak.variable`; lowering temporary has no source name, so it keeps kind of its value. Variable without
+weak assignment has no entry, so no entry holds empty list.
 """
 function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{Tuple{Int, Any, Weak.T}}}
     found = Dict{Int, Vector{Tuple{Int, Any, Weak.T}}}()
@@ -295,8 +296,9 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
         callee isa Core.Builtin && continue
         types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
         values = Union{Nothing, Tuple{Any, Weak.T}}[weak(code, argument) for argument in call.args]
-        held = Union{Nothing, Vector{Tuple{Int, Any, Weak.T}}}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, nothing) : nothing) for argument in call.args]
-        any(position -> isnothing(values[position]) && isnothing(held[position]) && holds_float(types[position]), eachindex(types)) || continue
+        # Argument other than slot, or slot without weak assignment, holds no origin.
+        held = Vector{Tuple{Int, Any, Weak.T}}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, Tuple{Int, Any, Weak.T}[]) : Tuple{Int, Any, Weak.T}[]) for argument in call.args]
+        any(position -> isnothing(values[position]) && isempty(held[position]) && holds_float(types[position]), eachindex(types)) || continue
         # Origins by call position, and type each position takes once its weak value converts.
         new, swaps, named = Pair{Int, Origin}[], Dict{Int, Any}(), false
         for position in eachindex(call.args)
@@ -312,8 +314,8 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
                     push!(new, position => Origin(index, position, kind, value, something(swap), index))
                     swaps[position] = typeof(something(swap))
                 end
-            elseif !isnothing(held[position])
-                for (assignment, value, kind) in something(held[position])
+            else
+                for (assignment, value, kind) in held[position]
                     swap = replacement(value)
                     isnothing(swap) || (push!(new, position => Origin(assignment, 0, kind, value, something(swap), index)); swaps[position] = typeof(something(swap)))
                 end
