@@ -34,7 +34,7 @@ Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: "
 end
 
 """
-One preferences table as written. `nothing` marks key left out, so later table overlays earlier one key by key.
+One preferences table as written. `nothing` marks key left out: setting takes its default.
 Table holds preferences of package Corset, so PrecompileTools reads `precompile_workload` there; config ignores it.
 """
 @option struct Table
@@ -42,13 +42,13 @@ Table holds preferences of package Corset, so PrecompileTools reads `precompile_
     confidence::Union{Nothing, String} = nothing
     fix_tier::Union{Nothing, String} = nothing
     levels::Dict{String, String} = Dict{String, String}()
-    banned::Union{Nothing, Vector{BanTable}} = nothing
+    banned::Vector{BanTable} = BanTable[]
     precompile_workload::Union{Nothing, Bool} = nothing
     effects::Union{Nothing, Bool} = nothing
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
     function Table(
             kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
-            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool}, effects::Union{Nothing, Bool},
+            banned::Vector{BanTable}, precompile_workload::Union{Nothing, Bool}, effects::Union{Nothing, Bool},
         )::Table
         return new(kind, confidence, fix_tier, levels, banned, precompile_workload, effects)
     end
@@ -129,32 +129,30 @@ function parse_toml(file::String)::Dict{String, Any}
     end
 end
 
-"""Table under `keys` in TOML `file`; empty table when file or key is missing. Key holding other value is config error."""
-function read_table(file::String, keys::Tuple{Vararg{String}})::Table
-    isfile(file) || return Table()
+"""TOML data under `keys` in `file`; empty when file or key is missing. Key holding other value is config error."""
+function table_data(file::String, keys::Tuple{Vararg{String}})::Dict{String, Any}
+    isfile(file) || return Dict{String, Any}()
     data = parse_toml(file)
     for (depth, key) in enumerate(keys)
-        haskey(data, key) || return Table()
+        haskey(data, key) || return Dict{String, Any}()
         data = data[key]
-        data isa AbstractDict || throw(ConfigError("$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))"))
+        data isa Dict{String, Any} || throw(ConfigError("$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))"))
     end
+    return data
+end
+
+"""Table under `keys` in TOML `file`; empty table when file or key is missing."""
+read_table(file::String, keys::Tuple{Vararg{String}})::Table = parse_table(table_data(file, keys), file)
+
+"""Table of TOML `data`; error names `source`."""
+function parse_table(data::Dict{String, Any}, source::String)::Table
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
         return Base.inferencebarrier(from_dict)(Table, data)::Table
     catch error
-        throw(ConfigError("$file: $(sprint(showerror, error))"))
+        throw(ConfigError("$source: $(sprint(showerror, error))"))
     end
 end
-
-"""Table `under` with every key `over` sets replaced; `levels` merge name by name, `banned` list replaces whole list."""
-overlay(under::Table, over::Table)::Table = Table(;
-    kind = something(over.kind, under.kind, Some(nothing)),
-    confidence = something(over.confidence, under.confidence, Some(nothing)),
-    fix_tier = something(over.fix_tier, under.fix_tier, Some(nothing)),
-    levels = merge(under.levels, over.levels),
-    banned = something(over.banned, under.banned, Some(nothing)),
-    effects = something(over.effects, under.effects, Some(nothing)),
-)
 
 """
 Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
@@ -187,8 +185,8 @@ function name_regex(text::String)::Regex
     end
 end
 
-"""Bans of `table`; table without `banned` key bans nothing."""
-bans(table::Table)::Vector{Ban} = map(ban, something(table.banned, BanTable[]))
+"""Bans of `table`."""
+bans(table::Table)::Vector{Ban} = map(ban, table.banned)
 
 """Value of enum `T` named `name`; error names config `key` and valid choices."""
 function parse_enum(::Type{T}, name::String, key::String)::T where {T <: Enum}
@@ -216,11 +214,17 @@ function project_root(path::String)::Union{Nothing, String}
     return directory
 end
 
-"""Config table of project at `root`: Project.toml table overlaid by LocalPreferences.toml table."""
-project_table(root::String)::Table = overlay(
-    read_table(joinpath(root, "Project.toml"), ("preferences", "Corset")),
-    read_table(joinpath(root, "LocalPreferences.toml"), ("Corset",)),
-)
+"""
+Config table of project at `root`: LocalPreferences.toml table merges over Project.toml table, as in Preferences.jl.
+Nested table (`levels`) merges key by key; list (`banned`) replaces whole list. Each file parses alone first: error names it.
+"""
+function project_table(root::String)::Table
+    project_file, preferences_file = joinpath(root, "Project.toml"), joinpath(root, "LocalPreferences.toml")
+    project, preferences = table_data(project_file, ("preferences", "Corset")), table_data(preferences_file, ("Corset",))
+    parse_table(project, project_file)
+    parse_table(preferences, preferences_file)
+    return parse_table(Base.recursive_prefs_merge(project, Dict{String, Any}[preferences]), root)
+end
 
 """Stages of effects engine: lifecycle stage reads effects. Run with engine off sets their rules to `allow` (`level_of`)."""
 const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
