@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture: struct privacy through included files and `;` chains."""
 module PrivateSites
 # corset: private

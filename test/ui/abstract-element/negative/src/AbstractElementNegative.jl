@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package that builds containers of concrete element types."""
 module AbstractElementNegative
 

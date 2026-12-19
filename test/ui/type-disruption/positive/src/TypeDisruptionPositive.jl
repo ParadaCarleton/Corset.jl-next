@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module TypeDisruptionPositive
 
 scaled(x::AbstractFloat) = x * 0.5

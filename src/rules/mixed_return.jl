@@ -32,7 +32,19 @@ using ...Facts
 
 const NAME = Symbol("mixed-return")
 """Final statements whose value is not plain expression; rule stays narrow there."""
-const CONTROL = Set(["if", "for", "while", "try", "let", "block", "return", "macrocall", "function", "struct", "module"])
+const CONTROL = Set([
+    "if",
+    "for",
+    "while",
+    "try",
+    "let",
+    "block",
+    "return",
+    "macrocall",
+    "function",
+    "struct",
+    "module",
+])
 """Base functions that never return; final call to one has no value."""
 const NO_RETURN = Set(["throw", "error", "rethrow"])
 
@@ -62,13 +74,24 @@ function findings(facts::FactSet)::Vector{Finding}
         returns = own_returns(parts[2])
         isempty(returns) && continue
         push!(
-            found, finding(
-                NAME, file, last_statement; kind = :implicit_tail, confidence = Confidence.definite,
-                message = "function mixes `return` with implicit last value", label = "implicit return",
-                why = "reader must check every path to see what function returns",
-                fix = replace_fix(file, last_statement, "return " * source(file, last_statement), Tier.safe),
-                causes = [Label(span(file, returns[1]), "explicit return")],
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                last_statement;
+                kind=:implicit_tail,
+                confidence=Confidence.definite,
+                message="function mixes `return` with implicit last value",
+                label="implicit return",
+                why="reader must check every path to see what function returns",
+                fix=replace_fix(
+                    file,
+                    last_statement,
+                    "return " * source(file, last_statement),
+                    Tier.safe,
+                ),
+                causes=[Label(span(file, returns[1]), "explicit return")],
+            ),
         )
     end
     return found

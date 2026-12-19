@@ -47,13 +47,20 @@ const NAME = Symbol("broadcast-rebind")
 function assignment_byte(file::SyntaxFile, name::SyntaxNode, value::SyntaxNode)::Int
     gap = (span(file, name).last_byte + 1):(span(file, value).first_byte - 1)
     hidden = comments_in(file, gap)
-    found = findfirst(byte -> codeunit(file.text, byte) == UInt8('=') && !any(comment -> byte in comment, hidden), gap)
+    found = findfirst(
+        byte ->
+            codeunit(file.text, byte) == UInt8('=') &&
+            !any(comment -> byte in comment, hidden),
+        gap,
+    )
     # Parser read assignment, so `=` token lies in gap.
     return gap[something(found)]
 end
 
 """Name and value nodes of assignment to plain name whose value spans `site`; `nothing` when none."""
-function assignment(file::SyntaxFile, site::Span)::Union{Nothing, Tuple{SyntaxNode, SyntaxNode}}
+function assignment(
+    file::SyntaxFile, site::Span
+)::Union{Nothing,Tuple{SyntaxNode,SyntaxNode}}
     for node in forms(file, "=")
         name, value = children_of(node)
         kind_name(name) == "Identifier" && span(file, value) == site && return (name, value)
@@ -65,7 +72,9 @@ end
 Fix that turns assignment of broadcast at `site` into in-place broadcast: `x = f.(x)` → `x .= f.(x)`. `manual` unless
 buffer at `earlier` and broadcast are values of assignments to one plain name, and broadcast is dot syntax.
 """
-function in_place_fix(files::AbstractDict{String, SyntaxFile}, site::Span, earlier::Span)::Fix
+function in_place_fix(
+    files::AbstractDict{String,SyntaxFile}, site::Span, earlier::Span
+)::Fix
     text = "assign in place with `.=`: broadcast writes into buffer"
     file = get(files, site.file, nothing)
     isnothing(file) && return manual_fix(text)
@@ -75,9 +84,12 @@ function in_place_fix(files::AbstractDict{String, SyntaxFile}, site::Span, earli
     # Other name (`x = (y = f.(x))`) can be local that `.=` finds unassigned.
     source(file, name) == source(file, first(something(buffer))) || return manual_fix(text)
     # `.=` fuses only dot syntax; `x .= materialize(bc)` still allocates, then copies.
-    (kind_name(value) == "dotcall" || base_macro(value) in ("@.", "@__dot__")) || return manual_fix(text)
+    (kind_name(value) == "dotcall" || base_macro(value) in ("@.", "@__dot__")) ||
+        return manual_fix(text)
     equals = assignment_byte(file, name, value)
-    return Fix(text, [Edit(Span(site.file, equals, equals - 1, Precision.exact), ".")], Tier.likely)
+    return Fix(
+        text, [Edit(Span(site.file, equals, equals - 1, Precision.exact), ".")], Tier.likely
+    )
 end
 
 """Findings for each loop broadcast that replaces buffer, keeps its type and axes, and that loop alone sees."""
@@ -89,11 +101,17 @@ function findings(facts::FactSet)::Vector{Finding}
         pair = something(array.rebind)
         (pair.same_axes && pair.same_type && pair.exclusive) || continue
         push!(
-            found, Finding(
-                NAME, :broadcast_rebind, Confidence.definite, "loop replaces buffer with new broadcast array each iteration",
-                Label(array.site, "allocates new array each iteration"), [Label(pair.earlier, "buffer it replaces")],
-                "in-place broadcast writes into buffer: one array serves whole loop", in_place_fix(files, array.site, pair.earlier),
-            )
+            found,
+            Finding(
+                NAME,
+                :broadcast_rebind,
+                Confidence.definite,
+                "loop replaces buffer with new broadcast array each iteration",
+                Label(array.site, "allocates new array each iteration"),
+                [Label(pair.earlier, "buffer it replaces")],
+                "in-place broadcast writes into buffer: one array serves whole loop",
+                in_place_fix(files, array.site, pair.earlier),
+            ),
         )
     end
     return found

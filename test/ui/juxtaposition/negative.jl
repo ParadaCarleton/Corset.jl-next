@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 half_inverse(x) = 1 / (2x)
 double(x) = 2x
 scaled(x) = x / 2

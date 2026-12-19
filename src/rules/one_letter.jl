@@ -39,27 +39,37 @@ const VALUE_BINDINGS = (BindingKind.parameter, BindingKind.assignment, BindingKi
 function findings(facts::FactSet)::Vector{Finding}
     found = Finding[]
     for file in facts.files
-        seen = Set{Tuple{UInt, String}}()
+        seen = Set{Tuple{UInt,String}}()
         for site in file.bindings
             site.kind in VALUE_BINDINGS || continue
             node, name = site.name, identifier_name(site.name)
-            length(name) == 1 && name != "_" && !(site.kind == BindingKind.loop && name in INDEX_NAMES) || continue
-            scope = findfirst(ancestor -> kind_name(ancestor) == "function", ancestors(node))
+            length(name) == 1 &&
+            name != "_" &&
+            !(site.kind == BindingKind.loop && name in INDEX_NAMES) || continue
+            scope = findfirst(
+                ancestor -> kind_name(ancestor) == "function", ancestors(node)
+            )
             # Node hash walks whole subtree; key scope by identity.
             key = (isnothing(scope) ? UInt(0) : objectid(ancestors(node)[scope]), name)
             key in seen && continue
             push!(seen, key)
             push!(
-                found, finding(
-                    NAME, file, node; kind = :short_name, confidence = Confidence.definite,
-                    message = "one-letter name `$name`", label = "name says nothing about value",
-                    why = "reader must trace value back to its source to learn what it holds",
-                    fix = manual_fix("rename to what value holds"),
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    node;
+                    kind=:short_name,
+                    confidence=Confidence.definite,
+                    message="one-letter name `$name`",
+                    label="name says nothing about value",
+                    why="reader must trace value back to its source to learn what it holds",
+                    fix=manual_fix("rename to what value holds"),
+                ),
             )
         end
     end
-    return sort!(found; by = finding -> finding.primary.span.first_byte)
+    return sort!(found; by=finding -> finding.primary.span.first_byte)
 end
 
 const ENTRY = RuleEntry(NAME, Group.readability, [72], Stage.syntax, findings)

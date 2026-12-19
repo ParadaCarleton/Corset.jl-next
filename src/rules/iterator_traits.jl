@@ -37,33 +37,48 @@ using ...Facts
 const NAME = Symbol("iterator-traits")
 
 """Type of first argument of `iterate` `method` with signature type variables; `nothing` unless it names package struct."""
-function iterated(method::Method, modules::AbstractSet{Module})::Union{Nothing, Type}
+function iterated(method::Method, modules::AbstractSet{Module})::Union{Nothing,Type}
     type = argument_type(method, 1)
     isnothing(type) && return nothing
     body = Base.unwrap_unionall(type)
-    return body isa DataType && !isabstracttype(body) && parentmodule(body) in modules ? type : nothing
+    return body isa DataType && !isabstracttype(body) && parentmodule(body) in modules ?
+           type : nothing
 end
 
 """
 Whether method of `trait` in `world` other than Base defaults covers every value `x` of `type`, as `trait(typeof(x))` or
 `trait(x)`.
 """
-function own_method(trait::Union{Function, Type}, type::Type, world::UInt)::Bool
+function own_method(trait::Union{Function,Type}, type::Type, world::UInt)::Bool
     head = Core.Typeof(trait)
-    defaults = (invoked_method(Tuple{head, Type}, world), invoked_method(Tuple{head, Any}, world))
+    defaults = (
+        invoked_method(Tuple{head,Type}, world), invoked_method(Tuple{head,Any}, world)
+    )
     body = Base.unwrap_unionall(type)
-    calls = (Base.rewrap_unionall(Tuple{head, Type{body}}, type), Base.rewrap_unionall(Tuple{head, body}, type))
-    return any(method -> !(method in defaults) && any(call -> call <: method.sig, calls), matching_methods(Tuple{head, Vararg{Any}}, world))
+    calls = (
+        Base.rewrap_unionall(Tuple{head,Type{body}}, type),
+        Base.rewrap_unionall(Tuple{head,body}, type),
+    )
+    return any(
+        method -> !(method in defaults) && any(call -> call <: method.sig, calls),
+        matching_methods(Tuple{head,Vararg{Any}}, world),
+    )
 end
 
 """Finding for iterator `type` whose first `iterate` method is at `site`."""
 function untyped_finding(type::Type, site::MethodSite)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :untyped_iterator, Confidence.definite, "`iterate` on `$name` without `eltype`; `collect` builds `Vector{Any}`",
-        Label(name_span(site), "element type defaults to `Any`"), Label[],
+        NAME,
+        :untyped_iterator,
+        Confidence.definite,
+        "`iterate` on `$name` without `eltype`; `collect` builds `Vector{Any}`",
+        Label(name_span(site), "element type defaults to `Any`"),
+        Label[],
         "`IteratorEltype` is `HasEltype`, so `collect` trusts `eltype`; Base default `eltype` is `Any`",
-        manual_fix("define `Base.eltype(::Type{<:$name})`, or `Base.IteratorEltype(::Type{<:$name}) = Base.EltypeUnknown()`"),
+        manual_fix(
+            "define `Base.eltype(::Type{<:$name})`, or `Base.IteratorEltype(::Type{<:$name}) = Base.EltypeUnknown()`",
+        ),
     )
 end
 
@@ -71,14 +86,21 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     modules = Set(package.modules)
-    iterators = Dict{Core.TypeName, Tuple{Type, MethodSite}}()
+    iterators = Dict{Core.TypeName,Tuple{Type,MethodSite}}()
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = iterated(site.method, modules)
         isnothing(type) || get!(iterators, Base.unwrap_unionall(type).name, (type, site))
     end
-    trusted = type -> (trait = trait_type(Base.IteratorEltype, type, package.world); trait !== Union{} && trait <: Base.HasEltype)
-    return [untyped_finding(type, site) for (type, site) in values(iterators) if !own_method(Base.eltype, type, package.world) && trusted(type)]
+    trusted =
+        type -> (
+            trait=trait_type(Base.IteratorEltype, type, package.world);
+            trait !== Union{} && trait <: Base.HasEltype
+        )
+    return [
+        untyped_finding(type, site) for (type, site) in values(iterators) if
+        !own_method(Base.eltype, type, package.world) && trusted(type)
+    ]
 end
 
 const ENTRY = RuleEntry(NAME, Group.performance, [93], Stage.package, findings)

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `broadcast-rebind`: loops where code sees old array, type widens, or axes can differ."""
 module BroadcastRebindNegative
 

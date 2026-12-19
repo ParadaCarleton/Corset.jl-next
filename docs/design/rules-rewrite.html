@@ -161,7 +161,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 </ul>
 <h2>Non-goals</h2>
 <ul>
-<li>Formatting: Runic or JuliaFormatter own it.</li>
+<li>Formatting: JuliaFormatter owns it, Blue style, config in <code>.JuliaFormatter.toml</code>.</li>
 <li>Relying on package tests or precompile workloads. Facts come from source, type annotations, loaded module and inference. Package without tests or workloads gets full analysis. Code that ran before Corset changes speed only, never findings.</li>
 <li>Findings in dependency code, Base included. Analysis reads dependency code freely (callee summaries, inference); only findings stay inside package. Code that package macros write counts as package code; code that other packages' macros write does not.</li>
 <li>Julia versions older than latest release.</li>
@@ -264,7 +264,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="composability"><td>F101</td><td>concurrency</td><td>Package writes process-wide state</td><td><code>ENV["KEY"] = value</code>, <code>cd(dir)</code></td><td><span class="chip g-composability">composability</span></td><td>syntax</td><td>Writes race with threaded callers; Base docs call <code>ENV</code> writes thread-unsafe, Rust 2024 made <code>set_var</code> unsafe. Fix: pass setting to <code>Cmd</code> (<code>addenv</code>, <code>dir</code>).</td></tr>
 <tr data-group="readability"><td>F71</td><td>readability</td><td>Argument or result without type</td><td><code>f(x) = …</code></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>With result-conversion rule, annotations act as type checks. Fixer fills result type from inference. <code>::Any</code> opts out.</td></tr>
 <tr data-group="readability"><td>F72</td><td>readability</td><td>One-letter name</td><td><code>q = …</code></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Exempt: type names and parameters; <code>i</code>, <code>j</code>, <code>k</code> as indices.</td></tr>
-<tr data-group="readability"><td>F73</td><td>readability</td><td>Explicit <code>return</code> mixed with implicit last value</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Narrow by design. Requiring <code>return</code> everywhere forces <code>return nothing</code>, which fights formatters (Runic) and creates dead code.</td></tr>
+<tr data-group="readability"><td>F73</td><td>readability</td><td>Explicit <code>return</code> mixed with implicit last value</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Narrow by design. Requiring <code>return</code> everywhere forces <code>return nothing</code>, which fights formatters (JuliaFormatter) and creates dead code.</td></tr>
 <tr data-group="readability"><td>F74</td><td>readability</td><td>Comment where docstring belongs</td><td><code># adds x</code> above function</td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td></td></tr>
 <tr data-group="readability"><td>F76</td><td>readability</td><td>Copied code block</td><td></td><td><span class="chip g-readability">readability</span></td><td>external</td><td>Later; off by default. jscpd finds near-duplicates, needs Node.</td></tr>
 <tr data-group="readability"><td>F77</td><td>readability</td><td>File too long</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td></td></tr>
@@ -575,7 +575,7 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li><code>test/</code>, <code>docs/</code>, <code>benchmark/</code> are scripts: loading them runs them.</li>
 <li>Baseline lives in <code>corset-baseline.toml</code> at project root; <code>corset baseline</code> writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until <code>corset baseline</code> rewrites file, like ESLint bulk suppressions. Entry of rule at <code>allow</code> in run is not stale: run did not check it.</li>
 <li><code>corset explain</code> and docs page per rule follow Clippy sections under plain headings: Description, Rationale, Example, Alternative, Limitations. Text lives in rule module docstring; registry test enforces sections.</li>
-<li>Fixes keep surrounding style; formatting stays formatter's job (Runic, JuliaFormatter).</li>
+<li>Fixes keep surrounding style; formatting stays formatter's job (JuliaFormatter, Blue style).</li>
 <li>Additive replacement for literal uses <code>oneunit(x)</code>, never <code>one(x)</code>: <code>one</code> drops units (Unitful.jl).</li>
 <li>Corset lints itself in CI from phase 1.</li>
 <li>Renamed rule keeps old name as alias that warns, so opt-out comments survive renames (Clippy renamed-lints list).</li>
@@ -2460,7 +2460,7 @@ Rerun with no changes, same scope: about 0.5 s on DataStructures, from cache. Wh
 <ul>
 <li>Work in jj workspace <code>.worktrees/&lt;name&gt;</code> from <code>main</code>; one bookmark per PR.</li>
 <li>Cover every new line; add regression test per bug found. Mutation check on copy is optional.</li>
-<li>Pass Runic check, self-lint, <code>test/invalidation.jl</code> and full local suite before merge.</li>
+<li>Pass JuliaFormatter check, self-lint, <code>test/invalidation.jl</code> and full local suite before merge.</li>
 <li>Rule PR: UI case per footgun with positive, negative and fix case (<code>architecture.md</code>, Tests).</li>
 <li>Rule PR passes quality gate on corpus (<code>plan.md</code>). It waits for no other gate.</li>
 </ul>

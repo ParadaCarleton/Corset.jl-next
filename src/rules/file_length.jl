@@ -25,7 +25,7 @@ const NAME = Symbol("file-length")
 const MAX_LINES = 1000
 
 """Byte offset where line `line` of `text` starts; `nothing` when file is shorter."""
-function line_start(text::String, line::Integer)::Union{Nothing, Int}
+function line_start(text::String, line::Integer)::Union{Nothing,Int}
     offset = 1
     for _ in 2:line
         newline = findnext(==('\n'), text, offset)
@@ -43,12 +43,20 @@ function findings(facts::FactSet)::Vector{Finding}
         isnothing(start) && continue
         lines = count(==('\n'), file.text) + !endswith(file.text, '\n')
         push!(
-            found, Finding(
-                NAME, :long_file, Confidence.definite, "file has $lines lines",
-                Label(Span(file.path, start, start, Precision.line), "line $(MAX_LINES + 1): past limit of $MAX_LINES"),
-                Label[], "long files mix topics; readers lose track of what lives where",
+            found,
+            Finding(
+                NAME,
+                :long_file,
+                Confidence.definite,
+                "file has $lines lines",
+                Label(
+                    Span(file.path, start, start, Precision.line),
+                    "line $(MAX_LINES + 1): past limit of $MAX_LINES",
+                ),
+                Label[],
+                "long files mix topics; readers lose track of what lives where",
                 manual_fix("split file by topic and `include` parts"),
-            )
+            ),
         )
     end
     return found

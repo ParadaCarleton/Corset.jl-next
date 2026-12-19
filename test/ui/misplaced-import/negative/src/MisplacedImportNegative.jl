@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Imports in file that uses them, shared imports, and imports other rules cover."""
 module MisplacedImportNegative
 

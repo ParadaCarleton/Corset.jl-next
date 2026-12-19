@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `constant-array`: filled arrays that method only reads."""
 module ConstantArrayPositive
 

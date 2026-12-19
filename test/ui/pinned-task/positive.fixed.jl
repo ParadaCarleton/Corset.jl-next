@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 task = Threads.@spawn fetch_data(url)
 Threads.@spawn serve()
 handle = Threads.@spawn begin

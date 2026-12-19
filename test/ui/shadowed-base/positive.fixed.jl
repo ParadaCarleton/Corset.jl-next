@@ -1,5 +1,5 @@
 # ==> src/ShadowedBasePositive.jl
-# runic: off
+#! format: off
 module ShadowedBasePositive
 
 struct Square

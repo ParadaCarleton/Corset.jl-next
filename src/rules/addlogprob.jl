@@ -34,16 +34,27 @@ module Addlogprob
 using ...Facts
 
 const NAME = :addlogprob
-const PATTERN = IndexedPattern(@pattern ~or(@addlogprob!({_}...), Turing.@addlogprob!({_}...), DynamicPPL.@addlogprob!({_}...)))
+const PATTERN = IndexedPattern(
+    @pattern ~or(
+        @addlogprob!({_}...), Turing.@addlogprob!({_}...), DynamicPPL.@addlogprob!({_}...)
+    )
+)
 
 """Findings for `@addlogprob!` calls."""
 function findings(facts::FactSet)::Vector{Finding}
     return [
         finding(
-            NAME, file, match.node; kind = :addlogprob, confidence = Confidence.definite,
-            message = "`@addlogprob!` adds density term outside `~`",
-            label = "term has no variable", why = "`Prior()` sampling, `rand`, `predict` and pointwise likelihoods skip or misfile it",
-            fix = manual_fix("state term with `~`; for new density, define `Distribution` subtype with `logpdf` and `rand`"),
+            NAME,
+            file,
+            match.node;
+            kind=:addlogprob,
+            confidence=Confidence.definite,
+            message="`@addlogprob!` adds density term outside `~`",
+            label="term has no variable",
+            why="`Prior()` sampling, `rand`, `predict` and pointwise likelihoods skip or misfile it",
+            fix=manual_fix(
+                "state term with `~`; for new density, define `Distribution` subtype with `logpdf` and `rand`",
+            ),
         ) for file in facts.files for match in matches(file, PATTERN)
     ]
 end

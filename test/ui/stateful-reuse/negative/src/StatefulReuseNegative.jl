@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module StatefulReuseNegative
 
 # Arrays start from first element each time.

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose iterators declare element type, and iterators rule leaves to subtypes."""
 module IteratorTraitsNegative
 

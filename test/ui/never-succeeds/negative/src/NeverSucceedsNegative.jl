@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module NeverSucceedsNegative
 
 checked(count::Integer) = count >= 0 ? count : error("negative count")

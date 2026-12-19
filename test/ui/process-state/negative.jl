@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 level = ENV["LOG_LEVEL"]
 home = get(ENV, "HOME", "/root")
 known = haskey(ENV, "PATH")

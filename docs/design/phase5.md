@@ -27,7 +27,7 @@ PR plan for `effects` and `lifecycle` stages and their rules. Design: `effects.m
 
 - Work in jj workspace `.worktrees/<name>` from `main`; one bookmark per PR.
 - Cover every new line; add regression test per bug found. Mutation check on copy is optional.
-- Pass Runic check, self-lint, `test/invalidation.jl` and full local suite before merge.
+- Pass JuliaFormatter check, self-lint, `test/invalidation.jl` and full local suite before merge.
 - Rule PR: UI case per footgun with positive, negative and fix case (`architecture.md`, Tests).
 - Rule PR passes quality gate on corpus (`plan.md`). It waits for no other gate.
 

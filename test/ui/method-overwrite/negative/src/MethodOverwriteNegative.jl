@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module MethodOverwriteNegative
 
 area(side; scale = 1, units = :m) = scale * side^2

@@ -55,40 +55,63 @@ using ...Facts
 const NAME = Symbol("overspecified-type")
 
 """Names rule reports: Base type each must resolve to, and wider replacement."""
-const WIDER = Dict{String, Tuple{Type, String}}(
-    "Float64" => (Float64, "Real"), "Float32" => (Float32, "Real"), "Float16" => (Float16, "Real"), "BigFloat" => (BigFloat, "Real"),
-    "AbstractFloat" => (AbstractFloat, "Real"), "Int" => (Int, "Integer"), "Int8" => (Int8, "Integer"), "Int16" => (Int16, "Integer"),
-    "Int32" => (Int32, "Integer"), "Int64" => (Int64, "Integer"), "Int128" => (Int128, "Integer"), "BigInt" => (BigInt, "Integer"),
-    "Vector" => (Vector, "AbstractVector"), "Matrix" => (Matrix, "AbstractMatrix"), "Array" => (Array, "AbstractArray"),
-    "Dict" => (Dict, "AbstractDict"), "Set" => (Set, "AbstractSet"),
+const WIDER = Dict{String,Tuple{Type,String}}(
+    "Float64" => (Float64, "Real"),
+    "Float32" => (Float32, "Real"),
+    "Float16" => (Float16, "Real"),
+    "BigFloat" => (BigFloat, "Real"),
+    "AbstractFloat" => (AbstractFloat, "Real"),
+    "Int" => (Int, "Integer"),
+    "Int8" => (Int8, "Integer"),
+    "Int16" => (Int16, "Integer"),
+    "Int32" => (Int32, "Integer"),
+    "Int64" => (Int64, "Integer"),
+    "Int128" => (Int128, "Integer"),
+    "BigInt" => (BigInt, "Integer"),
+    "Vector" => (Vector, "AbstractVector"),
+    "Matrix" => (Matrix, "AbstractMatrix"),
+    "Array" => (Array, "AbstractArray"),
+    "Dict" => (Dict, "AbstractDict"),
+    "Set" => (Set, "AbstractSet"),
 )
 
 """Wider replacement for type name `node` of `file` in `mod`; `nothing` unless it names listed Base type."""
-function replacement(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
+function replacement(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,String}
     entry = get(WIDER, last(split(source(file, node), '.')), nothing)
-    return !isnothing(entry) && resolve_type(mod, file, node) === first(entry) ? last(entry) : nothing
+    return !isnothing(entry) && resolve_type(mod, file, node) === first(entry) ?
+           last(entry) : nothing
 end
 
 """Base types rule widens, by type: wider type each becomes, as `WIDER` gives for its name."""
-const WIDER_TYPES = IdDict{Any, Type}(first(entry) => getglobal(Base, Symbol(last(entry))) for entry in values(WIDER) if isconcretetype(first(entry)) || first(entry) === AbstractFloat)
+const WIDER_TYPES = IdDict{Any,Type}(
+    first(entry) => getglobal(Base, Symbol(last(entry))) for
+    entry in values(WIDER) if isconcretetype(first(entry)) || first(entry) === AbstractFloat
+)
 
 """Concrete containers rule widens, by type name: abstract type of same parameters."""
-const CONTAINERS = Dict{Core.TypeName, Type}(Array.body.body.name => AbstractArray, Dict.body.body.name => AbstractDict, Set.body.name => AbstractSet)
+const CONTAINERS = Dict{Core.TypeName,Type}(
+    Array.body.body.name => AbstractArray,
+    Dict.body.body.name => AbstractDict,
+    Set.body.name => AbstractSet,
+)
 
 """
 Type `type` with every listed type widened, as `widened_text!` widens annotation: Base number types, containers, and
 upper bounds of `<:` parameters. Changed parameter of invariant type becomes `<:` parameter. Aliases widen too.
 """
 function widened_type(@nospecialize(type::Any))::Any
-    Base.isvarargtype(type) && return isdefined(type, :N) ? Vararg{widened_type(type.T), type.N} : Vararg{widened_type(type.T)}
+    Base.isvarargtype(type) &&
+        return isdefined(type, :N) ? Vararg{widened_type(type.T),type.N} :
+               Vararg{widened_type(type.T)}
     if type isa UnionAll
         variable = TypeVar(type.var.name, type.var.lb, widened_type(type.var.ub))
         return UnionAll(variable, widened_type(type{variable}))
     end
-    type isa Union && return Union{widened_type(type.a), widened_type(type.b)}
+    type isa Union && return Union{widened_type(type.a),widened_type(type.b)}
     type isa DataType || return type
     haskey(WIDER_TYPES, type) && return WIDER_TYPES[type]
-    (isempty(type.parameters) || type.name in (Type.body.name, Val.body.name)) && return type
+    (isempty(type.parameters) || type.name in (Type.body.name, Val.body.name)) &&
+        return type
     head = get(CONTAINERS, type.name, type.name.wrapper)
     parameters, variables = Any[], TypeVar[]
     for parameter in type.parameters
@@ -100,7 +123,7 @@ function widened_type(@nospecialize(type::Any))::Any
             push!(parameters, last(variables))
         end
     end
-    return foldr(UnionAll, variables; init = head{parameters...})
+    return foldr(UnionAll, variables; init=head{parameters...})
 end
 
 """
@@ -108,13 +131,20 @@ Value annotation text `expression` names in `mod` with method type `variables` i
 with `<:` parameters, `where` with plain or `<:` variables, integer and symbol literals. `nothing` for other syntax:
 rule runs no code of package.
 """
-function annotation_value(mod::Module, expression::Any, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
-    expression isa Symbol && return haskey(variables, expression) ? Some{Any}(variables[expression]) : global_value(mod, expression)
+function annotation_value(
+    mod::Module, expression::Any, variables::AbstractDict{Symbol,TypeVar}
+)::Union{Nothing,Some{Any}}
+    expression isa Symbol &&
+        return haskey(variables, expression) ? Some{Any}(variables[expression]) :
+               global_value(mod, expression)
     expression isa Integer && return Some{Any}(expression)
     expression isa QuoteNode && return Some{Any}(expression.value)
     if Meta.isexpr(expression, :., 2)
-        owner = something(annotation_value(mod, expression.args[1], variables), Some{Any}(nothing))
-        return owner isa Module ? global_value(owner, (expression.args[2]::QuoteNode).value::Symbol) : nothing
+        owner = something(
+            annotation_value(mod, expression.args[1], variables), Some{Any}(nothing)
+        )
+        return owner isa Module ?
+               global_value(owner, (expression.args[2]::QuoteNode).value::Symbol) : nothing
     end
     Meta.isexpr(expression, :curly) && return curly_value(mod, expression.args, variables)
     Meta.isexpr(expression, :where) && return where_value(mod, expression, variables)
@@ -125,13 +155,17 @@ end
 Value of constant global `name` in `mod`. `nothing` when `mod` has no such binding (`baremodule` without
 `AbstractVector`), or binding is not constant: method signature holds its value at definition, not current one.
 """
-global_value(mod::Module, name::Symbol)::Union{Nothing, Some{Any}} = isdefinedglobal(mod, name) && isconst(mod, name) ? Some{Any}(getglobal(mod, name)) : nothing
+global_value(mod::Module, name::Symbol)::Union{Nothing,Some{Any}} =
+    isdefinedglobal(mod, name) && isconst(mod, name) ? Some{Any}(getglobal(mod, name)) :
+    nothing
 
 """Whether `value` can bound type variable."""
-bound_value(value::Any)::Bool = value isa Union{Type, TypeVar}
+bound_value(value::Any)::Bool = value isa Union{Type,TypeVar}
 
 """Value of curly type: head `arguments[1]` applied to the rest; each `<:` parameter becomes new variable."""
-function curly_value(mod::Module, arguments::AbstractVector, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
+function curly_value(
+    mod::Module, arguments::AbstractVector, variables::AbstractDict{Symbol,TypeVar}
+)::Union{Nothing,Some{Any}}
     values, bound = Any[], TypeVar[]
     for argument in arguments
         upper = Meta.isexpr(argument, :<:, 1)
@@ -145,31 +179,37 @@ function curly_value(mod::Module, arguments::AbstractVector, variables::Abstract
         Core.apply_type(values...)
     catch error
         # Julia rejects head or parameters (`Vector{Int, 2}`, head `1`): fixed signature unknown.
-        error isa Union{TypeError, ErrorException} || rethrow()
+        error isa Union{TypeError,ErrorException} || rethrow()
         return nothing
     end
-    return Some{Any}(foldr(UnionAll, bound; init = applied))
+    return Some{Any}(foldr(UnionAll, bound; init=applied))
 end
 
 """Value of `where` type `expression`: body with each declaration, `T` or `T <: Bound`, as new variable."""
-function where_value(mod::Module, expression::Expr, variables::AbstractDict{Symbol, TypeVar})::Union{Nothing, Some{Any}}
-    inner, bound = Dict{Symbol, TypeVar}(variables), TypeVar[]
+function where_value(
+    mod::Module, expression::Expr, variables::AbstractDict{Symbol,TypeVar}
+)::Union{Nothing,Some{Any}}
+    inner, bound = Dict{Symbol,TypeVar}(variables), TypeVar[]
     for declaration in expression.args[2:end]
         plain = declaration isa Symbol
         # Other declaration (`T >: Bound`, `A <: T <: B`) leaves value unknown.
-        (plain || (Meta.isexpr(declaration, :<:, 2) && declaration.args[1] isa Symbol)) || return nothing
-        name, upper = plain ? (declaration, Some{Any}(Any)) : (declaration.args[1]::Symbol, annotation_value(mod, declaration.args[2], inner))
+        (plain || (Meta.isexpr(declaration, :<:, 2) && declaration.args[1] isa Symbol)) ||
+            return nothing
+        name, upper =
+            plain ? (declaration, Some{Any}(Any)) :
+            (declaration.args[1]::Symbol, annotation_value(mod, declaration.args[2], inner))
         (isnothing(upper) || !bound_value(something(upper))) && return nothing
         push!(bound, TypeVar(name, something(upper)))
         inner[name] = last(bound)
     end
     body = annotation_value(mod, expression.args[1], inner)
-    return isnothing(body) || !(something(body) isa Type) ? nothing : Some{Any}(foldr(UnionAll, bound; init = something(body)))
+    return isnothing(body) || !(something(body) isa Type) ? nothing :
+           Some{Any}(foldr(UnionAll, bound; init=something(body)))
 end
 
 """Type variables of method signature `signature` by name."""
-function method_variables(signature::Type)::Dict{Symbol, TypeVar}
-    variables = Dict{Symbol, TypeVar}()
+function method_variables(signature::Type)::Dict{Symbol,TypeVar}
+    variables = Dict{Symbol,TypeVar}()
     while signature isa UnionAll
         variables[signature.var.name] = signature.var
         signature = signature.body
@@ -181,7 +221,7 @@ end
 nested(inner::Type, outer::Type)::Bool = inner <: outer && !(outer <: inner)
 
 """Fix of positional argument: its position and parameter type of fixed signature."""
-const Edit = Pair{Int, Any}
+const Edit = Pair{Int,Any}
 
 """Signature `signature` with each of `edits` applied."""
 function edited(signature::Type, edits::AbstractVector{Edit})::Type
@@ -211,27 +251,39 @@ fixes of both (`edits`; method without entry has none): signatures stay disjoint
 and no method replaces other. Other method whose fixes are unknown (`nothing`) fails; `nothing` past `COMBINATION_LIMIT`.
 Other methods come from package `world`.
 """
-function dispatch_safe(method::Method, edit::Edit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, world::UInt)::Union{Nothing, Bool}
+function dispatch_safe(
+    method::Method,
+    edit::Edit,
+    edits::IdDict{Method,<:Union{Nothing,AbstractVector{Edit}}},
+    world::UInt,
+)::Union{Nothing,Bool}
     own = Edit[other for other in something(edits[method]) if first(other) != first(edit)]
     callee = tuple_parameters(method.sig)[1]
-    for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
+    for sibling in
+        matching_methods(Base.rewrap_unionall(Tuple{callee,Vararg{Any}}, method.sig), world)
         sibling === method && continue
         theirs = get(edits, sibling, Edit[])
         isnothing(theirs) && return false
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
         for mine in subsets(own), others in subsets(theirs)
             wide, other = edited(method.sig, Edit[edit; mine]), edited(sibling.sig, others)
-            typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+            typeintersect(wide, other) === Union{} ||
+                nested(wide, other) ||
+                nested(other, wide) ||
+                return false
         end
     end
     return true
 end
 
 """Whether type `head` takes subtypes in its parameters: `Union` and tuple types."""
-covariant(head::Union{Nothing, Type})::Bool = head === Union || (!isnothing(head) && Base.unwrap_unionall(head) <: Tuple)
+covariant(head::Union{Nothing,Type})::Bool =
+    head === Union || (!isnothing(head) && Base.unwrap_unionall(head) <: Tuple)
 
 """Widened text of curly `node`: union of number types becomes its join; parameters widen, with `<:` inside invariant type."""
-function widened_curly!(found::AbstractVector{SyntaxNode}, mod::Module, file::SyntaxFile, node::SyntaxNode)::String
+function widened_curly!(
+    found::AbstractVector{SyntaxNode}, mod::Module, file::SyntaxFile, node::SyntaxNode
+)::String
     head, parameters = children_of(node)[1], children_of(node)[2:end]
     resolved = resolve_type(mod, file, head)
     resolved in (Type, Val) && return source(file, node)
@@ -244,17 +296,22 @@ function widened_curly!(found::AbstractVector{SyntaxNode}, mod::Module, file::Sy
     for parameter in parameters
         before = length(found)
         text = widened_text!(found, mod, file, parameter)
-        changed = length(found) > before && !covariant(resolved) && kind_name(parameter) != "<:"
+        changed =
+            length(found) > before && !covariant(resolved) && kind_name(parameter) != "<:"
         push!(texts, changed ? "<:$text" : text)
     end
     return "$(widened_text!(found, mod, file, head)){$(join(texts, ", "))}"
 end
 
 """Widened text of annotation `node` of `file` in `mod`; pushes each reported part to `found`."""
-function widened_text!(found::AbstractVector{SyntaxNode}, mod::Module, file::SyntaxFile, node::SyntaxNode)::String
+function widened_text!(
+    found::AbstractVector{SyntaxNode}, mod::Module, file::SyntaxFile, node::SyntaxNode
+)::String
     kind = kind_name(node)
     kind == "curly" && return widened_curly!(found, mod, file, node)
-    kind == "<:" && length(children_of(node)) == 1 && return "<:" * widened_text!(found, mod, file, only(children_of(node)))
+    kind == "<:" &&
+        length(children_of(node)) == 1 &&
+        return "<:" * widened_text!(found, mod, file, only(children_of(node)))
     wider = replacement(mod, file, node)
     isnothing(wider) && return source(file, node)
     push!(found, node)
@@ -283,24 +340,38 @@ What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of key
 `nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
 package code tests functions of `probed` for methods. Dispatch reads package `world`.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, Edit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, probed::AbstractSet, world::UInt)::Union{Nothing, String}
-    isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
+function fix_blocker(
+    method::Method,
+    edit::Union{Nothing,Edit},
+    edits::IdDict{Method,<:Union{Nothing,AbstractVector{Edit}}},
+    probed::AbstractSet,
+    world::UInt,
+)::Union{Nothing,String}
+    isnothing(edits[method]) &&
+        return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
-    isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"
+    isnothing(safe) &&
+        return "checking other methods of function: too many fixes to check each combination"
     safe || return "other methods change: widened method overlaps them"
-    probed_callee(method, probed) && return "checking `applicable` calls and `MethodError` catches: widening changes what they do"
+    probed_callee(method, probed) &&
+        return "checking `applicable` calls and `MethodError` catches: widening changes what they do"
     return nothing
 end
 
 """Uses of argument without need."""
-const NO_USES = Dict{Int, ArgumentUse}()
+const NO_USES = Dict{Int,ArgumentUse}()
 
 """
 Whether argument at `position` over `methods` of one definition with `count` positional arguments goes into struct field
 or conversion its widened type does not fit (`PackageFacts.uses`); number target converts by value, so it fits. Keyword body has more
 arguments than source, at other positions: it passes.
 """
-function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse}}, methods::AbstractVector{Method}, position::Integer, count::Integer)::Bool
+function narrow_store(
+    uses::IdDict{Method,<:AbstractDict{<:Integer,ArgumentUse}},
+    methods::AbstractVector{Method},
+    position::Integer,
+    count::Integer,
+)::Bool
     for method in methods
         position <= method.nargs - 1 <= count || continue
         use = get(get(uses, method, NO_USES), position, nothing)
@@ -312,20 +383,40 @@ function narrow_store(uses::IdDict{Method, <:AbstractDict{<:Integer, ArgumentUse
 end
 
 """Whether wider method in `sites` covers `site`: `site` is fast path beside generic method of same function."""
-fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool =
-    any(other -> site.method.sig <: other.method.sig && !(other.method.sig <: site.method.sig), sites)
+fast_path(site::MethodSite, sites::AbstractVector{MethodSite})::Bool = any(
+    other ->
+        site.method.sig <: other.method.sig && !(other.method.sig <: site.method.sig),
+    sites,
+)
 
 """
 Finding for overspecified `annotation` of `file`, widened to `wider`, with reported parts `found`. Fix is manual with
 `blocker`, what to do first; else `likely`.
 """
-function overspecified_finding(file::SyntaxFile, annotation::SyntaxNode, wider::String, found::AbstractVector{SyntaxNode}, blocker::Union{Nothing, String})::Finding
+function overspecified_finding(
+    file::SyntaxFile,
+    annotation::SyntaxNode,
+    wider::String,
+    found::AbstractVector{SyntaxNode},
+    blocker::Union{Nothing,String},
+)::Finding
     text = source(file, annotation)
-    causes = [Label(span(file, part), "names specific type") for part in found if part !== annotation]
-    fix = isnothing(blocker) ? replace_fix(file, annotation, wider, Tier.likely) : manual_fix("replace with `$wider` after $blocker")
+    causes = [
+        Label(span(file, part), "names specific type") for
+        part in found if part !== annotation
+    ]
+    fix =
+        isnothing(blocker) ? replace_fix(file, annotation, wider, Tier.likely) :
+        manual_fix("replace with `$wider` after $blocker")
     return Finding(
-        NAME, :overspecified, Confidence.definite, "`$text` rejects callers `$wider` accepts", Label(span(file, annotation), "narrower than code needs"),
-        causes, "Julia compiles method for each concrete argument type, so wider annotation runs as fast", fix,
+        NAME,
+        :overspecified,
+        Confidence.definite,
+        "`$text` rejects callers `$wider` accepts",
+        Label(span(file, annotation), "narrower than code needs"),
+        causes,
+        "Julia compiles method for each concrete argument type, so wider annotation runs as fast",
+        fix,
     )
 end
 
@@ -334,7 +425,7 @@ struct Report
     file::SyntaxFile
     wider::String
     reported::Vector{SyntaxNode}
-    sites::Vector{Tuple{Method, Union{Nothing, Edit}}}
+    sites::Vector{Tuple{Method,Union{Nothing,Edit}}}
 end
 
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
@@ -342,17 +433,23 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     modules = Set(package.modules)
     # Default arguments give one definition several methods; each annotation reports once, with uses of all.
-    definitions = IdDict{SyntaxNode, Vector{Method}}()
+    definitions = IdDict{SyntaxNode,Vector{Method}}()
     for site in package.methods
         # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
         node = site.node
         isnothing(node) || push!(get!(Vector{Method}, definitions, node), site.method)
     end
     # Fixes of every method come first: blocker of one method needs fixes of others.
-    edits, reports, order = IdDict{Method, Union{Nothing, Vector{Edit}}}(), IdDict{SyntaxNode, Report}(), SyntaxNode[]
+    edits, reports, order = IdDict{Method,Union{Nothing,Vector{Edit}}}(),
+    IdDict{SyntaxNode,Report}(),
+    SyntaxNode[]
     for site in package.methods
         parts = isnothing(site.node) ? nothing : signature(site.node)
-        (isnothing(parts) || !owned(site.method, modules) || fast_path(site, package.methods)) && continue
+        (
+            isnothing(parts) ||
+            !owned(site.method, modules) ||
+            fast_path(site, package.methods)
+        ) && continue
         # Fixed signature takes widened text of each annotation, as fix writes it: aliases and other text stay.
         own, variables, typed = Edit[], method_variables(site.method.sig), true
         parameter_count = length(tuple_parameters(site.method.sig))
@@ -361,19 +458,38 @@ function findings(facts::FactSet)::Vector{Finding}
         for argument in parts.arguments
             keyword = kind_name(argument) == "parameters"
             keyword || (position += 1)
-            (keyword || !narrow_store(package.uses, definitions[site.node], position, positional)) || continue
+            (
+                keyword ||
+                !narrow_store(package.uses, definitions[site.node], position, positional)
+            ) || continue
             for annotation in argument_annotations(argument)
                 reported = SyntaxNode[]
                 wider = widened_text!(reported, site.method.module, site.file, annotation)
                 isempty(reported) && continue
                 # Fix must name type (`const Integer = 1` breaks it), keyword too; default-argument method lacks later positions.
                 value = annotation_value(site.method.module, Meta.parse(wider), variables)
-                type = isnothing(value) || !bound_value(something(value)) ? nothing : something(value)
+                type =
+                    isnothing(value) || !bound_value(something(value)) ? nothing :
+                    something(value)
                 typed &= !isnothing(type)
                 splat = kind_name(argument) == "..."
-                edit = !isnothing(type) && !keyword && position < parameter_count ? Edit(position, splat ? Vararg{type} : type) : nothing
+                edit =
+                    !isnothing(type) && !keyword && position < parameter_count ?
+                    Edit(position, splat ? Vararg{type} : type) : nothing
                 isnothing(edit) || push!(own, edit)
-                report = get!(() -> (push!(order, annotation); Report(site.file, wider, reported, Tuple{Method, Union{Nothing, Edit}}[])), reports, annotation)
+                report = get!(
+                    () -> (
+                        push!(order, annotation);
+                        Report(
+                            site.file,
+                            wider,
+                            reported,
+                            Tuple{Method,Union{Nothing,Edit}}[],
+                        )
+                    ),
+                    reports,
+                    annotation,
+                )
                 push!(report.sites, (site.method, edit))
             end
         end
@@ -387,7 +503,12 @@ function findings(facts::FactSet)::Vector{Finding}
             blocker = fix_blocker(method, edit, edits, package.probed, package.world)
             isnothing(blocker) || break
         end
-        push!(found, overspecified_finding(report.file, annotation, report.wider, report.reported, blocker))
+        push!(
+            found,
+            overspecified_finding(
+                report.file, annotation, report.wider, report.reported, blocker
+            ),
+        )
     end
     return found
 end

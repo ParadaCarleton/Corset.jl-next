@@ -34,15 +34,24 @@ function findings(facts::FactSet)::Vector{Finding}
     for file in facts.files, block in [forms(file, "block"); forms(file, "toplevel")]
         statements = children_of(block)
         for (previous, statement) in zip(statements, Iterators.drop(statements, 1))
-            normalized_source(file, previous) == normalized_source(file, statement) || continue
+            normalized_source(file, previous) == normalized_source(file, statement) ||
+                continue
             push!(
-                found, finding(
-                    NAME, file, statement; kind = :repeated, confidence = Confidence.possible,
-                    message = "statement repeats one before it", label = "same as previous statement",
-                    why = "copy-paste slip: second copy redoes work, or was meant to differ",
-                    fix = manual_fix("delete repeated statement, or change it to intended one"),
-                    causes = [Label(span(file, previous), "first copy")],
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    statement;
+                    kind=:repeated,
+                    confidence=Confidence.possible,
+                    message="statement repeats one before it",
+                    label="same as previous statement",
+                    why="copy-paste slip: second copy redoes work, or was meant to differ",
+                    fix=manual_fix(
+                        "delete repeated statement, or change it to intended one"
+                    ),
+                    causes=[Label(span(file, previous), "first copy")],
+                ),
             )
         end
     end

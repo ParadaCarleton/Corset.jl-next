@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module StatefulIterateNegative
 
 head(s::Iterators.Stateful) = popfirst!(s)

@@ -43,12 +43,18 @@ function findings(facts::FactSet)::Vector{Finding}
         fields = struct_fields(definition)
         length(fields) > MAX_FIELDS || continue
         push!(
-            found, finding(
-                NAME, file, children_of(definition)[1]; kind = :many_fields, confidence = Confidence.definite,
-                message = "struct `$(source(file, definition_name(definition)))` has $(length(fields)) fields",
-                label = "more than $MAX_FIELDS fields", why = "wide structs mix concerns; every constructor call lists every field",
-                fix = manual_fix("group related fields into nested structs"),
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                children_of(definition)[1];
+                kind=:many_fields,
+                confidence=Confidence.definite,
+                message="struct `$(source(file, definition_name(definition)))` has $(length(fields)) fields",
+                label="more than $MAX_FIELDS fields",
+                why="wide structs mix concerns; every constructor call lists every field",
+                fix=manual_fix("group related fields into nested structs"),
+            ),
         )
     end
     return found

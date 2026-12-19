@@ -47,7 +47,8 @@ function invariant(head::Type)::Bool
 end
 
 """Whether `parameter` is abstract type other than `Any` and `Union{}`, so invariant parameter rejects its subtypes."""
-abstract_parameter(parameter::Type)::Bool = parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
+abstract_parameter(parameter::Type)::Bool =
+    parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
 
 """Findings for abstract parameters of invariant types in argument annotations of `site`, keyed on parameter node in `seen`."""
 function site_findings!(site::MethodSite, seen::Base.IdSet{SyntaxNode})::Vector{Finding}
@@ -61,18 +62,26 @@ function site_findings!(site::MethodSite, seen::Base.IdSet{SyntaxNode})::Vector{
         (isnothing(head) || !invariant(head)) && continue
         for parameter in children_of(annotation)[2:end]
             parameter in seen && continue
-            kind_name(parameter) == "Identifier" && Symbol(identifier_name(parameter)) in bound && continue
+            kind_name(parameter) == "Identifier" &&
+                Symbol(identifier_name(parameter)) in bound &&
+                continue
             resolved = resolve_type(mod, file, parameter)
             (isnothing(resolved) || !abstract_parameter(resolved)) && continue
             push!(seen, parameter)
             name = source(file, parameter)
             push!(
-                found, finding(
-                    NAME, file, parameter; kind = :invariant_parameter, confidence = Confidence.definite,
-                    message = "`$(source(file, annotation))` matches parameter `$name` exactly; subtypes of `$name` miss",
-                    label = "invariant parameter", why = "type parameters are invariant: `Vector{Float64}` is not `Vector{Real}`",
-                    fix = replace_fix(file, parameter, "<:$name", Tier.likely),
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    parameter;
+                    kind=:invariant_parameter,
+                    confidence=Confidence.definite,
+                    message="`$(source(file, annotation))` matches parameter `$name` exactly; subtypes of `$name` miss",
+                    label="invariant parameter",
+                    why="type parameters are invariant: `Vector{Float64}` is not `Vector{Real}`",
+                    fix=replace_fix(file, parameter, "<:$name", Tier.likely),
+                ),
             )
         end
     end
@@ -84,7 +93,9 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     # Default arguments give one definition several methods; each parameter node reports once.
     seen = Base.IdSet{SyntaxNode}()
-    return reduce(vcat, (site_findings!(site, seen) for site in package.methods); init = Finding[])
+    return reduce(
+        vcat, (site_findings!(site, seen) for site in package.methods); init=Finding[]
+    )
 end
 
 const ENTRY = RuleEntry(NAME, Group.correctness, [14], Stage.package, findings)

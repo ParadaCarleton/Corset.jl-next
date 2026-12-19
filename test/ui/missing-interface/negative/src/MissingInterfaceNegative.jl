@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose structs implement their interfaces."""
 module MissingInterfaceNegative
 

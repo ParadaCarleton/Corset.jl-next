@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 @model function scale(x)
     σ ~ Exponential()
     @addlogprob! sum(logpdf.(Laplace(0, σ), x))

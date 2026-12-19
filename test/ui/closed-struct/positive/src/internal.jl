@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Private module: its exports, as `Model`, are private too."""
 module Internal
 

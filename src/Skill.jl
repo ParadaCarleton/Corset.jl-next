@@ -17,7 +17,8 @@ configuration directory, or target that refuses write (read-only home of sandbox
 @enum Outcome installed current kept no_claude unwritable
 
 """Claude Code configuration directory of environment `env`: `CLAUDE_CONFIG_DIR`, else `.claude` in home directory."""
-config_directory(env::AbstractDict{String, String})::String = get(() -> joinpath(homedir(), ".claude"), env, "CLAUDE_CONFIG_DIR")
+config_directory(env::AbstractDict{String,String})::String =
+    get(() -> joinpath(homedir(), ".claude"), env, "CLAUDE_CONFIG_DIR")
 
 """Path of Corset skill below Claude Code configuration directory `config`."""
 skill_target(config::String)::String = joinpath(config, "skills", "corset", "SKILL.md")
@@ -25,7 +26,9 @@ skill_target(config::String)::String = joinpath(config, "skills", "corset", "SKI
 """
 Whether `failure` is file system refusing write: operation not permitted, permission denied or read-only file system.
 """
-refused(failure::Any)::Bool = failure isa Base.IOError && failure.code in (Base.UV_EPERM, Base.UV_EACCES, Base.UV_EROFS)
+refused(failure::Any)::Bool =
+    failure isa Base.IOError &&
+    failure.code in (Base.UV_EPERM, Base.UV_EACCES, Base.UV_EROFS)
 
 """
 Copy skill `source` to `skill_target` of `config`. Missing `config` installs nothing. File there without `MARK`
@@ -67,8 +70,12 @@ mode; new file gets mode that process umask gives, as `write` would.
 """
 function replace_file(path::String, text::String)::Nothing
     file = link_target(path)
-    temporary = tempname(dirname(file); cleanup = false)
-    io = Base.Filesystem.open(temporary, Base.Filesystem.JL_O_RDWR | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL, 0o666)
+    temporary = tempname(dirname(file); cleanup=false)
+    io = Base.Filesystem.open(
+        temporary,
+        Base.Filesystem.JL_O_RDWR | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL,
+        0o666,
+    )
     try
         write(io, text)
         # libuv reports partial count when later write fails (full disk). Same handle reads back under any umask.
@@ -79,7 +86,7 @@ function replace_file(path::String, text::String)::Nothing
         Base.rename(temporary, file)
     catch
         close(io)  # no-op after `close` above
-        rm(temporary; force = true)
+        rm(temporary; force=true)
         rethrow()
     end
     return nothing
@@ -89,8 +96,10 @@ end
 function message(outcome::Outcome, config::String)::String
     outcome == installed && return "installed Claude Code skill at $(skill_target(config))"
     outcome == current && return "Claude Code skill at $(skill_target(config)) is current"
-    outcome == kept && return "kept $(skill_target(config)): it holds no Corset install mark. Delete it to install Corset skill"
-    outcome == unwritable && return "could not write $(skill_target(config)); Corset skill not installed"
+    outcome == kept &&
+        return "kept $(skill_target(config)): it holds no Corset install mark. Delete it to install Corset skill"
+    outcome == unwritable &&
+        return "could not write $(skill_target(config)); Corset skill not installed"
     return "no Claude Code configuration at $config; Corset skill not installed"
 end
 

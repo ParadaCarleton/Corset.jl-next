@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 # Name regex must match whole name.
 attempt = 1
 food = 2

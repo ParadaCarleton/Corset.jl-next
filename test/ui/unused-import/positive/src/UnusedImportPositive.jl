@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Imports with names module never uses."""
 module UnusedImportPositive
 

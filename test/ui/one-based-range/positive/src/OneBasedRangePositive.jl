@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module OneBasedRangePositive
 
 # Loop over `1:length(xs)` assumes axes start at 1.

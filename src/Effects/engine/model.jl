@@ -57,14 +57,24 @@ of parameter `p`; caller decides. Packed in 4 bytes, since targets and effects c
 struct Doubt
     bits::Sources
     function Doubt(level::Level.T, sources::Sources)::Doubt
-        (level == Level.code) == (sources != 0) || throw(ArgumentError("doubt has sources exactly at `code` level: $level, $sources"))
-        sources & BLIND == 0 || throw(ArgumentError("doubt sources use bits below `BLIND`: $sources"))
+        (level == Level.code) == (sources != 0) || throw(
+            ArgumentError("doubt has sources exactly at `code` level: $level, $sources")
+        )
+        sources & BLIND == 0 ||
+            throw(ArgumentError("doubt sources use bits below `BLIND`: $sources"))
         return new(level == Level.blind ? BLIND : sources)
     end
 end
 
 """Level of `doubt`."""
-level_of(doubt::Doubt)::Level.T = doubt.bits == 0 ? Level.none : doubt.bits == BLIND ? Level.blind : Level.code
+level_of(doubt::Doubt)::Level.T =
+    if doubt.bits == 0
+        Level.none
+    elseif doubt.bits == BLIND
+        Level.blind
+    else
+        Level.code
+    end
 
 """Sources of `doubt`: none below `code` level and above it."""
 sources_of(doubt::Doubt)::Sources = doubt.bits & ~BLIND
@@ -82,7 +92,8 @@ const OPAQUE = Sources(1) << (LAST_PARAMETER + 1)
 const PARAMETERS = (Sources(1) << (LAST_PARAMETER + 1)) - Sources(2)
 
 """Source bit of parameter `position` (callee is 1); past `LAST_PARAMETER`, `INHERENT`."""
-parameter_source(position::Integer)::Sources = 1 <= position <= LAST_PARAMETER ? Sources(1) << position : INHERENT
+parameter_source(position::Integer)::Sources =
+    1 <= position <= LAST_PARAMETER ? Sources(1) << position : INHERENT
 
 """No doubt: definite."""
 const NO_DOUBT = Doubt(Level.none, Sources(0))
@@ -98,7 +109,8 @@ Doubt of chain through steps with `first` and `second`: most doubtful level. Two
 in code when either source is.
 """
 function most(first::Doubt, second::Doubt)::Doubt
-    level_of(first) == level_of(second) && return Doubt(level_of(first), sources_of(first) | sources_of(second))
+    level_of(first) == level_of(second) &&
+        return Doubt(level_of(first), sources_of(first) | sources_of(second))
     return level_of(first) > level_of(second) ? first : second
 end
 
@@ -107,7 +119,8 @@ Doubt of two chains to one origin: least doubtful level. Two `code` doubts join 
 `possible` when its source is code.
 """
 function least(first::Doubt, second::Doubt)::Doubt
-    level_of(first) == level_of(second) && return Doubt(level_of(first), sources_of(first) | sources_of(second))
+    level_of(first) == level_of(second) &&
+        return Doubt(level_of(first), sources_of(first) | sources_of(second))
     return level_of(first) < level_of(second) ? first : second
 end
 
@@ -115,7 +128,7 @@ end
 Origins value may point to, each with doubt of chain to it: none when exact, `code` through open call result, `blind`
 through collapsed path or merged call result. Two chains to one origin keep less doubt (`least`).
 """
-const Targets = Dict{Origin.Type, Doubt}
+const Targets = Dict{Origin.Type,Doubt}
 
 """
 Effect on one place: doubt, IR statement where it starts in instance that summary describes, and blind spot cause when
@@ -132,7 +145,11 @@ Effect of two chains on one place: less doubt (`least`), cause and reason of cha
 cause; order is total, so rounds agree.
 """
 function stronger(first::Effect, second::Effect)::Effect
-    chosen = isless((level_of(second.doubt), second.cause, second.reason), (level_of(first.doubt), first.cause, first.reason)) ? second : first
+    chosen =
+        isless(
+            (level_of(second.doubt), second.cause, second.reason),
+            (level_of(first.doubt), first.cause, first.reason),
+        ) ? second : first
     return Effect(least(first.doubt, second.doubt), chosen.cause, chosen.reason)
 end
 
@@ -163,19 +180,21 @@ Base.hash(node::Node.Type, seed::UInt)::UInt = @match node begin
 end
 
 """Equality of origins and nodes: their fields hold no floating-point or `missing` value."""
-(Base.isequal(first::T, second::T)::Bool) where {T <: Union{Origin.Type, Node.Type}} = first == second
+function (Base.isequal(first::T, second::T)::Bool) where {T<:Union{Origin.Type,Node.Type}}
+    first == second
+end
 
 """Nodes value may point to, each with doubt as in `Targets`."""
-const Nodes = Dict{Node.Type, Doubt}
+const Nodes = Dict{Node.Type,Doubt}
 
 """Effects by place, whether they cover places below, and kind."""
-const Accesses = Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}
+const Accesses = Dict{Tuple{Place.Type,Bool,EffectKind.T},Effect}
 
 """Stores of exported graph by holder node and slot."""
-const Edges = Dict{Tuple{Node.Type, Step.Type}, Nodes}
+const Edges = Dict{Tuple{Node.Type,Step.Type},Nodes}
 
 """Stores of exported graph by holder node, for one slot kind: memory backing or unknown slot."""
-const Holds = Dict{Node.Type, Nodes}
+const Holds = Dict{Node.Type,Nodes}
 
 """Resource of release balance (`engine.md`, Release balance): lock or `Semaphore` slot, or file that `open` returns."""
 @enumx Resource lock file
@@ -190,8 +209,14 @@ struct HoldCount
     level::Level.T
     cause::Int
     reason::String
-    function HoldCount(count::Integer, level::Level.T, cause::Integer, reason::String)::HoldCount
-        (level == Level.blind) == !isempty(reason) || throw(ArgumentError("hold count has reason exactly at `blind` level: $level, $reason"))
+    function HoldCount(
+        count::Integer, level::Level.T, cause::Integer, reason::String
+    )::HoldCount
+        (level == Level.blind) == !isempty(reason) || throw(
+            ArgumentError(
+                "hold count has reason exactly at `blind` level: $level, $reason"
+            ),
+        )
         return new(level == Level.none ? count : 0, level, cause, reason)
     end
 end
@@ -200,7 +225,7 @@ end
 Hold counts by exported node and resource; absent key holds exact 0. Merged fresh node can hold file and its own lock,
 so resource is part of key.
 """
-const HoldCounts = Dict{Tuple{Node.Type, Resource.T}, HoldCount}
+const HoldCounts = Dict{Tuple{Node.Type,Resource.T},HoldCount}
 
 """Hold that throw skips release of (`engine.md`, Release balance, F98): hold count at throw, and throw statement."""
 const Unguarded = @NamedTuple{hold::HoldCount, throws::Int}
@@ -210,10 +235,10 @@ Instance with constant arguments its callee uses as field name or branch conditi
 `getproperty(x, :a)` summary loads field `a`. Pre-inlining IR keeps such wrapper calls, so summary without constant
 loses field.
 """
-const Variant = Tuple{Core.MethodInstance, Vector{Pair{Int, Any}}}
+const Variant = Tuple{Core.MethodInstance,Vector{Pair{Int,Any}}}
 
 """Constant that makes variant: slot name (`Symbol`, `Int`, `Module`) or branch condition (`Bool`)."""
-const VariantConstant = Union{Symbol, Int, Module, Bool}
+const VariantConstant = Union{Symbol,Int,Module,Bool}
 
 """
 Callback record (`engine.md`, Calls, step 4): static call of callable that holds caller object. Caller applies accesses
@@ -230,7 +255,7 @@ first draw that goes through none of them, 0 when none. Caller reads only whethe
 @auto_hash_equals struct DefaultRng
     seeds::Bool
     draws::Bool
-    site::Union{Nothing, LineNumberNode}
+    site::Union{Nothing,LineNumberNode}
     through::Vector{Method}
     direct::Int
 end
@@ -242,11 +267,12 @@ Release balance of instance: hold counts at normal exit (`held`) and throw exit 
 @auto_hash_equals struct Balance
     held::HoldCounts
     thrown::HoldCounts
-    unguarded::Dict{Tuple{Node.Type, Resource.T}, Unguarded}
+    unguarded::Dict{Tuple{Node.Type,Resource.T},Unguarded}
 end
 
 """Release balance of instance that holds nothing."""
-empty_balance()::Balance = Balance(HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}())
+empty_balance()::Balance =
+    Balance(HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type,Resource.T},Unguarded}())
 
 """
 Effect summary of method instance: writes and reads by place and whether they cover places below; stores between
@@ -262,7 +288,7 @@ struct Summary
     edges::Edges
     backing::Holds
     spread::Holds
-    bound::Dict{GlobalRef, Nodes}
+    bound::Dict{GlobalRef,Nodes}
     callbacks::Set{Callback}
     result::Nodes
     fresh::Int
@@ -277,16 +303,39 @@ end
 Summary of instance that writes, reads and returns nothing, with reseed fact `seeds` and `returns`. Shortcut unit never reseeds. Call
 cycle member that solve reruns starts reseeded: `widen` lowers `seeds` from there, as must analysis needs.
 """
-empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, returns, empty_balance(), DefaultRng(seeds, false, nothing, Method[], 0))
+empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(
+    Accesses(),
+    Accesses(),
+    Edges(),
+    Holds(),
+    Holds(),
+    Dict{GlobalRef,Nodes}(),
+    Set{Callback}(),
+    Nodes(),
+    0,
+    false,
+    false,
+    returns,
+    empty_balance(),
+    DefaultRng(seeds, false, nothing, Method[], 0),
+)
 
 """Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
 const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
 
 """Earlier of statements `first` and `second`; 0 stands for none."""
-first_statement(first::Integer, second::Integer)::Int = iszero(first) ? second : iszero(second) ? first : min(first, second)
+first_statement(first::Integer, second::Integer)::Int =
+    if iszero(first)
+        second
+    elseif iszero(second)
+        first
+    else
+        min(first, second)
+    end
 
 """Whether summaries `first` and `second` hold same effects, stores, result and causes."""
-same(first::Summary, second::Summary)::Bool = all(name -> getfield(first, name) == getfield(second, name), fieldnames(Summary))
+same(first::Summary, second::Summary)::Bool =
+    all(name -> getfield(first, name) == getfield(second, name), fieldnames(Summary))
 
 """Blind spot cause of access that still changes when call cycle summary widens (`widen`)."""
 const UNSETTLED = "unsettled call cycle"
@@ -298,32 +347,68 @@ const ALIAS = "alias"
 union_nodes(old::Nodes, new::Nodes)::Nodes = mergewith(least, old, new)
 
 """Union of `old` and `new` stores by holder."""
-(union_stores(old::AbstractDict{K, Nodes}, new::AbstractDict{K, Nodes})::Dict{K, Nodes}) where {K} = mergewith(union_nodes, old, new)
+function (
+    union_stores(old::AbstractDict{K,Nodes}, new::AbstractDict{K,Nodes})::Dict{K,Nodes}
+) where {K}
+    mergewith(union_nodes, old, new)
+end
 
 """Union of `old` and `new` accesses: access that differs between them becomes blind (`UNSETTLED`)."""
-widen_accesses(old::Accesses, new::Accesses)::Accesses = mergewith((first, second) -> first == second ? first : Effect(BLIND_DOUBT, first.cause, UNSETTLED), old, new)
+widen_accesses(old::Accesses, new::Accesses)::Accesses = mergewith(
+    (first, second) ->
+        first == second ? first : Effect(BLIND_DOUBT, first.cause, UNSETTLED),
+    old,
+    new,
+)
 
 """
 Summary `new` widened by `old`: union of both; access that differs becomes blind. Join of methods is not monotone, so
 call cycle can loop; widened summaries only grow through finite values, so cycle settles.
 """
 function widen(old::Summary, new::Summary)::Summary
-    writes, reads = widen_accesses(old.writes, new.writes), widen_accesses(old.reads, new.reads)
-    edges, backing, spread = union_stores(old.edges, new.edges), union_stores(old.backing, new.backing), union_stores(old.spread, new.spread)
-    bound, callbacks, result = union_stores(old.bound, new.bound), union(old.callbacks, new.callbacks), union_nodes(old.result, new.result)
+    writes, reads = widen_accesses(old.writes, new.writes),
+    widen_accesses(old.reads, new.reads)
+    edges, backing, spread = union_stores(old.edges, new.edges),
+    union_stores(old.backing, new.backing),
+    union_stores(old.spread, new.spread)
+    bound, callbacks, result = union_stores(old.bound, new.bound),
+    union(old.callbacks, new.callbacks),
+    union_nodes(old.result, new.result)
     return Summary(
-        writes, reads, edges, backing, spread, bound, callbacks, result, max(old.fresh, new.fresh), old.closed_world || new.closed_world, old.cut || new.cut, old.returns || new.returns, widen_balance(old.balance, new.balance),
+        writes,
+        reads,
+        edges,
+        backing,
+        spread,
+        bound,
+        callbacks,
+        result,
+        max(old.fresh, new.fresh),
+        old.closed_world || new.closed_world,
+        old.cut || new.cut,
+        old.returns || new.returns,
+        widen_balance(old.balance, new.balance),
         DefaultRng(
-            old.rng.seeds && new.rng.seeds, old.rng.draws || new.rng.draws, isnothing(old.rng.site) ? new.rng.site : old.rng.site,
-            ordered_methods([old.rng.through; new.rng.through]), first_statement(old.rng.direct, new.rng.direct),
+            old.rng.seeds && new.rng.seeds,
+            old.rng.draws || new.rng.draws,
+            isnothing(old.rng.site) ? new.rng.site : old.rng.site,
+            ordered_methods([old.rng.through; new.rng.through]),
+            first_statement(old.rng.direct, new.rng.direct),
         ),
     )
 end
 
 """Balance `new` widened by `old`: hold count and unguarded hold that differ become blind (`unsettled`)."""
 function widen_balance(old::Balance, new::Balance)::Balance
-    unguarded = mergewith((first, second) -> first == second ? first : (hold = unsettled(first.hold), throws = first.throws), old.unguarded, new.unguarded)
-    return Balance(widen_holds(old.held, new.held), widen_holds(old.thrown, new.thrown), unguarded)
+    unguarded = mergewith(
+        (first, second) ->
+            first == second ? first : (hold=unsettled(first.hold), throws=first.throws),
+        old.unguarded,
+        new.unguarded,
+    )
+    return Balance(
+        widen_holds(old.held, new.held), widen_holds(old.thrown, new.thrown), unguarded
+    )
 end
 
 """Blind hold of resource of `hold` with cause `UNSETTLED`: count that still changes when call cycle widens."""
@@ -334,7 +419,8 @@ function widen_holds(old::HoldCounts, new::HoldCounts)::HoldCounts
     found = HoldCounts()
     for key in union(keys(old), keys(new))
         first, second = get(old, key, nothing), get(new, key, nothing)
-        found[key] = first == second ? something(first) : unsettled(something(first, second))
+        found[key] =
+            first == second ? something(first) : unsettled(something(first, second))
     end
     return found
 end
@@ -345,15 +431,16 @@ Library summary cache (`engine.md`, Solve and cache): serialized `LibraryEntry` 
 name modules that other environments lack.
 """
 struct Library
-    entries::Dict{String, Cache.Stamped}
+    entries::Dict{String,Cache.Stamped}
     instances::Set{String}
 end
 
 """Library cache of `entries`."""
-Library(entries::AbstractDict{String, Cache.Stamped})::Library = Library(entries, Set{String}(stamped.instance for stamped in values(entries)))
+Library(entries::AbstractDict{String,Cache.Stamped})::Library =
+    Library(entries, Set{String}(stamped.instance for stamped in values(entries)))
 
 """Library cache without entries."""
-Library()::Library = Library(Dict{String, Cache.Stamped}())
+Library()::Library = Library(Dict{String,Cache.Stamped}())
 
 """Whether `library` holds no entry."""
 Base.isempty(library::Library)::Bool = isempty(library.entries)
@@ -363,8 +450,8 @@ Library cache entry: summary of variant (no callback record), variant parameters
 stand-ins cut its code; and throw helper verdict of each callee whose verdict solve read (`helper!`).
 """
 struct LibraryEntry
-    value::Union{Summary, Set{Int}, Bool}
-    helpers::Vector{Pair{Any, Bool}}
+    value::Union{Summary,Set{Int},Bool}
+    helpers::Vector{Pair{Any,Bool}}
 end
 
 """
@@ -374,8 +461,26 @@ It may draw and need not reseed.
 """
 function open_summary(count::Integer, cause::String)::Summary
     places = [Place.At(Root.Parameter(position), NO_STEPS) for position in 1:count]
-    effects = Accesses((place, true, EffectKind.memory) => Effect(BLIND_DOUBT, 0, cause) for place in [places; Place.At(Root.Elsewhere(), NO_STEPS)])
+    effects = Accesses(
+        (place, true, EffectKind.memory) => Effect(BLIND_DOUBT, 0, cause) for
+        place in [places; Place.At(Root.Elsewhere(), NO_STEPS)]
+    )
     result = Nodes(Node.Placed(place) => BLIND_DOUBT for place in places)
     result[Node.Outside()] = BLIND_DOUBT
-    return Summary(effects, copy(effects), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), result, 0, false, false, true, empty_balance(), DefaultRng(false, true, nothing, Method[], 1))
+    return Summary(
+        effects,
+        copy(effects),
+        Edges(),
+        Holds(),
+        Holds(),
+        Dict{GlobalRef,Nodes}(),
+        Set{Callback}(),
+        result,
+        0,
+        false,
+        false,
+        true,
+        empty_balance(),
+        DefaultRng(false, true, nothing, Method[], 1),
+    )
 end

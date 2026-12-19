@@ -54,42 +54,52 @@ using ...Facts
 const NAME = Symbol("hidden-input")
 
 """Write of package method with method."""
-const Write = Tuple{MethodEffects, Access}
+const Write = Tuple{MethodEffects,Access}
 
 """Writes of package methods to package globals, by root global and by each object their path passes now."""
 struct Writes
-    by_root::Dict{GlobalRef, Vector{Write}}
-    by_object::IdDict{Any, Vector{Write}}
+    by_root::Dict{GlobalRef,Vector{Write}}
+    by_object::IdDict{Any,Vector{Write}}
 end
 
 """Write that changes object read loads, with certainty; `nothing` for default RNG read."""
-const Match = Union{Nothing, Tuple{MethodEffects, Access, Confidence.T}}
+const Match = Union{Nothing,Tuple{MethodEffects,Access,Confidence.T}}
 
 """Hidden input of read, read access, and write that changes it."""
-const Hidden = @NamedTuple{input::Union{Symbol, GlobalRef}, access::Access, match::Match}
+const Hidden = @NamedTuple{input::Union{Symbol,GlobalRef}, access::Access, match::Match}
 
 """
 Input `access` reads: `:default_rng`, package global (`GlobalRef`) in `modules`, or `nothing` for other read. Default
 RNG at argument is caller choice, so it hides nothing.
 """
-function input(access::Access, modules::AbstractVector{Module})::Union{Nothing, Symbol, GlobalRef}
-    access.kind == EffectKind.default_rng && place_root(access.place) == Root.Elsewhere() && return :default_rng
+function input(
+    access::Access, modules::AbstractVector{Module}
+)::Union{Nothing,Symbol,GlobalRef}
+    access.kind == EffectKind.default_rng &&
+        place_root(access.place) == Root.Elsewhere() &&
+        return :default_rng
     ref = root_global(access.place)
-    return access.kind == EffectKind.memory && !isnothing(ref) && ref.mod in modules ? ref : nothing
+    return access.kind == EffectKind.memory && !isnothing(ref) && ref.mod in modules ? ref :
+           nothing
 end
 
 """Writes of package methods to package globals. Write in `__init__` sets state once and counts for none."""
 function writers(effects::EffectsFacts, modules::AbstractVector{Module})::Writes
-    found = Writes(Dict{GlobalRef, Vector{Write}}(), IdDict{Any, Vector{Write}}())
+    found = Writes(Dict{GlobalRef,Vector{Write}}(), IdDict{Any,Vector{Write}}())
     for method in effects.methods, access in method.writes
         ref = root_global(access.place)
         ref isa GlobalRef || continue
-        (access.kind == EffectKind.memory && ref.mod in modules && method.site.method.name !== :__init__) || continue
+        (
+            access.kind == EffectKind.memory &&
+            ref.mod in modules &&
+            method.site.method.name !== :__init__
+        ) || continue
         push!(get!(Vector{Write}, found.by_root, ref), (method, access))
         passed = current_objects(access.place, true)
         isnothing(passed) && continue
         for object in passed.path
-            shares(object) && push!(get!(Vector{Write}, found.by_object, object), (method, access))
+            shares(object) &&
+                push!(get!(Vector{Write}, found.by_object, object), (method, access))
         end
     end
     return found
@@ -99,10 +109,13 @@ end
 shares(@nospecialize(object::Any))::Bool = !isbits(object)
 
 """Whether `one` and `other` are one object that write can share (`shares`)."""
-same_object(@nospecialize(one::Any), @nospecialize(other::Any))::Bool = shares(one) && one === other
+same_object(@nospecialize(one::Any), @nospecialize(other::Any))::Bool =
+    shares(one) && one === other
 
 """Whether object paths meet: both end on one object, or path of access that covers objects below ends on other path."""
-function meet(read::Access, loaded::AbstractVector, write::Access, written::AbstractVector)::Bool
+function meet(
+    read::Access, loaded::AbstractVector, write::Access, written::AbstractVector
+)::Bool
     same_object(last(loaded), last(written)) && return true
     read.below && any(object -> same_object(object, last(loaded)), written) && return true
     return write.below && any(object -> same_object(object, last(written)), loaded)
@@ -112,8 +125,9 @@ end
 Certainty that `write` changes object `read` loads when values cannot settle both paths; `nothing` when it cannot. On
 same root, paths compare; else `possible` when current objects `meets`.
 """
-function path_overlap(read::Access, write::Access, meets::Bool)::Union{Nothing, Confidence.T}
-    place_root(read.place) == place_root(write.place) || return meets ? Confidence.possible : nothing
+function path_overlap(read::Access, write::Access, meets::Bool)::Union{Nothing,Confidence.T}
+    place_root(read.place) == place_root(write.place) ||
+        return meets ? Confidence.possible : nothing
     # Place that covers everything below its root can hold object of any path.
     return @match read.place begin
         Place.Deep(_) => Confidence.possible
@@ -125,14 +139,21 @@ function path_overlap(read::Access, write::Access, meets::Bool)::Union{Nothing, 
 end
 
 """Certainty that path `others` of `write` changes object at path `steps` of `read` on same root (`path_overlap`)."""
-function step_overlap(read::Access, write::Access, steps::AbstractVector{Step.Type}, others::AbstractVector{Step.Type}, meets::Bool)::Union{Nothing, Confidence.T}
+function step_overlap(
+    read::Access,
+    write::Access,
+    steps::AbstractVector{Step.Type},
+    others::AbstractVector{Step.Type},
+    meets::Bool,
+)::Union{Nothing,Confidence.T}
     shared = 1:min(length(steps), length(others))
     all(index -> steps[index] == others[index], shared) || return Confidence.possible
     # Two element steps can name other elements.
     any(index -> steps[index] == Step.Element(), shared) && return Confidence.possible
     length(steps) == length(others) && return Confidence.definite
     covered = length(steps) > length(others) ? write.below : read.below
-    return covered ? Confidence.definite : meets ? Confidence.possible : nothing
+    covered && return Confidence.definite
+    return meets ? Confidence.possible : nothing
 end
 
 """
@@ -141,7 +162,7 @@ objects below it when `below`. Constant values settle both paths (`current_objec
 Else on same root: `definite` when path of one starts other and covers rest; `possible` when paths part, since parted
 paths can reach one object. Else `possible` when current objects meet through mutable holder.
 """
-function overlap(read::Access, write::Access)::Union{Nothing, Confidence.T}
+function overlap(read::Access, write::Access)::Union{Nothing,Confidence.T}
     loaded, written = current_objects(read.place, false), current_objects(write.place, true)
     (isnothing(loaded) || isnothing(written)) && return path_overlap(read, write, false)
     meets = meet(read, loaded.path, write, written.path)
@@ -170,7 +191,8 @@ function writer(written::Writes, access::Access)::Match
         meets = overlap(access, write)
         isnothing(meets) && continue
         certainty = max(write.confidence, meets)
-        (isnothing(found) || certainty < last(found)) && (found = (method, write, certainty))
+        (isnothing(found) || certainty < last(found)) &&
+            (found = (method, write, certainty))
     end
     return found
 end
@@ -181,8 +203,19 @@ itself. Default RNG at argument is RNG caller passed there. Method whose callee 
 of open dispatch) still takes caller RNG. Draw reads RNG; write alone (task build advances caller RNG) draws nothing.
 """
 function draws_from(reads::AbstractVector{Access}, position::Integer)::Bool
-    any(access -> access.kind == EffectKind.default_rng && place_root(access.place) == Root.Elsewhere() && access.confidence == Confidence.definite, reads) && return false
-    return any(access -> access.kind in (EffectKind.rng_argument, EffectKind.default_rng) && place_root(access.place) == Root.Parameter(position + 1), reads)
+    any(
+        access ->
+            access.kind == EffectKind.default_rng &&
+            place_root(access.place) == Root.Elsewhere() &&
+            access.confidence == Confidence.definite,
+        reads,
+    ) && return false
+    return any(
+        access ->
+            access.kind in (EffectKind.rng_argument, EffectKind.default_rng) &&
+            place_root(access.place) == Root.Parameter(position + 1),
+        reads,
+    )
 end
 
 """
@@ -217,7 +250,7 @@ struct Computed
 end
 
 """Argument of wrapped call: argument of method or value body computes."""
-const Passed = Union{Forwarded, Computed}
+const Passed = Union{Forwarded,Computed}
 
 """Call of own function with `arguments`."""
 struct Wrapped
@@ -235,11 +268,14 @@ end
 Meaning of lowered `value` in method of function type `own`, with meanings of earlier statements `meanings`: constant
 (`Some`), `Forwarded` argument, `Computed` value, tuple of arguments, or `Wrapped` call of own function.
 """
-function lowered_meaning(@nospecialize(value::Any), meanings::AbstractVector{Any}, own::Type)::Any
+function lowered_meaning(
+    @nospecialize(value::Any), meanings::AbstractVector{Any}, own::Type
+)::Any
     value isa Core.SSAValue && return meanings[value.id]
     value isa Core.SlotNumber && return Forwarded(value.id, false)
     value isa QuoteNode && return Some{Any}(value.value)
-    value isa GlobalRef && return isconst(value.mod, value.name) ? Some{Any}(getglobal(value.mod, value.name)) : Computed(Any, false)
+    value isa GlobalRef && return isconst(value.mod, value.name) ?
+           Some{Any}(getglobal(value.mod, value.name)) : Computed(Any, false)
     value isa Expr || return Some{Any}(value)
     value.head === :call || return Computed(Any, false)
     callee, arguments... = value.args
@@ -255,11 +291,15 @@ end
 Meaning of call of constant `callee` on argument meanings `parts` in method of function type `own`: module property,
 default RNG, tuple of arguments, or `Wrapped` call of own function, with splatted tuples spread; else `Computed`.
 """
-function call_meaning(@nospecialize(callee::Any), parts::AbstractVector{Any}, own::Type)::Any
+function call_meaning(
+    @nospecialize(callee::Any), parts::AbstractVector{Any}, own::Type
+)::Any
     if callee === Base.getproperty
-        (length(parts) == 2 && all(part -> part isa Some, parts)) || return Computed(Any, false)
+        (length(parts) == 2 && all(part -> part isa Some, parts)) ||
+            return Computed(Any, false)
         holder, name = map(something, parts)
-        return holder isa Module && name isa Symbol && isconst(holder, name) ? Some{Any}(getglobal(holder, name)) : Computed(Any, false)
+        return holder isa Module && name isa Symbol && isconst(holder, name) ?
+               Some{Any}(getglobal(holder, name)) : Computed(Any, false)
     end
     rng = default_rng_type(callee)
     isnothing(rng) || return isempty(parts) ? Computed(rng, true) : Computed(Any, false)
@@ -270,7 +310,8 @@ function call_meaning(@nospecialize(callee::Any), parts::AbstractVector{Any}, ow
     iterator, target, splatted... = parts
     iterator isa Some || return Computed(Any, false)
     target isa Some || return Computed(Any, false)
-    (something(iterator) === Base.iterate && something(target) isa own) || return Computed(Any, false)
+    (something(iterator) === Base.iterate && something(target) isa own) ||
+        return Computed(Any, false)
     arguments = Passed[]
     for part in splatted
         if part isa Vector{Passed}
@@ -278,7 +319,12 @@ function call_meaning(@nospecialize(callee::Any), parts::AbstractVector{Any}, ow
         elseif part isa Forwarded
             push!(arguments, Forwarded(part.slot, true))
         elseif part isa Some && something(part) isa Tuple
-            append!(arguments, Passed[Computed(Core.Typeof(element), false) for element in something(part)])
+            append!(
+                arguments,
+                Passed[
+                    Computed(Core.Typeof(element), false) for element in something(part)
+                ],
+            )
         else
             push!(arguments, Computed(Vararg{Any}, false))
         end
@@ -291,7 +337,7 @@ Call of own function that body of `method` returns, as in `f(x) = f(default_rng(
 default positional argument: each earlier statement computes argument of that call (`reads_all_before`). `nothing` for
 other body.
 """
-function wrapped_call(method::Method)::Union{Nothing, Wrapped}
+function wrapped_call(method::Method)::Union{Nothing,Wrapped}
     (Base.hasgenerator(method) || isnothing(method.source)) && return nothing
     source = Base.uncompressed_ast(method)
     code = source.code
@@ -310,11 +356,14 @@ function wrapped_call(method::Method)::Union{Nothing, Wrapped}
     call = last(meanings)
     call isa Wrapped || return nothing
     # Lowered body reads local slot only after statement that assigns it, which call does not read.
-    return all(argument -> argument isa Computed || argument.slot <= method.nargs, call.arguments) ? call : nothing
+    return all(
+        argument -> argument isa Computed || argument.slot <= method.nargs, call.arguments
+    ) ? call : nothing
 end
 
 """Whether `argument` of wrapped call passes values of open count: splatted argument of method, or splatted value."""
-splatted(argument::Passed)::Bool = argument isa Forwarded ? argument.splat : argument.type isa Core.TypeofVararg
+splatted(argument::Passed)::Bool =
+    argument isa Forwarded ? argument.splat : argument.type isa Core.TypeofVararg
 
 """
 Types that splat of value of declared `type` passes: element types of tuple, else any count of any type. Rule runs no
@@ -322,7 +371,8 @@ Types that splat of value of declared `type` passes: element types of tuple, els
 """
 function splat_types(@nospecialize(type::Any))::Vector{Any}
     unwrapped = Base.unwrap_unionall(type)
-    return unwrapped isa DataType && unwrapped <: Tuple ? collect(Any, unwrapped.parameters) : Any[Vararg{Any}]
+    return unwrapped isa DataType && unwrapped <: Tuple ?
+           collect(Any, unwrapped.parameters) : Any[Vararg{Any}]
 end
 
 """
@@ -351,9 +401,21 @@ function forwarded_types(method::Method, call::Wrapped)::Type
     # Tuple type takes `Vararg` only last.
     open = findfirst(type -> type isa Core.TypeofVararg, types)
     if !isnothing(open) && open < length(types)
-        types = Any[first(types, open - 1); Vararg{Union{(Base.unwrapva(type) for type in Iterators.drop(types, open - 1))...}}]
+        types = Any[
+            first(types, open - 1);
+            Vararg{
+                Union{(Base.unwrapva(type) for type in Iterators.drop(types, open - 1))...}
+            }
+        ]
     end
-    return Base.rewrap_unionall(foldl((wrapped, tuple) -> Base.rewrap_unionall(wrapped, tuple), tuples; init = Tuple{types...}), method.sig)
+    return Base.rewrap_unionall(
+        foldl(
+            (wrapped, tuple) -> Base.rewrap_unionall(wrapped, tuple),
+            tuples;
+            init=Tuple{types...},
+        ),
+        method.sig,
+    )
 end
 
 """
@@ -369,7 +431,9 @@ function wraps_rng(method::Method, world::UInt)::Bool
     positions = findall(argument -> argument isa Computed, first(call.arguments, fixed))
     reached = matching_methods(forwarded_types(method, call), world)
     isempty(reached) && return false
-    takers = filter(position -> all(other -> takes_every_rng(other, position), reached), positions)
+    takers = filter(
+        position -> all(other -> takes_every_rng(other, position), reached), positions
+    )
     rngs = findall(argument -> argument isa Computed && argument.rng, call.arguments)
     return !isempty(takers) && issubset(rngs, takers)
 end
@@ -379,7 +443,14 @@ Argument types of `method` from its signature `parameters` (callee first), witho
 after callee); `0` drops none.
 """
 kept_arguments(method::Method, parameters::Core.SimpleVector, position::Integer)::Type =
-    Base.rewrap_unionall(Tuple{(parameters[index] for index in 2:length(parameters) if index != position + 1)...}, method.sig)
+    Base.rewrap_unionall(
+        Tuple{
+            (
+                parameters[index] for index in 2:length(parameters) if index != position + 1
+            )...,
+        },
+        method.sig,
+    )
 
 """
 Whether caller of `method` can pass RNG instead: `method` takes no RNG argument, and takes RNG keyword (`rng_keyword`),
@@ -387,7 +458,9 @@ wraps own function that takes any RNG where caller can pass one (`wraps_rng`), o
 `methods` draws from its RNG argument (`draws_from`) and, without it, accepts every call of `method`. `nothing` in place
 of RNG argument counts as no argument. Keyword bodies and wrapped methods come from package `world`.
 """
-function chooses_rng(method::Method, methods::AbstractVector{MethodEffects}, world::UInt)::Bool
+function chooses_rng(
+    method::Method, methods::AbstractVector{MethodEffects}, world::UInt
+)::Bool
     isempty(rng_positions(method)) || return false
     (rng_keyword(method, false, world) || wraps_rng(method, world)) && return true
     parameters = tuple_parameters(method.sig)
@@ -396,15 +469,22 @@ function chooses_rng(method::Method, methods::AbstractVector{MethodEffects}, wor
         others = tuple_parameters(sibling.sig)
         others[1] == parameters[1] || continue
         for position in rng_positions(sibling)
-            own = length(others) == length(parameters) && parameters[position + 1] === Nothing ? position : 0
-            kept_arguments(method, parameters, own) <: kept_arguments(sibling, others, position) && draws_from(other.reads, position) && return true
+            own =
+                length(others) == length(parameters) &&
+                parameters[position + 1] === Nothing ? position : 0
+            kept_arguments(method, parameters, own) <:
+            kept_arguments(sibling, others, position) &&
+                draws_from(other.reads, position) &&
+                return true
         end
     end
     return false
 end
 
 """Package methods call at `cause` of `method` reaches; none when call reaches other callee too."""
-function package_callees(method::MethodEffects, cause::Span, modules::AbstractVector{Module})::Vector{Method}
+function package_callees(
+    method::MethodEffects, cause::Span, modules::AbstractVector{Module}
+)::Vector{Method}
     found = Method[]
     for call in method.calls
         call.span == cause || continue
@@ -424,14 +504,22 @@ end
 Reads of `method` that take hidden input, certain read first: default RNG caller cannot replace (`chooses_rng`), or
 global memory other method writes (`writer`) and method itself does not. RNG choice reads package `world`.
 """
-function hidden_reads(method::MethodEffects, written::Writes, effects::EffectsFacts, modules::AbstractVector{Module}, world::UInt)::Vector{Hidden}
+function hidden_reads(
+    method::MethodEffects,
+    written::Writes,
+    effects::EffectsFacts,
+    modules::AbstractVector{Module},
+    world::UInt,
+)::Vector{Hidden}
     found, chooses = Hidden[], nothing
-    for access in sort(method.reads; by = access -> access.confidence)
+    for access in sort(method.reads; by=access -> access.confidence)
         read = input(access, modules)
         if read isa Symbol
-            isnothing(chooses) && (chooses = chooses_rng(method.site.method, effects.methods, world))
+            isnothing(chooses) &&
+                (chooses = chooses_rng(method.site.method, effects.methods, world))
             chooses || push!(found, Hidden((read, access, nothing)))
-        elseif read isa GlobalRef && all(write -> isnothing(overlap(access, write)), method.writes)
+        elseif read isa GlobalRef &&
+            all(write -> isnothing(overlap(access, write)), method.writes)
             match = writer(written, access)
             isnothing(match) || push!(found, Hidden((read, access, match)))
         end
@@ -444,11 +532,21 @@ Whether package callees of hidden read `entry` of `method` take same input (`hid
 every package method its draws go through (`Access.through`), closures and library calls between included. Global:
 callee at cause of read. Draw in other package goes through no package method: its caller cannot know that code.
 """
-function reported_below(method::MethodEffects, entry::Hidden, hides::AbstractDict{Method, <:AbstractSet{Union{Symbol, GlobalRef}}}, signatures::AbstractDict{String, Method}, modules::AbstractVector{Module})::Bool
+function reported_below(
+    method::MethodEffects,
+    entry::Hidden,
+    hides::AbstractDict{Method,<:AbstractSet{Union{Symbol,GlobalRef}}},
+    signatures::AbstractDict{String,Method},
+    modules::AbstractVector{Module},
+)::Bool
     read, access = entry.input, entry.access
     reports(callee::Method)::Bool = haskey(hides, callee) && read in hides[callee]
     read isa Symbol || return any(reports, package_callees(method, access.cause, modules))
-    return !isempty(access.through) && all(signature -> haskey(signatures, string(signature)) && reports(signatures[string(signature)]), access.through)
+    return !isempty(access.through) && all(
+        signature ->
+            haskey(signatures, string(signature)) && reports(signatures[string(signature)]),
+        access.through,
+    )
 end
 
 """Findings for each package method that reads default RNG or package state, one per input; certain read first."""
@@ -456,24 +554,37 @@ function findings(facts::FactSet)::Vector{Finding}
     effects, package = facts.effects, facts.package
     modules, found = package.modules, Finding[]
     written = writers(effects, modules)
-    reads = [hidden_reads(method, written, effects, modules, package.world) for method in effects.methods]
+    reads = [
+        hidden_reads(method, written, effects, modules, package.world) for
+        method in effects.methods
+    ]
     # Callee that reads same hidden input reports it. Stored records rebuild signatures, so text finds their method.
-    hides = IdDict{Method, Set{Union{Symbol, GlobalRef}}}()
-    signatures = Dict(string(known.site.method.sig) => known.site.method for known in [effects.methods; effects.keyword_bodies])
+    hides = IdDict{Method,Set{Union{Symbol,GlobalRef}}}()
+    signatures = Dict(
+        string(known.site.method.sig) => known.site.method for
+        known in [effects.methods; effects.keyword_bodies]
+    )
     for (method, entries) in zip(effects.methods, reads), entry in entries
-        push!(get!(Set{Union{Symbol, GlobalRef}}, hides, method.site.method), entry.input)
+        push!(get!(Set{Union{Symbol,GlobalRef}}, hides, method.site.method), entry.input)
     end
     # Keyword body reports nothing itself: it takes input on behalf of its method only when its callee reports read.
     for body in effects.keyword_bodies
         entries = hidden_reads(body, written, effects, modules, package.world)
-        hides[body.site.method] = Set{Union{Symbol, GlobalRef}}(entry.input for entry in entries if reported_below(body, entry, hides, signatures, modules))
+        hides[body.site.method] = Set{Union{Symbol,GlobalRef}}(
+            entry.input for
+            entry in entries if reported_below(body, entry, hides, signatures, modules)
+        )
     end
     for (method, entries) in zip(effects.methods, reads)
-        kept = Dict{Union{Symbol, GlobalRef}, Hidden}()
+        kept = Dict{Union{Symbol,GlobalRef},Hidden}()
         for entry in entries
-            haskey(kept, entry.input) || reported_below(method, entry, hides, signatures, modules) || (kept[entry.input] = entry)
+            haskey(kept, entry.input) ||
+                reported_below(method, entry, hides, signatures, modules) ||
+                (kept[entry.input] = entry)
         end
-        for entry in sort!(collect(values(kept)); by = entry -> (entry.access.cause.first_byte, string(entry.input)))
+        entries = collect(values(kept))
+        sort!(entries; by=entry -> (entry.access.cause.first_byte, string(entry.input)))
+        for entry in entries
             push!(found, input_finding(method, entry))
         end
     end
@@ -485,25 +596,49 @@ function input_finding(method::MethodEffects, entry::Hidden)::Finding
     read, access, match = entry.input, entry.access, entry.match
     if read === :default_rng
         takes = !isempty(rng_positions(method.site.method))
-        own = Label(method.site.span, takes ? "takes RNG argument but draws without it" : "takes no RNG argument")
-        fix = takes ? "pass RNG argument to each draw" : "take `rng::AbstractRNG` argument and pass it to each draw"
+        own = Label(
+            method.site.span,
+            takes ? "takes RNG argument but draws without it" : "takes no RNG argument",
+        )
+        fix =
+            takes ? "pass RNG argument to each draw" :
+            "take `rng::AbstractRNG` argument and pass it to each draw"
         site = access.site
         # Dependency line draws itself: package passes RNG only where dependency offers it, and offer is unproven.
         if !isnothing(site)
-            fix = site.offered ? "$fix; report upstream if dependency still draws default RNG" : "dependency draws without RNG; report upstream or allow with reason"
+            fix =
+                site.offered ?
+                "$fix; report upstream if dependency still draws default RNG" :
+                "dependency draws without RNG; report upstream or allow with reason"
         end
         return Finding(
-            NAME, :rng, access.confidence, "method draws from default RNG", Label(access.cause, "reads default RNG"),
-            isnothing(site) ? [own] : [own, Label(site.span, "dependency draws without RNG")],
-            "caller cannot seed draws or pass own RNG", manual_fix(fix),
+            NAME,
+            :rng,
+            access.confidence,
+            "method draws from default RNG",
+            Label(access.cause, "reads default RNG"),
+            isnothing(site) ? [own] :
+            [own, Label(site.span, "dependency draws without RNG")],
+            "caller cannot seed draws or pass own RNG",
+            manual_fix(fix),
         )
     end
     writing, write, certainty = something(match)
     text = place_text(method.site.method, access.place)
     return Finding(
-        NAME, :global, max(access.confidence, certainty), "method reads `$text`, which other method writes", Label(access.cause, "reads `$text`"),
-        [Label(writing.site.span, "writes `$(place_text(writing.site.method, write.place))`")],
-        "result depends on state caller cannot see; caller that changes it affects every other caller", manual_fix("pass state as argument"),
+        NAME,
+        :global,
+        max(access.confidence, certainty),
+        "method reads `$text`, which other method writes",
+        Label(access.cause, "reads `$text`"),
+        [
+            Label(
+                writing.site.span,
+                "writes `$(place_text(writing.site.method, write.place))`",
+            ),
+        ],
+        "result depends on state caller cannot see; caller that changes it affects every other caller",
+        manual_fix("pass state as argument"),
     )
 end
 

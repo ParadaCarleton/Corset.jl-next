@@ -32,8 +32,9 @@ using ...Facts
 const NAME = Symbol("implicit-import")
 
 """`using` statement of `file` that holds `target`, and its module path node that holds it."""
-function statement_path(file::SyntaxFile, target::Span)::Tuple{SyntaxNode, SyntaxNode}
-    holds(node::SyntaxNode) = span(file, node).first_byte <= target.first_byte <= span(file, node).last_byte
+function statement_path(file::SyntaxFile, target::Span)::Tuple{SyntaxNode,SyntaxNode}
+    holds(node::SyntaxNode) =
+        span(file, node).first_byte <= target.first_byte <= span(file, node).last_byte
     statement = only(filter(holds, forms(file, "using")))
     return statement, only(filter(holds, children_of(statement)))
 end
@@ -44,12 +45,22 @@ function implicit_finding(file::SyntaxFile, imported::BareUsing)::Finding
     module_path = source(file, path)
     replacement = "using $module_path: $(join([nameof(imported.exporter); imported.names], ", "))"
     single = length(children_of(statement)) == 1
-    fix = single ? replace_fix(file, statement, replacement, Tier.likely) : manual_fix("move `$module_path` to own statement: `$replacement`")
+    fix =
+        single ? replace_fix(file, statement, replacement, Tier.likely) :
+        manual_fix("move `$module_path` to own statement: `$replacement`")
     used = length(imported.names)
-    message = used == 0 ? "bare `using $module_path` brings no used name" : "bare `using $module_path` brings $used used $(used == 1 ? "name" : "names") implicitly"
+    message =
+        used == 0 ? "bare `using $module_path` brings no used name" :
+        "bare `using $module_path` brings $used used $(used == 1 ? "name" : "names") implicitly"
     return Finding(
-        NAME, :implicit_import, Confidence.definite, message, Label(span(file, path), "brings every name `$module_path` exports"),
-        [Label(use, "uses `$name`") for (name, use) in imported.uses], "reader cannot tell where name comes from, and new export can clash", fix,
+        NAME,
+        :implicit_import,
+        Confidence.definite,
+        message,
+        Label(span(file, path), "brings every name `$module_path` exports"),
+        [Label(use, "uses `$name`") for (name, use) in imported.uses],
+        "reader cannot tell where name comes from, and new export can clash",
+        fix,
     )
 end
 
@@ -57,7 +68,10 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     files = Dict(file.path => file for file in facts.files)
-    return [implicit_finding(files[imported.statement.file], imported) for imported in external.bare_usings]
+    return [
+        implicit_finding(files[imported.statement.file], imported) for
+        imported in external.bare_usings
+    ]
 end
 
 const ENTRY = RuleEntry(NAME, Group.composability, [65], Stage.external, findings)

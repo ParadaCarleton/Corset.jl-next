@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Methods with own function or own argument type."""
 module PiracyNegative
 

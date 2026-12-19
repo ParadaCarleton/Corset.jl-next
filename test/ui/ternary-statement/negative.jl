@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 sign_label(x) = x > 0 ? "positive" : "negative"
 
 function pick(flag, a, b)

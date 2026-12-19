@@ -46,16 +46,30 @@ is_env(node::SyntaxNode)::Bool = base_name(node) == "ENV"
 function mutates_env(node::SyntaxNode)::Bool
     parts = children_of(node)
     call_head(node) in MUTATORS && length(parts) >= 2 || return false
-    return is_env(parts[2]) || (call_head(node) == "get!" && length(parts) >= 3 && is_env(parts[3]))
+    return is_env(parts[2]) ||
+           (call_head(node) == "get!" && length(parts) >= 3 && is_env(parts[3]))
 end
 
 """Finding at `node` of `kind` with `message`; `cd` and environment writes differ in reason and fix."""
-function state_finding(file::SyntaxFile, node::SyntaxNode, kind::Symbol, message::String)::Finding
+function state_finding(
+    file::SyntaxFile, node::SyntaxNode, kind::Symbol, message::String
+)::Finding
     return finding(
-        NAME, file, node; kind, confidence = Confidence.definite, message,
-        label = kind == :working_directory ? "process-wide working directory" : "process-wide environment",
-        why = kind == :working_directory ? "relative paths in other tasks resolve against changed directory" : ENV_WHY,
-        fix = manual_fix(kind == :working_directory ? "pass directory to subprocess with `Cmd(cmd; dir = path)`; build paths with `joinpath`" : ENV_FIX),
+        NAME,
+        file,
+        node;
+        kind,
+        confidence=Confidence.definite,
+        message,
+        label=kind == :working_directory ? "process-wide working directory" :
+              "process-wide environment",
+        why=kind == :working_directory ?
+            "relative paths in other tasks resolve against changed directory" : ENV_WHY,
+        fix=manual_fix(
+            kind == :working_directory ?
+            "pass directory to subprocess with `Cmd(cmd; dir = path)`; build paths with `joinpath`" :
+            ENV_FIX,
+        ),
     )
 end
 
@@ -67,16 +81,48 @@ function findings(facts::FactSet)::Vector{Finding}
         for node in [forms(file, "="); forms(file, "op=")]
             target = children_of(node)[1]
             kind_name(target) == "ref" && is_env(children_of(target)[1]) || continue
-            push!(found, state_finding(file, node, :env_write, "assignment to `$(source(file, target))` changes environment of whole process"))
+            push!(
+                found,
+                state_finding(
+                    file,
+                    node,
+                    :env_write,
+                    "assignment to `$(source(file, target))` changes environment of whole process",
+                ),
+            )
         end
         for node in forms(file, "call")
             head = call_head(node)
-            mutates_env(node) && push!(found, state_finding(file, node, :env_write, "`$head` on `ENV` changes environment of whole process"))
-            head == "withenv" && push!(found, state_finding(file, node, :withenv, "`withenv` changes environment of whole process"))
-            head == "cd" && push!(found, state_finding(file, node, :working_directory, "`cd` changes working directory of whole process"))
+            mutates_env(node) && push!(
+                found,
+                state_finding(
+                    file,
+                    node,
+                    :env_write,
+                    "`$head` on `ENV` changes environment of whole process",
+                ),
+            )
+            head == "withenv" && push!(
+                found,
+                state_finding(
+                    file,
+                    node,
+                    :withenv,
+                    "`withenv` changes environment of whole process",
+                ),
+            )
+            head == "cd" && push!(
+                found,
+                state_finding(
+                    file,
+                    node,
+                    :working_directory,
+                    "`cd` changes working directory of whole process",
+                ),
+            )
         end
     end
-    return sort!(found; by = finding -> finding.primary.span.first_byte)
+    return sort!(found; by=finding -> finding.primary.span.first_byte)
 end
 
 const ENTRY = RuleEntry(NAME, Group.composability, [101], Stage.syntax, findings)

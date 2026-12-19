@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module Shapes
 module Shapes
 area(r) = π * r^2

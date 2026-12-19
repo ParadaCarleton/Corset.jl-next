@@ -1,5 +1,5 @@
 # ==> src/UnusedImportPositive.jl
-# runic: off
+#! format: off
 """Imports with names module never uses."""
 module UnusedImportPositive
 
@@ -22,5 +22,5 @@ end
 
 end
 # ==> src/geometry.jl
-# runic: off
+#! format: off
 scale(vector::Vector{Float64}) = 2 .* vector

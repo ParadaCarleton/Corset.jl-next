@@ -33,7 +33,8 @@ const NAME = Symbol("orphan-task")
 const SPAWNING = Set(["@spawn", "@async"])
 
 """Whether `node` sits inside `@sync`, which waits for tasks started in its body."""
-synced(node::SyntaxNode)::Bool = any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
+synced(node::SyntaxNode)::Bool =
+    any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
 
 """Findings for task-starting macros whose task is discarded outside `@sync`."""
 function findings(facts::FactSet)::Vector{Finding}
@@ -41,12 +42,20 @@ function findings(facts::FactSet)::Vector{Finding}
     for file in facts.files, call in forms(file, "macrocall")
         base_macro(call) in SPAWNING && discarded(call) && !synced(call) || continue
         push!(
-            found, finding(
-                NAME, file, call; kind = :discarded_task, confidence = Confidence.definite,
-                message = "task from `$(macro_name(file, call))` is never waited", label = "task discarded",
-                why = "exception inside task is stored in task; nobody reads it, so failure stays silent",
-                fix = manual_fix("keep task and `wait` or `fetch` it, or wrap starts in `@sync`"),
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                call;
+                kind=:discarded_task,
+                confidence=Confidence.definite,
+                message="task from `$(macro_name(file, call))` is never waited",
+                label="task discarded",
+                why="exception inside task is stored in task; nobody reads it, so failure stays silent",
+                fix=manual_fix(
+                    "keep task and `wait` or `fetch` it, or wrap starts in `@sync`"
+                ),
+            ),
         )
     end
     return found

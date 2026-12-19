@@ -1,14 +1,14 @@
 """Effects by origin, whether they cover objects below, and kind at access statement."""
-const OriginAccesses = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}
+const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}
 
 """Targets by holder origin, for one slot kind: memory backing or unknown slot."""
-const OriginHolds = Dict{Origin.Type, Targets}
+const OriginHolds = Dict{Origin.Type,Targets}
 
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
-const Deferred = Tuple{Variant, Vector{Targets}}
+const Deferred = Tuple{Variant,Vector{Targets}}
 
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
-const TraceDependency = Tuple{Origin.Type, Union{Nothing, Step.Type}, Bool}
+const TraceDependency = Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}
 
 """Maximum dependency memberships indexed by one flow."""
 const TRACE_MEMBERSHIP_LIMIT = 10_000
@@ -41,32 +41,32 @@ variants each call statement resolves in settled round (`resolve!`).
 """
 mutable struct Flow
     const ir::CC.IRCode
-    const outcomes::Vector{Union{Nothing, Outcome.Type}}
+    const outcomes::Vector{Union{Nothing,Outcome.Type}}
     const message::Vector{Bool}
-    const primitives::Vector{Union{Nothing, Primitive}}
+    const primitives::Vector{Union{Nothing,Primitive}}
     const values::Vector{Targets}
     const derived::Vector{Sources}
     const statics::Vector{Sources}
     const arguments::Vector{Targets}
-    const heap::Dict{Origin.Type, Dict{Step.Type, Targets}}
+    const heap::Dict{Origin.Type,Dict{Step.Type,Targets}}
     const backing::OriginHolds
     const spread::OriginHolds
-    const bound::Dict{GlobalRef, Targets}
+    const bound::Dict{GlobalRef,Targets}
     const result::Targets
     const writes::OriginAccesses
     const reads::OriginAccesses
-    const callbacks::Dict{Int, Vector{Deferred}}
-    const referent::IdDict{Any, Bool}
+    const callbacks::Dict{Int,Vector{Deferred}}
+    const referent::IdDict{Any,Bool}
     const flush::Bool
     const record::Bool
     const scheduler::Bool
-    const call_kinds::Dict{Int, Set{EffectKind.T}}
+    const call_kinds::Dict{Int,Set{EffectKind.T}}
     const draws::BitSet
-    const resolved::Dict{Int, Vector{Variant}}
-    const follows::Dict{Tuple{Origin.Type, Step.Type}, Follow}
-    const below::Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}
-    const dependents::Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}
-    const coarse::Set{Tuple{Origin.Type, Step.Type}}
+    const resolved::Dict{Int,Vector{Variant}}
+    const follows::Dict{Tuple{Origin.Type,Step.Type},Follow}
+    const below::Dict{Tuple{Place.Type,Step.Type},Union{Nothing,Place.Type}}
+    const dependents::Dict{TraceDependency,Set{Tuple{Origin.Type,Step.Type}}}
+    const coarse::Set{Tuple{Origin.Type,Step.Type}}
     const caught::BitSet
     memberships::Int
     generation::Int
@@ -87,23 +87,79 @@ whose own code stand-ins cut; `statics` holds sources of each static parameter (
 kinds of each call; `scheduler` marks scheduler instance (`Flow`). Rounds stop once `work` passes `limit` (`over_budget`).
 `caught`: statements inside `try` that catches, so callee throw there need not end instance.
 """
-function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outcome.Type}}, message::AbstractVector{Bool}, flush::Bool, cut::Bool, statics::AbstractVector{Sources}, record::Bool, scheduler::Bool, limit::Integer)::Flow
+function start_flow(
+    ir::CC.IRCode,
+    outcomes::AbstractVector{Union{Nothing,Outcome.Type}},
+    message::AbstractVector{Bool},
+    flush::Bool,
+    cut::Bool,
+    statics::AbstractVector{Sources},
+    record::Bool,
+    scheduler::Bool,
+    limit::Integer,
+)::Flow
     Base.require_one_based_indexing(outcomes)
-    referent = IdDict{Any, Bool}()
+    referent = IdDict{Any,Bool}()
     arguments = [
-        referent!(referent, CC.widenconst(type)) ? Targets(Origin.Caller(Place.At(Root.Parameter(position), NO_STEPS)) => NO_DOUBT) : Targets()
-            for (position, type) in enumerate(ir.argtypes)
+        referent!(referent, CC.widenconst(type)) ?
+        Targets(Origin.Caller(Place.At(Root.Parameter(position), NO_STEPS)) => NO_DOUBT) :
+        Targets() for (position, type) in enumerate(ir.argtypes)
     ]
-    heap = Dict{Origin.Type, Dict{Step.Type, Targets}}()
-    callbacks = Dict{Int, Vector{Deferred}}()
-    primitives = Union{Nothing, Primitive}[statement_primitive(ir, index, outcomes[index]) for index in 1:length(ir.stmts)]
+    heap = Dict{Origin.Type,Dict{Step.Type,Targets}}()
+    callbacks = Dict{Int,Vector{Deferred}}()
+    primitives = Union{Nothing,Primitive}[
+        statement_primitive(ir, index, outcomes[index]) for index in 1:length(ir.stmts)
+    ]
     handlers = CC.compute_trycatch(ir)
-    caught = BitSet(index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0)
-    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), caught, 0, 0, false, false, false, false, cut, limit, 0, 0)
+    caught = BitSet(
+        index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0
+    )
+    return Flow(
+        ir,
+        outcomes,
+        message,
+        primitives,
+        [Targets() for _ in 1:length(ir.stmts)],
+        zeros(Sources, length(ir.stmts)),
+        statics,
+        arguments,
+        heap,
+        OriginHolds(),
+        OriginHolds(),
+        Dict{GlobalRef,Targets}(),
+        Targets(),
+        OriginAccesses(),
+        OriginAccesses(),
+        callbacks,
+        referent,
+        flush,
+        record,
+        scheduler,
+        Dict{Int,Set{EffectKind.T}}(),
+        BitSet(),
+        Dict{Int,Vector{Variant}}(),
+        Dict{Tuple{Origin.Type,Step.Type},Follow}(),
+        Dict{Tuple{Place.Type,Step.Type},Union{Nothing,Place.Type}}(),
+        Dict{TraceDependency,Set{Tuple{Origin.Type,Step.Type}}}(),
+        Set{Tuple{Origin.Type,Step.Type}}(),
+        caught,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        cut,
+        limit,
+        0,
+        0,
+    )
 end
 
 """Release balance primitive of statement `index` of `ir` with call `outcome`: dispatched call only (`primitive`)."""
-function statement_primitive(ir::CC.IRCode, index::Integer, outcome::Union{Nothing, Outcome.Type})::Union{Nothing, Primitive}
+function statement_primitive(
+    ir::CC.IRCode, index::Integer, outcome::Union{Nothing,Outcome.Type}
+)::Union{Nothing,Primitive}
     isnothing(outcome) && return nothing
     return @match something(outcome) begin
         Outcome.Dispatch(_, operands) => primitive(ir, operands, ir.stmts[index][:type])
@@ -117,7 +173,7 @@ Solve state of one variant: its summary once library cache or solve gives one, w
 never table that holds them.
 """
 mutable struct Slot
-    summary::Union{Nothing, Summary}
+    summary::Union{Nothing,Summary}
     over_budget::Bool
     solved::Bool
 end
@@ -126,7 +182,7 @@ end
 Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-function held_summary(slots::AbstractDict{Variant, Slot}, variant::Variant)::Summary
+function held_summary(slots::AbstractDict{Variant,Slot}, variant::Variant)::Summary
     summary = slots[variant].summary
     isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
     return something(summary)
@@ -138,7 +194,7 @@ variant (`Slot`); and variants whose summaries solve read, so call cycle reruns 
 """
 struct Callees
     variants::Vector{Vector{Variant}}
-    slots::Dict{Variant, Slot}
+    slots::Dict{Variant,Slot}
     read::Set{Variant}
 end
 
@@ -167,7 +223,8 @@ function union_targets(parts::Any)::Targets
 end
 
 """Targets of `targets` with each doubt raised to at least `doubt`."""
-raised(targets::Targets, doubt::Doubt)::Targets = Targets(origin => most(flag, doubt) for (origin, flag) in targets)
+raised(targets::Targets, doubt::Doubt)::Targets =
+    Targets(origin => most(flag, doubt) for (origin, flag) in targets)
 
 """
 Unknown object with chain `doubt`: `code` from open call; none for current task and for outside node of callee. Steps
@@ -186,7 +243,7 @@ end
 Join `source` into `target`, each doubt raised to at least `doubt`; mark `flow` changed when `target` changes. Return
 whether `target` changed.
 """
-function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt = NO_DOUBT)::Bool
+function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt=NO_DOUBT)::Bool
     flow.work += length(source)
     grew = false
     for (origin, flag) in source
@@ -197,7 +254,7 @@ function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt = NO_D
 end
 
 """Targets stored under `key` of `table`, created empty on first use."""
-function slot!(table::AbstractDict{K, Targets}, key::K)::Targets where {K}
+function slot!(table::AbstractDict{K,Targets}, key::K)::Targets where {K}
     return get!(Targets, table, key)
 end
 
@@ -210,7 +267,9 @@ function add_all!(found::Targets, source::Targets, doubt::Doubt)::Nothing
 end
 
 """Add targets stored under `key` of `table`, as `add_all!` adds `source`; absent key adds none."""
-function add_all!(found::Targets, table::AbstractDict{K, Targets}, key::K, doubt::Doubt)::Nothing where {K}
+function add_all!(
+    found::Targets, table::AbstractDict{K,Targets}, key::K, doubt::Doubt
+)::Nothing where {K}
     source = get(table, key, nothing)
     isnothing(source) || add_all!(found, source, doubt)
     return nothing
@@ -239,7 +298,9 @@ function beneath(flow::Flow, objects::Targets)::Targets
         origin = pop!(pending)
         foreach_content(flow, origin) do targets
             for (target, doubt) in targets
-                add!(found, target, most(doubt, found[origin])) && fresh_origin(target) && push!(pending, target)
+                add!(found, target, most(doubt, found[origin])) &&
+                    fresh_origin(target) &&
+                    push!(pending, target)
             end
         end
     end
@@ -247,10 +308,13 @@ function beneath(flow::Flow, objects::Targets)::Targets
 end
 
 """Whether `flow` value of `type` can point to object."""
-points!(flow::Flow, @nospecialize(type::Any))::Bool = referent!(flow.referent, CC.widenconst(type))
+points!(flow::Flow, @nospecialize(type::Any))::Bool =
+    referent!(flow.referent, CC.widenconst(type))
 
 """Whether global `binding` is constant null pointer (`C_NULL`): pointer into no object."""
-null_pointer(binding::GlobalRef)::Bool = isconst(binding) && (pointer = getglobal(binding.mod, binding.name); pointer isa Ptr && pointer == C_NULL)
+null_pointer(binding::GlobalRef)::Bool =
+    isconst(binding) &&
+    (pointer=getglobal(binding.mod, binding.name); pointer isa Ptr && pointer == C_NULL)
 
 """Targets of global `binding`: object caller sees there, and objects instance binds to it. Null pointer has none."""
 function global_targets(flow::Flow, binding::GlobalRef)::Targets
@@ -281,15 +345,20 @@ type holds no object (`Int` of `push!(v, xs...)`) has none.
 function operand_targets!(flow::Flow, operand::Operand.Type)::Targets
     return @match operand begin
         Operand.Value(value) => value_targets!(flow, value)
-        Operand.Part(value, position) => points!(flow, operand_type(flow.ir, operand)) ? load!(flow, value_targets!(flow, value), Step.Position(position)) : Targets()
-        Operand.Rest(value) => points!(flow, operand_type(flow.ir, operand)) ? spread_elements!(flow, value) : Targets()
+        Operand.Part(value, position) =>
+            points!(flow, operand_type(flow.ir, operand)) ?
+            load!(flow, value_targets!(flow, value), Step.Position(position)) : Targets()
+        Operand.Rest(value) =>
+            points!(flow, operand_type(flow.ir, operand)) ? spread_elements!(flow, value) :
+            Targets()
     end
 end
 
 """Targets of every element of spread tuple or array `value`: tuple position is unknown, so any slot (`load_any`)."""
 function spread_elements!(flow::Flow, @nospecialize(value::Any))::Targets
     objects = value_targets!(flow, value)
-    return value_type(flow.ir, value) <: Tuple ? load_any(flow, objects) : load!(flow, objects, Step.Element())
+    return value_type(flow.ir, value) <: Tuple ? load_any(flow, objects) :
+           load!(flow, objects, Step.Element())
 end
 
 """
@@ -298,7 +367,10 @@ of its root. Collapse adds no doubt: object stays below same root (`engine.md`, 
 """
 function extend(ir::CC.IRCode, place::Place.Type, step::Step.Type)::Place.Type
     return @match place begin
-        Place.At(root, steps) => (extended = PlaceSteps(steps, step); exact_path(ir, root, extended) ? Place.At(root, extended) : Place.Deep(root))
+        Place.At(root, steps) => (
+            extended=PlaceSteps(steps, step);
+            exact_path(ir, root, extended) ? Place.At(root, extended) : Place.Deep(root)
+        )
         Place.Deep(root) => place
     end
 end
@@ -309,7 +381,10 @@ Bits field, or field that concrete type lacks (`Union{}`), holds none. `Deep` pl
 """
 function slot_holds_objects!(flow::Flow, place::Place.Type, step::Step.Type)::Bool
     return @match place begin
-        Place.At(root, steps) => (type = foldl(step_type, steps; init = root_type(flow.ir, root)); points!(flow, type) && points!(flow, step_type(type, step)))
+        Place.At(root, steps) => (
+            type=foldl(step_type, steps; init=root_type(flow.ir, root));
+            points!(flow, type) && points!(flow, step_type(type, step))
+        )
         Place.Deep(_) => true
     end
 end
@@ -318,7 +393,13 @@ end
 Caller place one `step` below caller `place` (`extend`), or `nothing` when that slot holds no object
 (`slot_holds_objects!`). Both read declared types only, so flow keeps each answer.
 """
-caller_below!(flow::Flow, place::Place.Type, step::Step.Type)::Union{Nothing, Place.Type} = get!(() -> slot_holds_objects!(flow, place, step) ? extend(flow.ir, place, step) : nothing, flow.below, (place, step))
+caller_below!(flow::Flow, place::Place.Type, step::Step.Type)::Union{Nothing,Place.Type} =
+    get!(
+        () ->
+            slot_holds_objects!(flow, place, step) ? extend(flow.ir, place, step) : nothing,
+        flow.below,
+        (place, step),
+    )
 
 """Abstract steps in a row that path keeps: next one collapses it."""
 const ABSTRACT_STEPS = 2
@@ -354,7 +435,10 @@ function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
         add!(reached, current, chain) || continue
         doubt = reached[current]
         @match current begin
-            Origin.Caller(place) => (below = caller_below!(flow, place, step); isnothing(below) || add!(found, Origin.Caller(below), doubt))
+            Origin.Caller(place) => (
+                below=caller_below!(flow, place, step);
+                isnothing(below) || add!(found, Origin.Caller(below), doubt)
+            )
             Origin.Unknown() => add!(found, current, doubt)
             Origin.Allocation(_) => nothing
         end
@@ -384,7 +468,7 @@ Targets of `step` slot over every origin of `objects`. Reuse traces until a depe
 growth cleared all traces, so the work limit keeps its original behavior.
 """
 function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
-    flow.stale && (flow.generation += 1; flow.stale = false)
+    flow.stale && (flow.generation += 1; flow.stale=false)
     found = Targets()
     for (origin, doubt) in objects
         over_budget(flow) && break
@@ -396,7 +480,10 @@ function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
             flow.memberships += length(followed.dependencies)
             isempty(followed.dependencies) && push!(flow.coarse, key)
             for dependency in followed.dependencies
-                push!(get!(Set{Tuple{Origin.Type, Step.Type}}, flow.dependents, dependency), key)
+                push!(
+                    get!(Set{Tuple{Origin.Type,Step.Type}}, flow.dependents, dependency),
+                    key,
+                )
             end
         elseif followed.generation != flow.generation
             flow.work += followed.work
@@ -414,7 +501,7 @@ end
 function invalidate!(flow::Flow, dependency::TraceDependency)::Nothing
     foreach(key -> delete!(flow.follows, key), flow.coarse)
     empty!(flow.coarse)
-    for key in pop!(flow.dependents, dependency, Set{Tuple{Origin.Type, Step.Type}}())
+    for key in pop!(flow.dependents, dependency, Set{Tuple{Origin.Type,Step.Type}}())
         followed = pop!(flow.follows, key)
         flow.memberships -= length(followed.dependencies)
         for other in followed.dependencies
@@ -440,7 +527,8 @@ function load_any(flow::Flow, objects::Targets)::Targets
         add!(reached, origin, chain) || continue
         doubt = reached[origin]
         @match origin begin
-            Origin.Caller(place) => add!(found, Origin.Caller(Place.Deep(root_of(place))), doubt)
+            Origin.Caller(place) =>
+                add!(found, Origin.Caller(Place.Deep(root_of(place))), doubt)
             Origin.Unknown() => add!(found, origin, doubt)
             Origin.Allocation(_) => nothing
         end
@@ -465,9 +553,17 @@ end
 Record access of `kind` in `table` (writes or reads) on each origin of `objects`. Chain doubt raises effect doubt;
 blind chain gives cause `alias` unless effect is blind already.
 """
-function access!(table::OriginAccesses, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
+function access!(
+    table::OriginAccesses, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T
+)::Nothing
     for (origin, doubt) in objects
-        reason = level_of(effect.doubt) == Level.blind ? effect.reason : level_of(doubt) == Level.blind ? ALIAS : ""
+        reason = if level_of(effect.doubt) == Level.blind
+            effect.reason
+        elseif level_of(doubt) == Level.blind
+            ALIAS
+        else
+            ""
+        end
         found = Effect(most(effect.doubt, doubt), effect.cause, reason)
         key = (origin, below, kind)
         table[key] = haskey(table, key) ? stronger(table[key], found) : found
@@ -476,7 +572,8 @@ function access!(table::OriginAccesses, objects::Targets, below::Bool, effect::E
 end
 
 """Record statement `index` as draw (`Flow`) when it reads with `kind` default RNG."""
-draw!(flow::Flow, index::Integer, kind::EffectKind.T)::Nothing = (kind == EffectKind.default_rng && push!(flow.draws, index); nothing)
+draw!(flow::Flow, index::Integer, kind::EffectKind.T)::Nothing =
+    (kind == EffectKind.default_rng && push!(flow.draws, index); nothing)
 
 """
 Record write as `access!` on `objects`, when write lands on one of `direct` origins (`y = flag ? a : b; push!(y, 1)`).
@@ -484,28 +581,56 @@ Several origins make write on each at least `possible`: run-time values pick one
 of blind and exact member. Known origins all below one caller root keep write below their common place. Write below
 fresh object lands somewhere below it, maybe on fresh object alone: caller objects inside it get `possible` write.
 """
-function alternative_access!(table::OriginAccesses, direct::Targets, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T)::Nothing
+function alternative_access!(
+    table::OriginAccesses,
+    direct::Targets,
+    objects::Targets,
+    below::Bool,
+    effect::Effect,
+    kind::EffectKind.T,
+)::Nothing
     if length(direct) <= 1
-        inside = below ? Targets(origin => doubt for (origin, doubt) in objects if !haskey(direct, origin)) : Targets()
+        inside =
+            below ?
+            Targets(
+                origin => doubt for (origin, doubt) in objects if !haskey(direct, origin)
+            ) : Targets()
         access!(table, isempty(inside) ? objects : direct, below, effect, kind)
         # Doubt in code already covers choice of target: callee it names picks it.
         maybe = level_of(effect.doubt) == Level.none ? CODE_DOUBT : effect.doubt
         access!(table, inside, below, Effect(maybe, effect.cause, effect.reason), kind)
         return nothing
     end
-    access!(table, objects, below, Effect(most(effect.doubt, CODE_DOUBT), effect.cause, effect.reason), kind)
-    known = [(origin, doubt) for (origin, doubt) in direct if level_of(doubt) != Level.blind]
+    access!(
+        table,
+        objects,
+        below,
+        Effect(most(effect.doubt, CODE_DOUBT), effect.cause, effect.reason),
+        kind,
+    )
+    known = [
+        (origin, doubt) for (origin, doubt) in direct if level_of(doubt) != Level.blind
+    ]
     length(known) <= 1 && return nothing
     common = common_place(first.(known))
     isnothing(common) && return nothing
     # Run-time choice may pick blind origin outside common place: write below it is then `possible` only.
     chains = reduce(most, (doubt for (_, doubt) in known))
-    access!(table, Targets(Origin.Caller(common) => length(known) < length(direct) ? most(chains, CODE_DOUBT) : chains), true, effect, kind)
+    access!(
+        table,
+        Targets(
+            Origin.Caller(common) =>
+                length(known) < length(direct) ? most(chains, CODE_DOUBT) : chains,
+        ),
+        true,
+        effect,
+        kind,
+    )
     return nothing
 end
 
 """Longest place that holds every caller place of `origins` below it; `nothing` when any origin is no caller place or roots differ."""
-function common_place(origins::AbstractVector{Origin.Type})::Union{Nothing, Place.Type}
+function common_place(origins::AbstractVector{Origin.Type})::Union{Nothing,Place.Type}
     places = Place.Type[]
     for origin in origins
         place = @match origin begin
@@ -517,7 +642,9 @@ function common_place(origins::AbstractVector{Origin.Type})::Union{Nothing, Plac
     end
     root = root_of(first(places))
     all(place -> root_of(place) == root, places) || return nothing
-    return Place.At(root, PlaceSteps(reduce(common_steps, (exact_steps(place) for place in places))))
+    return Place.At(
+        root, PlaceSteps(reduce(common_steps, (exact_steps(place) for place in places)))
+    )
 end
 
 """Exact steps of `place`; `Deep` place has none, since its path is past exact steps."""
@@ -527,16 +654,24 @@ exact_steps(place::Place.Type)::Vector{Step.Type} = @match place begin
 end
 
 """Longest common start of step paths `one` and `other`."""
-common_steps(one::AbstractVector{Step.Type}, other::AbstractVector{Step.Type})::Vector{Step.Type} = Step.Type[step for (step, _) in Iterators.takewhile(splat(==), zip(one, other))]
+common_steps(
+    one::AbstractVector{Step.Type}, other::AbstractVector{Step.Type}
+)::Vector{Step.Type} =
+    Step.Type[step for (step, _) in Iterators.takewhile(splat(==), zip(one, other))]
 
 """
 Store `values` into `step` slot of every origin of `objects`; `nothing` step stores into unknown slot. Growth makes
 slot targets `load!` found stale.
 """
-function store!(flow::Flow, objects::Targets, step::Union{Nothing, Step.Type}, values::Targets)::Nothing
+function store!(
+    flow::Flow, objects::Targets, step::Union{Nothing,Step.Type}, values::Targets
+)::Nothing
     for (origin, doubt) in objects
-        target = isnothing(step) ? slot!(flow.spread, origin) : slot!(get!(Dict{Step.Type, Targets}, flow.heap, origin), step)
-        join!(flow, target, values, stored_doubt(origin, doubt)) && invalidate!(flow, (origin, step, false))
+        target =
+            isnothing(step) ? slot!(flow.spread, origin) :
+            slot!(get!(Dict{Step.Type,Targets}, flow.heap, origin), step)
+        join!(flow, target, values, stored_doubt(origin, doubt)) &&
+            invalidate!(flow, (origin, step, false))
     end
     return nothing
 end
@@ -545,12 +680,14 @@ end
 Doubt of targets stored into `origin` reached with `doubt`: at least `code` for unknown object, whose slots merge stores
 into every object outside caller places.
 """
-stored_doubt(origin::Origin.Type, doubt::Doubt)::Doubt = origin == Origin.Unknown() ? most(doubt, CODE_DOUBT) : doubt
+stored_doubt(origin::Origin.Type, doubt::Doubt)::Doubt =
+    origin == Origin.Unknown() ? most(doubt, CODE_DOUBT) : doubt
 
 """Store `values` into memory backing of every origin of `objects`; growth makes slot targets `load!` found stale."""
 function store_backing!(flow::Flow, objects::Targets, values::Targets)::Nothing
     for (origin, doubt) in objects
-        join!(flow, slot!(flow.backing, origin), values, stored_doubt(origin, doubt)) && invalidate!(flow, (origin, nothing, true))
+        join!(flow, slot!(flow.backing, origin), values, stored_doubt(origin, doubt)) &&
+            invalidate!(flow, (origin, nothing, true))
     end
     return nothing
 end
@@ -562,8 +699,11 @@ function bind!(flow::Flow, binding::GlobalRef, values::Targets)::Nothing
 end
 
 """Set targets of statement `index` to include `targets`, raised to `doubt`, when its type can point to object."""
-function assign!(flow::Flow, index::Integer, targets::Targets, doubt::Doubt = NO_DOUBT)::Nothing
-    points!(flow, flow.ir.stmts[index][:type]) && join!(flow, flow.values[index], targets, doubt)
+function assign!(
+    flow::Flow, index::Integer, targets::Targets, doubt::Doubt=NO_DOUBT
+)::Nothing
+    points!(flow, flow.ir.stmts[index][:type]) &&
+        join!(flow, flow.values[index], targets, doubt)
     return nothing
 end
 
@@ -592,41 +732,84 @@ over_budget(flow::Flow)::Bool = flow.work > flow.limit
 
 """Expression heads that move no object: control, scope, metadata and coverage markers."""
 const INERT = (
-    :boundscheck, :pop_exception, :leave, :throw_undef_if_not, :gc_preserve_begin, :gc_preserve_end, :loopinfo, :meta,
-    :inbounds, :code_coverage_effect, :isdefined, :aliasscope, :popaliasscope, :undefcheck, :cfunction,
+    :boundscheck,
+    :pop_exception,
+    :leave,
+    :throw_undef_if_not,
+    :gc_preserve_begin,
+    :gc_preserve_end,
+    :loopinfo,
+    :meta,
+    :inbounds,
+    :code_coverage_effect,
+    :isdefined,
+    :aliasscope,
+    :popaliasscope,
+    :undefcheck,
+    :cfunction,
     :latestworld,
 )
 
 """Transfer statement `index` of `flow` (`engine.md`, Calls)."""
-function statement!(flow::Flow, index::Integer, @nospecialize(statement::Any), callees::Callees)::Nothing
+function statement!(
+    flow::Flow, index::Integer, @nospecialize(statement::Any), callees::Callees
+)::Nothing
     if statement isa Expr
         head = statement.head
         if head in (:call, :foreigncall)
             call!(flow, index, something(flow.outcomes[index]), callees)
         elseif head === :new
-            new!(flow, index, statement.args[1], Operand.Type[Operand.Value(value) for value in statement.args[2:end]])
+            new!(
+                flow,
+                index,
+                statement.args[1],
+                Operand.Type[Operand.Value(value) for value in statement.args[2:end]],
+            )
         elseif head === :splatnew
             type = value_type(flow.ir, statement.args[2])
             if definite_tuple(type)
-                new!(flow, index, statement.args[1], Operand.Type[Operand.Part(statement.args[2], position) for position in 1:fieldcount(type)])
+                new!(
+                    flow,
+                    index,
+                    statement.args[1],
+                    Operand.Type[
+                        Operand.Part(statement.args[2], position) for
+                        position in 1:fieldcount(type)
+                    ],
+                )
             else
                 # Field count unknown: any field may hold any slot of tuple.
                 allocate!(flow, index)
-                store!(flow, flow.values[index], nothing, load_any(flow, value_targets!(flow, statement.args[2])))
+                store!(
+                    flow,
+                    flow.values[index],
+                    nothing,
+                    load_any(flow, value_targets!(flow, statement.args[2])),
+                )
             end
         elseif head === :new_opaque_closure || head === :copyast
             allocate!(flow, index)
-            store!(flow, flow.values[index], nothing, union_targets(value_targets!(flow, value) for value in statement.args))
+            store!(
+                flow,
+                flow.values[index],
+                nothing,
+                union_targets(value_targets!(flow, value) for value in statement.args),
+            )
         elseif head === :the_exception
             assign!(flow, index, unknown(CODE_DOUBT))
         elseif head === :static_parameter
             derive!(flow, index, flow.statics[statement.args[1]::Int])
         elseif !(head in INERT)
-            throw(ArgumentError("effects engine has no transfer for IR statement head `$head`"))
+            throw(
+                ArgumentError(
+                    "effects engine has no transfer for IR statement head `$head`"
+                ),
+            )
         end
     elseif statement isa Core.PhiNode
         for position in eachindex(statement.values)
-            isassigned(statement.values, position) && pass!(flow, index, statement.values[position])
+            isassigned(statement.values, position) &&
+                pass!(flow, index, statement.values[position])
         end
     elseif statement isa Core.PhiCNode
         for upsilon in statement.values
@@ -636,12 +819,26 @@ function statement!(flow::Flow, index::Integer, @nospecialize(statement::Any), c
     elseif statement isa Core.PiNode
         pass!(flow, index, statement.val)
     elseif statement isa Core.ReturnNode
-        isdefined(statement, :val) && join!(flow, flow.result, value_targets!(flow, statement.val))
+        isdefined(statement, :val) &&
+            join!(flow, flow.result, value_targets!(flow, statement.val))
     elseif statement isa GlobalRef
-        isconst(statement) || access!(flow.reads, global_targets(flow, statement), false, definite(index), EffectKind.memory)
+        isconst(statement) || access!(
+            flow.reads,
+            global_targets(flow, statement),
+            false,
+            definite(index),
+            EffectKind.memory,
+        )
         assign!(flow, index, value_targets!(flow, statement))
-    elseif !(statement isa Union{Nothing, Core.GotoNode, Core.GotoIfNot, Core.EnterNode, Core.UpsilonNode})
-        throw(ArgumentError("effects engine has no transfer for IR statement of type `$(typeof(statement))`"))
+    elseif !(
+        statement isa
+        Union{Nothing,Core.GotoNode,Core.GotoIfNot,Core.EnterNode,Core.UpsilonNode}
+    )
+        throw(
+            ArgumentError(
+                "effects engine has no transfer for IR statement of type `$(typeof(statement))`",
+            ),
+        )
     end
     return nothing
 end
@@ -682,7 +879,9 @@ function static_sources(method::Method)::Vector{Sources}
         signature = signature.body
     end
     sources = zeros(Sources, length(variables))
-    for (position, type) in enumerate((signature::DataType).parameters), (at, variable) in enumerate(variables)
+    for (position, type) in enumerate((signature::DataType).parameters),
+        (at, variable) in enumerate(variables)
+
         CC.has_typevar(type, variable) && (sources[at] |= parameter_source(position))
     end
     return sources
@@ -702,7 +901,12 @@ function allocate!(flow::Flow, index::Integer)::Nothing
 end
 
 """Allocation of `%new(type, operands...)` at `index`: each operand goes into its field, memory fields into backing."""
-function new!(flow::Flow, index::Integer, @nospecialize(type_value::Any), operands::AbstractVector{Operand.Type})::Nothing
+function new!(
+    flow::Flow,
+    index::Integer,
+    @nospecialize(type_value::Any),
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     allocate!(flow, index)
     type = CC.instanceof_tfunc(value_lattice(flow.ir, type_value))[1]
     object = flow.values[index]
@@ -722,29 +926,33 @@ end
 Struct type that gives fields of object of `type`: concrete `type`, or body of struct family (`Box{<:Function}`),
 whose members share field names. Named tuple and tuple families name no fixed fields. `nothing` for other type.
 """
-function layout(@nospecialize(type::Any))::Union{Nothing, DataType}
+function layout(@nospecialize(type::Any))::Union{Nothing,DataType}
     isconcretetype(type) && return type
     type isa UnionAll || return nothing
     body = Base.unwrap_unionall(type)
-    return body isa DataType && isstructtype(body) && !(body <: Union{Tuple, NamedTuple}) ? body : nothing
+    return body isa DataType && isstructtype(body) && !(body <: Union{Tuple,NamedTuple}) ?
+           body : nothing
 end
 
 """Whether field `field` of `type` holds memory backing (`GenericMemory` or `GenericMemoryRef`): it adds no path step."""
-function backing_field(@nospecialize(type::Any), field::Union{Symbol, Integer})::Bool
+function backing_field(@nospecialize(type::Any), field::Union{Symbol,Integer})::Bool
     fields = layout(type)
     isnothing(fields) && return false
     fields <: Tuple && return false
     field isa Symbol && !hasfield(fields, field) && return false
     field isa Int && !(1 <= field <= fieldcount(fields)) && return false
     # Field type of family body names its variables; rewrap keeps them bound.
-    return Base.rewrap_unionall(fieldtype(fields, field), type) <: Union{GenericMemory, GenericMemoryRef}
+    return Base.rewrap_unionall(fieldtype(fields, field), type) <:
+           Union{GenericMemory,GenericMemoryRef}
 end
 
 """
 Step for constant field `field` of object of `type`: tuple `Position`, else named `Field` (index becomes name when type
 is concrete). `nothing` for field that is not constant.
 """
-function field_step(@nospecialize(type::Any), @nospecialize(field::Any))::Union{Nothing, Step.Type}
+function field_step(
+    @nospecialize(type::Any), @nospecialize(field::Any)
+)::Union{Nothing,Step.Type}
     if type isa DataType && type <: Tuple
         return field isa Int ? Step.Position(field) : nothing
     end
@@ -752,7 +960,8 @@ function field_step(@nospecialize(type::Any), @nospecialize(field::Any))::Union{
     field isa Int || return nothing
     fields = layout(type)
     isnothing(fields) && return Step.Position(field)
-    return 1 <= field <= fieldcount(fields) ? Step.Field(fieldname(fields, field)) : Step.Position(field)
+    return 1 <= field <= fieldcount(fields) ? Step.Field(fieldname(fields, field)) :
+           Step.Position(field)
 end
 
 """Definite effect starting at statement `index`."""
