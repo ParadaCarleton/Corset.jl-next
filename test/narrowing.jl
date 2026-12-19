@@ -68,8 +68,11 @@ end
         @test isempty(scanned(cases.dynamic, Any, Type))
     end
     @testset "join" begin
-        left, right = Proven(1 => (Int, 3), 2 => (Expr, 4)), Proven(1 => (Float64, 2))
-        @test meet(left, right) == Proven(1 => (Union{Int, Float64}, 2))
+        left = Proven(1 => (type = Int, test = 3), 2 => (type = Expr, test = 4))
+        right = Proven(1 => (type = Float64, test = 2))
+        joined = only(values(meet(left, right)))
+        @test joined.type == Union{Int, Float64}
+        @test joined.test == 2
         left_outcome, right_outcome = Outcome.Proves(left), Outcome.Proves(right)
         @test meet(Outcome.Never(), right_outcome) === right_outcome
         @test meet(left_outcome, Outcome.Never()) === left_outcome

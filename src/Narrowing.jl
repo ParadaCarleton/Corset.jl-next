@@ -32,8 +32,11 @@ struct Loss
     found::Type
 end
 
-"""Variable type that control flow proves, and statement of type test that proves it, by slot."""
-const Proven = Dict{Int, Tuple{Type, Int}}
+"""Type control flow proves and statement of its type test."""
+const Proof = @NamedTuple{type::Type, test::Int}
+
+"""Type proofs by slot."""
+const Proven = Dict{Int, Proof}
 
 """What one value of condition proves: facts it `Proves`, or `Never` when condition never takes that value there."""
 @data Outcome begin
@@ -56,8 +59,10 @@ end
 """Facts both `left` and `right` prove: type joins as union, earlier test stays."""
 function meet(left::Proven, right::Proven)::Proven
     met = Proven()
-    for (slot, (type, test)) in left
-        haskey(right, slot) && (met[slot] = (Union{type, right[slot][1]}, min(test, right[slot][2])))
+    for (slot, proof) in left
+        haskey(right, slot) || continue
+        other = right[slot]
+        met[slot] = (type = Union{proof.type, other.type}, test = min(proof.test, other.test))
     end
     return met
 end
@@ -71,10 +76,7 @@ function meet(left::State, right::State)::State
     return (proven = meet(left.proven, right.proven), stored = stored)
 end
 
-"""
-Whether outcomes `left` and `right` prove same facts. Loop compares fields: `==` on tuple of abstract types reads `==`
-methods that packages add, which then invalidate scan.
-"""
+"""Whether outcomes `left` and `right` prove same facts."""
 function same(left::Outcome.Type, right::Outcome.Type)::Bool
     return @match (left, right) begin
         (Outcome.Proves(yes), Outcome.Proves(no)) => same(yes, no)
@@ -83,11 +85,15 @@ function same(left::Outcome.Type, right::Outcome.Type)::Bool
     end
 end
 
-"""Whether `left` and `right` prove same facts."""
+"""
+Whether `left` and `right` prove same facts. Compare fields directly to avoid invalidation from generic record equality.
+"""
 function same(left::Proven, right::Proven)::Bool
     length(left) == length(right) || return false
-    for (slot, (type, test)) in left
-        (haskey(right, slot) && right[slot][1] == type && right[slot][2] == test) || return false
+    for (slot, proof) in left
+        haskey(right, slot) || return false
+        other = right[slot]
+        (proof.type == other.type && proof.test == other.test) || return false
     end
     return true
 end
@@ -102,7 +108,7 @@ function same(left::State, right::State)::Bool
 end
 
 """`proven` with `slot` narrowed to `type` by test at statement `test`."""
-narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
+narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type = type, test = test); updated)
 
 """`proven` and facts of `outcome` together; `Never` stays."""
 function combined(proven::Proven, outcome::Outcome.Type)::Outcome.Type
@@ -220,9 +226,9 @@ function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow
         read_slots!(slots, statement)
         for slot in slots
             haskey(proven, slot) || continue
-            type, test = proven[slot]
+            proof = proven[slot]
             found = slot_type(table, assigned, slot)
-            found <: type || push!(losses, Loss(test, index, slot, type, found))
+            found <: proof.type || push!(losses, Loss(proof.test, index, slot, proof.type, found))
         end
         current = (proven = proven, stored = stored)
         if statement isa Core.GotoIfNot
