@@ -59,10 +59,9 @@ end
 const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
 
 """
-Method store request of inference run: bytes of saved store (`saved_store!`; none for empty store), whether run
-needs effects record of each stored unit, real project `root` that store paths count from (`stored_path`), and whether
-run counts units (`Tally`). Unit without record infers again, so `effects` stage has its typed code. Count compares
-each saved summary that run infers again, so it costs work in proportion to store.
+Method store request of inference run. Empty `saved` bytes start a fresh store (`saved_store!`).
+With `effects` enabled, infer units without saved effects records again. Store paths count from real project `root` (`stored_path`).
+With `tally` enabled, compare summaries of units run infers again with saved summaries. This costs work in proportion to store.
 """
 struct StoreRequest
     saved::Vector{UInt8}
