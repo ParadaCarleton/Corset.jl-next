@@ -188,3 +188,19 @@ end
     @test allequal(hash.(apart))
     @test apart[1] != Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{Int}})
 end
+
+"""Index proof for calls that need only operand types and axes roots."""
+function proof_for_index_calls(ir::Effects.CC.IRCode)::Effects.Proof
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Effects.Place.Type, Set{Effects.Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    return Effects.Proof(walk, Union{Nothing, Effects.Claims}[], Dict{Any, Any}(), IdDict{Any, Bool}())
+end
+
+@testset "materialize shares axes only in unary form" begin
+    ir = Effects.CC.IRCode()
+    append!(ir.argtypes, Any[Vector{Int}, Vector{Int}])
+    proof = proof_for_index_calls(ir)
+    source, other = Core.Argument(1), Core.Argument(2)
+    @test isnothing(Effects.shared_root(proof, Broadcast.materialize, Any[]))
+    @test something(Effects.shared_root(proof, Broadcast.materialize, Any[source])) === source
+    @test isnothing(Effects.shared_root(proof, Broadcast.materialize, Any[source, other]))
+end

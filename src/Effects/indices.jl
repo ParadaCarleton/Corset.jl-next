@@ -208,7 +208,7 @@ function shared_root(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
         all(@nospecialize(operand) -> operand_type(proof.walk, operand) <: Type, @view(operands[2:end])) || return nothing
         return Some{Any}(root(proof, operands[1]))
     end
-    callee === Broadcast.materialize || return nothing
+    callee === Broadcast.materialize && length(operands) == 1 || return nothing
     found = Set{Any}()
     (broadcast_arrays!(found, proof, operands[1]) && length(found) == 1) || return nothing
     return Some{Any}(only(found))
