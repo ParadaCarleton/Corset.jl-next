@@ -239,9 +239,11 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
+    @test handed.written == [Any]
     escaped = only(built(ElementCases.written_after_escape, Tuple{}))
     @test escaped.escapes
-    @test escaped.written == [ElementCases.Holder{Float64}]
+    # Unknown call `retain` can write unseen: `Any` first, then known write.
+    @test escaped.written == [Any, ElementCases.Holder{Float64}]
 end
 
 @testset "write scan infers iterable element types without calling user methods" begin
@@ -308,7 +310,8 @@ end
 @testset "result annotation records conversion target" begin
     annotated = only(built(ElementCases.annotated, Tuple{Int}))
     @test annotated.converted == [Vector{Integer}]
-    @test annotated.escapes
+    # Concrete target fixes result type, so conversion alone is no escape.
+    @test !annotated.escapes
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
 end
 
