@@ -145,9 +145,13 @@ end
 read_table(file::String, keys::Tuple{Vararg{String}})::Table = parse_table(table_data(file, keys), file)
 
 """Table of TOML `data`; error names `source`."""
-function parse_table(data::Dict{String, Any}, source::String)::Table
+function parse_table(data::AbstractDict{String, Any}, source::String)::Table
     # `from_dict` embeds one default object per field in generated code: tables would share collection that key omits.
-    fields = merge(Dict{String, Any}("levels" => Dict{String, Any}(), "banned" => Any[]), data)
+    # Typed stores: `Dict` of mixed pairs converts keys by `convert(String, ::Any)`, which loaded packages extend.
+    fields = Dict{String, Any}()
+    fields["levels"] = Dict{String, Any}()
+    fields["banned"] = Any[]
+    merge!(fields, data)
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
         return Base.inferencebarrier(from_dict)(Table, fields)::Table
