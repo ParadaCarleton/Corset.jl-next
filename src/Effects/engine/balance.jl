@@ -55,7 +55,10 @@ function apply_changes!(state::Counts, changes::Counts)::Nothing
 end
 
 """Join of hold states `first` and `second`, absent key 0."""
-function join_counts(first::Counts, second::Counts)::Counts
+function join_counts(
+    first::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
+    second::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
+)::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
         set_hold!(found, key, join_hold(get(first, key, ZERO_HOLD), get(second, key, ZERO_HOLD)))
@@ -73,10 +76,10 @@ counts differs: hold on one side only becomes unknown count.
 end
 
 """Join of `state` into `found`; `Unreached` found takes `state`."""
-function join_into(found::ExitState.Type, state::Counts)::ExitState.Type
+function join_into(found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount})::ExitState.Type
     return @match found begin
         ExitState.Reached(counts) => ExitState.Reached(join_counts(counts, state))
-        ExitState.Unreached() => ExitState.Reached(copy(state))
+        ExitState.Unreached() => ExitState.Reached(Counts(state))
     end
 end
 
