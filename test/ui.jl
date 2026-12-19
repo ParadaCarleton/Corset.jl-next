@@ -9,6 +9,7 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
+using Moshi.Data: isa_variant
 using Test: @test, @testset, @test_logs
 using TOML: TOML
 
@@ -186,6 +187,23 @@ end
         @test startswith(text[spot.span.first_byte:end], "    include(string(\"dyn\", \"amic.jl\"))\n")
     end
     @test isempty(package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots)
+end
+
+@testset "operator-consistency distinguishes unknown and empty field reads" begin
+    rule = Corset.Rules.OperatorConsistency
+    package = package_facts(joinpath(UI, "operator-consistency", "negative"), Stage.package).package
+    fixture = only(mod for mod in package.modules if nameof(mod) === :OperatorConsistencyNegative)
+    for name in (:Counter, :SingletonKey, :Label)
+        type = getglobal(fixture, name)
+        method = only(site.method for site in package.methods if site.method.name === :hash && Corset.Facts.argument_type(site.method, 1) === type)
+        reads = rule.read_fields(method, type)
+        if name === :Counter
+            @test isa_variant(reads, rule.FieldReads.Unknown)
+        else
+            @test isa_variant(reads, rule.FieldReads.Known)
+            @test reads.fields == (name === :SingletonKey ? Set{Symbol}() : Set([:text]))
+        end
+    end
 end
 
 @testset "overspecified-type edits address positional arguments" begin
