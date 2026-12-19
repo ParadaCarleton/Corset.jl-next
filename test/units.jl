@@ -225,6 +225,22 @@ end
     heads = Corset.Syntax.parse_file("h.jl", "error(1)\nBase.include(@__MODULE__, \"c.jl\")\nCore.Task(f)\nMine.error(1)\na == b\n", Role.package)
     @test [Facts.call_head(node) for node in Facts.forms(heads, "call")] == ["error", "include", "Task", nothing, "=="]
     @test length(Facts.include_calls(heads)) == 1
+    paths = Corset.Syntax.parse_file(
+        joinpath(@__DIR__, "paths.jl"),
+        """
+        include(joinpath(joinpath("sub", "nested"), "part.jl"))
+        include(joinpath())
+        include(joinpath("sub", name, "part.jl"))
+        """, Role.package,
+    )
+    @test [Facts.include_target(paths, call) for call in Facts.include_calls(paths)] ==
+        [joinpath(@__DIR__, "sub", "nested", "part.jl"), nothing, nothing]
+    if Sys.iswindows()
+        drive = Corset.Syntax.parse_file(
+            raw"C:\repo\src\entry.jl", raw"""include(joinpath(raw"D:\unused", raw"c:part.jl"))""", Role.package,
+        )
+        @test Facts.include_target(drive, only(Facts.include_calls(drive))) == raw"C:\repo\src\part.jl"
+    end
     # Version tests settle on running Julia and every later release; platform tests and future bounds stay open.
     conditions = [
         "isdefined(Base, :get_extension)" => true, "!isdefined(Core, :get_extension)" => nothing, "isdefined(Base, :no_such_name)" => nothing,

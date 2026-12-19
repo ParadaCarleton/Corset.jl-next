@@ -504,24 +504,29 @@ end
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
 function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
-    parts = String[]
-    return path_parts!(parts, file, children_of(call)[end]) ? normpath(joinpath(dirname(file.path), parts...)) : nothing
+    directory = dirname(file.path)
+    path = include_path(directory, children_of(call)[end])
+    return isnothing(path) ? nothing : normpath(joinpath(directory, path))
 end
 
 """
-Push path pieces of `node` to `parts`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those. Whether path
-is one of these: `false` for computed path leaves `parts` partial.
+Path of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those. Return `nothing` for unknown path.
+Join each call's arguments before passing its result to enclosing call.
 """
-function path_parts!(parts::AbstractVector{String}, file::SyntaxFile, node::SyntaxNode)::Bool
+function include_path(directory::String, node::SyntaxNode)::Union{Nothing, String}
     pieces = children_of(node)
-    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && (push!(parts, leaf_value(pieces[1])); return true)
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts!(parts, file, pieces[2])
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && (push!(parts, dirname(file.path)); return true)
-    call_head(node) == "joinpath" || return false
-    for piece in pieces[2:end]
-        path_parts!(parts, file, piece) || return false
+    kind = kind_name(node)
+    kind == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return leaf_value(pieces[1])
+    kind == "macrocall" && length(pieces) == 2 && leaf_value(pieces[1]) == "@raw_str" && return include_path(directory, pieces[2])
+    kind == "macrocall" && length(pieces) == 1 && leaf_value(pieces[1]) == "@__DIR__" && return directory
+    call_head(node) == "joinpath" && length(pieces) > 1 || return nothing
+    parts = String[]
+    for piece in @view(pieces[2:end])
+        part = include_path(directory, piece)
+        isnothing(part) && return nothing
+        push!(parts, part)
     end
-    return true
+    return joinpath(parts)
 end
 
 """Name of node kind as string; Argus pattern forms start with `~`."""
