@@ -244,6 +244,7 @@ end
 
 @testset "untyped constructor frees held parameters only" begin
     @test Corset.Elements.untyped_constructor(Matrix{ElementCases.Holder}, 1) == Matrix
+    @test Corset.Elements.untyped_constructor(Matrix{ElementCases.Holder}, UInt8(1)) == Matrix
     @test Corset.Elements.untyped_constructor(Dict{Int, ElementCases.Holder}, 2) == Dict
 end
 

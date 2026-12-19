@@ -60,7 +60,7 @@ function vague_type(@nospecialize(argument::Any), code::Core.CodeInfo, parameter
 end
 
 """Constructor `callee` with its `held` parameters free: `Vector{T}` gives `Vector`, `Dict{K, V}` gives `Dict`."""
-function untyped_constructor(callee::DataType, held::Int)::Type
+function untyped_constructor(callee::DataType, held::Integer)::Type
     variables = [TypeVar(Symbol(:held, position)) for position in 1:held]
     return foldr(UnionAll, variables; init = callee.name.wrapper{variables..., callee.parameters[(held + 1):end]...})
 end
@@ -160,7 +160,7 @@ end
 
 """Types that write `call` to `callee` stores into its first argument. Add dependencies to `edges`."""
 function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Type}
-    argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
+    argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee in (push!, pushfirst!) && return Type[argument(position) for position in 3:length(call.args)]
     callee in (append!, prepend!) && return Type[iterable_element!(edges, argument(position)) for position in 3:length(call.args)]
     callee === insert! && return Type[length(call.args) == 4 ? argument(4) : Any]
