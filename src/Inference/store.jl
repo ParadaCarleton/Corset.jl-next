@@ -553,7 +553,7 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
     # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
     digests, records = method_digests!(memo, found), [staged_record(memo, specialized, journal) for specialized in generated]
     (isnothing(digests) || any(isnothing, records)) && return nothing
-    return Entry(first(result), digests, Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
+    return Entry(result.source, digests, Staged[something(record) for record in records], read_names(memo, callees, types), result.bytes, UInt8[])
 end
 
 """
@@ -598,22 +598,26 @@ function entry_frame(source::Source, site::MethodSite)::Frame
     return Frame(site.file.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
 end
 
+"""Source and serialized bytes of inferred result (`framed_result`)."""
+const FramedResult = @NamedTuple{source::Source, bytes::Vector{UInt8}}
+
 """
-`Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
-scope when they lie in file of method, `nothing` when one lies in other of `owned` files (`Cache.Owned`). Span in other
-file keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below owned root.
+Source and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), else file
+scope when they lie in file of method. `nothing` when span lies in other of `owned` files (`Cache.Owned`). Span in
+other file keeps its bytes (`Cache.framed`). `hashes` give file digests by path. Source names file by store path
+below owned root.
 """
-function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, Tuple{Source, Vector{UInt8}}}
+function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, FramedResult}
     path, lines = site.file.path, region(site)
     stored = stored_path(path, owned.root)
     if !isnothing(lines)
         @match framed(inferred, Frame(path, lines), owned) begin
-            Cache.Framed.Kept(; bytes) => return Source(stored, Scope.region, text_digest(site.file.text, lines)), bytes
+            Cache.Framed.Kept(; bytes) => return (source = Source(stored, Scope.region, text_digest(site.file.text, lines)), bytes = bytes)
             Cache.Framed.Outside() => nothing
         end
     end
     return @match framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), owned) begin
-        Cache.Framed.Kept(; bytes) => (Source(stored, Scope.file, hashes[path]), bytes)
+        Cache.Framed.Kept(; bytes) => (source = Source(stored, Scope.file, hashes[path]), bytes = bytes)
         Cache.Framed.Outside() => nothing
     end
 end
