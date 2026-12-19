@@ -187,7 +187,8 @@ struct Edit
 end
 
 """Signature `signature` with each of `edits` applied."""
-function edited(signature::Type, edits::AbstractVector{Edit})::Type
+function edited(signature::Type, edits::Union{Tuple{}, AbstractVector{Edit}})::Type
+    isempty(edits) && return signature
     parameters = Any[tuple_parameters(signature)...]
     for edit in edits
         parameters[edit.position + 1] = edit.type
@@ -204,6 +205,9 @@ function subsets(edits::AbstractVector{Edit})::Vector{Vector{Edit}}
     end
     return chosen
 end
+
+"""Only subset of zero edits."""
+subsets(::Tuple{})::Tuple{Tuple{}} = ((),)
 
 """
 Fixes of package methods: signature edits of each method in `built`, and methods whose widened signature Corset
@@ -228,11 +232,15 @@ function dispatch_safe(method::Method, edit::Edit, edits::MethodEdits, world::UI
     for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
         sibling === method && continue
         sibling in edits.unbuilt && return false
-        theirs = get(edits.built, sibling, Edit[])
+        theirs = get(edits.built, sibling, ())
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
-        for mine in subsets(own), others in subsets(theirs)
-            wide, other = edited(method.sig, Edit[edit; mine]), edited(sibling.sig, others)
-            typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+        their_subsets = subsets(theirs)
+        for mine in subsets(own)
+            wide = edited(method.sig, Edit[edit; mine])
+            for others in their_subsets
+                other = edited(sibling.sig, others)
+                typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+            end
         end
     end
     return true
@@ -388,7 +396,11 @@ function findings(facts::FactSet)::Vector{Finding}
                 push!(report.sites, (site.method, edit))
             end
         end
-        typed ? (edits.built[site.method] = own) : push!(edits.unbuilt, site.method)
+        if !typed
+            push!(edits.unbuilt, site.method)
+        elseif !isempty(own)
+            edits.built[site.method] = own
+        end
     end
     found = Finding[]
     for annotation in order
