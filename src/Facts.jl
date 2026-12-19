@@ -216,7 +216,7 @@ by name. `Unresolved`: run loads no environment, or its Manifest is missing or l
     Resolved(Vector{Base.PkgId})
     Unresolved()
 end
-@derive TestLoads[Eq, Show]
+@derive TestLoads[Hash, Eq, Show]
 
 """
 Project.toml facts of package (`syntax` stage, read before load): name, uuid (`nothing` when absent or invalid), root

@@ -528,7 +528,9 @@ end
         write(joinpath(root, "env", "Manifest.toml"), manifest)
         loads = Discovery.test_loads(environment, uuid, [Base.PkgId(remote, "Remote"), Base.PkgId(Base.UUID(rand(UInt128)), "Ghost")])
         resolved_loads(pairs...) = Corset.Facts.TestLoads.Resolved([Base.PkgId(id, name) for (name, id) in pairs])
-        @test loads == resolved_loads("Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        expected_loads = resolved_loads("Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        @test loads == expected_loads
+        @test hash(loads) == hash(expected_loads)
         @test Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]) == Corset.Facts.TestLoads.Unresolved()
         @test Discovery.project_facts(root; environment).test_loads == resolved_loads("Helper" => helper, "Mono" => mono, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
         # Extension trigger arrives through a test dependency in the resolved environment.
