@@ -10,6 +10,7 @@ using Corset.Effects.Summaries:
     library_entries!, unshared!, closure_key!, variant_key!, instance_key!, instance_node, record_text!, stored_value!, type_text!, inferred!,
     record_bytes, unit_record!, structure_text!, held_summary, solved_run, unit_verdict!, unit_verdicts!, MethodLookup, loaded_callee!, WORK_LIMIT
 using EvilArrays: EvilArray
+using Moshi.Data: isa_variant
 using Moshi.Match: @match
 using Random: RandomDevice
 
@@ -373,11 +374,11 @@ end
         lookup = MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
         frames = [Cache.Frame(typed.site.file.path, something(Inference.region(typed.site))) for typed in UNITS.typed]
         owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
-        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
+        round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame)
         @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
         signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in known_methods(fact.callee))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
-        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, owned)), lookup, frame), RECORDS, frames)
+        decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(record_bytes(record, frame, owned).bytes, lookup, frame), RECORDS, frames)
         decode_all(lookup)
         # Warm decode allocates 7.1 MB on 1, 4 and 16 threads; bound keeps twice that.
         @test @allocated(decode_all(lookup)) < 14_000_000
@@ -413,9 +414,9 @@ end
         access, site = first(verdict.writes), Facts.DrawSite(Facts.Span("/dependency/Draws.jl", 40, 40, Facts.Precision.line), false)
         drawn_writes = [Facts.Access(access.place, access.below, access.kind, access.confidence, access.callback, access.cause, site, access.through); verdict.writes[2:end]]
         drawn = UnitVerdict((name == :writes ? drawn_writes : getfield(verdict, name) for name in fieldnames(UnitVerdict))...)
-        loaded = unit_record!(something(record_bytes(drawn, frame, owned)), lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
+        loaded = unit_record!(record_bytes(drawn, frame, owned).bytes, lookup, Cache.Frame(frame.path, frame.bytes .+ 7))
         @test first(something(loaded).writes).site == site
-        @test isnothing(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)))
+        @test isa_variant(record_bytes(drawn, frame, Cache.Owned(Set([owned.files..., "/dependency/Draws.jl"]), owned.root)), Cache.Framed.Outside)
     end
 
     @testset "stored units" begin

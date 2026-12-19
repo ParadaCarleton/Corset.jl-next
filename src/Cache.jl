@@ -812,10 +812,21 @@ function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
 end
 
 """
-Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of
-`owned` files (`Owned`): such bytes would not survive edit or copy. Span in other file keeps its bytes.
+Bytes of data with spans counted from frame (`framed`): `Kept` bytes, or `Outside` when span of data lies outside frame
+in owned file. Such bytes would not survive edit or copy.
 """
-function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Nothing, Vector{UInt8}}
+@data Framed begin
+    struct Kept
+        bytes::Vector{UInt8}
+    end
+    Outside()
+end
+
+"""
+Bytes of `data` with spans counted from `frame` (`Frame`); `Outside` when span of data lies outside frame in one of
+`owned` files (`Owned`). Span in other file keeps its bytes.
+"""
+function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Framed.Type
     buffer = IOBuffer()
     serializer = CacheSerializer(buffer, frame, owned, Roots())
     Serialization.writeheader(serializer)
@@ -823,9 +834,9 @@ function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Union{Not
         serialize(serializer, data)
     catch error
         error isa OutsideFrame || rethrow()
-        return nothing
+        return Framed.Outside()
     end
-    return take!(buffer)
+    return Framed.Kept(take!(buffer))
 end
 
 """
