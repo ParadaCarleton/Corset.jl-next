@@ -149,7 +149,10 @@ function type_slots(method::Method, type::Type)::Vector{Core.SlotNumber}
     return [Core.SlotNumber(position + 1) for position in 1:(method.nargs - 1) if names_type(method, position, name)]
 end
 
-"""Fields read directly, or unknown fields when method uses argument whole."""
+"""
+Fields method reads from argument (`read_fields`): `Known` set, or `Unknown` when method uses argument whole (passes
+or returns it), so fields it reads stay unknown.
+"""
 Facts.@data FieldReads begin
     struct Known
         fields::Set{Symbol}
@@ -158,8 +161,8 @@ Facts.@data FieldReads begin
 end
 
 """
-Fields `method` reads from arguments of `type` by `x.field` or `getfield(x, :field)`.
-Other uses of those arguments leave fields unknown.
+Fields `method` reads from arguments of `type` (`FieldReads`), by `x.field` or `getfield(x, :field)`. Other use of
+such argument leaves fields unknown.
 """
 function read_fields(method::Method, type::Type)::FieldReads.Type
     code, slots = Base.uncompressed_ast(method).code, type_slots(method, type)
