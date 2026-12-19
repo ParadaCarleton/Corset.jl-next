@@ -527,7 +527,8 @@ end
         """
         write(joinpath(root, "env", "Manifest.toml"), manifest)
         loads = Discovery.test_loads(environment, uuid, [Base.PkgId(remote, "Remote"), Base.PkgId(Base.UUID(rand(UInt128)), "Ghost")])
-        resolved_loads(pairs...) = Corset.Facts.TestLoads.Resolved([Base.PkgId(id, name) for (name, id) in pairs])
+        resolved_loads(packages::Pair{<:AbstractString, Base.UUID}...)::Corset.Facts.TestLoads.Type =
+            Corset.Facts.TestLoads.Resolved([Base.PkgId(id, name) for (name, id) in packages])
         expected_loads = resolved_loads("Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
         @test loads == expected_loads
         @test hash(loads) == hash(expected_loads)
