@@ -207,6 +207,21 @@ container narrows.
 variadic(@nospecialize(callee::Any), call::Expr)::Bool = length(call.args) > 3 && callee in (push!, pushfirst!, append!, prepend!)
 
 """
+Whether value of statement `position` only reaches `return`, directly or through `typeassert`, as result annotation
+lowers: `convert(T, x)`, then `typeassert`, then `return`.
+"""
+function returned_only(code::Core.CodeInfo, uses::UseIndex, position::Integer)::Bool
+    for user in uses.value_users[position]
+        statement = code.code[user]
+        statement isa Core.ReturnNode && continue
+        call = statement_call(statement)
+        (!isnothing(call) && call.args[1] == GlobalRef(Core, :typeassert) && call.args[2] == Core.SSAValue(position)) || return false
+        returned_only(code, uses, user) || return false
+    end
+    return true
+end
+
+"""
 Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes: return, array-valued read, or other use.
 Use other than known read, write, conversion or return (unknown call, alias slot, splat) can write unseen: it adds `Any`
@@ -253,6 +268,11 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             push!(converted, target isa Type ? target : Any)
             # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
             (target isa Type && isconcretetype(target)) || (escapes = true)
+            # Fix can turn copy into alias: result that code keeps can write into container.
+            if !returned_only(code, uses, position)
+                push!(written, Any)
+                escapes = true
+            end
             if !isnothing(narrowed)
                 (base_dispatch!(edges, call, code, parameters) && narrowed_base!(edges, call, code, parameters, tracked, narrowed)) || (overloaded = true)
             end
