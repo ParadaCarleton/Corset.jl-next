@@ -74,16 +74,26 @@ end
 type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
 
 """
+Dimensions of array: `Constant` sizes (none: zero-dimensional array), or `Unknown` when size is not constant, comes from
+other array (`similar(x)`) or from field load.
+"""
+@data Dimensions begin
+    Constant(Vector{Int})
+    Unknown()
+end
+@derive Dimensions[Hash, Eq, Show]
+
+"""
 Array that package method allocates or loads from field: allocation span, source statement of allocation (`statement`:
-same in each unit), kind, loaded field (`nothing` for allocation; `OpenLoad` for receiver of several structs), constant dimensions (`nothing`: unknown), events in
-source statement order, and rebind pair (`nothing`: none).
+same in each unit), kind, loaded field (`nothing` for allocation; `OpenLoad` for receiver of several structs),
+dimensions, events in source statement order, and rebind pair (`nothing`: none).
 """
 struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
     field::Union{Nothing, FieldKey, OpenLoad}
-    dimensions::Union{Nothing, Vector{Int}}
+    dimensions::Dimensions.Type
     events::Vector{ArrayEvent}
     rebind::Union{Nothing, Rebind}
 end

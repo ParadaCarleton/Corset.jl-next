@@ -41,9 +41,16 @@ const NAME = Symbol("unwritten-element")
 """Event kinds after which uses of array stay unseen."""
 const UNSEEN = (ArrayEventKind.escape, ArrayEventKind.resize, ArrayEventKind.joined)
 
-"""Whether element writes `elements` cover every element of vector with constant `dimensions` (`nothing`: unknown)."""
-every_element(elements::AbstractSet{<:AbstractVector{<:Integer}}, dimensions::Union{Nothing, AbstractVector{<:Integer}})::Bool =
-    !isnothing(dimensions) && length(dimensions) == 1 && all(index -> [index] in elements, 1:only(dimensions))
+"""Whether element writes `elements` cover every element of vector with constant `dimensions`."""
+function every_element(elements::AbstractSet{<:AbstractVector{<:Integer}}, dimensions::Dimensions.Type)::Bool
+    return @match dimensions begin
+        Dimensions.Constant(sizes) => length(sizes) == 1 && covers(elements, only(sizes))
+        Dimensions.Unknown() => false
+    end
+end
+
+"""Whether element writes `elements` cover indices `1` to `count` of vector."""
+covers(elements::AbstractSet{<:AbstractVector{<:Integer}}, count::Integer)::Bool = all(index -> [index] in elements, 1:count)
 
 """
 First read of `undef` `array` that no earlier write covers, with confidence; `nothing` when none. Only `sure` direct
@@ -77,7 +84,7 @@ Whole read of filled `array` of constant size after `sure` element writes cover 
 write comes first, or when uses stay unseen.
 """
 function placeholder_read(array::ArrayLife)::Union{Nothing, ArrayEvent}
-    (array.kind == AllocationKind.filled && !isnothing(array.dimensions)) || return nothing
+    (array.kind == AllocationKind.filled && array.dimensions != Dimensions.Unknown()) || return nothing
     elements = Set{Vector{Int}}()
     for event in array.events
         event.kind in UNSEEN && return nothing
