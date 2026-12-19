@@ -1,5 +1,7 @@
 # Method store: compiler edges, package methods and names they reach, method and generator digests, store entries.
 
+using Moshi.Match: @match
+
 """
 Package `modules`, real project `root` that store paths count from (`stored_path`), meaning of each package name
 (`meanings`), their roots for store reads (`Cache.Roots`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
@@ -604,10 +606,16 @@ file keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file 
 function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, Tuple{Source, Vector{UInt8}}}
     path, lines = site.file.path, region(site)
     stored = stored_path(path, owned.root)
-    bytes = isnothing(lines) ? nothing : framed(inferred, Frame(path, lines), owned)
-    isnothing(bytes) || return Source(stored, Scope.region, text_digest(site.file.text, something(lines))), bytes
-    bytes = framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), owned)
-    return isnothing(bytes) ? nothing : (Source(stored, Scope.file, hashes[path]), bytes)
+    if !isnothing(lines)
+        @match framed(inferred, Frame(path, lines), owned) begin
+            Cache.Framed.Kept(; bytes) => return Source(stored, Scope.region, text_digest(site.file.text, lines)), bytes
+            Cache.Framed.Outside() => nothing
+        end
+    end
+    return @match framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), owned) begin
+        Cache.Framed.Kept(; bytes) => (Source(stored, Scope.file, hashes[path]), bytes)
+        Cache.Framed.Outside() => nothing
+    end
 end
 
 """

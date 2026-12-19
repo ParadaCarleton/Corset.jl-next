@@ -446,17 +446,17 @@ Core.eval(
         exact = Corset.Facts.Precision.exact
         Span(file::String, first_byte::Int, last_byte::Int) = Corset.Facts.Span(file, first_byte, last_byte, exact)
         frame, inside, owned = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15), Cache.Owned(Set(["/x/a.jl", "/elsewhere/b.jl"]), "/x")
-        bytes = something(Cache.framed(Any[inside, inside => 1], frame, owned))
+        bytes = Cache.framed(Any[inside, inside => 1], frame, owned).bytes
         # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
         @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
         @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame, Cache.Roots()) == Any[inside, inside => 1]
         # Span before frame, past frame end, in other analyzed file or in other file below root cannot move with frame.
         outside = [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/elsewhere/b.jl", 12, 15), Span("/x/test/c.jl", 12, 15)]
-        @test all(span -> isnothing(Cache.framed([inside, span], frame, owned)), outside)
-        @test !isnothing(Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned))
+        @test all(span -> Cache.framed([inside, span], frame, owned) == Cache.Framed.Outside(), outside)
+        @test Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned) != Cache.Framed.Outside()
         # Span in file outside run (dependency line) keeps its bytes at any frame: store key counts that file by content.
         dependency = Span("/dependency/c.jl", 5, 8)
-        kept = something(Cache.framed(Any[inside, dependency], frame, owned))
+        kept = Cache.framed(Any[inside, dependency], frame, owned).bytes
         @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), dependency]
         # Dependency file in depot names depot of read: same Manifest can load package from other depot.
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
@@ -466,7 +466,7 @@ Core.eval(
             saved = copy(DEPOT_PATH)
             try
                 pushfirst!(DEPOT_PATH, written)
-                portable = something(Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned))
+                portable = Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned).bytes
                 @test !occursin(written, String(copy(portable)))
                 DEPOT_PATH[1] = other
                 @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame, Cache.Roots()) == Any[Span(joinpath(other, relative), 1, 1)]
