@@ -172,8 +172,7 @@ access of caller (`scheduler_access`).
 """
 function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, scheduled::Bool)::Nothing
     flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
-    # Most calls have no callback record, so they make no set of resolved records.
-    isempty(summary.callbacks) || apply_callbacks!(flow, writes, reads, site, summary, defers, callees, Set{Deferred}())
+    isempty(summary.callbacks) || apply_callbacks!(flow, writes, reads, site, summary, defers, callees, ResolvedCallbacks.Unbuilt())
     return nothing
 end
 
@@ -182,21 +181,29 @@ function callback_record!(flow::Flow, site::CallSite, callback::Callback)::Defer
     return (variant = callback.variant, arguments = Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
 end
 
+"""Callback records already resolved at one site. Build set on first resolution."""
+@data ResolvedCallbacks begin
+    Unbuilt()
+    struct Tracked
+        records::Set{Deferred}
+    end
+end
+
 """
 Callback records of callee `summary` at `site`: record waits again when `defers` and callable still holds caller
 object, else resolves here into `writes` and `reads`. `seen` holds records resolved at site. Every round resolves
 records, so variants of records count as read (`summary!`).
 """
-function apply_callbacks!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
+function apply_callbacks!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::ResolvedCallbacks.Type)::ResolvedCallbacks.Type
     for callback in summary.callbacks
         record = callback_record!(flow, site, callback)
         if defers && deferred(record.arguments)
             defer!(flow, site.index, record)
         else
-            resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
+            seen = resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
         end
     end
-    return nothing
+    return seen
 end
 
 """
@@ -255,9 +262,10 @@ Resolve callback `record` at call statement `index`: callable is fresh here, so 
 targets. Record in `seen` adds nothing: recursion through callable repeats same accesses on same targets. Instance
 that kept record took `closed_world` of variant already (`apply!`). Record keeps targets only, so no derived sources.
 """
-function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, record::Deferred, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
-    record in seen && return nothing
-    push!(seen, record)
+function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, record::Deferred, defers::Bool, callees::Callees, seen::ResolvedCallbacks.Type)::ResolvedCallbacks.Type
+    isa_variant(seen, ResolvedCallbacks.Unbuilt) && (seen = ResolvedCallbacks.Tracked(Set{Deferred}()))
+    record in seen.records && return seen
+    push!(seen.records, record)
     (; variant, arguments) = record
     summary = summary!(callees, variant)
     # Draw paths read drawing callbacks of settled round only (`draw_paths!`).
@@ -267,8 +275,7 @@ function resolve!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, ind
     end
     site = CallSite(arguments, zeros(Sources, length(arguments)), index, summary)
     flow.settled && map_accesses!(flow, writes, reads, site, summary, false)
-    apply_callbacks!(flow, writes, reads, site, summary, defers, callees, seen)
-    return nothing
+    return apply_callbacks!(flow, writes, reads, site, summary, defers, callees, seen)
 end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""

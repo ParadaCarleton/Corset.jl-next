@@ -352,6 +352,15 @@ end
     @test waiting.variant == callback.variant
     @test first(waiting.arguments) == held
     @test first(waiting.arguments) !== first(record.arguments)
+    callees = Callees(Vector{Variant}[], Dict(callback.variant => Slot(empty_summary(false, true), false, true)), Set{Variant}())
+    unbuilt = Summaries.ResolvedCallbacks.Unbuilt()
+    deferred_visit = Summaries.apply_callbacks!(flow, flow.writes, flow.reads, site, raw, true, callees, unbuilt)
+    @test isa_variant(deferred_visit, Summaries.ResolvedCallbacks.Unbuilt)
+    @test isempty(callees.read)
+    resolved_visit = Summaries.apply_callbacks!(flow, flow.writes, flow.reads, site, raw, false, callees, unbuilt)
+    @test isa_variant(resolved_visit, Summaries.ResolvedCallbacks.Tracked)
+    @test only(resolved_visit.records) == waiting
+    @test only(callees.read) == callback.variant
     @test deferred([held, Targets()]) && !deferred([held, fresh]) && !deferred([fresh])
     @test !deferred([Targets(Origin.Caller(Place.Deep(Root.Parameter(2))) => BLIND_DOUBT)])
     @test !deferred([Targets(Origin.Caller(global_place(CASES, :COUNTER)) => NO_DOUBT)]) && !deferred([Targets(Origin.Unknown() => CODE_DOUBT)])
