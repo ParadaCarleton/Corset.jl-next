@@ -99,6 +99,11 @@ footguns = [120]
 note = "Comprehension, `map` and mixed array literal whose inferred element type is not concrete. Fix states inferred type."
 
 [[rule]]
+name = "optional-collection"
+footguns = [121]
+note = "Field, argument and result annotation `Union{Nothing, C}` with collection `C` (array, dict, set; range passes), written out or through alias (reported once). Union under `where` or inside parameter passes. Fix `manual`: empty `C` for none, Moshi sum type for unknown or failed."
+
+[[rule]]
 name = "operator-consistency"
 footguns = [22, 104]
 note = "Kinds: `==` without `hash`, `hash` reads field equality ignores, float fields without `isequal`, `hash` without `==`, 1-argument `hash`, `isless` against equality, method on derived operator."
