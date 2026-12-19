@@ -623,20 +623,22 @@ function rebind_pair(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVec
     return nothing
 end
 
+"""Call metadata for array event: Base callee, array operand position, and Base function passed first."""
+const ArrayCall = @NamedTuple{callee::Union{Nothing, Symbol}, position::Union{Nothing, Int}, operator::Union{Nothing, Symbol}}
+
 """
-Call at statement `index` of `walk` that uses `current`: Base function it calls, first position of `current` among its
-positional operands, and Base function it takes as first operand (`vcat` in `reduce(vcat, a)`). `nothing` for each part
-that statement lacks: other statement or callee, splat, operand that is no Base function.
+Call metadata of statement `index` for array `current`. Splat hides operand position and operator.
+Operator is Base function passed first, such as `vcat` in `reduce(vcat, a)`.
 """
-function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tuple{Union{Nothing, Symbol}, Union{Nothing, Int}, Union{Nothing, Symbol}}
+function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::ArrayCall
     statement = walk.ir.stmts[index][:stmt]
-    statement isa Expr || return (nothing, nothing, nothing)
-    statement.head === :call || return (nothing, nothing, nothing)
+    statement isa Expr || return (; callee = nothing, position = nothing, operator = nothing)
+    statement.head === :call || return (; callee = nothing, position = nothing, operator = nothing)
     parts = call_parts(walk, statement)
-    isnothing(parts) && return (base_name(called_function(walk, statement)), nothing, nothing)
-    callee, found = parts.callee, parts.operands
-    operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
-    return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)
+    isnothing(parts) && return (; callee = base_name(called_function(walk, statement)), position = nothing, operator = nothing)
+    operator = isempty(parts.operands) ? nothing : base_name(constant_value(walk, first(parts.operands)))
+    position = findfirst(@nospecialize(operand) -> operand === current, parts.operands)
+    return (; callee = base_name(parts.callee), position, operator)
 end
 
 """
@@ -666,7 +668,8 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
                 continue
             end
             for (event, coverage, indices) in found
-                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), statement_call(walk, user, current)..., view, lines[user])))
+                call = statement_call(walk, user, current)
+                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), call.callee, call.position, call.operator, view, lines[user])))
             end
         end
     end

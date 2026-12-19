@@ -463,6 +463,22 @@ reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Conf
     @test Effects.called_function(walk, splat) === zip
 end
 
+@testset "array call metadata names its fields" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    array = Core.SSAValue(2)
+    ir.stmts[1][:stmt] = Expr(:call, reduce, vcat, array)
+    call = Effects.statement_call(walk, 1, array)
+    @test call.callee === :reduce
+    @test call.position === 2
+    @test call.operator === :vcat
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, reduce, array)
+    splat = Effects.statement_call(walk, 1, array)
+    @test splat.callee === :reduce
+    @test isnothing(splat.position)
+    @test isnothing(splat.operator)
+end
+
 @testset "no operand storage for non-iterate statements" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
