@@ -68,7 +68,7 @@ struct Lookup
     library::Library
     keys::IdDict{Core.MethodInstance,String}
     types::IdDict{Any,Tuple{String,Vector{Module}}}
-    owners::IdDict{Module,Union{Nothing,Vector{String}}}
+    owners::IdDict{Module,Cache.OwnerTexts.Type}
     owned::IdDict{Module,Union{Nothing,String}}
     texts::IdDict{Any,Tuple{String,Vector{Any}}}
     closure::Closure
@@ -154,7 +154,7 @@ function start_run(
             library,
             IdDict{Core.MethodInstance,String}(),
             IdDict{Any,Tuple{String,Vector{Module}}}(),
-            IdDict{Module,Union{Nothing,Vector{String}}}(),
+            IdDict{Module,Cache.OwnerTexts.Type}(),
             IdDict{Module,Union{Nothing,String}}(),
             IdDict{Any,Tuple{String,Vector{Any}}}(),
             Closure(Base.IdSet{Core.MethodInstance}()),
@@ -562,7 +562,7 @@ function draw_paths!(run::Run, flow::Flow, callees::Callees)::DrawPaths
             end
         end
     end
-    return DrawPaths((source_methods(through), direct))
+    return DrawPaths((ordered_methods(through), direct))
 end
 
 """

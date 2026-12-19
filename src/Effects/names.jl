@@ -1,6 +1,7 @@
 # Name tier walk over one unit (`effects.md`, Name trust): roots, writes, reads and call facts.
 
 using ..StandIns: StandIns
+using Moshi.Data: isa_variant
 
 """
 Caller-visible places one IR value can be or lie beneath (`places`), places stored inside it (`inner`: fresh object
@@ -1138,7 +1139,7 @@ function consumed_events!(
     push!(seen, key)
     parts = joint_operands(walk, operand)
     # Positions: generator closure over part would compile once per part type.
-    isnothing(parts) || return Event[
+    isempty(parts) || return Event[
         event for position in eachindex(parts) for
         event in consumed_events!(seen, walk, parts[position])
     ]
@@ -1297,7 +1298,7 @@ function done_missing!(
 )::Union{Nothing,Confidence.T}
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
-    found = if isnothing(parts)
+    found = if isempty(parts)
         world = walk.world
         interp = Interpreter(world)
         done_type = Base.infer_return_type(Base.isdone, Tuple{type}; world, interp)  # corset: allow inference-dependent -- wide result gives `possible`
@@ -1311,11 +1312,13 @@ function done_missing!(
     return found
 end
 
-"""Part types of `zip` or product type; `nothing` for other type. Open part tuple gives one `Any` part."""
-function joint_parts(@nospecialize(type::Any))::Union{Nothing,Vector{Any}}
-    type isa Type || return nothing
-    type !== Union{} && type <: Union{Iterators.Zip,Iterators.ProductIterator} ||
-        return nothing
+"""
+Part types of `zip` or product type; none for other type. Open part tuple gives one `Any` part. `zip()` type has no
+part, and inferred `isdone` of it gives no `missing`, as no part does.
+"""
+function joint_parts(@nospecialize(type::Any))::Union{Tuple{},Vector{Any}}
+    type isa Type || return ()
+    type !== Union{} && type <: Union{Iterators.Zip,Iterators.ProductIterator} || return ()
     parts = type isa DataType ? only(type.parameters) : Any
     return parts isa DataType &&
            parts <: Tuple &&
@@ -1348,9 +1351,10 @@ none seen. Keyword call dispatches to keyword sorter, which hides claim of keywo
 """
 function callee_claims(walk::Walk, call::Expr, callee::Callee.Type)::Bool
     constant_value(walk, call.args[1]) === Core.kwcall && return true
-    isnothing(callee_methods(callee)) && return false
-    matches = call_matches(walk, call)
-    return !isnothing(matches) && any(match -> match_claims(walk, match), matches)
+    isa_variant(callee, Callee.Methods) || return false
+    return any(
+        match -> match_claims(walk, match), known_candidates(call_matches(walk, call))
+    )
 end
 
 """

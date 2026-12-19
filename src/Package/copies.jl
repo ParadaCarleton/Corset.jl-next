@@ -15,19 +15,22 @@ struct Copy
 end
 
 """
-Source files of loaded package or extension `id` whose size or CRC-32c differ from its package image header: loaded
-methods keep code from before those edits. `nothing` when it loaded without image, so edits cannot show.
+Whether loaded package or extension `id` needs copy. Missing image prevents check. Missing source, changed size or
+changed CRC-32c makes image stale.
 """
-function changed_files(id::Base.PkgId)::Union{Nothing,Vector{String}}
+function edited_since_image(id::Base.PkgId)::Bool
     origin = get(Base.pkgorigins, id, nothing)
-    (isnothing(origin) || isnothing(origin.cachepath)) && return nothing
-    _, (_, sources, _) = Base.parse_cache_header(origin.cachepath)
+    (isnothing(origin) || isnothing(origin.cachepath)) && return true
+    header = try
+        Base.parse_cache_header(origin.cachepath)
+    catch failure
+        (failure isa SystemError && failure.errnum == Base.Libc.ENOENT) || rethrow()
+        return true
+    end
+    _, (_, sources, _) = header
     edited(file::String, size::Integer, hash::UInt32)::Bool =
         !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
-    return [
-        source.filename for
-        source in sources if edited(source.filename, source.fsize, source.hash)
-    ]
+    return any(source -> edited(source.filename, source.fsize, source.hash), sources)
 end
 
 """
@@ -87,9 +90,8 @@ function stale(
     ]
     any(isnothing, extensions) && return true
     modules = Module[root; extensions]
-    changed(mod::Module)::Bool =
-        (files=changed_files(Base.PkgId(mod)); isnothing(files) || !isempty(files))
-    return any(changed, modules) || !isempty(repl_methods(Base.IdSet{Module}(modules)))
+    return any(mod -> edited_since_image(Base.PkgId(mod)), modules) ||
+           !isempty(repl_methods(Base.IdSet{Module}(modules)))
 end
 
 """Fresh root module for copy of package `id`: own parent, package UUID, absent from table of loaded packages."""

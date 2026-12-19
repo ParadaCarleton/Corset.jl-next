@@ -323,10 +323,6 @@ empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(
 """Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
 const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
 
-"""`methods` each once, in source order (`methods_callee`): summaries agree whatever order draws reach them."""
-source_methods(methods::AbstractVector{Method})::Vector{Method} =
-    something(callee_methods(methods_callee(methods)))
-
 """Earlier of statements `first` and `second`; 0 stands for none."""
 first_statement(first::Integer, second::Integer)::Int =
     if iszero(first)
@@ -396,7 +392,7 @@ function widen(old::Summary, new::Summary)::Summary
             old.rng.seeds && new.rng.seeds,
             old.rng.draws || new.rng.draws,
             isnothing(old.rng.site) ? new.rng.site : old.rng.site,
-            source_methods([old.rng.through; new.rng.through]),
+            ordered_methods([old.rng.through; new.rng.through]),
             first_statement(old.rng.direct, new.rng.direct),
         ),
     )

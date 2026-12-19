@@ -81,10 +81,11 @@ no object sits there (`global calls::Int += 1`). Place without steps is also obj
 contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
-    steps = place_steps(place)
-    return !isnothing(steps) &&
-           isempty(steps) &&
-           isbitstype(Core.get_binding_type(ref.mod, ref.name))
+    return @match place begin
+        Place.At(_, steps) =>
+            isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+        Place.Deep(_) => false
+    end
 end
 
 """
@@ -125,8 +126,8 @@ function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
         same_package(callee.module, ref) && !endswith(string(callee.name), '!')
     function hidden_call(call::CallFact)::Bool
         call.span == access.cause || return false
-        callees = callee_methods(call.callee)
-        return !isnothing(callees) && !isempty(callees) && all(hidden, callees)
+        callees = known_methods(call.callee)
+        return !isempty(callees) && all(hidden, callees)
     end
     return any(hidden_call, method.calls)
 end
@@ -146,22 +147,20 @@ function private_write(
 end
 
 """
-Whether `access` of `method` writes array of scratch field (`lifecycle.md`, Field arrays): place is argument, then
+Whether `place` of `method` names array of scratch field (`lifecycle.md`, Field arrays): argument, then
 field steps through declared concrete field types. Write to array object writes its elements. Each package reader
 refills that array first.
 """
 function scratch_write(
-    method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey}
+    method::Method, place::Place.Type, scratch::AbstractSet{FieldKey}
 )::Bool
-    steps = place_steps(access.place)
-    (isnothing(steps) || isempty(steps)) && return false
-    # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
-    arguments = length(tuple_parameters(method.site.method.sig)) - 1
-    position = findfirst(
-        position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments
-    )
-    isnothing(position) && return false
-    type = argument_type(method.site.method, something(position))
+    (; position, steps) = @match place begin
+        Place.At(Root.Parameter(position), steps) => (; position, steps)
+        _ => return false
+    end
+    (position > 1 && !isempty(steps)) || return false
+    type = argument_type(method, position - 1)
+    isnothing(type) && return false
     key = nothing
     for step in steps
         # Parameter field (`inner::T` with `T <: Inner`) holds subtype of its bound.
@@ -171,7 +170,8 @@ function scratch_write(
         body = Base.unwrap_unionall(type)
         body isa DataType || return false
         isabstracttype(body) && return false
-        name = findfirst(field -> step == Step.Field(field), fieldnames(body))
+        # Composed function: closure in function with `@match` would box `step`.
+        name = findfirst(isequal(step) ∘ Step.Field, fieldnames(body))
         isnothing(name) && return false
         field = fieldname(body, something(name))
         key, type = FieldKey(type_key(body), field), fieldtype(body, field)
@@ -192,7 +192,7 @@ function state_write(
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
     return !private_write(method, access, returned) &&
-           !scratch_write(method, access, scratch)
+           !scratch_write(method.site.method, access.place, scratch)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""

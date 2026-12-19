@@ -46,7 +46,7 @@ function case_facts()::Tuple{
     _, _, units, runtime = infer_package(
         loaded.facts,
         loaded.sources.files,
-        Corset.Inference.StoreRequest(nothing, true, realpath(CASE)),
+        Corset.Inference.StoreRequest(UInt8[], true, realpath(CASE)),
         nothing,
     )
     return first(loaded.facts.modules),
@@ -516,6 +516,7 @@ end
     @test isempty(loop_shape(:loop_named!)) &&
         any(spot -> spot.cause == Effects.LOOP_UNKNOWN, SPOTS)
     @test isempty(loop_shape(:loop_literal!))
+    @test isempty(loop_shape(:splat_iterate))
     # Loop without `iterate(x)` starts at its step, after write in source.
     resume = only(effects(:loop_resume!).loop_writes)
     @test resume.callee == "push!" && resume.loop.first_byte > resume.write.first_byte
@@ -695,6 +696,26 @@ reuse_shape(name::Symbol)::Vector{Tuple{Bool,Bool,Union{Nothing,String},Confiden
     (reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for
     reuse in effects(name).stateful_reuses
 ]
+
+@testset "joint operands require direct iterator calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    result = Core.SSAValue(1)
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, zip)
+    @test Effects.joint_operands(walk, result) == Any[]
+    ir.stmts[1][:stmt] = Expr(:call, Iterators.product, 1:2)
+    @test Effects.joint_operands(walk, result) == Any[1:2]
+end
 
 @testset "stateful reuses" begin
     @test isempty(reuse_shape(:reuse_partition_range))
@@ -990,6 +1011,55 @@ end
     @test count(spot -> spot.cause == ALWAYS_THROWS, SPOTS) == 1
 end
 
+@testset "name-tier callee lookup" begin
+    world = Base.get_world_counter()
+    typed = first(
+        unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!
+    )
+    walk = first(
+        Effects.unit_walk(
+            typed,
+            Set{Module}(PACKAGE.modules),
+            Corset.Interpreters.Interpreter(world),
+            world,
+        ),
+    )
+    matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
+    unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
+    @test matched == Callee.Methods([which(identity, (Int,))])
+    # No method matches: call throws.
+    @test unmatched == Callee.Methods(Method[])
+    @test Effects.known_candidates(Effects.DispatchLookup.TooMany{Core.MethodMatch}()) ===
+        ()
+end
+
+"""`method` with `calls` in place of its own call facts."""
+with_call_facts(method::MethodEffects, calls::Vector{Facts.CallFact})::MethodEffects =
+    MethodEffects(
+        (
+            name === :calls ? calls : getfield(method, name) for
+            name in fieldnames(MethodEffects)
+        )...,
+    )
+
+@testset "hidden-input callees at read cause" begin
+    caller = first(found for found in FACTS.methods if !isempty(found.calls))
+    cause = first(caller.calls).span
+    none = EffectKind.T[]
+    call_fact(callee::Callee.Type)::Facts.CallFact = Facts.CallFact(
+        cause, callee, none, none, none, none, true, false, true, true, false, false
+    )
+    package_callees_of(callee::Callee.Type)::Vector{Method} =
+        Corset.Rules.HiddenInput.package_callees(
+            with_call_facts(caller, [call_fact(callee)]), cause, PACKAGE.modules
+        )
+    @test package_callees_of(Callee.Methods([caller.site.method])) == [caller.site.method]
+    # Open callee can run code of any package.
+    @test isempty(package_callees_of(Callee.Open()))
+    # Callee in other package: caller cannot know its code.
+    @test isempty(package_callees_of(Callee.Methods([which(sum, (Vector{Int},))])))
+end
+
 @testset "walk widens past round limit" begin
     world = Base.get_world_counter()
     typed = first(
@@ -1043,6 +1113,9 @@ object_place(name::Symbol, steps::Step.Type...)::Place.Type =
         current_objects(Place.Deep(Root.Global(GlobalRef(ObjectCases, :HELD))), false)
     )
     @test isnothing(current_objects(Place.At(Root.Parameter(2), Step.Type[]), false))
+    @test isnothing(
+        current_objects(Place.At(Root.Elsewhere(), Step.Type[Step.Element()]), false)
+    )
     # Moshi variants are immutable, so table hits compare by `===`; call `==` directly.
     @test Step.Position(1) == Step.Position(1) && Step.Position(1) != Step.Position(2)
     @test Place.Deep(Root.Parameter(2)) == Place.Deep(Root.Parameter(2)) &&

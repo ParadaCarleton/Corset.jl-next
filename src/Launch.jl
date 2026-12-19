@@ -51,12 +51,14 @@ function manifest_deps(project::String)::Dict{String,Any}
     return deps
 end
 
-"""Spec of test dependency `id`; `source` is its `[sources]` entry in test/Project.toml, read relative to `directory`."""
+"""
+Spec of test dependency `id`; `source` is its `[sources]` entry in test/Project.toml, read relative to `directory`. Empty
+entry gives registry spec.
+"""
 function source_spec(
-    id::Base.PkgId, source::Union{Nothing,AbstractDict{String,Any}}, directory::String
+    id::Base.PkgId, source::AbstractDict{String,Any}, directory::String
 )::Pkg.PackageSpec
     name, uuid = id.name, id.uuid
-    isnothing(source) && return Pkg.PackageSpec(; name, uuid)
     haskey(source, "path") && return Pkg.PackageSpec(;
         name, uuid, path=abspath(directory, source["path"]::String)
     )
@@ -82,7 +84,7 @@ function test_specs(project::ProjectFacts)::Vector{Pkg.PackageSpec}
     )
     corset = Base.PkgId(Base.moduleroot(@__MODULE__))
     return [
-        source_spec(id, get(sources, id.name, nothing), directory) for
+        source_spec(id, get(sources, id.name, Dict{String,Any}()), directory) for
         id in project.tests if id != corset
     ]
 end

@@ -378,6 +378,15 @@ end
         key("Square", :corners),
         key("Work", :buffer),
     ]
+    scratch_method = which(CASES.scratch_sum, (CASES.Work, Vector{Float64}))
+    scratch_keys = Set(FACTS.scratch)
+    buffer_path = Facts.Step.Type[Facts.Step.Field(:buffer)]
+    for (position, expected) in ((1, false), (2, true), (3, false), (4, false))
+        place = Facts.Place.At(Facts.Root.Parameter(position), buffer_path)
+        @test Corset.Rules.BangConvention.scratch_write(
+            scratch_method, place, scratch_keys
+        ) == expected
+    end
     # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
     @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
     # Load of `Any` field can be array: its read fails field that other method fills.

@@ -492,29 +492,49 @@ function specialized(match::Core.MethodMatch)::Core.MethodInstance
     return CC.specialize_method(method, signature, match.sparams)
 end
 
+"""Method lookup up to limit: `Found` matches or instances (empty: call throws), `TooMany` past limit."""
+@data DispatchLookup{T} begin
+    Found(Vector{T})
+    TooMany()
+end
+
 """
 Instances of methods call with argument `types` can reach in `world`, as native inference specializes them
-(`specialized`); `nothing` past `limit` methods. Union arguments that native inference splits give instance per
+(`specialized`), up to `limit` methods. Union arguments that native inference splits give instance per
 member combination, so library cache closure keys (native edges) name them.
 """
 function dispatch(
-    types::AbstractVector{Any}, world::UInt, limit::Integer
-)::Union{Nothing,Vector{Core.MethodInstance}}
+    types::AbstractVector, world::UInt, limit::Integer
+)::DispatchLookup.Type{Core.MethodInstance}
     matches = Base._methods_by_ftype(Tuple{types...}, limit, world)
-    matches isa Vector || return nothing
+    matches isa Vector || return DispatchLookup.TooMany{Core.MethodInstance}()
     # CC takes `Vector{Any}`; `convert` returns `types` itself when it is one.
     arguments = convert(Vector{Any}, types)
     CC.is_union_split_eligible(CC.fallback_lattice, arguments, UNION_SPLITS) ||
-        return Core.MethodInstance[specialized(match) for match in matches]
+        return DispatchLookup.Found{Core.MethodInstance}(
+            Core.MethodInstance[specialized(match) for match in matches]
+        )
     # Combination matches subset of methods of unsplit call, so it stays within `limit`. Split mutates
     # its input while it runs, so it takes copy: caller vector can be shared between tasks.
     splits = (
         Base._methods_by_ftype(CC.argtypes_to_type(combination), limit, world)::Vector for
         combination in CC.switchtupleunion(CC.fallback_lattice, copy(arguments))
     )
-    return unique!(
-        Core.MethodInstance[specialized(match) for found in splits for match in found]
+    return DispatchLookup.Found{Core.MethodInstance}(
+        unique!(
+            Core.MethodInstance[specialized(match) for found in splits for match in found]
+        ),
     )
+end
+
+"""Candidates of `lookup`; none past limit. Reader that calls this answers "no" for call with too many methods."""
+function known_candidates(
+    lookup::DispatchLookup.Type{T}
+)::Union{Tuple{},Vector{T}} where {T}
+    return @match lookup begin
+        DispatchLookup.Found(candidates) => candidates
+        DispatchLookup.TooMany() => ()
+    end
 end
 
 """
@@ -551,7 +571,7 @@ function resolve(
     end
     stand_in_call(ir, callee, operands) && return Outcome.Open(operands)
     latest = latest_call(ir, callee, operands)
-    isnothing(latest) || return resolve(ir, latest, world, limit)
+    isempty(latest) || return resolve(ir, latest, world, limit)
     if !isnothing(callee) &&
         something(callee) === Base.Threads.threading_run &&
         length(operands) == 3
@@ -561,26 +581,28 @@ function resolve(
         )
         isnothing(spawned) || return spawned
     end
-    instances = dispatch(call_types(ir, operands), world, limit)
-    isnothing(instances) && return contract_call(ir, callee, operands)
-    # No matching method: call throws `MethodError`.
-    return isempty(instances) ? Outcome.Dead() : Outcome.Dispatch(instances, operands)
+    return @match dispatch(call_types(ir, operands), world, limit) begin
+        DispatchLookup.TooMany() => contract_call(ir, callee, operands)
+        # No matching method: call throws `MethodError`.
+        DispatchLookup.Found(instances) =>
+            isempty(instances) ? Outcome.Dead() : Outcome.Dispatch(instances, operands)
+    end
 end
 
 """
 Operands of call that `Base.invokelatest_gr` with constant `GlobalRef` makes (`@invokelatest`), directly or with
-keywords (`Core.kwcall`): binding read takes place of reference. `nothing` for other calls.
+keywords (`Core.kwcall`): binding read takes place of reference. None for other calls: call always has operand.
 """
 function latest_call(
     ir::CC.IRCode, callee::Union{Nothing,Some{Any}}, operands::AbstractVector{Operand.Type}
-)::Union{Nothing,Vector{Operand.Type}}
+)::Union{Tuple{},Vector{Operand.Type}}
     Base.require_one_based_indexing(operands)
-    isnothing(callee) && return nothing
+    isnothing(callee) && return ()
     head = something(callee) === Core.kwcall ? 3 : 1
     length(operands) > head && is_constant(ir, operands[head], Base.invokelatest_gr) ||
-        return nothing
+        return ()
     reference = operand_constant(ir, operands[head + 1])
-    (isnothing(reference) || !(something(reference) isa GlobalRef)) && return nothing
+    (isnothing(reference) || !(something(reference) isa GlobalRef)) && return ()
     return Operand.Type[
         operands[1:(head - 1)];
         Operand.Value(something(reference));
@@ -647,8 +669,8 @@ function contract_call(
 end
 
 """
-Whether keyword tuple, last of `arguments`, falls in rest role of `effects` that reads only, and holds no callable:
-keyword callable (`by`) runs as callback.
+Whether keyword tuple, last of `arguments`, falls in rest role of `effects` that reads only, and its field types
+exclude `Base.Callable`. Keyword callable (`by`) runs as callback.
 """
 function keyword_role(
     ir::CC.IRCode, effects::CallEffects, arguments::AbstractVector{Operand.Type}
@@ -660,24 +682,23 @@ function keyword_role(
         (effects.writes, effects.result, effects.elements, effects.aliases),
     ) && return false
     any(pair -> rest in pair, [effects.stores; effects.copies]) && return false
-    values = keyword_types(operand_type(ir, last(arguments)))
-    return !isnothing(values) &&
-           all(value -> typeintersect(value, Base.Callable) === Union{}, values)
+    return keywords_hold_no_callable(operand_type(ir, last(arguments)))
 end
 
 """
-Types that values of keyword tuple of `type` can take: field types of upper bound of its value tuple
-(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`); `nothing` when bound has no fixed fields.
+Whether field types of keyword tuple of `type` exclude `Base.Callable`. Upper bound of value tuple needs fixed fields
+(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`); no field type can meet `Base.Callable`. Open fields can hold callable.
+Callable struct outside `Base.Callable` passes.
 """
-function keyword_types(@nospecialize(type::Any))::Union{Nothing,Vector{Any}}
+function keywords_hold_no_callable(@nospecialize(type::Any))::Bool
     body = Base.unwrap_unionall(type)
-    body isa DataType || return nothing
-    body.name === Base.typename(NamedTuple) || return nothing
+    body isa DataType || return false
+    body.name === Base.typename(NamedTuple) || return false
     values = last(body.parameters)
     values isa TypeVar && (values = values.ub)
-    values isa DataType || return nothing
-    values <: Tuple && !Base.isvatuple(values) || return nothing
-    return collect(Any, fieldtypes(values))
+    values isa DataType || return false
+    values <: Tuple && !Base.isvatuple(values) || return false
+    return all(value -> typeintersect(value, Base.Callable) === Union{}, fieldtypes(values))
 end
 
 """Positions among `count` arguments that take role of `position` in `effects`: from `rest` on, all; past end, none."""
@@ -810,15 +831,14 @@ instances of body call on argument `types`, callable first. Body takes no operan
 """
 function spawn_call(
     operands::AbstractVector{Operand.Type},
-    types::AbstractVector{Any},
+    types::AbstractVector,
     world::UInt,
     limit::Integer,
 )::Union{Nothing,Outcome.Type}
     Base.require_one_based_indexing(operands)
     (any(is_rest, operands) || first(types) === FunctionStandIn) && return nothing
-    instances = dispatch(types, world, limit)
-    (isnothing(instances) || isempty(instances)) && return nothing
-    return Outcome.Spawn(instances, operands)
+    instances = known_candidates(dispatch(types, world, limit))
+    return isempty(instances) ? nothing : Outcome.Spawn(instances, operands)
 end
 
 """

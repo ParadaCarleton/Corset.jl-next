@@ -1,13 +1,13 @@
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
-of every callee fresh node (`nothing`: callee makes none), callee places mapped so far with and without origins below
+of every callee fresh node (empty: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
 struct CallSite
     arguments::Vector{Targets}
     derived::Vector{Sources}
     index::Int
-    fresh::Union{Nothing,Targets}
+    fresh::Targets
     places::Dict{Place.Type,Targets}
     below::Dict{Place.Type,Targets}
     sources::Dict{Int,Sources}
@@ -24,7 +24,7 @@ function CallSite(
     summary::Summary,
 )::CallSite
     merged =
-        summary.fresh == 0 ? nothing :
+        summary.fresh == 0 ? Targets() :
         Targets(
             Origin.Allocation(index) =>
                 (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT,
@@ -85,6 +85,16 @@ site_place!(flow::Flow, site::CallSite, place::Place.Type)::Targets =
 site_below!(flow::Flow, site::CallSite, place::Place.Type)::Targets =
     get!(() -> beneath(flow, site_place!(flow, site, place)), site.below, place)
 
+"""Targets of fresh nodes of callee at `site`. Callee that makes no fresh object has no fresh node: such node is bug."""
+function fresh_targets(site::CallSite)::Targets
+    isempty(site.fresh) && throw(
+        ArgumentError(
+            "callee at statement $(site.index) makes no fresh object, but summary names one",
+        ),
+    )
+    return site.fresh
+end
+
 """
 Targets of callee `node` at `site`; every fresh node of callee merges into allocation at call statement. Result is
 shared by later calls at `site`: callers only read it.
@@ -92,7 +102,7 @@ shared by later calls at `site`: callers only read it.
 function map_node!(flow::Flow, node::Node.Type, site::CallSite)::Targets
     return @match node begin
         Node.Placed(place) => site_place!(flow, site, place)
-        Node.Fresh(_) => something(site.fresh)
+        Node.Fresh(_) => fresh_targets(site)
         Node.Outside() => site_place!(flow, site, Place.At(Root.Elsewhere(), NO_STEPS))
     end
 end
@@ -204,16 +214,12 @@ function apply!(
     if defers && deferred(arguments)
         defer!(flow, index, (variant, arguments))
     else
-        apply_accesses!(
-            flow,
-            writes,
-            reads,
-            site,
-            summary,
-            defers,
-            callees,
-            nothing,
-            scheduler_access(flow, method, operands),
+        flow.settled && map_accesses!(
+            flow, writes, reads, site, summary, scheduler_access(flow, method, operands)
+        )
+        # Most calls have no callback: only calls with one make set of resolved records.
+        isempty(summary.callbacks) || apply_callbacks!(
+            flow, writes, reads, site, summary, defers, callees, Set{Deferred}()
         )
     end
     return nothing
@@ -239,13 +245,12 @@ function scheduler_access(
 end
 
 """
-Accesses of callee `summary` at `site` into `writes` and `reads`, and its callback records: record waits again when
-`defers` and callable still holds caller object, else resolves here. `seen` holds records resolved at site; first
-record resolved makes it, since most calls have none. Only settled round (`Flow`) maps accesses: round empties them
-first. Every round resolves records, so variants of records count as read (`summary!`). `scheduled`: task state access
-of callee is scheduler access of caller (`scheduler_access`).
+Callback records of callee `summary` at `site`: record waits again when `defers` and callable still holds caller object,
+else resolves here into `writes` and `reads`. `seen` holds records resolved at site. Every round resolves records, so
+variants of records count as read (`summary!`). Only settled round (`Flow`) maps accesses (`map_accesses!`): round
+empties them first.
 """
-function apply_accesses!(
+function apply_callbacks!(
     flow::Flow,
     writes::OriginAccesses,
     reads::OriginAccesses,
@@ -253,10 +258,8 @@ function apply_accesses!(
     summary::Summary,
     defers::Bool,
     callees::Callees,
-    seen::Union{Nothing,AbstractSet{Deferred}},
-    scheduled::Bool,
+    seen::AbstractSet{Deferred},
 )::Nothing
-    flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
     for callback in summary.callbacks
         record = (
             callback.variant,
@@ -265,7 +268,6 @@ function apply_accesses!(
         if defers && deferred(last(record))
             defer!(flow, site.index, record)
         else
-            isnothing(seen) && (seen = Set{Deferred}())
             resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
         end
     end
@@ -374,7 +376,8 @@ function resolve!(
         variant in resolved || push!(resolved, variant)
     end
     site = CallSite(arguments, zeros(Sources, length(arguments)), index, summary)
-    apply_accesses!(flow, writes, reads, site, summary, defers, callees, seen, false)
+    flow.settled && map_accesses!(flow, writes, reads, site, summary, false)
+    apply_callbacks!(flow, writes, reads, site, summary, defers, callees, seen)
     return nothing
 end
 
@@ -402,26 +405,32 @@ parameter_origin(origin::Origin.Type)::Bool = @match origin begin
     _ => false
 end
 
+"""Stores of callee caller sees: `Call` sees every store; `Spawned` task body gives only fresh nodes caller reaches."""
+@data Visible begin
+    Call()
+    Spawned(Set{Node.Type})
+end
+
 """
 Callee stores between caller objects at `site`, global bindings and result. Result of `task` body goes into task
 (`TASK_RESULT`), fresh object of call statement. New objects of body that caller cannot reach stay in task
 (`caller_stored`).
 """
 function apply_stores!(flow::Flow, site::CallSite, summary::Summary, task::Bool)::Nothing
-    reached = task ? task_reached(summary) : nothing
+    visible = task ? Visible.Spawned(task_reached(summary)) : Visible.Call()
     for ((node, step), nodes) in summary.edges
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) ||
             store!(flow, map_node!(flow, node, site), step, map_nodes!(flow, stored, site))
     end
     for (node, nodes) in summary.backing
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) || store_backing!(
             flow, map_node!(flow, node, site), map_nodes!(flow, stored, site)
         )
     end
     for (node, nodes) in summary.spread
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) || store!(
             flow, map_node!(flow, node, site), nothing, map_nodes!(flow, stored, site)
         )
@@ -448,14 +457,21 @@ function apply_stores!(flow::Flow, site::CallSite, summary::Summary, task::Bool)
     return nothing
 end
 
+"""Stored `nodes` from `holder` that caller sees (`Visible`)."""
+function caller_stored(holder::Node.Type, nodes::Nodes, visible::Visible.Type)::Nodes
+    return @match visible begin
+        Visible.Call() => nodes
+        Visible.Spawned(reached) => task_stored(holder, nodes, reached)
+    end
+end
+
 """
-Stored `nodes` from `holder` that caller sees; task body gives fresh nodes caller `reached` (`task_reached`). Body
-keeps new object in unknown object, such as task storage of new task: caller load from it gives unknown object anyway.
+Stored `nodes` from `holder` that caller of task sees: fresh nodes caller `reached` (`task_reached`). Body keeps new
+object in unknown object, such as task storage of new task: caller load from it gives unknown object anyway.
 """
-function caller_stored(
-    holder::Node.Type, nodes::Nodes, reached::Union{Nothing,AbstractSet{Node.Type}}
+function task_stored(
+    holder::Node.Type, nodes::Nodes, reached::AbstractSet{Node.Type}
 )::Nodes
-    isnothing(reached) && return nodes
     fresh_node(holder) && !(holder in reached) && return Nodes()
     holder == Node.Outside() || return nodes
     return filter(((node, _),) -> !fresh_node(node), nodes)

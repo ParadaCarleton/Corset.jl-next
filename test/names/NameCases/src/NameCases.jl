@@ -895,6 +895,9 @@ function reuse_relay(relays::Vector{Relay})::Tuple{Any,Any}
     relay = relays[1]
     return (first(relay), first(relay))
 end
+
+"""Read iterator with a number of state operands known at runtime."""
+splat_iterate(values::Vector{Int}, states::Vector{Int}) = iterate(values, states...)
 """`Pair` iterates its two fields whatever their types: one kind."""
 function kept_pair(pairs::Vector{Pair})::Tuple{Any,Any,Any,Any}
     pair = pairs[1]

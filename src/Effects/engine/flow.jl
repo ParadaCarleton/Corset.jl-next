@@ -258,18 +258,20 @@ function slot!(table::AbstractDict{K,Targets}, key::K)::Targets where {K}
     return get!(Targets, table, key)
 end
 
-"""Targets stored in `step` slot of `origin`; `nothing` for slot without store."""
-function slot(flow::Flow, origin::Origin.Type, step::Step.Type)::Union{Nothing,Targets}
-    slots = get(flow.heap, origin, nothing)
-    return isnothing(slots) ? nothing : get(slots, step, nothing)
-end
-
-"""Add each origin of `source` with its doubt raised to at least `doubt` to `found`; `nothing` adds none."""
-function add_all!(found::Targets, source::Union{Nothing,Targets}, doubt::Doubt)::Nothing
-    isnothing(source) && return nothing
+"""Add each origin of `source` with its doubt raised to at least `doubt` to `found`."""
+function add_all!(found::Targets, source::Targets, doubt::Doubt)::Nothing
     for (origin, flag) in source
         add!(found, origin, most(flag, doubt))
     end
+    return nothing
+end
+
+"""Add targets stored under `key` of `table`, as `add_all!` adds `source`; absent key adds none."""
+function add_all!(
+    found::Targets, table::AbstractDict{K,Targets}, key::K, doubt::Doubt
+)::Nothing where {K}
+    source = get(table, key, nothing)
+    isnothing(source) || add_all!(found, source, doubt)
     return nothing
 end
 
@@ -318,7 +320,7 @@ null_pointer(binding::GlobalRef)::Bool =
 function global_targets(flow::Flow, binding::GlobalRef)::Targets
     null_pointer(binding) && return Targets()
     found = Targets(Origin.Caller(Place.At(Root.Global(binding), NO_STEPS)) => NO_DOUBT)
-    add_all!(found, get(flow.bound, binding, nothing), NO_DOUBT)
+    add_all!(found, flow.bound, binding, NO_DOUBT)
     return found
 end
 
@@ -440,8 +442,9 @@ function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
             Origin.Unknown() => add!(found, current, doubt)
             Origin.Allocation(_) => nothing
         end
-        add_all!(found, slot(flow, current, step), doubt)
-        add_all!(found, get(flow.spread, current, nothing), doubt)
+        slots = get(flow.heap, current, nothing)
+        isnothing(slots) || add_all!(found, slots, step, doubt)
+        add_all!(found, flow.spread, current, doubt)
         backing = get(flow.backing, current, nothing)
         (step == Step.Element() && !isnothing(backing)) || continue
         for (memory, flag) in backing
@@ -535,7 +538,7 @@ function load_any(flow::Flow, objects::Targets)::Targets
                 add_all!(found, targets, doubt)
             end
         end
-        add_all!(found, get(flow.spread, origin, nothing), doubt)
+        add_all!(found, flow.spread, origin, doubt)
         backing = get(flow.backing, origin, nothing)
         if !isnothing(backing)
             for (memory, flag) in backing

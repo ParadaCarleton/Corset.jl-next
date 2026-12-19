@@ -742,7 +742,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         facts, spots, units, runtime = infer_package(
             PACKAGE,
             FILES,
-            StoreRequest(nothing, false, realpath(CASE); tally=true),
+            StoreRequest(UInt8[], false, realpath(CASE); tally=true),
             nothing,
         )
         fresh, saved = units.typed, saved_store!(something(runtime))
@@ -766,14 +766,18 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
             stored_keys(saved_store!(something(again[4])), unit_summary!) == kept &&
             !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Union{Nothing,Vector{UInt8}}) =
-            infer_package(
-                Corset.Package.package_facts(PACKAGE.modules, files),
-                files,
-                isnothing(store) ? nothing :
-                StoreRequest(store, false, realpath(CASE); tally=true),
-                nothing,
-            )
+        run_on(files::Vector{SyntaxFile}, store::Vector{UInt8}) = infer_package(
+            Corset.Package.package_facts(PACKAGE.modules, files),
+            files,
+            StoreRequest(store, false, realpath(CASE); tally=true),
+            nothing,
+        )
+        run_without_store(files::Vector{SyntaxFile}) = infer_package(
+            Corset.Package.package_facts(PACKAGE.modules, files),
+            files,
+            nothing,
+            nothing,
+        )
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} =
             named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
@@ -842,7 +846,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         )
         # Rerun after edit gives answer of run without store.
         @test all(
-            files -> repr(run_on(files, saved)[1:2]) == repr(run_on(files, nothing)[1:2]),
+            files -> repr(run_on(files, saved)[1:2]) == repr(run_without_store(files)[1:2]),
             (appended, doubled, both),
         )
         # Saved store whose inputs `change!` sets: units that read changed input infer again.
@@ -1078,7 +1082,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
             )
             journal = open_journal(directory)
             facts, spots, _, runtime = infer_package(
-                PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), journal
+                PACKAGE, FILES, StoreRequest(UInt8[], false, realpath(CASE)), journal
             )
             # Each inference records start, then end.
             written = records(directory)
@@ -1115,7 +1119,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
             again = open_journal(directory)
             @test again.crashed == Set([key]) && isempty(again.suspects)
             facts, spots, units, _ = infer_package(
-                PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again
+                PACKAGE, FILES, StoreRequest(UInt8[], false, realpath(CASE)), again
             )
             close(again.io)
             @test only(
@@ -1132,7 +1136,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         mktempdir() do directory
             journal = open_journal(directory)
             _, spots, _, runtime = infer_package(
-                PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), journal
+                PACKAGE, FILES, StoreRequest(UInt8[], false, realpath(CASE)), journal
             )
             close(journal.io)
             key = first(
@@ -1146,7 +1150,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
                 open(journal_file(directory), "a"), Set(["entry " * key]), Set{String}()
             )
             _, again_spots, units, again_runtime = infer_package(
-                PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again
+                PACKAGE, FILES, StoreRequest(UInt8[], false, realpath(CASE)), again
             )
             close(again.io)
             @test again_spots == spots && any(
@@ -1170,7 +1174,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
             again = open_journal(directory)
             @test isempty(again.crashed) && again.suspects == Set(keys_in_flight)
             _, spots, units, _ = infer_package(
-                PACKAGE, FILES, StoreRequest(nothing, false, realpath(CASE)), again
+                PACKAGE, FILES, StoreRequest(UInt8[], false, realpath(CASE)), again
             )
             close(again.io)
             written = records(directory)

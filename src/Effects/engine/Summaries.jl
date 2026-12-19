@@ -18,7 +18,7 @@ using ...Facts:
     UnguardedHold,
     Callee,
     methods_callee,
-    callee_methods,
+    ordered_methods,
     Step,
     Root,
     Place,

@@ -1,6 +1,13 @@
 # Threaded solve, run by `effects.jl` in child process with several threads: test process may run one thread.
 using Corset.Effects.Summaries:
-    after_successors, start_run, solve!, dispatch, held_summary, same, Variant
+    after_successors,
+    start_run,
+    solve!,
+    dispatch,
+    known_candidates,
+    held_summary,
+    same,
+    Variant
 using Random: Xoshiro
 
 """Graph of `size` vertices from `rng`: each vertex calls earlier vertex with chance `density`."""
@@ -26,7 +33,10 @@ end
 
 """Root variants of Base calls with deep call graphs, in world of `run`."""
 roots(world::UInt)::Vector{Variant} = [
-    (only(something(dispatch(Any[typeof(callee), types...], world, 1))), Pair{Int,Any}[]) for (callee, types) in (
+    (
+        only(known_candidates(dispatch(Any[typeof(callee), types...], world, 1))),
+        Pair{Int,Any}[],
+    ) for (callee, types) in (
         (sort!, [Vector{Int}]),
         (setindex!, [Dict{String,Int}, Int, String]),
         (join, [Vector{String}, String]),

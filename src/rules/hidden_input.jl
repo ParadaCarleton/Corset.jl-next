@@ -128,8 +128,24 @@ same root, paths compare; else `possible` when current objects `meets`.
 function path_overlap(read::Access, write::Access, meets::Bool)::Union{Nothing,Confidence.T}
     place_root(read.place) == place_root(write.place) ||
         return meets ? Confidence.possible : nothing
-    steps, others = place_steps(read.place), place_steps(write.place)
-    (isnothing(steps) || isnothing(others)) && return Confidence.possible
+    # Place that covers everything below its root can hold object of any path.
+    return @match read.place begin
+        Place.Deep(_) => Confidence.possible
+        Place.At(_, steps) => @match write.place begin
+            Place.Deep(_) => Confidence.possible
+            Place.At(_, others) => step_overlap(read, write, steps, others, meets)
+        end
+    end
+end
+
+"""Certainty that path `others` of `write` changes object at path `steps` of `read` on same root (`path_overlap`)."""
+function step_overlap(
+    read::Access,
+    write::Access,
+    steps::AbstractVector{Step.Type},
+    others::AbstractVector{Step.Type},
+    meets::Bool,
+)::Union{Nothing,Confidence.T}
     shared = 1:min(length(steps), length(others))
     all(index -> steps[index] == others[index], shared) || return Confidence.possible
     # Two element steps can name other elements.
@@ -472,11 +488,16 @@ function package_callees(
     found = Method[]
     for call in method.calls
         call.span == cause || continue
-        callees = callee_methods(call.callee)
-        isnothing(callees) && return Method[]
-        append!(found, callees)
+        # Builtin, foreign or open callee can run code of any package.
+        @match call.callee begin
+            Callee.Methods(callees) => append!(found, callees)
+            _ => return Method[]
+        end
     end
-    return all(callee -> callee.module in modules, found) ? found : Method[]
+    for callee in found
+        callee.module in modules || return Method[]
+    end
+    return found
 end
 
 """

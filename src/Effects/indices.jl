@@ -249,32 +249,39 @@ function shared_root(
         typed || return nothing
         return Some{Any}(root(proof, operands[1]))
     end
-    callee === Broadcast.materialize || return nothing
-    found = broadcast_arrays(proof, operands[1])
-    return isnothing(found) || length(found) != 1 ? nothing : Some{Any}(only(found))
+    (callee === Broadcast.materialize && length(operands) == 1) || return nothing
+    found = Set{Any}()
+    (broadcast_arrays!(found, Set{Int}(), proof, operands[1]) && length(found) == 1) ||
+        return nothing
+    return Some{Any}(only(found))
 end
 
-"""Array roots that broadcast `operand` in `proof` combines; `nothing` when operand is no broadcast of arrays and scalars."""
-function broadcast_arrays(
-    proof::Proof, @nospecialize(operand::Any)
-)::Union{Nothing,Set{Any}}
+"""
+Add array roots of broadcast `operand` in `proof` to `found`. Track proved broadcast statements in `seen` to visit shared
+inputs once. Return `false` for unproved operand. Caller then discards partial roots.
+"""
+function broadcast_arrays!(
+    found::AbstractSet{Any},
+    seen::AbstractSet{<:Integer},
+    proof::Proof,
+    @nospecialize(operand::Any),
+)::Bool
     type = operand_type(proof.walk, operand)
-    type <: Union{Number,Ref,Base.RefValue} && return Set{Any}()
-    type <: AbstractArray && return Set{Any}([root(proof, operand)])
+    type <: Union{Number,Ref,Base.RefValue} && return true
+    type <: AbstractArray && (push!(found, root(proof, operand)); return true)
     value = underlying(proof.walk, operand)
-    value isa Core.SSAValue || return nothing
+    value isa Core.SSAValue || return false
+    value.id in seen && return true
     statement = proof.walk.ir.stmts[value.id][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
+    statement isa Expr || return false
+    statement.head === :call || return false
     callee, operands = call_parts(proof.walk, statement)
-    (callee === Broadcast.broadcasted && !isnothing(operands)) || return nothing
-    found = Set{Any}()
-    for part in operands[2:end]
-        roots = broadcast_arrays(proof, part)
-        isnothing(roots) && return nothing
-        union!(found, roots)
+    (callee === Broadcast.broadcasted && !isnothing(operands)) || return false
+    for part in @view(operands[2:end])
+        broadcast_arrays!(found, seen, proof, part) || return false
     end
-    return found
+    push!(seen, value.id)
+    return true
 end
 
 """Claims of result of call of `callee` on `operands` in `proof`."""
@@ -872,8 +879,8 @@ function index_call(
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
     _, operands = call_parts(proof.walk, statement)
     isnothing(operands) && return nothing
-    matches = call_matches(proof.walk, statement)
-    isnothing(matches) && return nothing
+    matches = known_candidates(call_matches(proof.walk, statement))
+    isempty(matches) && return nothing
     callees = Type[
         match.method.sig for match in matches if match.method.module in proof.walk.modules
     ]
@@ -1142,10 +1149,10 @@ function passes_stand_in(walk::Walk)::Bool
             ),
             operands,
         ) || continue
-        matches = call_matches(walk, statement)
-        !isnothing(matches) &&
-            any(match -> match.method.module in walk.modules, matches) &&
-            return true
+        any(
+            match -> match.method.module in walk.modules,
+            known_candidates(call_matches(walk, statement)),
+        ) && return true
     end
     return false
 end

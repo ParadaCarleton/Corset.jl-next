@@ -3,7 +3,7 @@
 using Test: @test, @testset, @test_throws
 using Corset: Corset
 using Corset.Cache: Cache, serialized, deserialized
-using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, callee_methods
+using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, known_methods
 using Corset.Inference:
     Inference,
     infer_package,
@@ -27,6 +27,7 @@ using Corset.Effects.Summaries:
     start_run,
     solve!,
     dispatch,
+    known_candidates,
     root_summary!,
     same,
     cached_effects,
@@ -70,9 +71,9 @@ end
 
 const CASES, FILES, PACKAGE = case_package()
 
-"""Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
+"""Units and runtime for inference that needs records. Empty `saved` bytes start a fresh store."""
 function inferred(
-    saved::Union{Nothing,Vector{UInt8}}
+    saved::AbstractVector{UInt8}
 )::Tuple{Inference.Units,Inference.StoreRuntime}
     _, _, units, runtime = infer_package(
         PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE)), nothing
@@ -110,7 +111,7 @@ function mismatches(
     ]
 end
 
-const UNITS, RUNTIME = inferred(nothing)
+const UNITS, RUNTIME = inferred(UInt8[])
 const FACTS, SPOTS, RECORDS, LIBRARY = cached_effects(
     PACKAGE, UNITS, NONE_STORED, nothing, Library()
 )
@@ -151,7 +152,7 @@ end
 
 """Instance of method of `f` on argument `types`."""
 instance_of(f::Any, types::Type...)::Core.MethodInstance =
-    only(something(dispatch(Any[typeof(f), types...], Base.get_world_counter(), 1)))
+    only(known_candidates(dispatch(Any[typeof(f), types...], Base.get_world_counter(), 1)))
 
 """Run with library cache `library` for package `modules`, solved from instance of `f` on `types`, and its root."""
 function solved(
@@ -627,8 +628,7 @@ end
         )
         signatures = Set(
             method.sig for record in RECORDS if !isnothing(record) for
-            (_, fact) in record.calls for
-            method in something(callee_methods(fact.callee), Method[])
+            (_, fact) in record.calls for method in known_methods(fact.callee)
         )
         @test !isempty(signatures) && keys(lookup.methods) == signatures
         decode_all(lookup::MethodLookup)::Nothing = foreach(
@@ -680,9 +680,8 @@ end
             fact for record in RECORDS if !isnothing(record) for (_, fact) in record.calls
         ]
         # Round trip covers callee methods, dead call and intrinsic function.
-        callees = [callee_methods(fact.callee) for fact in calls]
-        @test any(found -> !isnothing(found) && !isempty(found), callees) &&
-            any(found -> !isnothing(found) && isempty(found), callees)
+        @test any(fact -> !isempty(known_methods(fact.callee)), calls)
+        @test any(fact -> fact.callee == Callee.Methods(Method[]), calls)
         @test any(fact -> intrinsic_callee(fact.callee), calls)
         @test isnothing(round_trip(nothing, first(frames)))
         @test_throws ArgumentError unit_record!(UInt8[], lookup, first(frames))
@@ -730,6 +729,10 @@ end
     end
 
     @testset "stored units" begin
+        @test !isempty(UNITS.typed)
+        @test isempty(UNITS.stored)
+        @test isempty(stored_keys(UInt8[], unit_summary!))
+        @test isempty(stored_keys(UInt8[], effects_record!))
         # Run that keeps records needs store: check before stages run.
         @test_throws "needs store request" Corset.Engine.run_stages(
             PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing
@@ -810,7 +813,7 @@ end
             stage(
                 package::Facts.PackageFacts,
                 files::Vector{Facts.SyntaxFile},
-                saved::Union{Nothing,Vector{UInt8}},
+                saved::Vector{UInt8},
                 root::String=original,
             ) = invokelatest(
                 infer_package,
@@ -822,7 +825,7 @@ end
             uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) =
                 invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
-            _, _, units, runtime = stage(package, files, nothing)
+            _, _, units, runtime = stage(package, files, UInt8[])
             run = invokelatest(
                 Corset.Effects.effects_facts, package, units, nothing, Library()
             )
@@ -935,10 +938,17 @@ end
                     root=nothing,
                 ),
             )
+            miss = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test isempty(miss.saved)
+            Cache.store!(cache, entry, miss.key, UInt8[]; root=nothing)
+            @test_throws "holds no saved bytes" staged(false)
+            rm(Cache.entry(cache, entry))
             # Inference run keeps no records; effects run infers their units again.
             @test isnothing(staged(false)[3]) &&
                 !isempty(stored_keys(saved(), unit_summary!)) &&
                 isempty(stored_keys(saved(), effects_record!))
+            hit = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
+            @test hit.key == miss.key && hit.saved == saved()
             _, _, facts, spots = staged(true)
             @test fact_text(facts) == fact_text(RUN.facts) &&
                 spots == RUN.spots &&

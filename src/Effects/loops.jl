@@ -22,20 +22,16 @@ function loop_writes(
     Base.require_one_based_indexing(spans)
     found, spots = LoopWrite[], BlindSpot[]
     steps = filter(
-        index -> (
-            operands=iterate_operands(walk, index);
-            !isnothing(operands) && length(operands) == 2
-        ),
-        1:length(walk.ir.stmts),
+        index -> length(iterate_operands(walk, index)) == 2, 1:length(walk.ir.stmts)
     )
     isempty(steps) && return (found, spots)
     domtree = CC.construct_domtree(walk.ir.cfg.blocks)
     for index in steps
-        collection = something(iterate_operands(walk, index))[1]
+        collection = iterate_operands(walk, index)[1]
         start = findfirst(
             other -> (
                 started=iterate_operands(walk, other);
-                !isnothing(started) && length(started) == 1 && started[1] === collection
+                length(started) == 1 && started[1] === collection
             ),
             1:length(walk.ir.stmts),
         )
@@ -59,13 +55,12 @@ function loop_writes(
     return unique!(found), unique!(spots)
 end
 
-"""Operands of `iterate` call at statement `index` of `walk`; `nothing` for other statement."""
-function iterate_operands(walk::Walk, index::Integer)::Union{Nothing,Vector{Any}}
+"""Known operands of `iterate` call at statement `index`; empty for splat or other statement."""
+function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{},Vector{Any}}
     statement = walk.ir.stmts[index][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
+    (statement isa Expr && statement.head === :call) || return ()
     callee, operands = call_parts(walk, statement)
-    return callee === iterate ? operands : nothing
+    return callee === iterate && !isnothing(operands) ? operands : ()
 end
 
 """

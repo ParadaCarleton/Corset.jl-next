@@ -142,34 +142,31 @@ end
 
 """
 Digest of owner texts of root module `root` (`Cache.owner_texts!`), once per run; empty for module without texts, such
-as Base. `nothing` for package module or module without owner text.
+as Base. `nothing` for package module or untracked module.
 """
 function owner_digest!(run::Run, root::Module)::Union{Nothing,String}
     haskey(run.cache.owned, root) && return run.cache.owned[root]
-    texts =
-        root in run.modules ? nothing :
-        Cache.owner_texts!(run.cache.owners, root, DEPOT_PATH)
-    return run.cache.owned[root] = if isnothing(texts)
-        nothing
-    elseif isempty(texts)
-        ""
-    else
-        Cache.digest(texts, String[])
+    root in run.modules && return run.cache.owned[root] = nothing
+    digest = @match Cache.owner_texts!(run.cache.owners, root, DEPOT_PATH) begin
+        Cache.OwnerTexts.Known(; texts=found) =>
+            isempty(found) ? "" : Cache.digest(found, String[])
+        Cache.OwnerTexts.Untracked() => nothing
     end
+    return run.cache.owned[root] = digest
 end
 
 """
-Owner digests of root `modules` (`owner_digest!`), sorted, empty ones left out; `nothing` when one has none. Library
-summary depends on code of each module its closure names.
+Owner digests of root `modules` (`owner_digest!`) as `Known` texts, sorted, empty ones left out; `Untracked` when one
+module has no digest. Library summary depends on code of each module its closure names.
 """
-function owners!(run::Run, modules::AbstractVector{Module})::Union{Nothing,Vector{String}}
+function owners!(run::Run, modules::AbstractVector{Module})::Cache.OwnerTexts.Type
     found = String[]
     for mod in unique!(modules)
         owned = owner_digest!(run, mod)
-        isnothing(owned) && return nothing
+        isnothing(owned) && return Cache.OwnerTexts.Untracked()
         isempty(owned) || push!(found, owned)
     end
-    return sort!(found)
+    return Cache.OwnerTexts.Known(sort!(found))
 end
 
 """
@@ -264,8 +261,10 @@ function node_text!(
         push!(records, first(found))
         position = last(found)
     end
-    owners = owners!(run, modules)
-    isnothing(owners) && return nothing
+    owners = @match owners!(run, modules) begin
+        Cache.OwnerTexts.Known(; texts=digests) => digests
+        Cache.OwnerTexts.Untracked() => return nothing
+    end
     return run.cache.texts[node] = (
         join([something(head); sort!(unique!(records)); owners], '\n'), successors
     )
@@ -403,8 +402,10 @@ function variant_key!(run::Run, state::Closure, variant::Variant)::Union{Nothing
             structure_text!(run, constant::VariantConstant, TypeVar[], modules),
         )
     end
-    owners = owners!(run, modules)
-    isnothing(owners) && return nothing
+    owners = @match owners!(run, modules) begin
+        Cache.OwnerTexts.Known(; texts=digests) => digests
+        Cache.OwnerTexts.Untracked() => return nothing
+    end
     # Count separates constants from owner texts.
     return Cache.digest(
         ["summary", something(closure), string(length(constants)), constants..., owners...],

@@ -196,33 +196,27 @@ function record!(uses::Uses, key::Origin, use::ArgumentUse)::Bool
 end
 
 """
-Uses that struct `type` gives values `new` or default constructor stores into its fields, by field: declared field
-type, or `nothing` for field typed by parameter. Closure and other module's type give `nothing`.
+Record declared field types required by operands of package struct constructor.
+Skip closures, foreign types, fields with free type variables and calls without one operand per field.
 """
-function field_uses(
-    @nospecialize(type::Any), modules::AbstractSet{Module}
-)::Union{Nothing,Vector{Union{Nothing,ArgumentUse}}}
-    wrapper = Base.unwrap_unionall(type)
-    wrapper isa DataType || return nothing
-    (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) ||
-        return nothing
-    return Union{Nothing,ArgumentUse}[
-        Base.has_free_typevars(field) ? nothing : ArgumentUse(Any[field]) for
-        field in fieldtypes(wrapper)
-    ]
-end
-
-"""Push to `fixed` use (`field_uses`) of each `held` operand origin constructor of `type` stores, when it takes one per field."""
 function push_field_uses!(
     fixed::AbstractVector{Tuple{Origin,ArgumentUse}},
     @nospecialize(type::Any),
     held::AbstractVector{<:AbstractVector{Origin}},
     modules::AbstractSet{Module},
 )::Nothing
-    fields = field_uses(type, modules)
-    (isnothing(fields) || length(fields) != length(held)) && return nothing
-    for (use, reached) in zip(fields, held), origin in reached
-        isnothing(use) || push!(fixed, (origin, use))
+    wrapper = Base.unwrap_unionall(type)
+    wrapper isa DataType || return nothing
+    (wrapper.name.module in modules && isstructtype(wrapper) && !(wrapper <: Function)) ||
+        return nothing
+    fields = fieldtypes(wrapper)
+    length(fields) == length(held) || return nothing
+    for (field, reached) in zip(fields, held)
+        (isempty(reached) || Base.has_free_typevars(field)) && continue
+        use = ArgumentUse(Any[field])
+        for origin in reached
+            push!(fixed, (origin, use))
+        end
     end
     return nothing
 end

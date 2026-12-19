@@ -35,7 +35,6 @@ using ..Facts:
     type_key,
     Callee,
     methods_callee,
-    callee_methods,
     CallFact,
     no_effect,
     MethodEffects,
@@ -79,6 +78,7 @@ using .Summaries:
     statement_users,
     value_type,
     memo_state
+using .Summaries: DispatchLookup, known_candidates
 
 include("records.jl")
 include("names.jl")
