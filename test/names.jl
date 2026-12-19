@@ -243,6 +243,13 @@ end
     salsa = Corset.Inference.Salsa
     recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
+    outside_records = copy(RUN.fresh)
+    record = something(outside_records[position])
+    outside = BlindSpot("outside entry frame", Facts.Span(joinpath(CASE, "other.jl"), 1, 1, Precision.exact))
+    outside_records[position] = Effects.UnitEffects((name === :spots ? [outside] : getfield(record, name) for name in fieldnames(Effects.UnitEffects))...)
+    outside_run = Effects.StageRun(RUN.facts, RUN.spots, outside_records, RUN.verdicts, EDGES, RUN.ordered, RUN.library, RUN.hits)
+    Effects.store_records!(RUNTIME, UNITS, outside_run)
+    @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, failed_run)
     @test !recorded()
     Effects.store_records!(RUNTIME, UNITS, RUN)
