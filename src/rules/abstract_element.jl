@@ -245,10 +245,8 @@ Element facts of construction `node`: facts at its exact span, and facts at line
 can place one construction both ways. Line facts count only when node is only construction with vague element on its
 line (`alone`) and their container type name matches `head`; else none, so fix stays `manual`.
 """
-function construction_facts(file::SyntaxFile, node::SyntaxNode, head::Union{Nothing, Core.TypeName}, by_span::Dict{Span, Vector{ElementValues}}, alone::Bool)::Vector{ElementValues}
-    exact = span(file, node)
-    start = line_start(file, exact.first_byte)
-    on_line = get(by_span, Span(file.path, start, start, Precision.line), ElementValues[])
+function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::Dict{Span, Vector{ElementValues}}, alone::Bool)::Vector{ElementValues}
+    on_line = get(by_span, line, ElementValues[])
     isempty(on_line) && return get(by_span, exact, ElementValues[])
     (alone && !isnothing(head) && all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)) || return ElementValues[]
     return [get(by_span, exact, ElementValues[]); on_line]
@@ -296,8 +294,18 @@ function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{S
     return nothing
 end
 
-"""Construction node in method body, its scope, and its element type nodes that are not concrete."""
-const Construction = @NamedTuple{file::SyntaxFile, node::SyntaxNode, scope::Scope, elements::Vector{SyntaxNode}}
+"""Construction node in method body, its source line, scope, and unsettled element type nodes."""
+const Construction = @NamedTuple{file::SyntaxFile, node::SyntaxNode, line::Span, scope::Scope, elements::Vector{SyntaxNode}}
+
+"""Count vague constructions at each source line once."""
+function line_counts(constructions::AbstractVector{Construction})::Dict{Span, Int}
+    counts = Dict{Span, Int}()
+    for construction in constructions
+        line = construction.line
+        counts[line] = get(counts, line, 0) + 1
+    end
+    return counts
+end
 
 """
 Findings for containers that package methods build with element type that is not concrete. Fix reads element facts
@@ -313,14 +321,15 @@ function findings(facts::FactSet)::Vector{Finding}
         owner.child === first(children_of(owner.definition)) && continue
         scope = scopes[owner.definition]
         elements = vague_elements(scope, file, node, package.world)
-        isempty(elements) || push!(constructions, (file = file, node = node, scope = scope, elements = elements))
+        isempty(elements) && continue
+        start = line_start(file, span(file, node).first_byte)
+        line = Span(file.path, start, start, Precision.line)
+        push!(constructions, (file = file, node = node, line = line, scope = scope, elements = elements))
     end
-    # Line span names construction only when it is alone on its line.
-    lines = [(construction.file.path, line_start(construction.file, span(construction.file, construction.node).first_byte)) for construction in constructions]
+    lines = line_counts(constructions)
     by_span, found = facts_by_span(facts.inference), Finding[]
-    for (construction, line) in zip(constructions, lines)
-        (; file, node, scope, elements) = construction
-        matched = construction_facts(file, node, declared_head(scope, file, node), by_span, count(==(line), lines) == 1)
+    for (; file, node, line, scope, elements) in constructions
+        matched = construction_facts(span(file, node), line, declared_head(scope, file, node), by_span, lines[line] == 1)
         fix = construction_fix(file, node, matched)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end

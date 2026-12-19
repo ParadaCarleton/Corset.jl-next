@@ -231,6 +231,22 @@ end
     @test AbstractElement.typed_by_values(table)
 end
 
+@testset "abstract-element indexes constructions by file and line" begin
+    rule = Corset.Rules.AbstractElement
+    (; Precision, Span, children_of) = Corset.Facts
+    file = Corset.Syntax.parse_file("element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package)
+    other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
+    scope = rule.Scope(Base, Set{Symbol}())
+    line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
+    next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
+    elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
+    constructions = rule.Construction[]
+    for (source, location) in ((file, line), (file, line), (file, next), (other, elsewhere))
+        push!(constructions, (file = source, node = source.tree, line = location, scope = scope, elements = children_of(source.tree)))
+    end
+    @test rule.line_counts(constructions) == Dict(line => 2, next => 1, elsewhere => 1)
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
