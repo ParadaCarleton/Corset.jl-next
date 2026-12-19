@@ -38,11 +38,16 @@ module NarrowingCases
     end
     dynamic(x, type::Type) = ((x isa type && x !== 1) || return nothing; x)
     rejected(x) = ((x isa Expr && x.head === :call) || throw(ArgumentError("call")); x.args)
+    function fixed_branch(::Val{Enabled}, x) where {Enabled}
+        Enabled && return x
+        return nothing
+    end
 end
 
 """Losses in `f` on argument types `arguments`, as (variable, narrowed type, found type)."""
 function scanned(f::Function, arguments::Type...)::Vector{Tuple{Symbol, Type, Type}}
-    (; instance, code, flow) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    (; instance, code, frame) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    flow = Corset.Inference.block_flow(frame)
     return [(code.slotnames[loss.slot], loss.narrowed, loss.found) for loss in losses(code, flow, Core.Compiler.sptypes_from_meth_instance(instance))]
 end
 
@@ -107,8 +112,21 @@ end
         @test same(Narrowing.forget(outcome, 2), Outcome.Proves(Proven()))
         @test haskey(facts, 2)
     end
+    @testset "block tables are prepared for narrowing only" begin
+        branch = cases.fixed_branch
+        output = something(Corset.Inference.infer(only(methods(branch)), Tuple{typeof(branch), Val{true}, Any}))
+        compiler_tables = output.frame.bb_vartables
+        @test any(isnothing, compiler_tables)
+        flow = Corset.Inference.block_flow(output.frame)
+        @test length(flow.tables) == length(compiler_tables)
+        for (table, compiler_table) in zip(flow.tables, compiler_tables)
+            @test isnothing(compiler_table) ? isempty(table) : table === compiler_table
+        end
+        @test isempty(losses(output.code, flow, Core.Compiler.sptypes_from_meth_instance(output.instance)))
+    end
     @testset "graph must cover code" begin
-        (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
+        (; instance, code, frame) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
+        flow = Corset.Inference.block_flow(frame)
         short = Flow(flow.graph, flow.tables[1:(end - 1)])
         @test_throws "control flow graph does not cover typed code" losses(code, short, Core.Compiler.sptypes_from_meth_instance(instance))
     end

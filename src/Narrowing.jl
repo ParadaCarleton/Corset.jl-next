@@ -14,10 +14,13 @@ using Moshi.Match: @match
 
 const CC = Core.Compiler
 
-"""Control flow graph of typed code, and variable types inference gives at start of each block; `nothing` for unreached block."""
+"""
+Control flow graph of typed code, and variable types inference gives at start of each block. Unreached block has
+empty table: reached block holds slot of function itself at least.
+"""
 struct Flow
     graph::CC.CFG
-    tables::Vector{Union{Nothing, Vector{CC.VarState}}}
+    tables::Vector{Vector{CC.VarState}}
 end
 
 """
@@ -242,7 +245,7 @@ Run of block `block` from `state`: state at start of each successor. Pushes read
 Call that never returns ends block.
 """
 function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::State)::Vector{Pair{Int, State}}
-    table = something(flow.tables[block])
+    table = flow.tables[block]
     proven, stored, assigned = copy(state.proven), copy(state.stored), Dict{Int, Type}()
     for index in flow.graph.blocks[block].stmts
         statement = code.code[index]
@@ -297,7 +300,7 @@ function losses(code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.V
     pending, ignored = [1], Loss[]
     while !isempty(pending)
         block = popfirst!(pending)
-        isnothing(flow.tables[block]) && continue
+        isempty(flow.tables[block]) && continue
         for (next, state) in transfer!(ignored, code, flow, parameters, block, something(states[block]))
             previous = states[next]
             met = isnothing(previous) ? state : meet(previous, state)
@@ -308,7 +311,7 @@ function losses(code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.V
     end
     found = Loss[]
     for (block, state) in enumerate(states)
-        isnothing(state) || isnothing(flow.tables[block]) || transfer!(found, code, flow, parameters, block, state)
+        isnothing(state) || isempty(flow.tables[block]) || transfer!(found, code, flow, parameters, block, state)
     end
     return unique!(loss -> loss.test, sort!(found; by = loss -> loss.read))
 end
