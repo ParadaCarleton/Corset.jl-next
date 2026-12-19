@@ -218,7 +218,7 @@ end
 Add array roots of broadcast `operand` in `proof` to `found`. Track proved broadcast statements in `seen` to visit shared
 inputs once. Return `false` for unproved operand. Caller then discards partial roots.
 """
-function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{Int}, proof::Proof, @nospecialize(operand::Any))::Bool
+function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{<:Integer}, proof::Proof, @nospecialize(operand::Any))::Bool
     type = operand_type(proof.walk, operand)
     type <: Union{Number, Ref, Base.RefValue} && return true
     type <: AbstractArray && (push!(found, root(proof, operand)); return true)
@@ -226,7 +226,8 @@ function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{Int}, proo
     value isa Core.SSAValue || return false
     value.id in seen && return true
     statement = proof.walk.ir.stmts[value.id][:stmt]
-    (statement isa Expr && statement.head === :call) || return false
+    statement isa Expr || return false
+    statement.head === :call || return false
     callee, operands = call_parts(proof.walk, statement)
     (callee === Broadcast.broadcasted && !isnothing(operands)) || return false
     for part in @view(operands[2:end])
