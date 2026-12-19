@@ -445,7 +445,8 @@ function end_claims(
     type <: Union{Tuple,Pair} || return stepped(claims, 0)
     callee === first && return stepped(claims, 1)
     type <: Pair && return stepped(claims, 2)
-    (type isa DataType && !Base.isvatuple(type)) || return Claims()
+    type isa DataType || return Claims()
+    Base.isvatuple(type) && return Claims()
     return stepped(claims, fieldcount(type))
 end
 
