@@ -40,6 +40,12 @@ measured(shape::Circle) = radius_of(shape)
 # Concrete call without stand-in reaches untyped package method.
 literal(x) = x
 constant(x::Real) = literal(1)
+function partial_elements(x)
+    items = Real[x]
+    push!(items, 0.5)
+    return length(items)
+end
+reaches_partial_elements() = partial_elements(1.0)
 joined(x, s) = s
 mixed(x::Real, s::AbstractString) = joined(x, s)
 twice(x::Real) = abs(x) + abs(-x)

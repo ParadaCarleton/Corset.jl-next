@@ -147,6 +147,24 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Messages name container only (`Vector`): element type of stand-in would print as its model.
 - Later: `constant-array` (FillArrays.jl) and `unwritten-element` may share fix text builder.
 
+### Element types from values (`abstract-element` fix)
+
+`abstract-element` fix gives container element type that its values give, as two-way inference would (owner, 2026-12-18). Struct fix makes most such sites: grown struct name (`Finding[]`) stops naming concrete type.
+
+- Fact (`Elements` scan, `inference` stage): each construction with written element type that is not settled. Records values it holds when built (`Contents`), types later writes of unit store, and escape.
+- Constructions: typed literal (`getindex(T, …)`), typed comprehension (`collect(T, generator)`), constructor of array, set or dict type with written parameters (`Dict{K, V}(pairs)`, `Vector{T}()`, `Vector{T}(undef, n)`).
+- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
+- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
+- Fact marks unit whose signature is narrower than method signature (`chosen`): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as `Promoting`: `f(1, 2.0)` would promote `Real[x, y]` once type goes.
+- Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
+- Escape: return, array-valued read (`out[:]`), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
+- One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
+- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
+- Rule keeps `package` stage; `fix_stage = inference`.
+- Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type. Tier `safe` without escape; `likely` with escape, since callers can write other types.
+- Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
+- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
+
 ### Index proof (`one-based-range`)
 
 Each index into array needs proof unless inferred `axes` type of array is `OneTo`. Rule asks code for proof; it never assumes one.
