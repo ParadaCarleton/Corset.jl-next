@@ -341,7 +341,7 @@ Instances of methods call with argument `types` can reach in `world`, as native 
 (`specialized`), up to `limit` methods (`Instances`). Union arguments that native inference splits give instance per
 member combination, so library cache closure keys (native edges) name them.
 """
-function dispatch(types::AbstractVector{Any}, world::UInt, limit::Integer)::Instances.Type
+function dispatch(types::AbstractVector, world::UInt, limit::Integer)::Instances.Type
     matches = Base._methods_by_ftype(Tuple{types...}, limit, world)
     matches isa Vector || return Instances.TooMany()
     # CC takes `Vector{Any}`; `convert` returns `types` itself when it is one.
@@ -568,7 +568,7 @@ Resolution of call that starts task running callable first of `operands` (`engin
 instances of body call on argument `types`, callable first. Body takes no operand past callable that `types` lack.
 `nothing` when dispatch leaves body open or finds no method, or callable is stand-in: caller resolves call as before.
 """
-function spawn_call(operands::AbstractVector{Operand.Type}, types::AbstractVector{Any}, world::UInt, limit::Integer)::Union{Nothing, Outcome.Type}
+function spawn_call(operands::AbstractVector{Operand.Type}, types::AbstractVector, world::UInt, limit::Integer)::Union{Nothing, Outcome.Type}
     Base.require_one_based_indexing(operands)
     (any(is_rest, operands) || first(types) === FunctionStandIn) && return nothing
     instances = known_instances(dispatch(types, world, limit))

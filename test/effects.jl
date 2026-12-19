@@ -1129,6 +1129,7 @@ end
     world = Base.get_world_counter()
     @test Set(known_instances(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
     @test Set(known_instances(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_instances(dispatch([typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
     # Split keeps limit of unsplit call: each member matches one method of two.
     @test isa_variant(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1), Instances.TooMany)
     # Split member that never returns leaves store of other member exact.
