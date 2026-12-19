@@ -286,6 +286,7 @@ end
     # Field that name selects is `Deep` place: name tier cannot tell objects apart, so write is blind spot.
     @test isempty(loop_shape(:loop_named!)) && any(spot -> spot.cause == Effects.LOOP_UNKNOWN, SPOTS)
     @test isempty(loop_shape(:loop_literal!))
+    @test isempty(loop_shape(:splat_iterate))
     # Loop without `iterate(x)` starts at its step, after write in source.
     resume = only(effects(:loop_resume!).loop_writes)
     @test resume.callee == "push!" && resume.loop.first_byte > resume.write.first_byte

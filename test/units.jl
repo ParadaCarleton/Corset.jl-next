@@ -1109,6 +1109,12 @@ module UseCases
 end
 
 @testset "argument uses" begin
+    modules = Set([UseCases])
+    fixed = Tuple{Corset.Package.Origin, Facts.ArgumentUse}[]
+    held = [Corset.Package.Origin[1]]
+    Corset.Package.push_field_uses!(fixed, Set, held, modules)
+    @test isempty(fixed)
+    @test @allocated(Corset.Package.push_field_uses!(fixed, Set, held, modules)) < 64
     uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]))
     use(f::Function, position::Integer) = get(get(uses, only(Base.methods(f)), Dict{Int, Facts.ArgumentUse}()), position, nothing)
     stored(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.stored
