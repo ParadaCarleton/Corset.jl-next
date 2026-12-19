@@ -84,9 +84,9 @@ end
 @derive Dimensions[Hash, Eq, Show]
 
 """
-Array that package method allocates or loads from field: allocation span, source statement of allocation (`statement`:
-same in each unit), kind, loaded field (`nothing` for allocation; `OpenLoad` for receiver of several structs),
-dimensions, events in source statement order, and rebind pair (`nothing`: none).
+Array allocation or field load in package method. Span and source statement locate it. Source statement stays same
+across units. Field is `nothing` for allocation and `OpenLoad` for receiver of several structs. Events follow source
+statement order. Rebind pair is `nothing` when absent.
 """
 struct ArrayLife
     site::Span
