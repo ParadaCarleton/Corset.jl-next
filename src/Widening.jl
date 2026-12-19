@@ -128,19 +128,22 @@ function weak_data(@nospecialize(value::Any))::Bool
     return true
 end
 
+"""Weak data or type name with its origin kind."""
+const WeakValue = @NamedTuple{value::Any, kind::Weak.T}
+
 """
 Weak value `argument` of `code` holds, with its kind: number literal, constant, or call of weak values that inference
 folds (`sqrt(2)`, `2π`, `(1.0, 2.0)`); concrete Base number type for name. `nothing` for other argument.
 """
-function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing, Tuple{Any, Weak.T}}
+function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing, WeakValue}
     argument = resolved(code, argument)
-    argument isa Number && !(argument isa Bool) && return argument, Weak.literal
+    argument isa Number && !(argument isa Bool) && return WeakValue((value = argument, kind = Weak.literal))
     if argument isa GlobalRef
         (isdefined(argument.mod, argument.name) && isconst(argument.mod, argument.name)) || return nothing
         value = getglobal(argument.mod, argument.name)
-        weak_data(value) && return value, Weak.constant
+        weak_data(value) && return WeakValue((value = value, kind = Weak.constant))
         # Package number type defines its own promotion.
-        value isa DataType && value <: Number && isconcretetype(value) && parentmodule(value) === Core && return value, Weak.name
+        value isa DataType && value <: Number && isconcretetype(value) && parentmodule(value) === Core && return WeakValue((value = value, kind = Weak.name))
     elseif argument isa Core.SSAValue
         call, type = statement_call(code.code[argument.id]), code.ssavaluetypes[argument.id]
         isnothing(call) && return nothing
@@ -148,12 +151,12 @@ function weak(code::Core.CodeInfo, @nospecialize(argument::Any))::Union{Nothing,
         type isa Core.Const || return nothing
         weak_data(type.val) || return nothing
         reads_input(code, call.args[1]) && return nothing
-        # Typed vector: vector typed by part values (`Tuple{Log2π, Weak.T}`) compiles once per package number type.
-        parts = Union{Nothing, Tuple{Any, Weak.T}}[weak(code, part) for part in call.args[2:end]]
+        # Typed vector avoids specialization on number types introduced by checked packages.
+        parts = Union{Nothing, WeakValue}[weak(code, part) for part in call.args[2:end]]
         any(isnothing, parts) && return nothing
         # Tuple of literals (`@evalpoly` coefficients) reads as literal in source.
-        tupled = resolved(code, call.args[1]) == GlobalRef(Core, :tuple) && all(part -> last(something(part)) == Weak.literal, parts)
-        return type.val, tupled ? Weak.literal : Weak.constant
+        tupled = resolved(code, call.args[1]) == GlobalRef(Core, :tuple) && all(part -> something(part).kind == Weak.literal, parts)
+        return WeakValue((value = type.val, kind = tupled ? Weak.literal : Weak.constant))
     end
     return nothing
 end
@@ -183,22 +186,25 @@ end
 """Whether `slot` of `code` is lowering temporary: value of `c ? 0.5 : 1.5`, or result before declared conversion."""
 temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool = (name = string(code.slotnames[slot.id]); isempty(name) || startswith(name, '#'))
 
+"""Weak value assigned at `statement`."""
+const AssignmentOrigin = @NamedTuple{statement::Int, value::Any, kind::Weak.T}
+
 """
-Weak values each variable of `code` takes from assignment, as (statement, value, kind) triples: `s = 0` makes `s`
-weak. Kind is `Weak.variable`; lowering temporary has no source name, so it keeps kind of its value. Variable without
-weak assignment has no entry, so no entry holds empty list.
+Weak assignment origins of each variable in `code`. Named variables use `Weak.variable`.
+Lowering temporaries keep kind of assigned weak value. Variables without weak assignments have no entry.
 """
-function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{Tuple{Int, Any, Weak.T}}}
-    found = Dict{Int, Vector{Tuple{Int, Any, Weak.T}}}()
+function variable_origins(code::Core.CodeInfo)::Dict{Int, Vector{AssignmentOrigin}}
+    found = Dict{Int, Vector{AssignmentOrigin}}()
     for (index, statement) in enumerate(code.code)
         statement isa Expr || continue
         statement.head === :(=) || continue
         slot = statement.args[1]
         slot isa Core.SlotNumber || continue
-        value = weak(code, statement.args[2])
+        assigned_weak = weak(code, statement.args[2])
         # Type name holds no number, so `replacement` drops it.
-        isnothing(value) && continue
-        push!(get!(found, slot.id, Tuple{Int, Any, Weak.T}[]), (index, value[1], temporary(code, slot) ? value[2] : Weak.variable))
+        isnothing(assigned_weak) && continue
+        kind = temporary(code, slot) ? assigned_weak.kind : Weak.variable
+        push!(get!(found, slot.id, AssignmentOrigin[]), (statement = index, value = assigned_weak.value, kind = kind))
     end
     return found
 end
@@ -298,15 +304,15 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
         callee = callee isa Core.Const ? callee.val : nothing
         callee isa Core.Builtin && continue
         types = Any[CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args]
-        values = Union{Nothing, Tuple{Any, Weak.T}}[weak(code, argument) for argument in call.args]
+        values = Union{Nothing, WeakValue}[weak(code, argument) for argument in call.args]
         # Argument other than slot, or slot without weak assignment, holds no origin.
-        held = Vector{Tuple{Int, Any, Weak.T}}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, Tuple{Int, Any, Weak.T}[]) : Tuple{Int, Any, Weak.T}[]) for argument in call.args]
+        held = Vector{AssignmentOrigin}[(read = resolved(code, argument); read isa Core.SlotNumber ? get(variables, read.id, AssignmentOrigin[]) : AssignmentOrigin[]) for argument in call.args]
         any(position -> untracked_argument(values[position], held[position]) && holds_float(types[position]), eachindex(types)) || continue
         # Origins by call position, and type each position takes once its weak value converts.
         new, swaps, named = Pair{Int, Origin}[], Dict{Int, Any}(), false
         for position in eachindex(call.args)
             if !isnothing(values[position])
-                value, kind = something(values[position])
+                (; value, kind) = something(values[position])
                 if kind == Weak.name
                     (conversion(callee, position) && renames(value)) || continue
                     push!(new, position => Origin(index, position, kind, value, FloatStandIn, index))
@@ -318,9 +324,9 @@ function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropp
                     swaps[position] = typeof(something(swap))
                 end
             else
-                for (assignment, value, kind) in held[position]
-                    swap = replacement(value)
-                    isnothing(swap) || (push!(new, position => Origin(assignment, 0, kind, value, something(swap), index)); swaps[position] = typeof(something(swap)))
+                for origin in held[position]
+                    swap = replacement(origin.value)
+                    isnothing(swap) || (push!(new, position => Origin(origin.statement, 0, origin.kind, origin.value, something(swap), index)); swaps[position] = typeof(something(swap)))
                 end
             end
         end

@@ -222,7 +222,7 @@ end
         @test reported(cases.circled, F) == [(Weak.constant, 2π, Exit.returned)]
         # Parts of folded call collect into typed vector: no collect method compiles for package number type.
         @test reported(cases.twiced, F) == [(Weak.constant, cases.twicepi * 2, Exit.returned)]
-        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:Tuple{Irrational{:twicepi}, Any}}
+        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:NamedTuple{(:value, :kind), <:Tuple{Irrational{:twicepi}, Any}}}
         @test !any(typed_parts, (instance for method in methods(Base.collect_to_with_first!) for instance in Base.specializations(method)))
         @test reported(cases.qualified, F) == [(Weak.constant, sqrt(2), Exit.returned)]
         @test reported(cases.poly, F) == [(Weak.literal, (1.0, 2.0, 3.0), Exit.returned)]
@@ -231,6 +231,9 @@ end
         @test reported(cases.chained, F) == [(Weak.literal, 2.0, Exit.returned), (Weak.literal, 1.0, Exit.returned)]
         @test length(reported(cases.horner, F)) == 5
         @test scan(cases.summed, FV) == ([(Weak.variable, 0, Exit.returned, Union{Int64, F}, F)], false)
+        (; code) = something(Corset.Inference.infer(only(methods(cases.summed)), Tuple{typeof(cases.summed), FV}))
+        assignments = Corset.Widening.variable_origins(code)
+        @test any(origin -> origin.value == 0 && origin.kind == Weak.variable, Iterators.flatten(values(assignments)))
         @test reported(cases.static, F) == [(Weak.literal, 0.5, Exit.returned)]
         # Row lengths of matrix literal cannot convert; elements still do.
         @test reported(cases.grid, F) == [(Weak.literal, 0.5, Exit.returned), (Weak.literal, 1.0, Exit.returned), (Weak.literal, 2.0, Exit.returned)]
