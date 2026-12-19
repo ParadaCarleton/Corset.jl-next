@@ -188,6 +188,25 @@ end
     @test isempty(package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots)
 end
 
+@testset "overspecified-type edits address positional arguments" begin
+    rule = Corset.Rules.OverspecifiedType
+    edit = rule.Edit(2, Real)
+    @test edit.position == 2
+    @test edit.type === Real
+    @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
+end
+
+@testset "overspecified-type checks siblings without signature edits" begin
+    rule = Corset.Rules.OverspecifiedType
+    package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
+    method = only(site.method for site in package.methods if site.method.name === :stepped && site.method.sig.parameters[2] === Int)
+    edit = rule.Edit(3, Real)
+    edits = rule.MethodEdits(IdDict(method => [edit]), Base.IdSet{Method}())
+    @test rule.subsets(()) === ((),)
+    @test rule.edited(method.sig, ()) === method.sig
+    @test rule.dispatch_safe(method, edit, edits, package.world) === true
+end
+
 @testset "every rule has UI tests" begin
     @test sort!([string(entry.name) for entry in Corset.Rules.REGISTRY]) == sort!(readdir(UI))
 end
