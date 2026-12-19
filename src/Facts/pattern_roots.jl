@@ -46,7 +46,12 @@ function IndexedPattern(pattern::Pattern)::IndexedPattern
     unfiltered, heads = Set{Kind}(), Dict{Kind, Set{Symbol}}()
     for node in alternatives
         kind, head = JS.kind(node), root_head(node)
-        isnothing(head) ? push!(unfiltered, kind) : push!(get!(Set{Symbol}, heads, kind), head)
+        # Argus uses `≎` to match any infix operator.
+        if isnothing(head) || head === :≎
+            push!(unfiltered, kind)
+        else
+            push!(get!(Set{Symbol}, heads, kind), head)
+        end
     end
     # Kind with alternative of any head takes every node of that kind.
     for kind in unfiltered

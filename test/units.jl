@@ -207,6 +207,9 @@ end
     @test root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x})))).heads[Corset.Syntax.JS.K"call"] == Set([:f, :g])
     # Alternative with any head lifts head filter of its kind.
     @test root_kinds(IndexedPattern(@pattern ~or(f({x}), {g}(1)))) == (unfiltered = Set([Corset.Syntax.JS.K"call"]), heads = Dict{Corset.Syntax.JS.Kind, Set{Symbol}}())
+    operator_pattern = @pattern {left} ≎ {right}
+    operator_code = Corset.Syntax.parse_file("operators.jl", "1 + 2\n3 * 4\n", Role.package)
+    @test [Facts.source(operator_code, match.node) for match in Facts.matches(operator_code, IndexedPattern(operator_pattern))] == ["1 + 2", "3 * 4"]
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
     exact = only(Facts.matches(file, IndexedPattern(@pattern g({x}))))
