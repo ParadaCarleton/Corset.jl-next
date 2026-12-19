@@ -131,6 +131,9 @@ module ElementCases
     struct Tagged <: Marker end
     Base.length(::Vector{Tagged}) = 0
     counted_tags() = length(Marker[Tagged()])
+    struct Converted <: Marker end
+    Base.convert(::Type{AbstractVector}, ::Vector{Converted}) = Converted[]
+    converted_markers() = convert(AbstractVector, Marker[Converted()])
     abstract type Record end
     struct Entry <: Record end
     Base.length(::Vector{Record}) = 0
@@ -286,6 +289,12 @@ end
     @test annotated.converted == [Vector{Integer}]
     @test annotated.escapes
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
+end
+
+@testset "conversion that package overloads on narrowed type gives overloaded contents" begin
+    converted = only(built(ElementCases.converted_markers, Tuple{}))
+    @test AbstractVector in converted.converted
+    @test isa_variant(converted.contents, Contents.Overloaded)
 end
 
 @testset "read that package overloads on narrowed type gives overloaded contents" begin

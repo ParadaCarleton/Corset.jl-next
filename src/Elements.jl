@@ -202,8 +202,8 @@ Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
 `converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
-Known read or write must also reach Base or Core methods on `narrowed` container type, which fix gives; else
-`overloaded`.
+Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
+Otherwise mark construction `overloaded`.
 """
 function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
     written, converted = Type[], Type[]
@@ -237,6 +237,9 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             target = constant(call.args[2], code, parameters)
             push!(converted, target isa Type ? target : Any)
             escapes = true
+            if !isnothing(narrowed)
+                (base_dispatch!(edges, call, code, parameters) && narrowed_base!(edges, call, code, parameters, tracked, narrowed)) || (overloaded = true)
+            end
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
