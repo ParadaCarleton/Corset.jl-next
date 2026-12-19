@@ -33,7 +33,7 @@ function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, paramet
         isnothing(call) && continue
         construction = contents!(edges, call, code, parameters)
         isnothing(construction) && continue
-        (; written, escapes) = writes(code, parameters, index)
+        (; written, escapes) = writes!(edges, code, parameters, index)
         push!(found, (index = index, contents = construction, written = written, escapes = escapes))
     end
     return found
@@ -94,11 +94,19 @@ function mentions(@nospecialize(statement::Any), held::AbstractVector{Any})::Boo
     return statement isa Core.ReturnNode && isdefined(statement, :val) && statement.val in held
 end
 
-"""Types that write `call` to `callee` (in `WRITERS`) stores into container at its first argument."""
-function written_types(callee::Any, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Type}
+"""Element type inference proves for iterable `type`. Add lookup dependencies to `edges`."""
+function iterable_element!(edges::AbstractVector{Any}, @nospecialize(type::Type))::Type
+    result = returned!(edges, eltype, Type[Type{type}])
+    result isa DataType && Base.isType(result) || return Any
+    element = only(result.parameters)
+    return element isa Type ? element : Any
+end
+
+"""Types that write `call` to `callee` stores into its first argument. Add dependencies to `edges`."""
+function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Type}
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee in (push!, pushfirst!) && return Type[argument(position) for position in 3:length(call.args)]
-    callee in (append!, prepend!) && return Type[eltype(argument(position)) for position in 3:length(call.args)]
+    callee in (append!, prepend!) && return Type[iterable_element!(edges, argument(position)) for position in 3:length(call.args)]
     callee === insert! && return Type[argument(4)]
     # `setindex!(d, v, k)` stores pair into dict, value into array.
     argument(2) <: AbstractDict && return Type[length(call.args) == 4 ? Pair{argument(4), argument(3)} : Any]
@@ -110,7 +118,7 @@ Types that later statements of `code` write into container that statement `index
 reaches statement other than read or write of `READERS` and `WRITERS` at first argument. Container in slot that
 code assigns twice escapes, since later reads can see other value.
 """
-function writes(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Int)::@NamedTuple{written::Vector{Type}, escapes::Bool}
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer)::@NamedTuple{written::Vector{Type}, escapes::Bool}
     written, held, statement = Type[], Any[Core.SSAValue(index)], code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
@@ -127,7 +135,7 @@ function writes(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, in
         callee = constant(call.args[1], code, parameters)
         operands = [operand for operand in 2:length(call.args) if call.args[operand] in held]
         if callee in WRITERS && operands == [2]
-            append!(written, written_types(callee, call, code, parameters))
+            append!(written, written_types!(edges, callee, call, code, parameters))
         elseif !(callee in READERS)
             return (written = written, escapes = true)
         end

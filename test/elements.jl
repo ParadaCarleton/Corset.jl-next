@@ -35,6 +35,15 @@ module ElementCases
         end
         return length(table)
     end
+    struct ThrowingEltype end
+    Base.IteratorSize(::Type{ThrowingEltype}) = Base.SizeUnknown()
+    Base.iterate(::ThrowingEltype) = nothing
+    Base.eltype(::Type{ThrowingEltype}) = error("eltype is unavailable")
+    function opaque_items(items)
+        out = Holder[]
+        append!(out, items)
+        return length(out)
+    end
     function placed(xs)
         out = Vector{Holder}(undef, length(xs))
         for (index, x) in enumerate(xs)
@@ -102,6 +111,13 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
+end
+
+@testset "write scan infers iterable element types without calling user methods" begin
+    edges = Any[]
+    opaque = only(built(ElementCases.opaque_items, Tuple{ElementCases.ThrowingEltype}, edges))
+    @test opaque.written == [Any]
+    @test Tuple{typeof(eltype), Type{ElementCases.ThrowingEltype}} in edges
 end
 
 @testset "settled element types and bare constructors give no construction" begin
