@@ -222,9 +222,9 @@ end
     offset_key = "offset " * Corset.Inference.entry_key(typed.site.method, something(Effects.offset_signature(typed.site.method, typed.signature)))
     mktempdir() do directory
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set([offset_key]), Set{String}())
-        record, unknown = Effects.unit_effects(typed, Set(PACKAGE.modules), world, crashed, true)
+        (; record, edges) = Effects.unit_effects(typed, Set(PACKAGE.modules), world, crashed, true)
         close(crashed.io)
-        @test isa_variant(unknown, Effects.OffsetEdges.Failed)
+        @test isa_variant(edges, Effects.OffsetEdges.Failed)
         @test any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
     end
     # Suspect offset inference runs alone; others run beside each other. Repeat instance gets no record.
@@ -232,12 +232,12 @@ end
     mktempdir() do directory
         suspected = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set{String}(), Set([offset_key]))
         @test Effects.offset_suspect(typed, suspected) && !Effects.offset_suspect(UNITS.typed[head], suspected) && !Effects.offset_suspect(typed, nothing)
-        found, found_edges = Effects.name_records(UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected)
+        results = Effects.name_records(UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected)
         close(suspected.io)
-        @test !isnothing(found[1])
-        @test isnothing(found[2])
-        @test isempty(found_edges[2].edges)
-        @test !isnothing(found[3])
+        @test !isnothing(results.fresh[1])
+        @test isnothing(results.fresh[2])
+        @test isempty(results.edges[2].edges)
+        @test !isnothing(results.fresh[3])
         starts = [record for record in Corset.Inference.records(directory) if !record.finished]
         @test length(starts) == 2 && all(record -> record.alone == (record.key == offset_key || Threads.nthreads(:default) == 1), starts)
     end

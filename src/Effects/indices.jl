@@ -893,22 +893,26 @@ or `Failed` inference whose callees stay unknown, so store cannot check its reco
     Failed()
 end
 
+"""Index proof results and offset edges of one unit."""
+const UnitIndexResult = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}, edges::OffsetEdges.Type}
+
 """
 Index facts of unit `typed` with `walk` (`index_facts`), blind spots and offset edges (`OffsetEdges`): method infers again with offset
 stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on that code. Method without indexing or package call
 with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
 drop its indexing branch.
 """
-function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, OffsetEdges.Type}
+function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::UnitIndexResult
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
-    (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], OffsetEdges.Known(Any[])
+    (Base.hasgenerator(method) || reaches) || return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Known(Any[]))
     signature = offset_signature(method, typed.signature)
-    isnothing(signature) && return IndexFacts(), BlindSpot[], OffsetEdges.Known(Any[])
-    signature isa String && return IndexFacts(), [BlindSpot(signature, typed.site.span)], OffsetEdges.Known(Any[])
+    isnothing(signature) && return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Known(Any[]))
+    signature isa String && return (; facts = IndexFacts(), spots = [BlindSpot(signature, typed.site.span)], edges = OffsetEdges.Known(Any[]))
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
-    inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], OffsetEdges.Failed()
+    inferred isa String && return (; facts = IndexFacts(), spots = [BlindSpot(inferred, typed.site.span)], edges = OffsetEdges.Failed())
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, typed.site, lines, typed.spans)..., OffsetEdges.Known(inferred.edges)
+    facts, spots = index_facts(offset_walk, typed.site, lines, typed.spans)
+    return (; facts, spots, edges = OffsetEdges.Known(inferred.edges))
 end
