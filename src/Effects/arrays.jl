@@ -135,34 +135,18 @@ function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLo
 end
 
 """
-Size of allocation call: `Operands` that give it (none: zero-dimensional array), `Source` array whose size `similar`
-copies, or `Other` kind of allocation, which takes no size operand.
+Size facts of allocation call: source for size-copying `similar`, sole size operand when present, and constant dimensions.
+Other allocation kinds give unknown dimensions.
 """
-@data Sizes begin
-    Operands(Vector{Any})
-    Source(Any)
-    Other()
-end
-
-"""
-Size of `undef` or `filled` allocation call `callee` with `operands` (`Sizes`): operands after array, value, `undef`
-and element type operands.
-"""
-function allocation_sizes(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::Sizes.Type
-    kind in (AllocationKind.undef, AllocationKind.filled) || return Sizes.Other()
+function allocation_sizes(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::@NamedTuple{source::Any, size::Any, dimensions::Dimensions.Type}
+    kind in (AllocationKind.undef, AllocationKind.filled) || return (source = nothing, size = nothing, dimensions = Dimensions.Unknown())
     Base.require_one_based_indexing(operands)
     skipped = callee === similar || callee === fill ? 1 : 0
     found = Any[operand for operand in @view(operands[(skipped + 1):end]) if !(operand_type(walk, operand) <: Union{Type, UndefInitializer})]
-    return callee === similar && isempty(found) ? Sizes.Source(operands[1]) : Sizes.Operands(found)
-end
-
-"""Source array, single size operand (`nothing`: none) and dimensions of allocation with `sizes` (`Extent`, `ArrayLife`)."""
-function size_parts(walk::Walk, sizes::Sizes.Type)::@NamedTuple{source::Any, size::Any, dimensions::Dimensions.Type}
-    return @match sizes begin
-        Sizes.Operands(found) => (source = nothing, size = length(found) == 1 ? only(found) : nothing, dimensions = constant_dimensions(walk, found))
-        Sizes.Source(array) => (source = array, size = nothing, dimensions = Dimensions.Unknown())
-        Sizes.Other() => (source = nothing, size = nothing, dimensions = Dimensions.Unknown())
+    if callee === similar && isempty(found)
+        return (source = operands[1], size = nothing, dimensions = Dimensions.Unknown())
     end
+    return (source = nothing, size = length(found) == 1 ? only(found) : nothing, dimensions = constant_dimensions(walk, found))
 end
 
 """Constant Base integer dimensions of size `operands`. Return `Unknown` if any dimension fails to fit in `Int`."""
@@ -661,7 +645,7 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
     ir, value = walk.ir, Core.SSAValue(index)
     block = CC.block_for_inst(ir.cfg, index)
     path_of(statement::Integer)::ArrayPath.T = event_path(flow, block, CC.block_for_inst(ir.cfg, statement))
-    sizes = size_parts(walk, allocation_sizes(walk, kind, callee, operands))
+    sizes = allocation_sizes(walk, kind, callee, operands)
     extent = Extent(value, sizes.source, sizes.size, written)
     # Each pending value: whether events through it act through view, and whether it is array itself.
     events, same, pending, seen = Tuple{Int, ArrayEvent}[], Core.SSAValue[], [(value, false, true)], Set{Int}(index)

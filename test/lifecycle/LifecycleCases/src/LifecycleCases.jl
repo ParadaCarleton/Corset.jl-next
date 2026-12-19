@@ -5,6 +5,7 @@ module LifecycleCases
 # Allocation kinds.
 undef_read(n::Int) = (v = Vector{String}(undef, n); v[1] = "a"; length(v[2]))
 similar_sum(x::Vector{Float64}) = (a = similar(x); sum(a))
+similar_scalar(x::Vector{Float64}) = (a = similar(x, ()); a[] = first(x); sum(a))
 filled_constant() = (z = zeros(3); z[1] = 1.0; sum(z))
 broadcast_sum(x::Vector{Float64}) = sum(abs.(x))
 collected_sum(xs::Vector{Int}) = sum([x^2 for x in xs])

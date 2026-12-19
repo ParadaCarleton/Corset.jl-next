@@ -55,6 +55,7 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     @test only(arrays(:undef_read)).dimensions == Dimensions.Unknown()
     # `similar(x)` copies size of `x`.
     @test only(arrays(:similar_sum)).dimensions == Dimensions.Unknown()
+    @test only(arrays(:similar_scalar)).dimensions == Dimensions.Constant(Int[])
     @test only(arrays(:tuple_size)).dimensions == Dimensions.Constant([2, 3])
     @test only(arrays(:mixed_integer_size)).dimensions == Dimensions.Constant([2, 3])
     # Package call result is no allocation of caller; package method reports its own.
