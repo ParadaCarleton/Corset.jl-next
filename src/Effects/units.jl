@@ -14,16 +14,22 @@ const UNSPANNED_CALL = "call without effect lacks exact span"
 """Most methods call statement callee joins: compiler `max_methods`. More gives open callee."""
 const DISPATCH_LIMIT = 3
 
+"""Name tier record and offset edges of one unit."""
+const UnitEffectsResult = @NamedTuple{record::UnitEffects, edges::OffsetEdges.Type}
+
 """
 Effects record of unit `typed` (`effects.md`, Units and IR): events of each IR statement, result aliases and call
 facts. `effect_free`: compiler proves unit writes nothing caller sees; stand-in signature, claim in method, or claim of
-direct callee gives no proof. Crash `journal` records offset inference of index proof (`unit_indices`, `alone`), whose
-compiler edges come second: `nothing` when it failed. Unit that always throws on stand-ins gives no verdict, only blind
+direct callee gives no proof. Crash `journal` records offset inference of index proof (`unit_indices`, `alone`).
+Result includes its compiler edges (`OffsetEdges`). Unit that always throws on stand-ins gives no verdict, only blind
 spot. Own interpreter in `world`: units run on several tasks at once (`name_records`).
 """
-function unit_effects(typed::TypedCode, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{UnitEffects, Union{Nothing, Vector{Any}}}
+function unit_effects(typed::TypedCode, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal}, alone::Bool)::UnitEffectsResult
     cut = isempty(typed.cuts) ? nothing : typed.spans[first(typed.cuts)]
-    typed.result === Union{} && return UnitEffects(false, Access[], Access[], Place.Type[], UnguardedHold[], UnitCalls(), LoopWrite[], SelfAlias[], StatefulReuse[], IndexFacts(), ArrayLife[], [BlindSpot(ALWAYS_THROWS, typed.site.span)], false, false, cut), Any[]
+    if typed.result === Union{}
+        record = UnitEffects(false, Access[], Access[], Place.Type[], UnguardedHold[], UnitCalls(), LoopWrite[], SelfAlias[], StatefulReuse[], IndexFacts(), ArrayLife[], [BlindSpot(ALWAYS_THROWS, typed.site.span)], false, false, cut)
+        return (; record, edges = OffsetEdges.Skipped())
+    end
     interpreter = Interpreter(world)
     walk, lines, used, claimed = unit_walk(typed, modules, interpreter, world)
     ir = walk.ir
@@ -51,10 +57,11 @@ function unit_effects(typed::TypedCode, modules::AbstractSet{Module}, world::UIn
     effect_free = CC.is_effect_free(typed.frame.ipo_effects) && !claimed && !holds_stand_in(typed.signature) && !callee_claimed
     loops, loop_spots = loop_writes(walk, spans)
     reuses, reuse_spots = stateful_reuses(walk, typed.site.method, spans)
-    indices, index_spots, edges = unit_indices(typed, walk, interpreter, journal, alone)
+    indices = unit_indices(typed, walk, interpreter, journal, alone)
     unspanned = [BlindSpot(UNSPANNED_CALL, span) for ((line, span), fact) in calls if line in typed.unmapped && no_effect(fact)]
     unguarded = unguarded_holds(walk, spans)
-    return UnitEffects(true, writes, reads, text_order(collect(aliases), repr), unguarded, calls, loops, self_aliases(walk, spans), reuses, indices, unit_arrays(walk, lines, spans), [loop_spots; reuse_spots; index_spots; unspanned], effect_free, new_result, cut), edges
+    record = UnitEffects(true, writes, reads, text_order(collect(aliases), repr), unguarded, calls, loops, self_aliases(walk, spans), reuses, indices.facts, unit_arrays(walk, lines, spans), [loop_spots; reuse_spots; indices.spots; unspanned], effect_free, new_result, cut)
+    return (; record, edges = indices.edges)
 end
 
 """
@@ -277,42 +284,48 @@ function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, re
 end
 
 """
-Records of one `effects` stage run (`effects_facts`): facts, blind spots, name tier record and engine verdict of each
-typed unit for method store (`nothing` for unit whose instance earlier unit holds), compiler edges of offset inference
-per typed unit (`unit_effects`), name tier records of all units in inference order with their methods
-(`ordered_records`), new library cache entries, and keys of library entries that hit.
+Facts and blind spots of one `effects` stage run (`effects_facts`).
+`fresh` and `verdicts` hold name tier records and engine verdicts in typed unit order.
+Duplicate instances have no new record. `edges` holds offset inference edges for each typed unit.
+`ordered` pairs name tier records of all units with their methods in inference order (`ordered_records`).
+`library` holds new library entries. `hits` holds keys of library entries that hit.
 """
 struct StageRun
     facts::EffectsFacts
     spots::Vector{BlindSpot}
     fresh::Vector{Union{Nothing, UnitEffects}}
     verdicts::Vector{Union{Nothing, Summaries.UnitVerdict}}
-    edges::Vector{Union{Nothing, Vector{Any}}}
+    edges::Vector{OffsetEdges.Type}
     ordered::Vector{Pair{Method, Union{Nothing, UnitEffects}}}
     library::Summaries.Library
     hits::Set{String}
 end
 
+"""Name tier records and offset edges in typed unit order."""
+const NameRecords = @NamedTuple{fresh::Vector{Union{Nothing, UnitEffects}}, edges::Vector{OffsetEdges.Type}}
+
 """
-Name records of `units` (`unit_effects`), each with compiler edges of its effects stage; unit whose instance came
-earlier gets `nothing` and no edges. Unit whose offset inference crash `journal` suspects runs alone, first; so does
+Name records of `units` (`unit_effects`), each with compiler edges of its effects stage. Duplicate instance gets
+`nothing` record and `Skipped` edges. Unit whose offset inference crash `journal` suspects runs alone, first; so does
 each unit of one-thread run. Others run on all threads at once, as `Inference.infer_wave!` runs inference.
 """
-function name_records(units::AbstractVector{TypedCode}, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal})::Tuple{Vector{Union{Nothing, UnitEffects}}, Vector{Union{Nothing, Vector{Any}}}}
+function name_records(units::AbstractVector{TypedCode}, modules::AbstractSet{Module}, world::UInt, journal::Union{Nothing, Inference.Journal})::NameRecords
     firsts = unique(position -> units[position].frame.linfo, eachindex(units))
     alone = Dict(position => Threads.nthreads(:default) == 1 || offset_suspect(units[position], journal) for position in firsts)
     # Typed tables and loops: untyped element store converts through `convert(::Type{<:Tuple}, ::Any)`, which packages extend.
-    taken = Set{Int}(firsts)
     fresh = Union{Nothing, UnitEffects}[nothing for _ in eachindex(units)]
-    edges = Union{Nothing, Vector{Any}}[position in taken ? nothing : Any[] for position in eachindex(units)]
+    edges = fill(OffsetEdges.Skipped(), length(units))
     for position in firsts
-        alone[position] && ((fresh[position], edges[position]) = unit_effects(units[position], modules, world, journal, true))
+        alone[position] || continue
+        result = unit_effects(units[position], modules, world, journal, true)
+        fresh[position], edges[position] = result.record, result.edges
     end
     shared = Dict{Int, Task}(position => spawn(() -> unit_effects(units[position], modules, world, journal, false)) for position in firsts if !alone[position])
     for (position, task) in shared
-        fresh[position], edges[position] = fetch(task)::Tuple{UnitEffects, Union{Nothing, Vector{Any}}}
+        result = fetch(task)::UnitEffectsResult
+        fresh[position], edges[position] = result.record, result.edges
     end
-    return fresh, edges
+    return (; fresh, edges)
 end
 
 """
@@ -322,7 +335,7 @@ native inference of library instances; `nothing` none. Step times go to `timings
 """
 function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothing, Inference.Journal}, library::Summaries.Library; timings::Union{Nothing, Sink} = nothing)::StageRun
     world = Base.get_world_counter()
-    fresh, edges = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
+    (; fresh, edges) = timed(() -> name_records(units.typed, Set{Module}(package.modules), world, journal), timings, "effects name tier")
     kept = timed(() -> stored_records(units.stored, world, Cache.package_roots(package.modules)), timings, "effects records")::Vector{KeptRecord}
     stored = Union{Nothing, UnitEffects}[isnothing(pair) ? nothing : first(pair) for pair in kept]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(package, units, Union{Nothing, Summaries.UnitVerdict}[isnothing(pair) ? nothing : last(pair) for pair in kept], journal, library; timings)
@@ -332,7 +345,7 @@ function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothi
 end
 
 """Effects record of unit before store keeps it (`store_records!`), with compiler edges of its effects stage."""
-const PendingRecord = @NamedTuple{framed::Cache.Framed.Type, edges::Union{Nothing, Vector{Any}}}
+const PendingRecord = @NamedTuple{framed::Cache.Framed.Type, edges::OffsetEdges.Type}
 
 """
 Keep effects record of each unit that inference of store `runtime` made (`Inference.keep_record!`). Typed unit of
@@ -354,7 +367,7 @@ function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units,
         framed = record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root))
         pending[key] = (framed = framed, edges = run.edges[index])
     end
-    codeless = (framed = Cache.Framed.Kept(Summaries.codeless_record()), edges = Any[])
+    codeless = (framed = Cache.Framed.Kept(Summaries.codeless_record()), edges = OffsetEdges.Skipped())
     for (key, (id, entry)) in context.fresh
         record = get(pending, key, codeless)
         bytes = @match record.framed begin
@@ -362,7 +375,13 @@ function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units,
             # Next effects run infers this unit again.
             Cache.Framed.Outside() => continue
         end
-        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, bytes), record.edges, context.files, context.journal)
+        extended = Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, bytes)
+        filled = @match record.edges begin
+            OffsetEdges.Known(; edges) => Inference.with_edges!(context.memo, extended, edges, context.files, context.journal)
+            OffsetEdges.Skipped() => extended
+            # Failed offset inference leaves callees unknown, so store cannot check record.
+            OffsetEdges.Failed() => continue
+        end
         isnothing(filled) || Inference.keep_record!(runtime, key, id, something(filled))
     end
     return nothing
