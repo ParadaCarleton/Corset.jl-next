@@ -126,6 +126,21 @@ function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::A
     return all(method -> method.module === Base, matching_methods(Tuple{typeof(getindex), selector, indices}, world))
 end
 
+"""Whether call head resolves to Base `similar` in method scope."""
+function calls_similar(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
+    call_head(node) == "similar" || return false
+    callee = callee_node(node)
+    locally_bound(scope, file, callee) && return false
+    owner = scope.mod
+    if kind_name(callee) == "."
+        qualifier = first(children_of(callee))
+        identifier_name(qualifier) == "Base" || return false
+        isdefined(owner, :Base) && getglobal(owner, :Base) === Base || return false
+        owner = Base
+    end
+    return isdefined(owner, :similar) && getglobal(owner, :similar) === Base.similar
+end
+
 """Element type nodes of construction `node` that are not concrete in `scope`."""
 function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Vector{SyntaxNode}
     kind, parts = kind_name(node), children_of(node)
@@ -136,7 +151,7 @@ function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world:
         return vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
     end
     kind == "call" || return SyntaxNode[]
-    if call_head(node) == "similar" && !locally_bound(scope, file, callee_node(node))
+    if calls_similar(scope, file, node)
         arguments = filter(part -> kind_name(part) != "parameters", parts[2:end])
         return length(arguments) >= 2 && vague(scope, file, arguments[2]) ? [arguments[2]] : SyntaxNode[]
     end

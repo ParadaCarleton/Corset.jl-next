@@ -48,6 +48,16 @@ call_local(similar::F, values::Vector{Int}) where {F} = similar(values, Real)
 """Type expression fits signature, outside method body."""
 signature_only(values::typeof(Real[]))::Int = length(values)
 
+baremodule LocalAPI
+using Base: Int, Real, Vector
+
+"""Return same values in local API."""
+similar(values::Vector{Int}, ::Type{Real})::Vector{Int} = values
+
+"""Call local helper with a type argument."""
+reuse(values::Vector{Int})::Vector{Int} = similar(values, Real)
+end
+
 """Point with own `getindex` on its type: `Pair2[1, 2]` builds no vector."""
 struct Pair2{T}
     first::T
