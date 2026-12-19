@@ -110,6 +110,13 @@ end
 """Pass array to function argument without known indexing alternative."""
 open_index(xs, fallback) = fallback(xs, 1)
 
+"""Pass stand-in to alias with captured closure as possible callee."""
+function closure_index(xs, flag, index)
+    firstindex(xs) == 1 && return xs
+    pick = flag ? copy : (values -> values[index])
+    return pick(xs)
+end
+
 @testset "offset stand-in replaces array stand-in where bounds allow" begin
     vector = ArrayStandIn{Float64, 1}
     @test offset_type(vector) == OffsetArray{Float64, 1, vector}
@@ -136,6 +143,7 @@ open_index(xs, fallback) = fallback(xs, 1)
     @test Effects.lowered_passes(only(methods(Positive.computed_pick)), Tuple{typeof(Positive.computed_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
     # Callee slot that holds `copy` or computed function stays unresolved.
     @test Effects.lowered_passes(only(methods(Positive.either_pick)), Tuple{typeof(Positive.either_pick), ArrayStandIn{Int, 1}, Bool}, Set{Module}([Positive]))
+    @test Effects.lowered_passes(only(methods(closure_index)), Tuple{typeof(closure_index), plain, Bool, Int}, Set{Module}([@__MODULE__]))
     # Arguments that share type variable change together.
     offset = OffsetArray{Float64, 1, plain}
     @test offset_signature(only(methods(same_sum)), Tuple{typeof(same_sum), plain, plain}) == Tuple{typeof(same_sum), offset, offset}

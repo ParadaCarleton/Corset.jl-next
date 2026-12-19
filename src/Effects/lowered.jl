@@ -45,21 +45,22 @@ function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
     return aliases
 end
 
-"""Root that call result holds in `lowered_aliases`: value that no global names, as `getfield(M, :f)` gives."""
+"""Root of computed value with no known global name, such as `getfield(M, :f)` result or closure."""
 struct Computed end
 
 """Only `Computed` value."""
 const COMPUTED = Computed()
 
 """
-Globals and slots that lowered `operand` can hold through `aliases` (`lowered_aliases`), and `COMPUTED` for call
-result; slot holds itself too.
+Globals and slots reachable from lowered `operand` through `aliases` (`lowered_aliases`). Slots also hold themselves.
+Call results and constructed objects hold `COMPUTED`.
 """
 function lowered_roots(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(operand::Any))::Set{Any}
     operand isa GlobalRef && return Set{Any}([operand])
     operand isa Core.SlotNumber && return union(Set{Any}([operand]), get(aliases, operand, Set{Any}()))
     operand isa Core.SSAValue && return get(aliases, operand, Set{Any}())
     operand isa Expr || return Set{Any}()
+    operand.head in (:new, :splatnew) && return Set{Any}([COMPUTED])
     operand.head === :call || return Set{Any}()
     # Nested loop keeps `Set` iteration state `Int`; `Iterators.Flatten` state infers `Any`, which package methods invalidate.
     roots = Set{Any}([COMPUTED])
