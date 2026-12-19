@@ -448,6 +448,18 @@ end
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
+@testset "underlying operand of direct calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    result, argument = Core.SSAValue(1), Core.Argument(2)
+    ir.stmts[1][:stmt] = Expr(:call, identity, argument)
+    @test Effects.underlying(walk, result) === argument
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, identity, argument)
+    @test Effects.underlying(walk, result) === result
+    ir.stmts[1][:stmt] = Expr(:call, Core.kwcall, (;), identity, argument)
+    @test Effects.underlying(walk, result) === result
+end
+
 @testset "joint operands require direct iterator calls" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
