@@ -10,6 +10,7 @@ using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
 using Moshi.Data: @data
 using Moshi.Derive: @derive
+using Moshi.Match: @match
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
 using ..Interpreters: Interpreter
@@ -21,6 +22,7 @@ export @pattern, matches, binding, span, source, all_nodes, forms, leaves, child
 export name_span, tuple_parameters, source_arguments, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
 export takes_docstring, comment_lines_above, comments_in, discarded, literal, line_start, owned_lines, line_deletion, module_top_insertion
+export test_packages
 export negation, exits, terms, exit_guard, later_term, returning_function, CONDITION, operand, body_text, negated, none_text, Branch, if_text, statement_indent
 
 """Span precision: `exact` bytes, or `line` when only line is known."""
@@ -231,6 +233,15 @@ struct ProjectFacts
     test_deps::TestDeps.T
     tests::Vector{Base.PkgId}
     test_loads::TestLoads.Type
+end
+
+"""Direct dependencies and packages known to load with the test environment."""
+function test_packages(project::ProjectFacts)::Set{Base.PkgId}
+    packages = union!(Set(project.deps), project.tests)
+    return @match project.test_loads begin
+        TestLoads.Resolved(loads) => union!(packages, loads)
+        TestLoads.Unresolved() => packages
+    end
 end
 
 """

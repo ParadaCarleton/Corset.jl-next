@@ -32,7 +32,6 @@ Finding sits at extension module, so it shows only when run analyzes extension f
 module UntestedExtension
 
 using ...Facts
-using Moshi.Match: @match
 
 const NAME = Symbol("untested-extension")
 
@@ -47,12 +46,7 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     project = facts.project
     isnothing(project) && return Finding[]
-    # Without Manifest, direct lists alone decide (see Limitations).
-    loads = @match project.test_loads begin
-        TestLoads.Resolved(ids) => ids
-        TestLoads.Unresolved() => Base.PkgId[]
-    end
-    installed = Set([project.deps; project.tests; loads])
+    installed = test_packages(project)
     by_path = Dict(file.path => file for file in facts.files)
     found = Finding[]
     for extension in project.extensions
