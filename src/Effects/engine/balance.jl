@@ -56,9 +56,9 @@ end
 
 """Join of hold states `first` and `second`, absent key 0."""
 function join_counts(
-    first::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
-    second::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
-)::Counts
+        first::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
+        second::AbstractDict{<:Tuple{Origin.Type, Resource.T}, HoldCount},
+    )::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
         set_hold!(found, key, join_hold(get(first, key, ZERO_HOLD), get(second, key, ZERO_HOLD)))
