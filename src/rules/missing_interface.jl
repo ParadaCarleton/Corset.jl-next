@@ -136,7 +136,6 @@ end
 """Findings for package structs that miss methods of `AbstractArray`, `AbstractString` or iteration interface."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     iterators = iterated_types(package)
     found = Finding[]
     for site in package.structs

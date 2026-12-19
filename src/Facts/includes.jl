@@ -5,25 +5,29 @@ const IncludeSite = @NamedTuple{file::SyntaxFile, call::SyntaxNode}
 
 """Absolute path include `call` in `file` loads; `nothing` when path is computed."""
 function include_target(file::SyntaxFile, call::SyntaxNode)::Union{Nothing, String}
-    parts = path_parts(file, children_of(call)[end])
-    return isnothing(parts) ? nothing : normpath(joinpath(dirname(file.path), parts...))
+    directory = dirname(file.path)
+    path = include_path(directory, children_of(call)[end])
+    return isnothing(path) ? nothing : normpath(joinpath(directory, path))
 end
 
-"""Path pieces of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those; `nothing` for anything else."""
-function path_parts(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Vector{String}}
+"""
+Path of `node`: string literal, `raw` string, `@__DIR__`, or `joinpath` of those. Return `nothing` for unknown path.
+Join each call's arguments before passing its result to enclosing call.
+"""
+function include_path(directory::String, node::SyntaxNode)::Union{Nothing, String}
     pieces = children_of(node)
-    kind_name(node) == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return [leaf_value(pieces[1])]
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@raw_str" && return path_parts(file, pieces[2])
-    kind_name(node) == "macrocall" && leaf_value(pieces[1]) == "@__DIR__" && return [dirname(file.path)]
-    call_head(node) == "joinpath" || return nothing
+    kind = kind_name(node)
+    kind == "string" && length(pieces) == 1 && kind_name(pieces[1]) == "String" && return leaf_value(pieces[1])
+    kind == "macrocall" && length(pieces) == 2 && leaf_value(pieces[1]) == "@raw_str" && return include_path(directory, pieces[2])
+    kind == "macrocall" && length(pieces) == 1 && leaf_value(pieces[1]) == "@__DIR__" && return directory
+    (call_head(node) == "joinpath" && length(pieces) > 1) || return nothing
     parts = String[]
-    # Loop: recursive call infers `Any` inside comprehension, and `reduce` result then converts at run time.
-    for piece in pieces[2:end]
-        found = path_parts(file, piece)
-        isnothing(found) && return nothing
-        append!(parts, found)
+    for piece in @view(pieces[2:end])
+        part = include_path(directory, piece)
+        isnothing(part) && return nothing
+        push!(parts, part)
     end
-    return parts
+    return joinpath(parts)
 end
 
 """

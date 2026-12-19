@@ -74,16 +74,26 @@ end
 type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
 
 """
-Array that package method allocates or loads from field: allocation span, source statement of allocation (`statement`:
-same in each unit), kind, loaded field (`nothing` for allocation; `OpenLoad` for receiver of several structs), constant dimensions (`nothing`: unknown), events in
-source statement order, and rebind pair (`nothing`: none).
+Dimensions of array: `Constant` sizes (none: zero-dimensional array), or `Unknown` when size is not constant, comes from
+other array (`similar(x)`) or from field load.
+"""
+@data Dimensions begin
+    Constant(Vector{Int})
+    Unknown()
+end
+@derive Dimensions[Hash, Eq, Show]
+
+"""
+Array allocation or field load in package method. Span and source statement locate it. Source statement stays same
+across units. Field is `nothing` for allocation and `OpenLoad` for receiver of several structs. Events follow source
+statement order. Rebind pair is `nothing` when absent.
 """
 struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
     field::Union{Nothing, FieldKey, OpenLoad}
-    dimensions::Union{Nothing, Vector{Int}}
+    dimensions::Dimensions.Type
     events::Vector{ArrayEvent}
     rebind::Union{Nothing, Rebind}
 end
@@ -103,3 +113,6 @@ struct LifecycleFacts
     scratch::Vector{FieldKey}
     blind_spots::Vector{BlindSpot}
 end
+
+"""Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
+LifecycleFacts()::LifecycleFacts = LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot[])

@@ -51,7 +51,6 @@ end
 """Findings for each package method Aqua.jl calls type piracy."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     return map(external.piracies) do site
         callee, owner = callee_texts(site.method)
         return Finding(

@@ -138,14 +138,16 @@ function call_callee(walk::Walk, statement::Expr)::Callee.Type
     head === Core._apply_iterate && return Callee.Open()
     head isa Core.Builtin && return Callee.Builtin(head)
     holds_stand_in(operand_type(walk, statement.args[1])) && return Callee.Open()
-    matches = call_matches(walk, statement)
-    return isnothing(matches) ? Callee.Open() : methods_callee(Method[match.method for match in matches])
+    return @match call_matches(walk, statement) begin
+        DispatchLookup.Found(matches) => methods_callee(Method[match.method for match in matches])
+        DispatchLookup.TooMany() => Callee.Open()
+    end
 end
 
-"""Method matches of call `statement` in `walk` by operand types, up to `DISPATCH_LIMIT`; `nothing` when more match."""
-function call_matches(walk::Walk, statement::Expr)::Union{Nothing, Vector{Core.MethodMatch}}
+"""Method matches of call `statement` in `walk` by operand types."""
+function call_matches(walk::Walk, statement::Expr)::DispatchLookup.Type{Core.MethodMatch}
     matches = Base._methods_by_ftype(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...}, DISPATCH_LIMIT, walk.world)
-    return matches isa Vector ? Core.MethodMatch[match for match in matches] : nothing
+    return matches isa Vector ? DispatchLookup.Found{Core.MethodMatch}(Core.MethodMatch[match for match in matches]) : DispatchLookup.TooMany{Core.MethodMatch}()
 end
 
 """
@@ -329,30 +331,38 @@ function effects_facts(package::PackageFacts, units::Units, journal::Union{Nothi
     return StageRun(facts, unique!([spots; engine_spots]), fresh, fresh_verdicts, edges, ordered, entries, hits)
 end
 
+"""Effects record of unit before store keeps it (`store_records!`), with compiler edges of its effects stage."""
+const PendingRecord = @NamedTuple{framed::Cache.Framed.Type, edges::Union{Nothing, Vector{Any}}}
+
 """
-Keep effects record of each unit that inference stage of store `runtime` inferred (`Inference.keep_record!`): typed unit
-of `units` its name record and engine verdict in effects `run`, other unit (no code) `codeless_record`. Record also
-reads methods behind compiler edges of its effects stage; unit keeps no record when they are unknown
-(`Inference.with_edges!`). Generators run under crash journal of store context, as lazy inputs do. Units store served
-keep their records.
+Keep effects record of each unit that inference of store `runtime` made (`Inference.keep_record!`). Typed unit of
+`units` takes its name record and engine verdict from `run`. Unit without code takes `codeless_record`. Record also
+reads methods behind compiler edges of its effects stage (`Inference.with_edges!`): unit with unknown edges keeps no
+record, and so does unit whose record spans leave its frame. Generators run under crash journal of store context.
+Units that store served keep their records.
 """
 function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun)::Nothing
     context = Inference.store_context(runtime)
-    bytes, read = Dict{String, Vector{UInt8}}(), Dict{String, Union{Nothing, Vector{Any}}}()
-    for (typed, record, verdict, unit_edges) in zip(units.typed, run.fresh, run.verdicts, run.edges)
+    pending = Dict{String, PendingRecord}()
+    for index in eachindex(units.typed, run.fresh, run.verdicts, run.edges)
+        typed, record, verdict = units.typed[index], run.fresh[index], run.verdicts[index]
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
-        isnothing(record) && haskey(bytes, key) && continue
+        isnothing(record) && haskey(pending, key) && continue
         made = get(context.fresh, key, nothing)
         isnothing(made) && continue
-        # Record with span in owned file outside entry scope stays out: next `effects` run infers its unit again.
-        bytes[key], read[key] = something(record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root)), UInt8[]), unit_edges
+        framed = record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root))
+        pending[key] = (framed = framed, edges = run.edges[index])
     end
-    none = Summaries.codeless_record()
+    codeless = (framed = Cache.Framed.Kept(Summaries.codeless_record()), edges = Any[])
     for (key, (id, entry)) in context.fresh
-        record = get(bytes, key, none)
-        isempty(record) && continue
-        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, record), get(read, key, Any[]), context.files, context.journal)
+        record = get(pending, key, codeless)
+        bytes = @match record.framed begin
+            Cache.Framed.Kept(; bytes = kept) => kept
+            # Next effects run infers this unit again.
+            Cache.Framed.Outside() => continue
+        end
+        filled = Inference.with_edges!(context.memo, Inference.Entry(entry.source, entry.methods, entry.staged, entry.names, entry.inferred, bytes), record.edges, context.files, context.journal)
         isnothing(filled) || Inference.keep_record!(runtime, key, id, something(filled))
     end
     return nothing

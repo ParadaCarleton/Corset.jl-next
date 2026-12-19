@@ -9,13 +9,18 @@ module Narrowing
 
 using ..Facts: SyntaxFile, SyntaxNode, kind_name, children_of, parent_of, source, span, discarded, owned_lines, comments_in, line_start, negation, exits, terms
 using ..Widening: resolved, statement_call, code_argextype
+using Moshi.Data: @data
+using Moshi.Match: @match
 
 const CC = Core.Compiler
 
-"""Control flow graph of typed code, and variable types inference gives at start of each block; `nothing` for unreached block."""
+"""
+Control flow graph of typed code, and variable types inference gives at start of each block. Unreached block has
+empty table: reached block holds slot of function itself at least.
+"""
 struct Flow
     graph::CC.CFG
-    tables::Vector{Union{Nothing, Vector{CC.VarState}}}
+    tables::Vector{Vector{CC.VarState}}
 end
 
 """
@@ -30,44 +35,76 @@ struct Loss
     found::Type
 end
 
-"""Variable type that control flow proves, and statement of type test that proves it, by slot."""
-const Proven = Dict{Int, Tuple{Type, Int}}
+"""Type control flow proves and statement of its type test."""
+const Proof = @NamedTuple{type::Type, test::Int}
 
-"""What one value of condition proves; `nothing` when condition never takes that value there."""
-const Outcome = Union{Nothing, Proven}
+"""Type proofs by slot."""
+const Proven = Dict{Int, Proof}
 
-"""Scan state: what control flow proves, and what each variable holding condition proves when true and when false."""
-const State = @NamedTuple{proven::Proven, stored::Dict{Int, Tuple{Outcome, Outcome}}}
+"""What one value of condition proves: facts it `Proves`, or `Never` when condition never takes that value there."""
+@data Outcome begin
+    Never()
+    Proves(Proven)
+end
 
-"""Facts both outcomes prove: type joins as union, earlier test stays. Outcome that never happens adds nothing."""
-function meet(left::Outcome, right::Outcome)::Outcome
-    isnothing(left) && return right
-    isnothing(right) && return left
+"""Type proofs for true and false condition values."""
+const BranchOutcomes = @NamedTuple{when_true::Outcome.Type, when_false::Outcome.Type}
+
+"""Branch outcomes of stored conditions, keyed by slot."""
+const StoredConditions = Dict{Int, BranchOutcomes}
+
+"""Scan state: current type proofs and outcomes of stored conditions."""
+const State = @NamedTuple{proven::Proven, stored::StoredConditions}
+
+"""Facts both outcomes prove. Outcome that never happens adds nothing."""
+function meet(left::Outcome.Type, right::Outcome.Type)::Outcome.Type
+    return @match (left, right) begin
+        (Outcome.Never(), _) => right
+        (_, Outcome.Never()) => left
+        (Outcome.Proves(yes), Outcome.Proves(no)) => Outcome.Proves(meet(yes, no))
+    end
+end
+
+"""Facts both `left` and `right` prove: type joins as union, earlier test stays."""
+function meet(left::Proven, right::Proven)::Proven
     met = Proven()
-    for (slot, (type, test)) in left
-        haskey(right, slot) && (met[slot] = (Union{type, right[slot][1]}, min(test, right[slot][2])))
+    for (slot, proof) in left
+        haskey(right, slot) || continue
+        other = right[slot]
+        met[slot] = (type = Union{proof.type, other.type}, test = min(proof.test, other.test))
     end
     return met
 end
 
 """State where two paths join; variable that holds condition on one path only proves nothing."""
 function meet(left::State, right::State)::State
-    stored = Dict{Int, Tuple{Outcome, Outcome}}()
-    for (slot, (yes, no)) in left.stored
-        haskey(right.stored, slot) && (stored[slot] = (meet(yes, right.stored[slot][1]), meet(no, right.stored[slot][2])))
+    stored = StoredConditions()
+    for (slot, branch) in left.stored
+        haskey(right.stored, slot) || continue
+        other = right.stored[slot]
+        stored[slot] = (when_true = meet(branch.when_true, other.when_true), when_false = meet(branch.when_false, other.when_false))
     end
-    return (proven = something(meet(left.proven, right.proven)), stored = stored)
+    return (proven = meet(left.proven, right.proven), stored = stored)
+end
+
+"""Whether outcomes `left` and `right` prove same facts."""
+function same(left::Outcome.Type, right::Outcome.Type)::Bool
+    return @match (left, right) begin
+        (Outcome.Proves(yes), Outcome.Proves(no)) => same(yes, no)
+        (Outcome.Never(), Outcome.Never()) => true
+        _ => false
+    end
 end
 
 """
-Whether outcomes `left` and `right` prove same facts. Loop compares fields: `==` on tuple of abstract types reads `==`
-methods that packages add, which then invalidate scan.
+Whether `left` and `right` prove same facts. Compare fields directly to avoid invalidation from generic record equality.
 """
-function same(left::Outcome, right::Outcome)::Bool
-    (isnothing(left) || isnothing(right)) && return isnothing(left) && isnothing(right)
+function same(left::Proven, right::Proven)::Bool
     length(left) == length(right) || return false
-    for (slot, (type, test)) in left
-        (haskey(right, slot) && right[slot][1] == type && right[slot][2] == test) || return false
+    for (slot, proof) in left
+        haskey(right, slot) || return false
+        other = right[slot]
+        (proof.type == other.type && proof.test == other.test) || return false
     end
     return true
 end
@@ -75,20 +112,54 @@ end
 """Whether scan states `left` and `right` prove same facts."""
 function same(left::State, right::State)::Bool
     (same(left.proven, right.proven) && length(left.stored) == length(right.stored)) || return false
-    for (slot, (yes, no)) in left.stored
-        (haskey(right.stored, slot) && same(yes, right.stored[slot][1]) && same(no, right.stored[slot][2])) || return false
+    for (slot, branch) in left.stored
+        haskey(right.stored, slot) || return false
+        other = right.stored[slot]
+        (same(branch.when_true, other.when_true) && same(branch.when_false, other.when_false)) || return false
     end
     return true
 end
 
-"""`proven` with `slot` narrowed to `type` by test at statement `test`."""
-narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type, test); updated)
+"""Keep active proof if it implies tested proof. Each proof cites its own type test."""
+function keep_narrower(active::Proof, tested::Proof)::Proof
+    return active.type <: tested.type ? active : tested
+end
 
-"""`proven` and facts of `outcome` together; `nothing` when outcome never happens."""
-combined(proven::Proven, outcome::Outcome)::Outcome = isnothing(outcome) ? nothing : merge(proven, outcome)
+"""`proven` with `slot` narrowed by test of `type` at statement `test`."""
+function narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven
+    updated = copy(proven)
+    tested = Proof((type = type, test = test))
+    updated[slot] = keep_narrower(get(proven, slot, tested), tested)
+    return updated
+end
+
+"""`proven` and facts of `outcome` together; `Never` stays."""
+function combined(proven::Proven, outcome::Outcome.Type)::Outcome.Type
+    return @match outcome begin
+        Outcome.Proves(facts) => Outcome.Proves(mergewith(keep_narrower, proven, facts))
+        Outcome.Never() => outcome
+    end
+end
 
 """`outcome` without facts about `slot`, which assignment replaces."""
-forget(outcome::Outcome, slot::Integer)::Outcome = isnothing(outcome) ? nothing : delete!(copy(outcome), slot)
+function forget(outcome::Outcome.Type, slot::Integer)::Outcome.Type
+    return @match outcome begin
+        Outcome.Proves(facts) => haskey(facts, slot) ? Outcome.Proves(delete!(copy(facts), slot)) : outcome
+        Outcome.Never() => outcome
+    end
+end
+
+"""State at each successor `next => outcome` of branch, with variable conditions `stored`; successor branch never takes gets none."""
+function branch_states(branches::Tuple{Vararg{Pair{<:Integer, Outcome.Type}}}, stored::StoredConditions)::Vector{Pair{Int, State}}
+    found = Pair{Int, State}[]
+    for (next, outcome) in branches
+        @match outcome begin
+            Outcome.Proves(proven) => push!(found, next => (proven = proven, stored = stored))
+            Outcome.Never() => nothing
+        end
+    end
+    return found
+end
 
 """Type of variable `slot` before statement: type assignment earlier in block gives, else type at start of block."""
 function slot_type(table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type}, slot::Integer)::Type
@@ -101,7 +172,7 @@ Variable, narrowed type and test result that narrows, for type test `call`: `x i
 `x === nothing`, `isnothing(x)`. `nothing` for other call, or test that narrows nothing. Narrowed type `Union{}`
 means test never gives that result here: lowering reads `x === nothing` again on its own true branch.
 """
-function type_test(code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::Union{Nothing, Tuple{Int, Type, Bool}}
+function type_test(code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::Union{Nothing, @NamedTuple{slot::Int, type::Type, holds::Bool}}
     Base.require_one_based_indexing(table)
     callee = code_argextype(call.args[1], code, parameters)
     callee isa Core.Const || return nothing
@@ -123,32 +194,36 @@ function type_test(code::Core.CodeInfo, call::Expr, parameters::AbstractVector{C
     else
         return nothing
     end
-    return type == current ? nothing : (slot, type, holds)
+    return type == current ? nothing : (slot = slot, type = type, holds = holds)
 end
 
 """
 What `condition` proves when true and when false, as of statement `index`: type test, its negation, or variable that
 holds condition. Test statement is `condition` itself when it is call expression.
 """
-function outcomes(code::Core.CodeInfo, condition::Any, index::Integer, state::State, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::Tuple{Outcome, Outcome}
-    unchanged = (state.proven, state.proven)
+function outcomes(code::Core.CodeInfo, condition::Any, index::Integer, state::State, parameters::AbstractVector{CC.VarState}, table::AbstractVector{CC.VarState}, assigned::AbstractDict{<:Integer, <:Type})::BranchOutcomes
+    current = Outcome.Proves(state.proven)
+    unchanged = (when_true = current, when_false = current)
     if condition isa Core.SSAValue
         index, condition = condition.id, code.code[condition.id]
     end
-    condition isa Core.SlotNumber && return map(outcome -> combined(state.proven, outcome), get(state.stored, condition.id, unchanged))
-    condition === true && return (state.proven, nothing)
-    condition === false && return (nothing, state.proven)
+    if condition isa Core.SlotNumber
+        branch = get(state.stored, condition.id, nothing)
+        isnothing(branch) && return unchanged
+        return (when_true = combined(state.proven, branch.when_true), when_false = combined(state.proven, branch.when_false))
+    end
+    condition === true && return (when_true = current, when_false = Outcome.Never())
+    condition === false && return (when_true = Outcome.Never(), when_false = current)
     call = statement_call(condition)
     isnothing(call) && return unchanged
     if code_argextype(call.args[1], code, parameters) == Core.Const(!) && length(call.args) == 2
-        yes, no = outcomes(code, call.args[2], index, state, parameters, table, assigned)
-        return no, yes
+        branch = outcomes(code, call.args[2], index, state, parameters, table, assigned)
+        return (when_true = branch.when_false, when_false = branch.when_true)
     end
     tested = type_test(code, call, parameters, table, assigned)
     isnothing(tested) && return unchanged
-    slot, type, holds = tested
-    proven = type === Union{} ? nothing : narrowed(state.proven, slot, type, index)
-    return holds ? (proven, state.proven) : (state.proven, proven)
+    proven = tested.type === Union{} ? Outcome.Never() : Outcome.Proves(narrowed(state.proven, tested.slot, tested.type, index))
+    return tested.holds ? (when_true = proven, when_false = current) : (when_true = current, when_false = proven)
 end
 
 """Push to `found` slots `statement` reads as values: call arguments, assigned value, condition, returned value."""
@@ -170,7 +245,7 @@ Run of block `block` from `state`: state at start of each successor. Pushes read
 Call that never returns ends block.
 """
 function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}, block::Integer, state::State)::Vector{Pair{Int, State}}
-    table = something(flow.tables[block])
+    table = flow.tables[block]
     proven, stored, assigned = copy(state.proven), copy(state.stored), Dict{Int, Type}()
     for index in flow.graph.blocks[block].stmts
         statement = code.code[index]
@@ -178,31 +253,31 @@ function transfer!(losses::AbstractVector{Loss}, code::Core.CodeInfo, flow::Flow
         read_slots!(slots, statement)
         for slot in slots
             haskey(proven, slot) || continue
-            type, test = proven[slot]
+            proof = proven[slot]
             found = slot_type(table, assigned, slot)
-            found <: type || push!(losses, Loss(test, index, slot, type, found))
+            found <: proof.type || push!(losses, Loss(proof.test, index, slot, proof.type, found))
         end
         current = (proven = proven, stored = stored)
         if statement isa Core.GotoIfNot
-            yes, no = outcomes(code, statement.cond, index, current, parameters, table, assigned)
+            branch = outcomes(code, statement.cond, index, current, parameters, table, assigned)
             target = CC.block_for_inst(flow.graph, statement.dest)
-            return Pair{Int, State}[next => (proven = outcome, stored = stored) for (next, outcome) in ((block + 1, yes), (target, no)) if !isnothing(outcome)]
+            return branch_states((block + 1 => branch.when_true, target => branch.when_false), stored)
         elseif statement isa Core.GotoNode
             return [CC.block_for_inst(flow.graph, statement.label) => current]
         elseif statement isa Core.ReturnNode
             return Pair{Int, State}[]
         elseif statement isa Core.EnterNode && statement.catch_dest != 0
             # Handler runs after any statement of `try` body, so it proves nothing.
-            return [block + 1 => current, CC.block_for_inst(flow.graph, statement.catch_dest) => (proven = Proven(), stored = Dict{Int, Tuple{Outcome, Outcome}}())]
+            return [block + 1 => current, CC.block_for_inst(flow.graph, statement.catch_dest) => (proven = Proven(), stored = StoredConditions())]
         elseif statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber
             slot = statement.args[1].id
-            yes, no = outcomes(code, statement.args[2], index, current, parameters, table, assigned)
+            branch = outcomes(code, statement.args[2], index, current, parameters, table, assigned)
             delete!(proven, slot)
-            for (other, (was_yes, was_no)) in stored
-                stored[other] = (forget(was_yes, slot), forget(was_no, slot))
+            for (other, previous) in stored
+                stored[other] = (when_true = forget(previous.when_true, slot), when_false = forget(previous.when_false, slot))
             end
             if CC.widenconst(code.ssavaluetypes[index]) <: Bool
-                stored[slot] = (forget(yes, slot), forget(no, slot))
+                stored[slot] = (when_true = forget(branch.when_true, slot), when_false = forget(branch.when_false, slot))
             else
                 delete!(stored, slot)
             end
@@ -221,11 +296,11 @@ function losses(code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.V
     blocks = flow.graph.blocks
     (length(flow.tables) == length(blocks) && last(blocks[end].stmts) == length(code.code)) || error("control flow graph does not cover typed code")
     states = Union{Nothing, State}[nothing for _ in flow.graph.blocks]
-    states[1] = (proven = Proven(), stored = Dict{Int, Tuple{Outcome, Outcome}}())
+    states[1] = (proven = Proven(), stored = StoredConditions())
     pending, ignored = [1], Loss[]
     while !isempty(pending)
         block = popfirst!(pending)
-        isnothing(flow.tables[block]) && continue
+        isempty(flow.tables[block]) && continue
         for (next, state) in transfer!(ignored, code, flow, parameters, block, something(states[block]))
             previous = states[next]
             met = isnothing(previous) ? state : meet(previous, state)
@@ -236,7 +311,7 @@ function losses(code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.V
     end
     found = Loss[]
     for (block, state) in enumerate(states)
-        isnothing(state) || isnothing(flow.tables[block]) || transfer!(found, code, flow, parameters, block, state)
+        isnothing(state) || isempty(flow.tables[block]) || transfer!(found, code, flow, parameters, block, state)
     end
     return unique!(loss -> loss.test, sort!(found; by = loss -> loss.read))
 end

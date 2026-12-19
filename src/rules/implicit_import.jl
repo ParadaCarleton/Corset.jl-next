@@ -56,7 +56,6 @@ end
 """Findings for each bare `using` in analyzed files of loaded package."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     files = Dict(file.path => file for file in facts.files)
     return [implicit_finding(files[imported.statement.file], imported) for imported in external.bare_usings]
 end

@@ -35,7 +35,6 @@ const NAME = Symbol("method-ambiguity")
 """Findings for each ambiguous pair of package methods, at later definition."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     return map(external.ambiguities) do (earlier, later)
         call = call_text(later.method.name, typeintersect(earlier.method.sig, later.method.sig))
         return Finding(

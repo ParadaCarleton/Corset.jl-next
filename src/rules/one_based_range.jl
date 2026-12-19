@@ -66,7 +66,6 @@ const FIX = "take index from `eachindex`, `axes`, `firstindex` or `begin`, or gu
 """Findings for each index without proof into array whose axes can start anywhere, in method or passed to call."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, unproven in method.indices.unproven
         array = isnothing(unproven.array) ? "array" : "`$(unproven.array)`"

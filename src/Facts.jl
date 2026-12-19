@@ -9,19 +9,25 @@ module Facts
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
 using Moshi.Data: @data, isa_variant
+using Moshi.Derive: @derive
+using Moshi.Match: @match
 using JuliaSyntax: JuliaSyntax, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
 using ..Interpreters: Interpreter
 const JS = JuliaSyntax # constant alias: ExplicitImports throws on re-export of renamed import
 
-export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, Weak, Exit, EffectKind, Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry
-export JS, SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, FieldName, RESIZE_FUNCTIONS, PackageFacts, matching_methods, invoked_method, binding_owner, FailingCall, EndlessCycle, Disruption, HardArray, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, FieldKey, OpenLoad, type_key, MethodArrays, LifecycleFacts, Callee, callee_name, callee_methods, place_text, place_root, place_steps, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
+export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, TestLoads, Weak, Exit, EffectKind
+export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry
+# Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
+export @match
+export JS, SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, FieldName, RESIZE_FUNCTIONS, PackageFacts, matching_methods, invoked_method, binding_owner, FailingCall, EndlessCycle, Disruption, HardArray, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, Dimensions, FieldKey, OpenLoad, type_key, MethodArrays, LifecycleFacts, Callee, callee_name, known_methods, ordered_methods, place_text, place_root, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
 export @pattern, matches, binding, span, source, all_nodes, forms, leaves, children_of, kind_name
 export name_span, tuple_parameters, source_arguments, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
 # Rules read variant of `FieldProblem` through Facts (`isa_variant`): rule files import Facts only.
 export FieldIssue, FieldProblem, isa_variant, field_issues, struct_growth, written_fields, struct_fixes, opened_grown, concrete_structs, written_type, annotation_value, imported_names, bound_value, widened_type, abstract_parameter, opened_parameters, invariant_parameters, type_text, enclosed_text, enclosed_naming, loadable_packages
 export takes_docstring, comment_lines_above, comments_in, discarded, literal, line_start, owned_lines, line_deletion, module_top_insertion
+export test_packages
 export negation, exits, terms, exit_guard, later_term, returning_function, CONDITION, operand, body_text, negated, none_text, Branch, if_text, statement_indent
 
 """Span precision: `exact` bytes, or `line` when only line is known."""
@@ -167,25 +173,21 @@ struct SyntaxFile
 end
 
 """
-Argus pattern plus filter on root nodes it can match: kind, then `root_head` (last name of callee, macro, indexed value
-or field). `nothing` filter means pattern variable sits at root; head set `nothing` means any head.
+Root nodes Argus pattern can match. `Every` admits all nodes. `Kinds` admits every node of `unfiltered` kind.
+For other kinds, `heads` lists allowed root names. Root name is last written name of callee, macro, indexed value, or field.
 """
-struct IndexedPattern
-    pattern::Pattern
-    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{Symbol}}}}
+@data Roots begin
+    Every()
+    struct Kinds
+        unfiltered::Set{Kind}
+        heads::Dict{Kind, Set{Symbol}}
+    end
 end
 
-"""`pattern` indexed by root alternatives, so matcher tries only candidate nodes."""
-function IndexedPattern(pattern::Pattern)::IndexedPattern
-    alternatives = root_alternatives(pattern.src)
-    any(node -> startswith(kind_name(node), "~"), alternatives) && return IndexedPattern(pattern, nothing)
-    roots = Dict{Kind, Union{Nothing, Set{Symbol}}}()
-    for node in alternatives
-        kind, head = JS.kind(node), root_head(node)
-        previous = get(roots, kind, Set{Symbol}())
-        roots[kind] = isnothing(head) || isnothing(previous) ? nothing : push!(previous, head)
-    end
-    return IndexedPattern(pattern, roots)
+"""Argus pattern plus filter on root nodes it can match (`pattern_roots.jl`)."""
+struct IndexedPattern
+    pattern::Pattern
+    roots::Roots.Type
 end
 
 """Indexed pattern from Argus pattern `text`, as config writes it; bad pattern throws `ArgumentError`."""
@@ -227,10 +229,19 @@ struct Extension
 end
 
 """
+Packages that load with package and its test dependencies. `Resolved`: from Manifest of environment that loads package,
+by name. `Unresolved`: run loads no environment, or its Manifest is missing or lacks package.
+"""
+@data TestLoads begin
+    Resolved(Vector{Base.PkgId})
+    Unresolved()
+end
+@derive TestLoads[Hash, Eq, Show]
+
+"""
 Project.toml facts of package (`syntax` stage, read before load): name, uuid (`nothing` when absent or invalid), root
-directory, module file, direct dependencies, extensions by name, where tests list dependencies, and test dependencies
-other than direct ones, by name. `test_loads`: packages that load with package and its test dependencies, by name, from
-Manifest of environment that loads package; `nothing` when that environment does not resolve package.
+directory, module file, direct dependencies, extensions by name, where tests list dependencies, test dependencies other
+than direct ones, by name, and packages that load in tests.
 """
 struct ProjectFacts
     name::String
@@ -241,7 +252,16 @@ struct ProjectFacts
     extensions::Vector{Extension}
     test_deps::TestDeps.T
     tests::Vector{Base.PkgId}
-    test_loads::Union{Nothing, Vector{Base.PkgId}}
+    test_loads::TestLoads.Type
+end
+
+"""Direct dependencies and packages known to load with the test environment."""
+function test_packages(project::ProjectFacts)::Set{Base.PkgId}
+    packages = union!(Set(project.deps), project.tests)
+    return @match project.test_loads begin
+        TestLoads.Resolved(loads) => union!(packages, loads)
+        TestLoads.Unresolved() => packages
+    end
 end
 
 """
@@ -368,6 +388,9 @@ struct InferenceFacts
     stateful_iterates::Vector{StatefulIterate}
 end
 
+"""Inference facts of run without `inference` stage: no inferred method."""
+InferenceFacts()::InferenceFacts = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[])
+
 include("Facts/effects.jl")
 include("Facts/lifecycle.jl")
 
@@ -417,31 +440,10 @@ struct ExternalFacts
     blind_spots::Vector{BlindSpot}
 end
 
-"""
-Facts of one run: parsed files, entry files Julia loads directly (empty for directory walk, where any file may be included),
-project bans from config, enclosing package project (`nothing` outside project with `name`), loaded package
-(`nothing` for scripts, nameless projects, failed load, or run without package rules), inference facts, effects facts
-and external tool output (each `nothing` without loaded package, or run without rules of its stage).
-"""
-struct FactSet
-    files::Vector{SyntaxFile}
-    entries::Vector{String}
-    bans::Vector{Ban}
-    project::Union{Nothing, ProjectFacts}
-    package::Union{Nothing, PackageFacts}
-    inference::Union{Nothing, InferenceFacts}
-    effects::Union{Nothing, EffectsFacts}
-    lifecycle::Union{Nothing, LifecycleFacts}
-    external::Union{Nothing, ExternalFacts}
-end
+"""External facts of run without `external` stage: no findings of any tool."""
+ExternalFacts()::ExternalFacts = ExternalFacts(Tuple{MethodSite, MethodSite}[], MethodSite[], InternalAccess[], BareUsing[], ExplicitImport[], BlindSpot[])
 
-"""
-Whether `facts` hold facts that rules of `stage` read. Stages after `scope` run only on loaded package; each fills field
-of its name.
-"""
-built(facts::FactSet, stage::Stage.T)::Bool = stage in (Stage.syntax, Stage.scope) || !isnothing(getfield(facts, Symbol(stage)))
-
-include("Facts/pattern_roots.jl")
+include("Facts/fact_set.jl")
 
 """
 Base function name call `node` calls, read as written (operator for infix call): `"error"` for `error(…)` and `Base.error(…)`.
@@ -539,26 +541,7 @@ all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = collect(indexed_nodes(file.for
 """Iterate nodes of kind indexes `forms` and `leaves`, forms first."""
 indexed_nodes(forms::AbstractDict{Kind, <:AbstractVector{SyntaxNode}}, leaves::AbstractDict{Kind, <:AbstractVector{SyntaxNode}})::Base.Iterators.Flatten = (node for index in (forms, leaves) for nodes in values(index) for node in nodes)
 
-"""Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
-function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
-    found = Match[]
-    if isnothing(indexed.roots)
-        foreach(node -> try_match!(found, indexed, node), all_nodes(file))
-    else
-        for (kind, heads) in indexed.roots, index in (file.forms, file.leaves), node in get(index, kind, SyntaxNode[])
-            isnothing(heads) || root_head(node) in heads || continue
-            try_match!(found, indexed, node)
-        end
-    end
-    return sort!(found; by = match -> JS.first_byte(match.node))
-end
-
-"""Push match of `indexed` at `node` to `found` when pattern matches."""
-function try_match!(found::AbstractVector{Match}, indexed::IndexedPattern, node::SyntaxNode)::Nothing
-    result = Base.inferencebarrier(syntax_match)(indexed.pattern, node)
-    result isa BindingSet && push!(found, Match(node, result))
-    return nothing
-end
+include("Facts/pattern_roots.jl")
 
 """Syntax node bound to pattern variable `name` in `match`."""
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src

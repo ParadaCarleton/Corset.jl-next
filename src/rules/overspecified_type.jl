@@ -98,7 +98,8 @@ struct ArgumentEdit
 end
 
 """Signature `signature` with each of `edits` applied."""
-function edited(signature::Type, edits::AbstractVector{ArgumentEdit})::Type
+function edited(signature::Type, edits::Union{Tuple{}, AbstractVector{ArgumentEdit}})::Type
+    isempty(edits) && return signature
     parameters = Any[tuple_parameters(signature)...]
     for edit in edits, position in edit.positions
         parameters[position + 1] = edit.type
@@ -114,6 +115,18 @@ function subsets(edits::AbstractVector{ArgumentEdit})::Vector{Vector{ArgumentEdi
         append!(chosen, [ArgumentEdit[subset; edit] for subset in chosen])
     end
     return chosen
+end
+
+"""Subsets of no edits (`subsets`): only empty one."""
+subsets(::Tuple{})::Tuple{Tuple{}} = ((),)
+
+"""
+Fixes of package methods: signature edits of each method in `built`, and methods whose widened signature Corset
+cannot build in `unbuilt`. Method in neither has no fix.
+"""
+struct MethodEdits
+    built::IdDict{Method, Vector{ArgumentEdit}}
+    unbuilt::Base.IdSet{Method}
 end
 
 """Most fixes of two methods whose combinations rule checks: 2^10 signature pairs."""
@@ -141,20 +154,24 @@ end
 
 """
 Check whether `edit` of `method` preserves dispatch beside each other method in `world` (`keeps_dispatch`).
-Try every combination of other fixes in `edits`. An absent entry means no fixes. An unknown entry forces failure.
+Try every combination of other fixes in `edits`. Method absent from `edits` has no fixes; unbuilt method fails.
 Return `nothing` past `COMBINATION_LIMIT`.
 """
-function dispatch_safe(method::Method, edit::ArgumentEdit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, world::UInt)::Union{Nothing, Bool}
-    own = ArgumentEdit[other for other in something(edits[method]) if other.positions != edit.positions]
+function dispatch_safe(method::Method, edit::ArgumentEdit, edits::MethodEdits, world::UInt)::Union{Nothing, Bool}
+    own = ArgumentEdit[other for other in edits.built[method] if other.positions != edit.positions]
     callee = tuple_parameters(method.sig)[1]
     for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
         sibling === method && continue
-        theirs = get(edits, sibling, ArgumentEdit[])
-        isnothing(theirs) && return false
+        sibling in edits.unbuilt && return false
+        theirs = get(edits.built, sibling, ())
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
-        for mine in subsets(own), others in subsets(theirs)
-            wide, other = edited(method.sig, ArgumentEdit[edit; mine]), edited(sibling.sig, others)
-            keeps_dispatch(wide, other, method.sig, sibling.sig) || return false
+        their_subsets = subsets(theirs)
+        for mine in subsets(own)
+            wide = edited(method.sig, ArgumentEdit[edit; mine])
+            for others in their_subsets
+                other = edited(sibling.sig, others)
+                keeps_dispatch(wide, other, method.sig, sibling.sig) || return false
+            end
         end
     end
     return true
@@ -232,11 +249,11 @@ end
 
 """
 What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of keyword, or of position method lacks, is
-`nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
-package code tests functions of `probed` for methods. Dispatch reads package `world`; `cache` infers guarded calls.
+`nothing` edit: signature stays. `edits` holds fixes of each package method (`MethodEdits`); package code tests
+functions of `probed` for methods. Dispatch reads package `world`; `cache` infers guarded calls.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{ArgumentEdit}}}, probed::Facts.Probes, cache::Facts.GapCache, world::UInt)::Union{Nothing, String}
-    isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
+function fix_blocker(method::Method, edit::Union{Nothing, ArgumentEdit}, edits::MethodEdits, probed::Facts.Probes, cache::Facts.GapCache, world::UInt)::Union{Nothing, String}
+    method in edits.unbuilt && return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
     isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"
     safe || return "other methods change: widened method overlaps them"
@@ -724,17 +741,17 @@ Memos of fix text: packages each root module binds by name (`loadable_packages`)
 const TextMemos = @NamedTuple{loadable::IdDict{Module, Set{Base.PkgId}}, aliases::Facts.WideAliases}
 
 """
-Reports for annotations with a selected option, in first report `order`. `edits` holds fixes for each checked method.
-An unknown fix is `nothing`. `invariant-parameter` fixes annotations of `others`.
+Reports for annotations with selected option, in first report `order`. `edits` holds fixes of each checked method
+(`MethodEdits`). `invariant-parameter` fixes annotations of `others`.
 """
-const Reports = @NamedTuple{reports::IdDict{SyntaxNode, Report}, order::Vector{SyntaxNode}, edits::IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}, others::Base.IdSet{SyntaxNode}}
+const Reports = @NamedTuple{reports::IdDict{SyntaxNode, Report}, order::Vector{SyntaxNode}, edits::MethodEdits, others::Base.IdSet{SyntaxNode}}
 
 """
 `Reports` of `plan` under `choice` in package of `facts`, with fix text from `memos`.
 """
 function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}, memos::TextMemos)::Reports
     # Fixes of every method come first: blocker of one method needs fixes of others.
-    edits, untyped = IdDict{Method, Union{Nothing, Vector{ArgumentEdit}}}(method => ArgumentEdit[] for method in plan.checked), Base.IdSet{Method}()
+    edits = MethodEdits(IdDict{Method, Vector{ArgumentEdit}}(method => ArgumentEdit[] for method in plan.checked), Base.IdSet{Method}())
     reports, order, others = IdDict{SyntaxNode, Report}(), SyntaxNode[], Base.IdSet{SyntaxNode}()
     for item in plan.pending
         (site, annotation, written, declared, slot) = (item.site, item.annotation, item.written, item.declared, item.slot)
@@ -761,9 +778,9 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
         # One-line module has no line for import.
         placed = all(root -> !isnothing(module_top_insertion(site.file, span(site.file, written).first_byte, import_line(root))), imports)
         type = item.unknown || !placed || !fits ? nothing : wide
-        isnothing(type) && push!(untyped, site.method)
+        isnothing(type) && push!(edits.unbuilt, site.method)
         edit = isnothing(type) || isnothing(slot) ? nothing : ArgumentEdit(slot.positions, filled(slot, type))
-        isnothing(edit) || push!(something(edits[site.method]), edit)
+        isnothing(edit) || push!(edits.built[site.method], edit)
         # Head of fix that keeps type name changes nothing: it names no part to widen.
         kept_head = kind_name(annotation) == "curly" && same_name(wide, declared) ? children_of(annotation)[1] : nothing
         heads = wide != widened_type(declared) && wide == widened_type(declared; keep_parameters = true)
@@ -771,9 +788,7 @@ function fix_reports(facts::FactSet, plan::Plan, choice::IdDict{SyntaxNode, Int}
         report = get!(() -> (push!(order, annotation); Report(site.file, wider, imports, named.aliases, plain, reported, item.unknown, @NamedTuple{method::Method, edit::Union{Nothing, ArgumentEdit}}[])), reports, annotation)
         push!(report.sites, (method = site.method, edit = edit))
     end
-    for method in untyped
-        edits[method] = nothing
-    end
+    foreach(method -> delete!(edits.built, method), edits.unbuilt)
     return (reports = reports, order = order, edits = edits, others = others)
 end
 
@@ -845,7 +860,6 @@ end
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     plan = fix_plan(package)
     cache, frozen = Facts.GapCache(package.world, package.modules), Frozen()
     memos = TextMemos((IdDict{Module, Set{Base.PkgId}}(), Facts.wide_aliases(facts.files)))

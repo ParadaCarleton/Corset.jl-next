@@ -1,6 +1,7 @@
 # Index proof of `one-based-range` (F36; `types.md`, Index proof): index into array with offset axes comes from them.
 
 using ..StandIns: StandIns
+using Moshi.Derive: @derive
 using OffsetArrays: OffsetArray, IdOffsetRange
 
 """Root of absolute index: literal, `length`, `size`, `enumerate` counter. It indexes no array."""
@@ -134,10 +135,20 @@ function choice_claims(claims::AbstractVector{Claims})::Claims
     return union!(shared, found)
 end
 
-"""State of index proof over one unit: claims per IR statement (`nothing`: not computed), same-axes root of values."""
+"""
+Claims of IR statement during index proof. Every statement starts `Pending`. Non-φ statement turns `Computed` at its
+first visit. φ node stays `Pending` while every input does. `Computed` can hold no claim. Meet skips `Pending` inputs.
+"""
+@data ClaimState begin
+    Pending()
+    Computed(Claims)
+end
+@derive ClaimState[Eq, Hash]
+
+"""State of index proof over one unit: claims per IR statement, same-axes root of values."""
 struct Proof
     walk::Walk
-    claims::Vector{Union{Nothing, Claims}}
+    claims::Vector{ClaimState.Type}
     roots::Dict{Any, Any}
     offsets::IdDict{Any, Bool}
 end
@@ -150,7 +161,7 @@ end
 
 """Claims of IR `operand` in `proof`: statement claims, literal integer is absolute, integer argument is trusted."""
 function operand_claims(proof::Proof, @nospecialize(operand::Any))::Claims
-    operand isa Core.SSAValue && return something(proof.claims[operand.id], Claims())
+    operand isa Core.SSAValue && return known_claims(proof.claims[operand.id])
     type = operand_type(proof.walk, operand)
     if operand isa Core.Argument
         type <: Union{Integer, CartesianIndex} && return Claims([Claim(Trusted(operand.n - 1), 0, ())])
@@ -171,28 +182,49 @@ end
 """Array operands of `operands` in `proof`."""
 arrays(proof::Proof, operands::AbstractVector{Any})::Vector{Any} = Any[operand for operand in operands if operand_type(proof.walk, operand) <: AbstractArray]
 
-"""Claims of φ node: claims every computed incoming value shares; `nothing` before any is computed."""
-function phi_claims(proof::Proof, phi::Core.PhiNode)::Union{Nothing, Claims}
-    found = nothing
+"""Claims of `state`; `Pending` statement claims none yet."""
+function known_claims(state::ClaimState.Type)::Claims
+    return @match state begin
+        ClaimState.Computed(claims) => claims
+        ClaimState.Pending() => Claims()
+    end
+end
+
+"""Claims `found` so far met with `claims` of one more φ input."""
+function met_claims(found::ClaimState.Type, claims::Claims)::ClaimState.Type
+    return @match found begin
+        ClaimState.Computed(earlier) => ClaimState.Computed(intersect(earlier, claims))
+        ClaimState.Pending() => ClaimState.Computed(claims)
+    end
+end
+
+"""Claims of φ node: claims every computed incoming value shares; `Pending` before any is computed."""
+function phi_claims(proof::Proof, phi::Core.PhiNode)::ClaimState.Type
+    found = ClaimState.Pending()
     for edge in eachindex(phi.values)
         isassigned(phi.values, edge) || continue
         value = phi.values[edge]
-        value isa Core.SSAValue && isnothing(proof.claims[value.id]) && continue
-        claims = operand_claims(proof, value)
-        found = isnothing(found) ? claims : intersect(found, claims)
+        value isa Core.SSAValue && isa_variant(proof.claims[value.id], ClaimState.Pending) && continue
+        found = met_claims(found, operand_claims(proof, value))
     end
     return found
 end
 
 """Claims of statement `index` in `proof`; records axes `root` of its result when result shares axes of operand."""
-function statement_claims!(proof::Proof, index::Integer)::Union{Nothing, Claims}
+function statement_claims!(proof::Proof, index::Integer)::ClaimState.Type
     statement = proof.walk.ir.stmts[index][:stmt]
-    statement isa Core.PiNode && return operand_claims(proof, statement.val)
     statement isa Core.PhiNode && return phi_claims(proof, statement)
+    return ClaimState.Computed(computed_claims!(proof, index, statement))
+end
+
+"""Claims of non-φ `statement` at `index` in `proof`; records axes `root` of its result when result shares axes of operand."""
+function computed_claims!(proof::Proof, index::Integer, @nospecialize(statement::Any))::Claims
+    statement isa Core.PiNode && return operand_claims(proof, statement.val)
     statement isa Expr || return Claims()
     statement.head === :call || return Claims()
-    callee, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return Claims()
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return Claims()
+    (; callee, operands) = parts
     shared = shared_root(proof, callee, operands)
     isnothing(shared) || (proof.roots[Core.SSAValue(index)] = something(shared))
     return call_claims(proof, callee, operands)
@@ -208,30 +240,35 @@ function shared_root(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
         all(@nospecialize(operand) -> operand_type(proof.walk, operand) <: Type, @view(operands[2:end])) || return nothing
         return Some{Any}(root(proof, operands[1]))
     end
-    callee === Broadcast.materialize || return nothing
-    found = broadcast_arrays(proof, operands[1])
-    return isnothing(found) || length(found) != 1 ? nothing : Some{Any}(only(found))
+    (callee === Broadcast.materialize && length(operands) == 1) || return nothing
+    found = Set{Any}()
+    (broadcast_arrays!(found, Set{Int}(), proof, operands[1]) && length(found) == 1) || return nothing
+    return Some{Any}(only(found))
 end
 
-"""Array roots that broadcast `operand` in `proof` combines; `nothing` when operand is no broadcast of arrays and scalars."""
-function broadcast_arrays(proof::Proof, @nospecialize(operand::Any))::Union{Nothing, Set{Any}}
+"""
+Add array roots of broadcast `operand` in `proof` to `found`. Track proved broadcast statements in `seen` to visit shared
+inputs once. Return `false` for unproved operand. Caller then discards partial roots.
+"""
+function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{<:Integer}, proof::Proof, @nospecialize(operand::Any))::Bool
     type = operand_type(proof.walk, operand)
-    type <: Union{Number, Ref, Base.RefValue} && return Set{Any}()
-    type <: AbstractArray && return Set{Any}([root(proof, operand)])
+    type <: Union{Number, Ref, Base.RefValue} && return true
+    type <: AbstractArray && (push!(found, root(proof, operand)); return true)
     value = underlying(proof.walk, operand)
-    value isa Core.SSAValue || return nothing
+    value isa Core.SSAValue || return false
+    value.id in seen && return true
     statement = proof.walk.ir.stmts[value.id][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
-    callee, operands = call_parts(proof.walk, statement)
-    (callee === Broadcast.broadcasted && !isnothing(operands)) || return nothing
-    found = Set{Any}()
-    for part in operands[2:end]
-        roots = broadcast_arrays(proof, part)
-        isnothing(roots) && return nothing
-        union!(found, roots)
+    statement isa Expr || return false
+    statement.head === :call || return false
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return false
+    (; callee, operands) = parts
+    callee === Broadcast.broadcasted || return false
+    for part in @view(operands[2:end])
+        broadcast_arrays!(found, seen, proof, part) || return false
     end
-    return found
+    push!(seen, value.id)
+    return true
 end
 
 """Claims of result of call of `callee` on `operands` in `proof`."""
@@ -373,27 +410,38 @@ end
 """Rounds of claim propagation: each round carries claims over one more loop back edge."""
 const ROUNDS = 16
 
-"""
-Index facts of unit `walk` of `method` inferred with offset stand-ins (`types.md`, Index proof): indices into arrays
-with offset axes that have no proof, contracts of index arguments, and package calls that pass arrays with offset axes.
-`lines` gives source statement of each IR statement, `spans` span of each source statement in `file`. One unproven fact
-per indexing call: its first unproven index; update reads and writes one element (`one_per_element`). Call compiler
-inserts gives none. Blind spots come from `index_contracts`.
-"""
-function index_facts(walk::Walk, method::Method, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, file::SyntaxFile)::Tuple{IndexFacts, Vector{BlindSpot}}
-    Base.require_one_based_indexing(lines, spans)
-    span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
-    count = length(walk.ir.stmts)
-    proof = Proof(walk, Vector{Union{Nothing, Claims}}(nothing, count), Dict{Any, Any}(), IdDict{Any, Bool}())
+"""Blind spot cause when index claims keep changing past propagation limit."""
+const INDEX_CLAIM_LIMIT = "index claims did not converge"
+
+"""Propagate `proof` claims for up to `ROUNDS` rounds; whether they settled."""
+function settle_claims!(proof::Proof)::Bool
     for _ in 1:ROUNDS
         changed = false
-        for index in 1:count
+        for index in eachindex(proof.claims)
             claims = statement_claims!(proof, index)
-            isequal(claims, proof.claims[index]) && continue
+            claims == proof.claims[index] && continue
             proof.claims[index], changed = claims, true
         end
-        changed || break
+        changed || return true
     end
+    return false
+end
+
+"""
+Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof). Facts: unproven
+indices into arrays with offset axes, contracts of index arguments, and package calls that pass offset arrays. `lines`
+gives source statement of each IR statement. `spans` gives span of each source statement. Each indexing call gives
+one fact: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
+inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and from `index_contracts`.
+"""
+function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
+    Base.require_one_based_indexing(lines, spans)
+    method, file = method_site.method, method_site.file
+    span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
+    count = length(walk.ir.stmts)
+    proof = Proof(walk, fill(ClaimState.Pending(), count), Dict{Any, Any}(), IdDict{Any, Bool}())
+    # A later back edge can still invalidate an apparent proof.
+    settle_claims!(proof) || return IndexFacts(), [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks), one_based_guards(proof), axes_agreements(proof)
     found, contracts, calls, spots = Tuple{UnprovenIndex, Any, Any}[], IndexContract[], IndexCall[], BlindSpot[]
     for index in 1:count
@@ -462,7 +510,7 @@ function one_based_guards(proof::Proof)::Vector{Tuple{Int, Any}}
     for index in 1:length(proof.walk.ir.stmts)
         parts = call_of(proof.walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         callee === Base.require_one_based_indexing || continue
         append!(found, ((index, root(proof, operand)) for operand in arrays(proof, operands)))
     end
@@ -492,27 +540,26 @@ end
 function compared_axes(proof::Proof, @nospecialize(condition::Any))::Union{Nothing, Tuple{Bool, Any, Any}}
     parts = call_of(proof.walk, condition)
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     (callee in (==, isequal, !=) && length(operands) == 2) || return nothing
     roots = Any[]
     for operand in operands
         inner = call_of(proof.walk, operand)
         isnothing(inner) && return nothing
-        (first(inner) === axes && length(last(inner)) == 1) || return nothing
-        push!(roots, root(proof, only(last(inner))))
+        (inner.callee === axes && length(inner.operands) == 1) || return nothing
+        push!(roots, root(proof, only(inner.operands)))
     end
     return (callee !== (!=), roots[1], roots[2])
 end
 
 """Callee and operands of call that IR `operand` of `walk` is, after `π` nodes; `nothing` for other value."""
-function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, Tuple{Any, Vector{Any}}}
+function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, CallParts}
     value = underlying(walk, operand)
     value isa Core.SSAValue || return nothing
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    return isnothing(operands) ? nothing : (callee, operands)
+    return call_parts(walk, statement)
 end
 
 """Whether `block` of `ir` ends in `unreachable`: code there throws."""
@@ -528,7 +575,7 @@ Indexing call at statement `index` of `proof` into array whose axes can start an
 function offset_indexing(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:Tuple{Integer, Any}}, index::Integer)::Union{Nothing, Tuple{Any, Any, Int, Vector{Any}, Union{Nothing, Int}}}
     parts = call_of(proof.walk, Core.SSAValue(index))
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     start = get(INDEXING, callee, 0)
     (start > 0 && length(operands) >= start - 1) || return nothing
     array = operands[1]
@@ -606,10 +653,11 @@ function index_call(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:
     statement isa Expr || return nothing
     statement.head === :call || return nothing
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
-    _, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return nothing
-    matches = call_matches(proof.walk, statement)
-    isnothing(matches) && return nothing
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return nothing
+    operands = parts.operands
+    matches = known_candidates(call_matches(proof.walk, statement))
+    isempty(matches) && return nothing
     callees = Type[match.method.sig for match in matches if match.method.module in proof.walk.modules]
     isempty(callees) && return nothing
     arrays = ArrayOperand[]
@@ -779,7 +827,7 @@ function indexes_stand_in(walk::Walk)::Bool
     for index in 1:length(walk.ir.stmts)
         parts = call_of(walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         haskey(INDEXING, callee) && !isempty(operands) && holds_stand_in(operand_type(walk, operands[1])) && return true
     end
     return false
@@ -794,121 +842,13 @@ function passes_stand_in(walk::Walk)::Bool
         statement = walk.ir.stmts[index][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
-        _, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        operands = parts.operands
         any(@nospecialize(operand) -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
-        matches = call_matches(walk, statement)
-        !isnothing(matches) && any(match -> match.method.module in walk.modules, matches) && return true
+        any(match -> match.method.module in walk.modules, known_candidates(call_matches(walk, statement))) && return true
     end
     return false
-end
-
-"""
-Whether lowered code of `method` passes array argument whose `signature` type holds stand-in to function of `modules`
-or function they add method to. Typed code can miss call, as `lowered_indexing` explains. Aliases (`g = f`, `ys = xs`)
-count.
-"""
-function lowered_passes(method::Method, @nospecialize(signature::Type), modules::AbstractSet{Module})::Bool
-    isdefined(method, :source) || return true
-    parameters = (Base.unwrap_unionall(signature)::DataType).parameters
-    arrays = Set{Any}(Core.SlotNumber(position) for position in eachindex(parameters) if array_stand_in_type(parameters[position]))
-    isempty(arrays) && return false
-    code = Base.uncompressed_ast(method).code
-    aliases = lowered_aliases(code)
-    # Only callee that takes array resolves, so check stays cheap.
-    for call in lowered_calls(code)
-        any(@nospecialize(operand) -> !isdisjoint(lowered_roots(aliases, operand), arrays), @view(call.args[2:end])) || continue
-        callees = callee_globals(aliases, call.args[1], method.nargs)
-        # Callee that can be call result or argument (`getfield(M, :f)(xs, 1)`) can be package function.
-        isnothing(callees) && return true
-        any(callee -> isdefined(callee.mod, callee.name) && package_function(getglobal(callee.mod, callee.name), modules), callees) && return true
-    end
-    return false
-end
-
-"""
-Globals and slots that each slot or SSA value of lowered `code` can hold: function alias (`g = getindex`) and array
-alias (`ys = xs`) through slot assignments, slot reads and SSA values. Call result holds slots of its operands, since
-it can keep their axes (`copy(xs)`), and `COMPUTED`. Rounds run until no set grows, so loops count.
-"""
-function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
-    aliases = Dict{Any, Set{Any}}()
-    grown = true
-    while grown
-        grown = false
-        for (index, statement) in enumerate(code)
-            target = statement isa Expr && statement.head === :(=) ? statement.args[1] : Core.SSAValue(index)
-            found = lowered_roots(aliases, statement isa Expr && statement.head === :(=) ? statement.args[2] : statement)
-            isempty(found) && continue
-            held = get!(Set{Any}, aliases, target)
-            issubset(found, held) && continue
-            union!(held, found); grown = true
-        end
-    end
-    return aliases
-end
-
-"""Root that call result holds in `lowered_aliases`: value that no global names, as `getfield(M, :f)` gives."""
-struct Computed end
-
-"""Only `Computed` value."""
-const COMPUTED = Computed()
-
-"""
-Globals and slots that lowered `operand` can hold through `aliases` (`lowered_aliases`), and `COMPUTED` for call
-result; slot holds itself too.
-"""
-function lowered_roots(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(operand::Any))::Set{Any}
-    operand isa GlobalRef && return Set{Any}([operand])
-    operand isa Core.SlotNumber && return union(Set{Any}([operand]), get(aliases, operand, Set{Any}()))
-    operand isa Core.SSAValue && return get(aliases, operand, Set{Any}())
-    operand isa Expr || return Set{Any}()
-    operand.head === :call || return Set{Any}()
-    # Nested loop keeps `Set` iteration state `Int`; `Iterators.Flatten` state infers `Any`, which package methods invalidate.
-    roots = Set{Any}([COMPUTED])
-    for argument in @view(operand.args[2:end]), root in lowered_roots(aliases, argument)
-        root isa Core.SlotNumber && push!(roots, root)
-    end
-    return roots
-end
-
-"""Call expressions of lowered `code`: call statements and calls whose value slot assignment takes (`_4 = f(x)`)."""
-lowered_calls(code::AbstractVector{Any})::Vector{Expr} =
-    Expr[call for statement in code for call in (statement isa Expr && statement.head === :(=) ? statement.args[2] : statement,) if call isa Expr && call.head === :call]
-
-"""
-Globals that lowered `callee` operand can be, through `aliases` (`lowered_aliases`); `nothing` when one alternative is
-no global: call result, one of `arguments` first slots, or value that aliases do not follow.
-"""
-function callee_globals(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(callee::Any), arguments::Integer)::Union{Nothing, Set{GlobalRef}}
-    roots = lowered_roots(aliases, callee)
-    globals = Set{GlobalRef}(root for root in roots if root isa GlobalRef)
-    isempty(globals) && return nothing
-    return any(root -> root === COMPUTED || (root isa Core.SlotNumber && root.id <= arguments), roots) ? nothing : globals
-end
-
-"""Whether signature `parameter` is array type that holds stand-in."""
-array_stand_in_type(@nospecialize(parameter::Any))::Bool = parameter isa Type && parameter <: AbstractArray && holds_stand_in(parameter)
-
-"""Whether `callee` is function of `modules`, or function they add method to."""
-function package_function(@nospecialize(callee::Any), modules::AbstractSet{Module})::Bool
-    callee isa Function || return false
-    parentmodule(callee) in modules && return true
-    return any(method -> method.module in modules, methods(callee))
-end
-
-"""
-Whether lowered code of `method` calls indexing function (`INDEXING`). Typed code can miss it: inference with one-based
-stand-in drops branch on `firstindex(x) == 1`. Alias (`g = getindex`) counts.
-"""
-function lowered_indexing(method::Method)::Bool
-    # Method without source (built from `CodeInfo`) can index: infer again.
-    isdefined(method, :source) || return true
-    code = Base.uncompressed_ast(method).code
-    aliases = lowered_aliases(code)
-    indexing(callee::GlobalRef)::Bool = isdefined(callee.mod, callee.name) && haskey(INDEXING, getglobal(callee.mod, callee.name))
-    # Unresolved callee counts as no indexing: function argument `f(xs)` would infer every higher-order method again.
-    return any(call -> any(indexing, something(callee_globals(aliases, call.args[1], method.nargs), Set{GlobalRef}())), lowered_calls(code))
 end
 
 """Crash journal key of offset inference of `method` at offset `signature`."""
@@ -954,7 +894,7 @@ drop its indexing branch.
 """
 function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
     method = typed.site.method
-    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_indexing(method) || lowered_passes(method, typed.signature, walk.modules)
+    reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
     signature = offset_signature(method, typed.signature)
     isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]
@@ -964,5 +904,5 @@ function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, jo
     inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, method, lines, typed.spans, typed.site.file)..., inferred.edges
+    return index_facts(offset_walk, typed.site, lines, typed.spans)..., inferred.edges
 end

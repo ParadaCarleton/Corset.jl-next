@@ -66,7 +66,7 @@ end
 
 """Findings for named methods with untyped arguments or no result type; fix uses inference guesses when run has them."""
 function findings(facts::FactSet)::Vector{Finding}
-    guesses = isnothing(facts.inference) ? Dict{Span, AnnotationGuess}() : Dict{Span, AnnotationGuess}(guess.cause => guess for guess in facts.inference.guesses)
+    guesses = Dict{Span, AnnotationGuess}(guess.cause => guess for guess in facts.inference.guesses)
     found = Finding[]
     for file in facts.files, definition in forms(file, "function")
         parts = signature(definition)

@@ -68,7 +68,6 @@ end
 """Findings for each `@assume_effects` claim of package method that own analysis contradicts; definite access first."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, claim in method.claims
         against = sort!(contradictions(method, claim); by = ((_, access),) -> access.confidence)

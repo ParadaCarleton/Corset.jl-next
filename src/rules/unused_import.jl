@@ -155,7 +155,6 @@ package count it as sole loader of each: package keeps loading unless person dec
 """
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     files, counts = Dict(file.path => file for file in facts.files), loader_counts(facts.files)
     deleted = Dict{PackageLoad, Int}()
     for imported in external.explicit_imports

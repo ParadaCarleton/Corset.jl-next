@@ -27,6 +27,7 @@ module WideningCases
     narrowly(x) = narrow(x, 0.5)
     scaled_all(xs) = xs .* 0.5
     scaled(x) = x * 0.5
+    scaled_sum(x, y) = (x + y) * 0.5
     doubled(x) = 2x
     named(x) = Float64(x) + x
     narrowed(x) = Float32(x)
@@ -210,6 +211,7 @@ end
     cases = WideningCases
     @testset "weak values that escape" begin
         @test scan(cases.scaled, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
+        @test scan(cases.scaled_sum, F, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
         @test reported(cases.named, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.converted, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.broadcast_named, FV) == [(Weak.name, Float64, Exit.returned)]
@@ -220,7 +222,7 @@ end
         @test reported(cases.circled, F) == [(Weak.constant, 2π, Exit.returned)]
         # Parts of folded call collect into typed vector: no collect method compiles for package number type.
         @test reported(cases.twiced, F) == [(Weak.constant, cases.twicepi * 2, Exit.returned)]
-        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:Tuple{Irrational{:twicepi}, Any}}
+        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:NamedTuple{(:value, :kind), <:Tuple{Irrational{:twicepi}, Any}}}
         @test !any(typed_parts, (instance for method in methods(Base.collect_to_with_first!) for instance in Base.specializations(method)))
         @test reported(cases.qualified, F) == [(Weak.constant, sqrt(2), Exit.returned)]
         @test reported(cases.poly, F) == [(Weak.literal, (1.0, 2.0, 3.0), Exit.returned)]
@@ -229,6 +231,15 @@ end
         @test reported(cases.chained, F) == [(Weak.literal, 2.0, Exit.returned), (Weak.literal, 1.0, Exit.returned)]
         @test length(reported(cases.horner, F)) == 5
         @test scan(cases.summed, FV) == ([(Weak.variable, 0, Exit.returned, Union{Int64, F}, F)], false)
+        (; code) = something(Corset.Inference.infer(only(methods(cases.summed)), Tuple{typeof(cases.summed), FV}))
+        assignments = Corset.Widening.variable_origins(code)
+        @test any(origin -> origin.value == 0 && origin.kind == Weak.variable, Iterators.flatten(values(assignments)))
+        empty_origins = Corset.Widening.AssignmentOrigin[]
+        missing_slot = Core.SlotNumber(length(code.slotnames) + 1)
+        @test Corset.Widening.held_origins(code, assignments, missing_slot, empty_origins) === empty_origins
+        @test Corset.Widening.held_origins(code, assignments, nothing, empty_origins) === empty_origins
+        assigned_slot = first(keys(assignments))
+        @test Corset.Widening.held_origins(code, assignments, Core.SlotNumber(assigned_slot), empty_origins) === assignments[assigned_slot]
         @test reported(cases.static, F) == [(Weak.literal, 0.5, Exit.returned)]
         # Row lengths of matrix literal cannot convert; elements still do.
         @test reported(cases.grid, F) == [(Weak.literal, 0.5, Exit.returned), (Weak.literal, 1.0, Exit.returned), (Weak.literal, 2.0, Exit.returned)]
@@ -242,6 +253,11 @@ end
         # Dictionary converts value to its value type.
         @test reported(cases.keyed!, Dict{Symbol, Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
         @test reported(cases.keyed!, Dict{Symbol, Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        # Instances of this dictionary family can use abstract value types.
+        @test reported(cases.keyed!, Dict{Symbol, <:Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
+        @test reported(cases.keyed!, Dict{<:Any, Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        @test reported(cases.keyed!, Dict{Symbol, <:Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        @test reported(cases.keyed!, Union{Dict{Symbol, Float32}, Dict{Symbol, Float64}}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
         # Abstract field keeps stored value; concrete field converts it, so only intermediate widens.
         @test reported(cases.held!, cases.Holder, F) == [(Weak.literal, 2.0, Exit.stored), (Weak.literal, 2.0, Exit.intermediate)]
         @test scan(cases.global_store, F) == ([(Weak.literal, 2.0, Exit.stored, Float64, F), (Weak.literal, 2.0, Exit.intermediate, Float64, F)], false)

@@ -125,7 +125,7 @@ function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool,
     spread = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.spread if shown(holder) && !isempty(targets))
     bound = Dict(binding => nodes_of(targets) for (binding, targets) in flow.bound if !isempty(targets))
     # Records hold no fresh object (`deferred`), so they add no escaping object.
-    callbacks = Set{Callback}((variant = variant, parameters = map(nodes_of, arguments)) for records in values(flow.callbacks) for (variant, arguments) in records)
+    callbacks = Set{Callback}((variant = record.variant, parameters = map(nodes_of, record.arguments)) for records in values(flow.callbacks) for record in records)
     unguarded_nodes = Dict{Tuple{Node.Type, Resource.T}, Unguarded}((node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded)
     return Summary(
         exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.progress.closed_world, flow.progress.cut,

@@ -422,11 +422,13 @@ end
         # Access in file outside checked path drops.
         @test !occursin("internal-access", corset("check", joinpath(package, "src", "side.jl"))[2])
         # External checks run only when some `external` rule is enabled.
-        external(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing)).external
-        @test length(external(Corset.Config.Flags()).ambiguities) == 1
+        analyzed(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing))
+        external_ran(flags::Corset.Config.Flags)::Bool = Corset.Facts.built(analyzed(flags), Corset.Facts.Stage.external)
+        @test length(analyzed(Corset.Config.Flags()).external.ambiguities) == 1
         allowed = [string(entry.name) => Corset.Config.Level.allow for entry in Corset.Rules.REGISTRY if entry.stage == Corset.Facts.Stage.external]
-        @test length(allowed) > 1 && isnothing(external(Corset.Config.Flags(; levels = allowed)))
-        @test !isnothing(external(Corset.Config.Flags(; levels = allowed[2:end])))
+        @test length(allowed) > 1
+        @test !external_ran(Corset.Config.Flags(; levels = allowed))
+        @test external_ran(Corset.Config.Flags(; levels = allowed[2:end]))
         # Path through symlink finds same method sites.
         mktempdir(@__DIR__; prefix = ".jl_") do directory
             link = joinpath(directory, "link")
@@ -542,7 +544,7 @@ end
         environment = joinpath(root, "env", "Project.toml")
         mkpath(dirname(environment))
         write(environment, "")
-        @test isnothing(Discovery.test_loads(environment, uuid, Base.PkgId[]))
+        @test Discovery.test_loads(environment, uuid, Base.PkgId[]) == Corset.Facts.TestLoads.Unresolved()
         shared, other = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
         manifest = """
         manifest_format = "2.0"
@@ -571,9 +573,23 @@ end
         """
         write(joinpath(root, "env", "Manifest.toml"), manifest)
         loads = Discovery.test_loads(environment, uuid, [Base.PkgId(remote, "Remote"), Base.PkgId(Base.UUID(rand(UInt128)), "Ghost")])
-        @test [id.name for id in loads] == ["Helper", "Remote", "Shared", "Targets"] && Base.PkgId(shared, "Shared") in loads
-        @test isnothing(Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]))
-        @test [id.name for id in Discovery.project_facts(root; environment).test_loads] == ["Helper", "Mono", "Remote", "Shared", "Targets"]
+        resolved_loads(packages::Pair{<:AbstractString, Base.UUID}...)::Corset.Facts.TestLoads.Type =
+            Corset.Facts.TestLoads.Resolved([Base.PkgId(id, name) for (name, id) in packages])
+        expected_loads = resolved_loads("Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        @test loads == expected_loads
+        @test hash(loads) == hash(expected_loads)
+        @test Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]) == Corset.Facts.TestLoads.Unresolved()
+        @test Discovery.project_facts(root; environment).test_loads == resolved_loads("Helper" => helper, "Mono" => mono, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        # Extension trigger arrives through a test dependency in the resolved environment.
+        write(joinpath(root, "Project.toml"), replace(project, "\n[extras]" => "\nShared = \"$shared\"\n\n[extensions]\nSharedExt = \"Shared\"\n\n[extras]"))
+        write(joinpath(mkpath(joinpath(root, "ext")), "SharedExt.jl"), "module SharedExt\nend\n")
+        function extension_findings(environment::Union{Nothing, String})::Vector{Corset.Facts.Finding}
+            sources = Discovery.discover(root; environment)
+            facts = Corset.Facts.FactSet(sources.files, sources.entries, Corset.Facts.Ban[], sources.project, nothing, nothing, nothing, nothing, nothing)
+            return Corset.Engine.run_rules(facts, [Corset.Rules.entry(Symbol("untested-extension"))])
+        end
+        @test only(extension_findings(nothing)).kind == :untested_extension
+        @test isempty(extension_findings(environment))
     end
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c 'exit 3'`))) == 3
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c "kill -KILL \$\$"`))) == 101
@@ -650,7 +666,7 @@ end
         version = "0.0.1"
         """
         write(joinpath(root, "Manifest.toml"), manifest)
-        project = Corset.Facts.ProjectFacts("Moved", nothing, root, "", Base.PkgId[], Corset.Facts.Extension[], Corset.Facts.TestDeps.none, Base.PkgId[], nothing)
+        project = Corset.Facts.ProjectFacts("Moved", nothing, root, "", Base.PkgId[], Corset.Facts.Extension[], Corset.Facts.TestDeps.none, Base.PkgId[], Corset.Facts.TestLoads.Unresolved())
         spots = Package.moved_versions(project)
         header = first(findfirst("[[deps.JSON]]", manifest))
         @test [(spot.cause, spot.span.first_byte, spot.span.last_byte) for spot in spots] == [("loaded version differs from Manifest", 1, 1), ("loaded version differs from Manifest", header, header + 12)]

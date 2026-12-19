@@ -67,7 +67,6 @@ const NAME = Symbol("concrete-field")
 """Findings for package struct fields with concrete declared type."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     # One fix per struct covers its fields; each field finding carries it.
     fixes = struct_fixes(package, facts.files, concrete_structs(facts.project))
     return Finding[
