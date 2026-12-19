@@ -84,6 +84,11 @@ name = "mutable-struct"
 footguns = [19]
 
 [[rule]]
+name = "abstract-element"
+footguns = [122]
+note = "Typed literal, comprehension, `Vector`, `Array`, `Set`, `IdSet`, `Dict`, `IdDict` constructor and `similar` in package method bodies. Element type resolves in method module; type parameters and local names pass. `Any`, `Type`, `Function`, `Exception` and unions of them pass. Fix `manual`."
+
+[[rule]]
 name = "untyped-empty"
 footguns = [21]
 note = "Fixer adds element type."
