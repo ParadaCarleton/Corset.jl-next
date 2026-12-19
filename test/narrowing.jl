@@ -79,6 +79,17 @@ end
         @test same(meet(left_outcome, right_outcome), Outcome.Proves(meet(left, right)))
         @test !same(Outcome.Never(), Outcome.Proves(Proven()))
     end
+    @testset "branch uses named condition outcomes" begin
+        code = only(code_lowered(cases.guarded, (Any,)))
+        state = (proven = Proven(), stored = Narrowing.StoredConditions())
+        parameters, table = Core.Compiler.VarState[], Core.Compiler.VarState[]
+        assigned = Dict{Int, Type}()
+        for (condition, next_block) in ((true, 2), (false, 3))
+            branch = Narrowing.outcomes(code, condition, 1, state, parameters, table, assigned)
+            edges = Narrowing.branch_states((2 => branch.when_true, 3 => branch.when_false), state.stored)
+            @test first(only(edges)) == next_block
+        end
+    end
     @testset "graph must cover code" begin
         (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
         short = Flow(flow.graph, flow.tables[1:(end - 1)])
