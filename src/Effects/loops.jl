@@ -19,12 +19,12 @@ its step when none exists.
 function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{LoopWrite}, Vector{BlindSpot}}
     Base.require_one_based_indexing(spans)
     found, spots = LoopWrite[], BlindSpot[]
-    steps = filter(index -> (operands = iterate_operands(walk, index); !isnothing(operands) && length(operands) == 2), 1:length(walk.ir.stmts))
+    steps = filter(index -> length(iterate_operands(walk, index)) == 2, 1:length(walk.ir.stmts))
     isempty(steps) && return (found, spots)
     domtree = CC.construct_domtree(walk.ir.cfg.blocks)
     for index in steps
-        collection = something(iterate_operands(walk, index))[1]
-        start = findfirst(other -> (started = iterate_operands(walk, other); !isnothing(started) && length(started) == 1 && started[1] === collection), 1:length(walk.ir.stmts))
+        collection = iterate_operands(walk, index)[1]
+        start = findfirst(other -> (started = iterate_operands(walk, other); length(started) == 1 && started[1] === collection), 1:length(walk.ir.stmts))
         sources = origins(walk, collection)
         for statement in loop_statements(walk.ir, index, domtree)
             write = loop_write(walk, statement, collection, sources)
@@ -40,13 +40,17 @@ function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{Loop
     return unique!(found), unique!(spots)
 end
 
-"""Operands of `iterate` call at statement `index` of `walk`; `nothing` for other statement."""
-function iterate_operands(walk::Walk, index::Integer)::Union{Nothing, Vector{Any}}
+"""
+Operands of `iterate` call at statement `index` of `walk`. Other statement and splatted call give none: `iterate` takes
+at least one operand.
+"""
+function iterate_operands(walk::Walk, index::Integer)::Vector{Any}
     statement = walk.ir.stmts[index][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
+    statement isa Expr || return Any[]
+    statement.head === :call || return Any[]
+    splatted(walk, statement) && return Any[]
     callee, operands = call_parts(walk, statement)
-    return callee === iterate ? operands : nothing
+    return callee === iterate ? operands : Any[]
 end
 
 """
@@ -98,8 +102,8 @@ function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), 
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
+    splatted(walk, statement) && return nothing
     callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return nothing
     store = callee in STORE_BUILTINS
     position = store ? 1 : bang_function(callee) ? written_position(walk, callee, operands) : nothing
     isnothing(position) && return nothing
@@ -130,8 +134,9 @@ function origins(walk::Walk, @nospecialize(operand::Any))::Base.IdSet{Any}
         statement isa Core.PiNode && (push!(pending, statement.val); continue)
         statement isa Expr || continue
         statement.head === :call || continue
+        splatted(walk, statement) && continue
         callee, operands = call_parts(walk, statement)
-        (isnothing(operands) || !(callee in ALIAS_FUNCTIONS) || callee in ELEMENT_ALIASES) && continue
+        (!(callee in ALIAS_FUNCTIONS) || callee in ELEMENT_ALIASES) && continue
         append!(pending, aliased_operands(walk, callee, operands))
     end
     return found

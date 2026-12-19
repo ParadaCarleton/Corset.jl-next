@@ -221,8 +221,8 @@ function computed_claims!(proof::Proof, index::Integer, @nospecialize(statement:
     statement isa Core.PiNode && return operand_claims(proof, statement.val)
     statement isa Expr || return Claims()
     statement.head === :call || return Claims()
+    splatted(proof.walk, statement) && return Claims()
     callee, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return Claims()
     shared = shared_root(proof, callee, operands)
     isnothing(shared) || (proof.roots[Core.SSAValue(index)] = something(shared))
     return call_claims(proof, callee, operands)
@@ -258,8 +258,9 @@ function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{<:Integer}
     statement = proof.walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return false
     statement.head === :call || return false
+    splatted(proof.walk, statement) && return false
     callee, operands = call_parts(proof.walk, statement)
-    (callee === Broadcast.broadcasted && !isnothing(operands)) || return false
+    callee === Broadcast.broadcasted || return false
     for part in @view(operands[2:end])
         broadcast_arrays!(found, seen, proof, part) || return false
     end
@@ -555,8 +556,8 @@ function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, Tuple{
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    return isnothing(operands) ? nothing : (callee, operands)
+    splatted(walk, statement) && return nothing
+    return call_parts(walk, statement)
 end
 
 """Whether `block` of `ir` ends in `unreachable`: code there throws."""
@@ -650,8 +651,8 @@ function index_call(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:
     statement isa Expr || return nothing
     statement.head === :call || return nothing
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
+    splatted(proof.walk, statement) && return nothing
     _, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return nothing
     matches = known_candidates(call_matches(proof.walk, statement))
     isempty(matches) && return nothing
     callees = Type[match.method.sig for match in matches if match.method.module in proof.walk.modules]
@@ -838,8 +839,8 @@ function passes_stand_in(walk::Walk)::Bool
         statement = walk.ir.stmts[index][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
+        splatted(walk, statement) && continue
         _, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
         any(@nospecialize(operand) -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
         any(match -> match.method.module in walk.modules, known_candidates(call_matches(walk, statement))) && return true
     end

@@ -73,10 +73,11 @@ end
 """Allocation kind of statement `index` of `walk`, its callee and operands; `nothing` when statement allocates no array."""
 function allocation(walk::Walk, index::Integer)::Union{Nothing, Tuple{AllocationKind.T, Any, Vector{Any}}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
     allocated_type(CC.widenconst(walk.ir.stmts[index][:type])) || return nothing
+    splatted(walk, statement) && return nothing
     callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return nothing
     kind = call_allocation(walk, callee, operands)
     return isnothing(kind) ? nothing : (something(kind), callee, operands)
 end
@@ -114,19 +115,21 @@ that is no constant, or package `getproperty` method, gives key without name. Re
 """
 function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLoad}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
+    splatted(walk, statement) && return nothing
     callee, operands = call_parts(walk, statement)
-    (callee in (getfield, getproperty) && !isnothing(operands) && length(something(operands)) >= 2) || return nothing
-    object = operand_type(walk, something(operands)[1])
+    (callee in (getfield, getproperty) && length(operands) >= 2) || return nothing
+    object = operand_type(walk, operands[1])
     body = package_struct(walk, object)
     array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
     if isnothing(body)
         (array && open_receiver(object)) || return nothing
-        constant = constant_value(walk, something(operands)[2])
+        constant = constant_value(walk, operands[2])
         return OpenLoad(object, constant isa Symbol ? constant : nothing, callee === getproperty ? package_getproperty(walk, object) : Union{})
     end
     default = callee === getfield || generic_match(walk, Tuple{typeof(getproperty), object, Symbol}, Tuple{typeof(getproperty), Any, Symbol}) == Confidence.definite
-    name = default ? constant_value(walk, something(operands)[2]) : nothing
+    name = default ? constant_value(walk, operands[2]) : nothing
     key = type_key(something(body))
     generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
     name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
@@ -394,10 +397,12 @@ function statement_event(walk::Walk, index::Integer, current::Core.SSAValue, ext
     statement = walk.ir.stmts[index][:stmt]
     statement isa Core.PiNode && return :same
     statement isa Union{Core.PhiNode, Core.PhiCNode, Core.UpsilonNode} && return [(ArrayEventKind.joined, Coverage.unknown, Int[])]
-    statement isa Expr && statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
-    callee, operands = call_parts(walk, statement)
-    positions = isnothing(operands) ? Int[] : Int[position for (position, operand) in enumerate(operands) if operand === current]
+    statement isa Expr || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     # Splat hides positions; use as callee passes array on.
+    splatted(walk, statement) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    callee, operands = call_parts(walk, statement)
+    positions = Int[position for (position, operand) in enumerate(operands) if operand === current]
     isempty(positions) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     return call_event(walk, index, callee, operands, positions, extent)
 end
@@ -438,8 +443,8 @@ function fill_loops(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
         statement = ir.stmts[write][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
+        splatted(walk, statement) && continue
         callee, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
         (callee === setindex! && length(operands) == 3 && operands[1] === current) || continue
         index = underlying(walk, operands[3])
         loaded = call_of(walk, index)
@@ -626,10 +631,10 @@ that statement lacks: other statement or callee, splat, operand that is no Base 
 """
 function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tuple{Union{Nothing, Symbol}, Union{Nothing, Int}, Union{Nothing, Symbol}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return (nothing, nothing, nothing)
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return (base_name(callee), nothing, nothing)
-    found = something(operands)
+    statement isa Expr || return (nothing, nothing, nothing)
+    statement.head === :call || return (nothing, nothing, nothing)
+    splatted(walk, statement) && return (base_name(call_callee(walk, statement)), nothing, nothing)
+    callee, found = call_parts(walk, statement)
     operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
     return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)
 end
@@ -701,7 +706,7 @@ function unit_arrays(walk::Walk, lines::AbstractVector{<:Integer}, spans::Abstra
         field = field_load(walk, index)
         isnothing(field) && continue
         callee, operands = call_parts(walk, walk.ir.stmts[index][:stmt])
-        push!(found, ArraySource(index, AllocationKind.field, field, callee, something(operands)))
+        push!(found, ArraySource(index, AllocationKind.field, field, callee, operands))
     end
     isempty(found) && return ArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)
