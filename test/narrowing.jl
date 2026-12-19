@@ -77,7 +77,9 @@ end
         @test meet(Outcome.Never(), right_outcome) === right_outcome
         @test meet(left_outcome, Outcome.Never()) === left_outcome
         @test same(meet(left_outcome, right_outcome), Outcome.Proves(meet(left, right)))
-        @test !same(Outcome.Never(), Outcome.Proves(Proven()))
+        # Outcomes come from vector: constant arguments let compiler fold `same`, so its lines never run.
+        outcomes = Outcome.Type[Outcome.Never(), Outcome.Proves(Proven())]
+        @test [same(one, other) for one in outcomes, other in outcomes] == [true false; false true]
     end
     @testset "branch uses named condition outcomes" begin
         code = only(code_lowered(cases.guarded, (Any,)))
