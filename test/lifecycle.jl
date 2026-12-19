@@ -72,7 +72,7 @@ end
     @test isnothing(rule.placeholder_read(only(arrays(:filled_matrix))))
     @test isnothing(rule.unwritten_read(only(arrays(:written_scalar))))
     @test !isnothing(rule.placeholder_read(only(arrays(:mixed_integer_size))))
-    # Linear and Cartesian spellings of the first element leave the second element unwritten.
+    # Linear and Cartesian spellings of first element leave second element unwritten.
     @test !rule.every_element(Set([[1], [1, 1], [1, 2], [4]]), Dimensions.Constant([2, 2]))
     @test !rule.every_element(Set([[1, 1], [2], [1, 2], [2, 3]]), Dimensions.Constant([2, 2]))
     @test rule.every_element(Set{Vector{Int}}(), Dimensions.Constant([0]))

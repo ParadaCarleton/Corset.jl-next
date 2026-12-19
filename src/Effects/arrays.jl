@@ -149,14 +149,17 @@ function allocation_sizes(walk::Walk, kind::AllocationKind.T, @nospecialize(call
     return (source = nothing, size = length(found) == 1 ? only(found) : nothing, dimensions = constant_dimensions(walk, found))
 end
 
-"""Constant Base integer dimensions of size `operands`. Return `Unknown` if any dimension fails to fit in `Int`."""
+"""
+Dimensions that size `operands` give: Base integers or one tuple of them. `Unknown` when one is not constant, negative,
+or past `typemax(Int)`.
+"""
 function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Dimensions.Type
     found = Int[]
     for operand in operands
         constant = constant_value(walk, operand)
         dimensions = constant isa Tuple ? constant : (constant,)
         for dimension in dimensions
-            dimension isa Union{Base.BitInteger, Bool, BigInt} && 0 <= dimension <= typemax(Int) || return Dimensions.Unknown()
+            (dimension isa Union{Base.BitInteger, Bool, BigInt} && 0 <= dimension <= typemax(Int)) || return Dimensions.Unknown()
             push!(found, Int(dimension))
         end
     end
