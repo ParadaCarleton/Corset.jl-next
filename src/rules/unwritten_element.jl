@@ -41,16 +41,26 @@ const NAME = Symbol("unwritten-element")
 """Event kinds after which uses of array stay unseen."""
 const UNSEEN = (ArrayEventKind.escape, ArrayEventKind.resize, ArrayEventKind.joined)
 
-"""Whether element writes `elements` cover every element of vector with constant `dimensions`."""
+"""Whether writes `elements` cover every element of array with constant `dimensions`."""
 function every_element(elements::AbstractSet{<:AbstractVector{<:Integer}}, dimensions::Dimensions.Type)::Bool
     return @match dimensions begin
-        Dimensions.Constant(sizes) => length(sizes) == 1 && covers(elements, only(sizes))
+        Dimensions.Constant(sizes) => covers(elements, sizes)
         Dimensions.Unknown() => false
     end
 end
 
-"""Whether element writes `elements` cover indices `1` to `count` of vector."""
-covers(elements::AbstractSet{<:AbstractVector{<:Integer}}, count::Integer)::Bool = all(index -> [index] in elements, 1:count)
+"""Whether writes `elements` cover array of `sizes`. Linear and Cartesian subscripts of one element count once."""
+function covers(elements::AbstractSet{<:AbstractVector{<:Integer}}, sizes::AbstractVector{<:Integer})::Bool
+    indices = LinearIndices(Tuple(sizes))
+    count = length(indices)
+    length(elements) >= count || return false
+    written = Set{Int}()
+    for subscripts in elements
+        checkbounds(Bool, indices, subscripts...) || continue
+        push!(written, indices[subscripts...])
+    end
+    return length(written) == count
+end
 
 """
 First read of `undef` `array` that no earlier write covers, with confidence; `nothing` when none. Only `sure` direct

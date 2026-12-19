@@ -11,6 +11,8 @@ collected_sum(xs::Vector{Int}) = sum([x^2 for x in xs])
 slice_sum(A::Matrix{Float64}, j::Int) = sum(A[:, j])
 copied_head(x::Vector{Float64}) = (c = copy(x); c[1] = 0.0; c)
 tuple_size() = (t = zeros((2, 3)); sum(t))
+filled_matrix(x::Float64) = (a = zeros(2, 2); a[1, 1] = x; a[2] = x; a[1, 2] = x; a[4] = x; sum(a))
+written_scalar(x::Float64) = (a = Array{Float64, 0}(undef); a[] = x; sum(a))
 
 # Package call result is no allocation; package method allocates its own.
 helper(x::Vector{Float64}) = x .+ 1.0

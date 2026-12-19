@@ -64,6 +64,16 @@ only_events(name::Symbol)::Vector{Tuple{ArrayEventKind.T, Coverage.T, Vector{Int
     @test all(found -> all(array -> issorted(event.order for event in array.events), found.arrays), FACTS.methods)
 end
 
+@testset "whole-array reads after element writes" begin
+    rule = Corset.Rules.UnwrittenElement
+    @test isnothing(rule.placeholder_read(only(arrays(:filled_matrix))))
+    @test isnothing(rule.unwritten_read(only(arrays(:written_scalar))))
+    # Linear and Cartesian spellings of the first element leave the second element unwritten.
+    @test !rule.every_element(Set([[1], [1, 1], [1, 2], [4]]), Dimensions.Constant([2, 2]))
+    @test !rule.every_element(Set([[1, 1], [2], [1, 2], [2, 3]]), Dimensions.Constant([2, 2]))
+    @test rule.every_element(Set{Vector{Int}}(), Dimensions.Constant([0]))
+end
+
 @testset "event kinds" begin
     @test only_events(:undef_read) == [(WRITE, ELEMENT, [1], SURE, false), (READ, ELEMENT, [2], SURE, false)]
     @test only_events(:filled_constant) == [(WRITE, ELEMENT, [1], SURE, false), (READ, WHOLE, Int[], SURE, false)]
