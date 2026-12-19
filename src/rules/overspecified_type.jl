@@ -206,7 +206,7 @@ function subsets(edits::AbstractVector{Edit})::Vector{Vector{Edit}}
     return chosen
 end
 
-"""Only subset of zero edits."""
+"""Subsets of no edits (`subsets`): only empty one."""
 subsets(::Tuple{})::Tuple{Tuple{}} = ((),)
 
 """
@@ -222,10 +222,9 @@ end
 const COMBINATION_LIMIT = 10
 
 """
-Check `edit` of `method` against every sibling in package `world`.
-Compare all combinations of other edits for both methods.
-Each signature pair must be disjoint or strictly nested.
-Unbuilt sibling edits fail check. Return `nothing` past `COMBINATION_LIMIT`.
+Whether `edit` of `method` keeps dispatch beside each other method of its function in package `world`. Every
+combination of other fixes of both (`edits`) must leave signatures disjoint or nested: no call turns ambiguous, no
+method replaces other. Other method with unbuilt fixes fails; `nothing` past `COMBINATION_LIMIT`.
 """
 function dispatch_safe(method::Method, edit::Edit, edits::MethodEdits, world::UInt)::Union{Nothing, Bool}
     own = Edit[other for other in edits.built[method] if other.position != edit.position]
