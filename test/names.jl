@@ -606,6 +606,24 @@ end
     @test Effects.known_candidates(Effects.DispatchLookup.TooMany{Core.MethodMatch}()) === ()
 end
 
+"""`method` with `calls` in place of its own call facts."""
+with_call_facts(method::MethodEffects, calls::Vector{Facts.CallFact})::MethodEffects =
+    MethodEffects((name === :calls ? calls : getfield(method, name) for name in fieldnames(MethodEffects))...)
+
+@testset "hidden-input callees at read cause" begin
+    caller = first(found for found in FACTS.methods if !isempty(found.calls))
+    cause = first(caller.calls).span
+    none = EffectKind.T[]
+    call_fact(callee::Callee.Type)::Facts.CallFact = Facts.CallFact(cause, callee, none, none, none, none, true, false, true, true, false, false)
+    package_callees_of(callee::Callee.Type)::Vector{Method} =
+        Corset.Rules.HiddenInput.package_callees(with_call_facts(caller, [call_fact(callee)]), cause, PACKAGE.modules)
+    @test package_callees_of(Callee.Methods([caller.site.method])) == [caller.site.method]
+    # Open callee can run code of any package.
+    @test isempty(package_callees_of(Callee.Open()))
+    # Callee in other package: caller cannot know its code.
+    @test isempty(package_callees_of(Callee.Methods([which(sum, (Vector{Int},))])))
+end
+
 @testset "walk widens past round limit" begin
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
