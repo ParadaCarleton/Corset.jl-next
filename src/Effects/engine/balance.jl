@@ -102,9 +102,9 @@ function site_changes!(flow::Flow, site::CallSite, holds::HoldCounts)::Counts
 end
 
 """
-Add hold changes at normal return of callee `summary` at `site` to `normal`, and of callback records it resolves here:
-record waits again when `defers` and callable still holds caller object (`apply_callbacks!`). Gives change at throw:
-callee throw-exit count joined with throw of each record.
+Add normal-return hold changes of callee `summary` and resolved callbacks at `site` to `normal`.
+Leave callback for caller when `defers` and callable still holds caller object (`apply_callbacks!`).
+Return joined throw-exit changes of callee and resolved callbacks.
 """
 function summary_changes!(flow::Flow, normal::Counts, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Counts
     apply_changes!(normal, site_changes!(flow, site, summary.balance.held))
