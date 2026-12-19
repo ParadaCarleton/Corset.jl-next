@@ -576,11 +576,22 @@ construction of unit gets none: rule could not tell them apart.
 """
 function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance)::Vector{ElementValues}
     built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance))
-    lines = [typed.spans[construction.index] for construction in built if typed.spans[construction.index].precision == Precision.line]
+    return placed_elements(built, typed.site.file.starts, typed.spans)
+end
+
+"""Keep exact construction spans and line spans on lines with one construction."""
+function placed_elements(built::AbstractVector{Elements.Built}, starts::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Vector{ElementValues}
+    lines = Dict{Int, Int}()
+    if any(construction -> spans[construction.index].precision == Precision.line, built)
+        for construction in built
+            line = searchsortedlast(starts, spans[construction.index].first_byte)
+            lines[line] = get(lines, line, 0) + 1
+        end
+    end
     found = ElementValues[]
     for construction in built
-        span = typed.spans[construction.index]
-        span.precision == Precision.line && count(==(span), lines) > 1 && continue
+        span = spans[construction.index]
+        span.precision == Precision.line && lines[searchsortedlast(starts, span.first_byte)] != 1 && continue
         push!(found, ElementValues(span, construction.declared, construction.contents, construction.written, construction.escapes))
     end
     return found

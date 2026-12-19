@@ -1,6 +1,6 @@
 using Test: @test, @testset
 using Corset: Corset
-using Corset.Facts: Contents
+using Corset.Facts: Contents, Precision, Span
 using Corset.Elements: constructions!
 using Moshi.Data: isa_variant
 
@@ -10,6 +10,7 @@ module ElementCases
         value::A
     end
     literal(x) = Holder[Holder(x), Holder(x)]
+    two_literals(x) = (Holder[Holder(x)], Holder[Holder(x)])
     promoting(x) = Real[x, 2.0]
     comprehension(xs) = Holder[Holder(x) for x in xs if x > 0]
     function filled(xs)
@@ -165,6 +166,21 @@ end
     placed = filter(found -> isa_variant(found.contents, Contents.Empty), built(ElementCases.placed, Tuple{Vector{Int}}))
     @test only(placed).written == [holder, holder]
     @test !only(placed).escapes
+end
+
+@testset "line fallback requires lone construction" begin
+    constructions = built(ElementCases.two_literals, Tuple{Int})
+    @test length(constructions) == 2
+    first_line = Span("elements.jl", 1, 1, Precision.line)
+    second_line = Span("elements.jl", 40, 40, Precision.line)
+    exact = Span("elements.jl", 10, 26, Precision.exact)
+    spans = fill(first_line, last(constructions).index)
+    starts = [1, 40]
+    @test isempty(Corset.Inference.placed_elements(constructions, starts, spans))
+    spans[first(constructions).index] = exact
+    @test only(Corset.Inference.placed_elements(constructions, starts, spans)).span == exact
+    spans[last(constructions).index] = second_line
+    @test [fact.span for fact in Corset.Inference.placed_elements(constructions, starts, spans)] == [exact, second_line]
 end
 
 @testset "aliased or captured containers escape" begin
