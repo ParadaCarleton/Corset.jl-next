@@ -188,6 +188,14 @@ end
     @test isempty(package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots)
 end
 
+@testset "overspecified-type edits address positional arguments" begin
+    rule = Corset.Rules.OverspecifiedType
+    edit = rule.Edit(2, Real)
+    @test edit.position == 2
+    @test edit.type === Real
+    @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
+end
+
 @testset "every rule has UI tests" begin
     @test sort!([string(entry.name) for entry in Corset.Rules.REGISTRY]) == sort!(readdir(UI))
 end

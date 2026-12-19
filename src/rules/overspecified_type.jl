@@ -181,13 +181,16 @@ end
 nested(inner::Type, outer::Type)::Bool = inner <: outer && !(outer <: inner)
 
 """Fix of positional argument: its position and parameter type of fixed signature."""
-const Edit = Pair{Int, Any}
+struct Edit
+    position::Int
+    type::Any
+end
 
 """Signature `signature` with each of `edits` applied."""
 function edited(signature::Type, edits::AbstractVector{Edit})::Type
     parameters = Any[tuple_parameters(signature)...]
-    for (position, type) in edits
-        parameters[position + 1] = type
+    for edit in edits
+        parameters[edit.position + 1] = edit.type
     end
     return Base.rewrap_unionall(Tuple{parameters...}, signature)
 end
@@ -220,7 +223,7 @@ fixes of both (`edits`): signatures stay disjoint or nested, so no call becomes 
 Other method with unbuilt fixes fails; `nothing` past `COMBINATION_LIMIT`. Other methods come from package `world`.
 """
 function dispatch_safe(method::Method, edit::Edit, edits::MethodEdits, world::UInt)::Union{Nothing, Bool}
-    own = Edit[other for other in edits.built[method] if first(other) != first(edit)]
+    own = Edit[other for other in edits.built[method] if other.position != edit.position]
     callee = tuple_parameters(method.sig)[1]
     for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
         sibling === method && continue
