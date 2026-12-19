@@ -59,20 +59,20 @@ end
 const StoreRuntime = Salsa.Runtime{StoreContext, Salsa.DefaultStorage}
 
 """
-Method store request of inference run: bytes of saved store (`saved_store!`; `nothing`: empty store), whether run
+Method store request of inference run: bytes of saved store (`saved_store!`; none for empty store), whether run
 needs effects record of each stored unit, real project `root` that store paths count from (`stored_path`), and whether
 run counts units (`Tally`). Unit without record infers again, so `effects` stage has its typed code. Count compares
 each saved summary that run infers again, so it costs work in proportion to store.
 """
 struct StoreRequest
-    saved::Union{Nothing, Vector{UInt8}}
+    saved::Vector{UInt8}
     effects::Bool
     root::String
     tally::Bool
 end
 
 """Store request that counts units only when `tally` holds."""
-StoreRequest(saved::Union{Nothing, Vector{UInt8}}, effects::Bool, root::String; tally::Bool = false)::StoreRequest = StoreRequest(saved, effects, root, tally)
+StoreRequest(saved::Vector{UInt8}, effects::Bool, root::String; tally::Bool = false)::StoreRequest = StoreRequest(saved, effects, root, tally)
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
 function method_code_now!(context::StoreContext, id::String)::String
@@ -201,9 +201,9 @@ store_context(runtime::StoreRuntime)::StoreContext = Salsa.context(runtime)
 """Salsa version of saved store. Cache key of store (`Cache.method_key`) covers Corset and Salsa code."""
 const STORE_VERSION = "Corset method store"
 
-"""Store runtime of run with `context`: `saved` store loaded (`saved_store!`), else empty."""
-store_runtime(context::StoreContext, saved::Union{Nothing, AbstractVector{UInt8}})::StoreRuntime =
-    isnothing(saved) ? StoreRuntime(context) : Salsa.load(IOBuffer(saved); version = STORE_VERSION, context)
+"""Store runtime of run with `context`: `saved` store loaded (`saved_store!`), else empty. Saved store is never empty."""
+store_runtime(context::StoreContext, saved::AbstractVector{UInt8})::StoreRuntime =
+    isempty(saved) ? StoreRuntime(context) : Salsa.load(IOBuffer(saved); version = STORE_VERSION, context)
 
 """Bytes of store `runtime` for next run: values this run did not check drop first (`Salsa.sweep!`)."""
 function saved_store!(runtime::StoreRuntime)::Vector{UInt8}

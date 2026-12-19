@@ -124,11 +124,11 @@ end
 
 """
 Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds
-(`Inference.saved_store!`): `nothing` on miss.
+(`Inference.saved_store!`): none on miss.
 """
-function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Union{Nothing, Vector{UInt8}}}
+function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::Tuple{String, Vector{UInt8}}
     key = store_key(path, package, files, cache)
-    return key, Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
+    return key, something(Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing), UInt8[])
 end
 
 """
@@ -142,7 +142,7 @@ Stage times go to `timings` unless `nothing`.
 """
 function stage_facts(path::String, package::Union{Nothing, PackageFacts}, files::AbstractVector{Facts.SyntaxFile}, inference::Bool, effects::Bool, lifecycle::Bool, cache::Union{Nothing, String}, shipped::Union{Nothing, Function}, directory::Union{Nothing, String}, timings::Union{Nothing, Sink})::Tuple{Union{Nothing, InferenceFacts}, Vector{BlindSpot}, Union{Nothing, EffectsFacts}, Vector{BlindSpot}, Union{Nothing, LifecycleFacts}}
     (isnothing(package) || !inference) && return nothing, BlindSpot[], nothing, BlindSpot[], nothing
-    key, saved = isnothing(cache) ? ("", nothing) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
+    key, saved = isnothing(cache) ? ("", UInt8[]) : timed(() -> read_store(path, package, files, cache), timings, "method store read")
     # Crash journal records store keys, so journal run keeps store without cache too.
     counting = !isnothing(timings) && timings.times
     store = isnothing(cache) && isnothing(directory) ? nothing : Inference.StoreRequest(saved, effects, realpath(something(project_root(path))); tally = counting)

@@ -18,7 +18,7 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units,
     finally
         pop!(LOAD_PATH)
     end
-    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(nothing, true, realpath(CASE)), nothing)
+    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(UInt8[], true, realpath(CASE)), nothing)
     return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()), something(runtime)
 end
 
