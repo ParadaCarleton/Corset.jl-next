@@ -1645,6 +1645,7 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    @test Facts.ordered_methods([reverse(one_line); first(one_line)]) == known_methods(methods_callee(one_line))
     # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
     @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
