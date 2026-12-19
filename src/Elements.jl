@@ -78,13 +78,13 @@ end
 
 """Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof. Add lookup to `edges`."""
 base_dispatch!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool =
-    base_methods!(edges, Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+    base_methods!(edges, Tuple{(argument_type(code, operand, parameters) for operand in call.args)...})
 
-"""Whether all known dispatch of call with callee and argument `types` uses Base or Core methods."""
-function base_methods!(edges::AbstractVector{Any}, types::AbstractVector{Any})::Bool
+"""Whether all known dispatch of call with `signature` uses Base or Core methods. Record lookup edge."""
+function base_methods!(edges::AbstractVector{Any}, @nospecialize(signature::Type))::Bool
     # Method added later for these types changes answer: lookup edge invalidates cached facts.
-    push!(edges, Tuple{types...})
-    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
+    push!(edges, signature)
+    matches = Base._methods_by_ftype(signature, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
     return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
 end
@@ -94,8 +94,9 @@ Values of construction without element type: call of `callee` on argument `types
 can take call, since its result need not match inferred container. Add dependencies to `edges`.
 """
 function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{Type})::Contents.Type
-    base_methods!(edges, Any[Core.Typeof(callee); types]) || return Contents.Overloaded()
-    return Contents.Untyped(returned!(edges, callee, types))
+    arguments = Any[Core.Typeof(callee); types]
+    base_methods!(edges, Tuple{arguments...}) || return Contents.Overloaded()
+    return Contents.Untyped(call_result!(edges, arguments))
 end
 
 """
@@ -194,7 +195,7 @@ True without `narrowed` type: fix does not apply.
 """
 function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, tracked::Function, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
     isnothing(narrowed) && return true
-    return base_methods!(edges, Any[tracked(operand) ? narrowed : CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+    return base_methods!(edges, Tuple{(tracked(operand) ? narrowed : argument_type(code, operand, parameters) for operand in call.args)...})
 end
 
 """

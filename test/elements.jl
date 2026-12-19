@@ -155,7 +155,7 @@ end
     @test literal.declared == Vector{ElementCases.Holder}
     @test literal.escapes
     @test isempty(literal.written)
-    @test Tuple{typeof(Base.vect), holder, holder} in edges
+    @test count(==(Tuple{typeof(Base.vect), holder, holder}), edges) == 1
     @test any(edge -> edge isa Core.MethodInstance && edge.def.name === :vect, edges)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
@@ -298,9 +298,12 @@ end
 end
 
 @testset "read that package overloads on narrowed type gives overloaded contents" begin
-    tags = only(built(ElementCases.counted_tags, Tuple{}))
+    edges = Any[]
+    tags = only(built(ElementCases.counted_tags, Tuple{}, edges))
     @test isa_variant(tags.contents, Contents.Overloaded)
     @test !tags.escapes
+    @test Tuple{typeof(length), Vector{ElementCases.Marker}} in edges
+    @test Tuple{typeof(length), Vector{ElementCases.Tagged}} in edges
 end
 
 @testset "read that package overloads on original type gives overloaded contents" begin
