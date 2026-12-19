@@ -772,7 +772,7 @@ function consumed_events!(seen::AbstractSet{Any}, walk::Walk, @nospecialize(oper
     push!(seen, key)
     parts = joint_operands(walk, operand)
     # Positions: generator closure over part would compile once per part type.
-    isnothing(parts) || return Event[event for position in eachindex(parts) for event in consumed_events!(seen, walk, parts[position])]
+    isempty(parts) || return Event[event for position in eachindex(parts) for event in consumed_events!(seen, walk, parts[position])]
     stateful_iterator(operand_type(walk, operand)) || return Event[]
     return value_events(walk, operand_value(walk, operand), EffectKind.memory, true, true)
 end
@@ -869,7 +869,7 @@ done_missing(walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
 function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Walk, @nospecialize(type::Any))::Union{Nothing, Confidence.T}
     haskey(memo, type) && return memo[type]
     parts = joint_parts(type)
-    found = if isnothing(parts)
+    found = if isempty(parts)
         missing_result(Base.infer_return_type(Base.isdone, Tuple{type}; world = walk.world, interp = Interpreter(walk.world)))  # corset: allow inference-dependent -- wide result gives `possible`
     else
         answers = Union{Nothing, Confidence.T}[done_missing!(memo, walk, part) for part in parts]
@@ -879,10 +879,13 @@ function done_missing!(memo::IdDict{Any, Union{Nothing, Confidence.T}}, walk::Wa
     return found
 end
 
-"""Part types of `zip` or product type; `nothing` for other type. Open part tuple gives one `Any` part."""
-function joint_parts(@nospecialize(type::Any))::Union{Nothing, Vector{Any}}
-    type isa Type || return nothing
-    type !== Union{} && type <: Union{Iterators.Zip, Iterators.ProductIterator} || return nothing
+"""
+Part types of `zip` or product type; none for other type. Open part tuple gives one `Any` part. `zip()` type has no
+part, and inferred `isdone` of it gives no `missing`, as no part does.
+"""
+function joint_parts(@nospecialize(type::Any))::Union{Tuple{}, Vector{Any}}
+    type isa Type || return ()
+    type !== Union{} && type <: Union{Iterators.Zip, Iterators.ProductIterator} || return ()
     parts = type isa DataType ? only(type.parameters) : Any
     return parts isa DataType && parts <: Tuple && !any(Base.isvarargtype, parts.parameters) ? Any[parts.parameters...] : Any[Any]
 end

@@ -425,6 +425,19 @@ end
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
+@testset "joint operands require direct iterator calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    result = Core.SSAValue(1)
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, zip)
+    @test Effects.joint_operands(walk, result) == Any[]
+    ir.stmts[1][:stmt] = Expr(:call, Iterators.product, 1:2)
+    @test Effects.joint_operands(walk, result) == Any[1:2]
+end
+
 @testset "stateful reuses" begin
     @test isempty(reuse_shape(:reuse_partition_range))
     @test !isempty(reuse_shape(:reuse_partition_stateful))
