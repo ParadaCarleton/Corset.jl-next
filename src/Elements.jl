@@ -9,6 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
+using Moshi.Data: isa_variant
 using ..Widening: statement_call, code_argextype, argument_type, statement_type, call_result!, reads!, MATCHES
 
 const CC = Core.Compiler
@@ -41,7 +42,8 @@ function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, paramet
         construction = contents!(edges, call, code, parameters, index)
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
-        (; written, converted, escapes) = writes!(edges, code, parameters, index, uses)
+        narrowed = isa_variant(construction.contents, Contents.Untyped) ? construction.contents.type : nothing
+        (; written, converted, escapes) = writes!(edges, code, parameters, index, uses, narrowed)
         push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, converted = converted, escapes = escapes))
     end
     return found
@@ -183,12 +185,22 @@ function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), 
 end
 
 """
+Whether `call` reaches Base or Core methods once container operands (`tracked`) take `narrowed` type, as after fix.
+True without `narrowed` type: fix does not apply.
+"""
+function narrowed_base(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, tracked::Function, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
+    isnothing(narrowed) && return true
+    return base_methods(Any[tracked(operand) ? narrowed : CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+end
+
+"""
 Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
 `converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
+Known read or write must also reach Base or Core methods on `narrowed` container type, which fix gives; else escape.
 """
-function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool}
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool}
     written, converted = Type[], Type[]
     held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
     users = Set{Int}(uses.value_users[index])
@@ -223,11 +235,12 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch(call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
+                narrowed_base(call, code, parameters, tracked, narrowed) || (escapes = true)
             else
                 push!(written, Any)
                 escapes = true
             end
-        elseif !(callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters)))
+        elseif !(callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters) && narrowed_base(call, code, parameters, tracked, narrowed)))
             escapes = true
         end
     end

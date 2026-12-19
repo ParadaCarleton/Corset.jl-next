@@ -117,7 +117,7 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
    |           ^^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [likely]
+   = fix: drop element type: values give concrete one   [safe]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete

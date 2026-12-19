@@ -43,7 +43,8 @@ Construction in package unit of container whose element type is not `settled` (`
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
 `written` holds types that known writes of unit store. `converted` holds target types of `convert` calls on it.
-`escapes` marks uses beyond known reads and writes.
+`escapes` marks uses beyond known reads and writes. `chosen`: Corset chose some argument type of unit (stand-in), so
+other callers can give other values and writes.
 Field stores and returns are such uses. Units of one method can disagree, so each unit keeps own fact.
 """
 struct ElementValues
@@ -53,4 +54,5 @@ struct ElementValues
     written::Vector{Type}
     converted::Vector{Type}
     escapes::Bool
+    chosen::Bool
 end

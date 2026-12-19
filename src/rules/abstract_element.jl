@@ -28,8 +28,9 @@ tuple of such types pass. Code outside method bodies passes.
 ## Fix
 Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
-`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method without
-writes; else `likely`. Container that result annotation converts to other type stays `manual`: fix would add copy.
+`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `likely`
+for one that escapes. Container that result annotation converts to other type stays `manual`: fix would add copy.
+Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
 Empty container, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
@@ -239,14 +240,16 @@ end
 
 """
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
-unit (`typed_by_values`). `safe` when container stays in method and unit writes nothing into it. Write types come from
-stand-in units, and escape lets callers write: either gives `likely`. Else `manual`.
+unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
+other callers can write values that narrowed type rejects. `safe` when container stays in method; `likely` when it
+escapes, since callers can write other types.
 """
 function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
     (isempty(facts) || !all(typed_by_values, facts) || !allequal(fact.declared for fact in facts)) && return manual_fix(MANUAL)
+    any(fact -> fact.chosen && !isempty(fact.written), facts) && return manual_fix(MANUAL)
     edit = drop_edit(scope, file, node, first(facts).declared::DataType)
     isnothing(edit) && return manual_fix(MANUAL)
-    tier = any(fact -> fact.escapes || !isempty(fact.written), facts) ? Tier.likely : Tier.safe
+    tier = any(fact -> fact.escapes, facts) ? Tier.likely : Tier.safe
     return Fix("drop element type: values give concrete one", [edit], tier)
 end
 
