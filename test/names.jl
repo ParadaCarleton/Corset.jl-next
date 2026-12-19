@@ -249,7 +249,7 @@ end
     @test !recorded()
     outside_records = copy(RUN.fresh)
     offset_record = something(outside_records[position])
-    outside = BlindSpot("outside entry frame", Facts.Span(joinpath(realpath(CASE), "other.jl"), 1, 1, Precision.exact))
+    outside = BlindSpot("outside entry frame", Facts.Span(joinpath(realpath(CASE), "other.jl"), 1, 1, Facts.Precision.exact))
     outside_records[position] = Effects.UnitEffects((name === :spots ? [outside] : getfield(offset_record, name) for name in fieldnames(Effects.UnitEffects))...)
     outside_run = Effects.StageRun(RUN.facts, RUN.spots, outside_records, RUN.verdicts, EDGES, RUN.ordered, RUN.library, RUN.hits)
     Effects.store_records!(RUNTIME, UNITS, outside_run)
