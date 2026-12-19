@@ -551,9 +551,10 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
     end
     package_types!(types, memo.named, signature, memo.modules)
     # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
-    digests, records = method_digests!(memo, found), [staged_record(memo, specialized, journal) for specialized in generated]
-    (isnothing(digests) || any(isnothing, records)) && return nothing
-    return Entry(first(result), digests, Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
+    indexed(memo, found) || return nothing
+    records = [staged_record(memo, specialized, journal) for specialized in generated]
+    any(isnothing, records) && return nothing
+    return Entry(first(result), method_digests!(memo, found), Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
 end
 
 """
@@ -618,12 +619,14 @@ function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDic
     end
 end
 
+"""Whether every method in `found` lies in `method_index` of `memo`: store input (`method_code`) reads only those."""
+indexed(memo::StoreMemo, found::AbstractVector{Method})::Bool = all(method -> haskey(memo.ids, method), found)
+
 """
-Digest of each method in `found` by id, once per id; `memo` caches digests. `nothing` when one lies outside
-`method_index`: store input (`method_code`) cannot read it.
+Digest of each method in `found` by id, once per id; `memo` caches digests. Every method lies in `method_index`
+(`indexed`): method outside throws `KeyError`.
 """
-function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Union{Nothing, Vector{Pair{String, String}}}
-    all(method -> haskey(memo.ids, method), found) || return nothing
+function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Vector{Pair{String, String}}
     methods = Dict(memo.ids[method] => method for method in found)
     return [id => get!(() -> code_digest(method, memo.modules), memo.codes, id) for (id, method) in methods]
 end
@@ -691,9 +694,10 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
     found, generated, callees, types = read
-    records, read_digests = [staged_record(memo, specialized, journal) for specialized in generated], method_digests!(memo, found)
-    (isnothing(read_digests) || any(isnothing, records)) && return nothing
-    digests = unique!(append!(copy(entry.methods), read_digests))
+    indexed(memo, found) || return nothing
+    records = [staged_record(memo, specialized, journal) for specialized in generated]
+    any(isnothing, records) && return nothing
+    digests = unique!(append!(copy(entry.methods), method_digests!(memo, found)))
     names = sort!(unique!(append!(copy(entry.names), read_names(memo, callees, types))))
     return Entry(entry.source, digests, unique!(staged -> staged.key, append!(copy(entry.staged), Staged[something(record) for record in records])), names, entry.inferred, entry.effects)
 end
