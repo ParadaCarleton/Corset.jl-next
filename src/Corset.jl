@@ -111,7 +111,7 @@ function package_workload()::Nothing
         _, saved = Engine.read_store(path, package, files, cache)
         (isnothing(saved) || isempty(Inference.stored_keys(something(saved), Inference.unit_summary!))) && error("precompile workload: inference stage stored no sample method")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.
-        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], nothing)
+        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], Facts.TestLoads.Unresolved())
         sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
         settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
         loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[])
