@@ -420,6 +420,8 @@ end
 
     @testset "stored units" begin
         @test !isempty(UNITS.typed) && isempty(UNITS.stored)
+        @test isempty(stored_keys(UInt8[], unit_summary!))
+        @test isempty(stored_keys(UInt8[], effects_record!))
         # Run that keeps records needs store: check before stages run.
         @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
         @test isempty(stored_keys(saved_store!(RUNTIME), effects_record!))

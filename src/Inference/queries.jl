@@ -213,8 +213,9 @@ function saved_store!(runtime::StoreRuntime)::Vector{UInt8}
     return take!(io)
 end
 
-"""Store keys of units whose value of unit `query` (`unit_summary!`, `effects_record!`) `saved` store keeps."""
+"""Store keys of units whose value of `query` saved store keeps. Empty bytes give no keys."""
 function stored_keys(saved::AbstractVector{UInt8}, query::Union{typeof(unit_summary!), typeof(effects_record!)})::Set{String}
+    isempty(saved) && return Set{String}()
     _, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(Salsa.load(IOBuffer(saved); version = STORE_VERSION)))
     # Barrier: caller infers no `derived_keys` instance for abstract map.
     return Base.inferencebarrier(derived_keys)(derived, query)::Set{String}
