@@ -19,12 +19,19 @@ its step when none exists.
 function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{LoopWrite}, Vector{BlindSpot}}
     Base.require_one_based_indexing(spans)
     found, spots = LoopWrite[], BlindSpot[]
-    steps = filter(index -> length(iterate_operands(walk, index)) == 2, 1:length(walk.ir.stmts))
+    starts, steps = IdDict{Any, Int}(), NamedTuple{(:index, :collection), Tuple{Int, Any}}[]
+    for index in 1:length(walk.ir.stmts)
+        operands = iterate_operands(walk, index)
+        if length(operands) == 1
+            get!(starts, first(operands), index)
+        elseif length(operands) == 2
+            push!(steps, (index = index, collection = first(operands)))
+        end
+    end
     isempty(steps) && return (found, spots)
     domtree = CC.construct_domtree(walk.ir.cfg.blocks)
-    for index in steps
-        collection = iterate_operands(walk, index)[1]
-        start = findfirst(other -> (started = iterate_operands(walk, other); length(started) == 1 && started[1] === collection), 1:length(walk.ir.stmts))
+    for (; index, collection) in steps
+        start = get(starts, collection, index)
         sources = origins(walk, collection)
         for statement in loop_statements(walk.ir, index, domtree)
             write = loop_write(walk, statement, collection, sources)
@@ -33,7 +40,7 @@ function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{Loop
             if isnothing(confidence)
                 push!(spots, BlindSpot(LOOP_UNKNOWN, spans[statement]))
             else
-                push!(found, LoopWrite(spans[something(start, index)], spans[statement], callee, confidence))
+                push!(found, LoopWrite(spans[start], spans[statement], callee, confidence))
             end
         end
     end
@@ -44,13 +51,13 @@ end
 Operands of `iterate` call at statement `index` of `walk`. Other statement and splatted call give none: `iterate` takes
 at least one operand.
 """
-function iterate_operands(walk::Walk, index::Integer)::Vector{Any}
+function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{}, Vector{Any}}
     statement = walk.ir.stmts[index][:stmt]
-    statement isa Expr || return Any[]
-    statement.head === :call || return Any[]
-    splatted(walk, statement) && return Any[]
-    callee, operands = call_parts(walk, statement)
-    return callee === iterate ? operands : Any[]
+    statement isa Expr || return ()
+    statement.head === :call || return ()
+    splatted(walk, statement) && return ()
+    called_function(walk, statement) === iterate || return ()
+    return last(call_parts(walk, statement))
 end
 
 """
