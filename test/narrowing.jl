@@ -98,6 +98,13 @@ end
         @test same(Narrowing.narrowed(narrow, 2, Real, 4), narrow)
         @test same(Narrowing.narrowed(broader, 2, Int, 3), narrow)
     end
+    @testset "forget copies only proofs of assigned slot" begin
+        facts = Proven(2 => (type = Int, test = 3))
+        outcome = Outcome.Proves(facts)
+        @test Narrowing.forget(outcome, 4) === outcome
+        @test same(Narrowing.forget(outcome, 2), Outcome.Proves(Proven()))
+        @test haskey(facts, 2)
+    end
     @testset "graph must cover code" begin
         (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
         short = Flow(flow.graph, flow.tables[1:(end - 1)])

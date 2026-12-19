@@ -141,7 +141,7 @@ end
 """`outcome` without facts about `slot`, which assignment replaces."""
 function forget(outcome::Outcome.Type, slot::Integer)::Outcome.Type
     return @match outcome begin
-        Outcome.Proves(facts) => Outcome.Proves(delete!(copy(facts), slot))
+        Outcome.Proves(facts) => haskey(facts, slot) ? Outcome.Proves(delete!(copy(facts), slot)) : outcome
         Outcome.Never() => outcome
     end
 end
