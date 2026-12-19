@@ -210,27 +210,29 @@ function shared_root(proof::Proof, @nospecialize(callee::Any), operands::Abstrac
     end
     callee === Broadcast.materialize && length(operands) == 1 || return nothing
     found = Set{Any}()
-    (broadcast_arrays!(found, proof, operands[1]) && length(found) == 1) || return nothing
+    (broadcast_arrays!(found, Set{Int}(), proof, operands[1]) && length(found) == 1) || return nothing
     return Some{Any}(only(found))
 end
 
 """
-Add to `found` array roots that broadcast `operand` in `proof` combines; scalar adds none. Whether operand is broadcast
-of arrays and scalars: `false` leaves `found` partial.
+Add array roots of broadcast `operand` in `proof` to `found`. Track proved broadcast statements in `seen` to visit shared
+inputs once. Return `false` for unproved operand. Caller then discards partial roots.
 """
-function broadcast_arrays!(found::AbstractSet{Any}, proof::Proof, @nospecialize(operand::Any))::Bool
+function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{Int}, proof::Proof, @nospecialize(operand::Any))::Bool
     type = operand_type(proof.walk, operand)
     type <: Union{Number, Ref, Base.RefValue} && return true
     type <: AbstractArray && (push!(found, root(proof, operand)); return true)
     value = underlying(proof.walk, operand)
     value isa Core.SSAValue || return false
+    value.id in seen && return true
     statement = proof.walk.ir.stmts[value.id][:stmt]
     (statement isa Expr && statement.head === :call) || return false
     callee, operands = call_parts(proof.walk, statement)
     (callee === Broadcast.broadcasted && !isnothing(operands)) || return false
-    for part in operands[2:end]
-        broadcast_arrays!(found, proof, part) || return false
+    for part in @view(operands[2:end])
+        broadcast_arrays!(found, seen, proof, part) || return false
     end
+    push!(seen, value.id)
     return true
 end
 

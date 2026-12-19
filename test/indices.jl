@@ -204,3 +204,31 @@ end
     @test something(Effects.shared_root(proof, Broadcast.materialize, Any[source])) === source
     @test isnothing(Effects.shared_root(proof, Broadcast.materialize, Any[source, other]))
 end
+
+@testset "index proof visits shared broadcast inputs once" begin
+    compiler = Effects.CC
+    depth = 40
+    source = Core.Argument(1)
+    statements = compiler.InstructionStream(depth + 1)
+    for index in 1:depth
+        input = index == 1 ? source : Core.SSAValue(index - 1)
+        statements.stmt[index] = Expr(:call, Broadcast.broadcasted, +, input, input)
+        statements.type[index] = Broadcast.Broadcasted
+    end
+    broadcast = Core.SSAValue(depth)
+    statements.stmt[end] = Core.ReturnNode(broadcast)
+    statements.type[end] = Broadcast.Broadcasted
+    cfg = compiler.compute_basic_blocks(statements.stmt)
+    debug = compiler.DebugInfoStream(statements.line)
+    ir = compiler.IRCode(statements, cfg, debug, Any[Vector{Int}], Expr[], compiler.VarState[])
+    proof = proof_for_index_calls(ir)
+
+    found, seen = Set{Any}(), Set{Int}()
+    @test Effects.broadcast_arrays!(found, seen, proof, broadcast)
+    @test found == Set{Any}([source])
+    @test seen == Set(1:depth)
+
+    # Discard roots collected before an unsupported operand.
+    statements.stmt[1] = Expr(:call, Broadcast.broadcasted, +, source, QuoteNode(:unknown))
+    @test isnothing(Effects.shared_root(proof, Broadcast.materialize, Any[broadcast]))
+end
