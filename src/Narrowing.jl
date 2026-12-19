@@ -117,13 +117,23 @@ function same(left::State, right::State)::Bool
     return true
 end
 
-"""`proven` with `slot` narrowed to `type` by test at statement `test`."""
-narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven = (updated = copy(proven); updated[slot] = (type = type, test = test); updated)
+"""Keep active proof if it implies tested proof. Each proof cites its own type test."""
+function keep_narrower(active::Proof, tested::Proof)::Proof
+    return active.type <: tested.type ? active : tested
+end
+
+"""`proven` with `slot` narrowed by test of `type` at statement `test`."""
+function narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Proven
+    updated = copy(proven)
+    tested = Proof((type = type, test = test))
+    updated[slot] = keep_narrower(get(proven, slot, tested), tested)
+    return updated
+end
 
 """`proven` and facts of `outcome` together; `Never` stays."""
 function combined(proven::Proven, outcome::Outcome.Type)::Outcome.Type
     return @match outcome begin
-        Outcome.Proves(facts) => Outcome.Proves(merge(proven, facts))
+        Outcome.Proves(facts) => Outcome.Proves(mergewith(keep_narrower, proven, facts))
         Outcome.Never() => outcome
     end
 end

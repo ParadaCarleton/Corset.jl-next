@@ -90,6 +90,14 @@ end
             @test first(only(edges)) == next_block
         end
     end
+    @testset "weaker tests preserve stronger type proof" begin
+        narrow = Proven(2 => (type = Int, test = 3))
+        broader = Proven(2 => (type = Real, test = 1))
+        @test same(Narrowing.combined(narrow, Outcome.Proves(broader)), Outcome.Proves(narrow))
+        @test same(Narrowing.combined(broader, Outcome.Proves(narrow)), Outcome.Proves(narrow))
+        @test same(Narrowing.narrowed(narrow, 2, Real, 4), narrow)
+        @test same(Narrowing.narrowed(broader, 2, Int, 3), narrow)
+    end
     @testset "graph must cover code" begin
         (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
         short = Flow(flow.graph, flow.tables[1:(end - 1)])
