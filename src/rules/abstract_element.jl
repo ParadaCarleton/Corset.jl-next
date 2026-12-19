@@ -21,9 +21,9 @@ scores(results, ::Type{T}) where {T} = T[result.score for result in results]
 ```
 
 ## Limitations
-`Any` and `Type` pass: write `Any[]` where elements have no common type. Type parameter of method passes. Union of
-concrete types (`Union{Nothing, Int}[]`) and tuple of such types pass. Code outside method bodies passes. Fix is
-`manual`.
+`Any`, `Type`, `Function` and `Exception` pass, alone or in unions: their values each have own type. Write `Any[]`
+where elements share no type. Type parameter of method passes. Union of concrete types (`Union{Nothing, Int}[]`) and
+tuple of such types pass. Code outside method bodies passes. Fix is `manual`.
 """
 module AbstractElement
 
@@ -78,7 +78,7 @@ end
 """
 Whether `node` names abstract element type in `scope`.
 Includes bare and partial parametric types, bounds and unions with abstract members.
-`Any`, `Type`, type parameters and unresolved syntax pass.
+`Any`, `Type`, `Function`, `Exception`, type parameters and unresolved syntax pass.
 """
 function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("<:", ">:") && return true
@@ -93,16 +93,21 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
     end
     type = scoped_type(scope, file, node)
-    (isnothing(type) || type === Any || type === Type) && return false
-    return !settled(type)
+    return !isnothing(type) && !settled(type)
 end
 
 """
-Whether `type` is concrete or is a union of concrete types.
+Abstract element types that pass: `Any`, and types whose values each have own type (`Type`, `Function`, `Exception`).
+Container of such values has no concrete element type to name.
+"""
+const OWN_TYPED = (Any, Type, Function, Exception)
+
+"""
+Whether container of `type` needs no other element type: concrete type, `OWN_TYPED` type, or union of such types.
 Tuple qualifies when all its parameters qualify.
 """
 function settled(type::Type)::Bool
-    isconcretetype(type) && return true
+    (isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
     type isa Union && return all(settled, Base.uniontypes(type))
     return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
 end
@@ -210,7 +215,6 @@ end
 """Findings for containers that package methods build with element type that is not concrete."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     scopes, found = definition_scopes(package), Finding[]
     bind_locals!(scopes, facts.files)
     for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)

@@ -2,7 +2,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, handlers, buffer, grid, bounded, maybe
+export scores, groups, counts, buffer, grid, bounded, maybe
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -10,8 +10,8 @@ scores(results::Vector{Float64})::Vector{Real} = Real[result for result in resul
 """Groups by name, with abstract values."""
 groups()::Dict{String, AbstractVector{Int}} = Dict{String, AbstractVector{Int}}()
 
-"""Handlers of events."""
-handlers()::Set{Function} = Set{Function}()
+"""Counts of mixed number types."""
+counts()::Set{Number} = Set{Number}()
 
 """Buffer like `data`, with abstract elements."""
 buffer(data::Vector{Int})::Vector{Integer} = similar(data, Integer)

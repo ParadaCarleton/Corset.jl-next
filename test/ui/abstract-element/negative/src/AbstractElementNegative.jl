@@ -22,6 +22,20 @@ const Resource = Tuple{Union{Symbol, Int}, Bool}
 """Resources, none yet."""
 resources()::Vector{Resource} = Resource[]
 
+"""Values that each have own type pass: functions, types, exceptions, and unions of them."""
+handlers()::Vector{Function} = Function[sin, cos]
+
+"""Failures of tries."""
+failures()::Vector{Exception} = Exception[]
+
+"""Callables of package."""
+callables()::Vector{Union{Function, Type}} = Union{Function, Type}[sin, Int]
+
+"""Rows with explicit `Any` cell, written out and through alias."""
+const Row = Tuple{Any, Int}
+rows()::Vector{Row} = Row[]
+cells()::Vector{Tuple{Any, Int}} = Tuple{Any, Int}[]
+
 """Type parameter of method passes."""
 function typed(::Type{T}, count::Int)::Vector{T} where {T}
     return Vector{T}(undef, count)

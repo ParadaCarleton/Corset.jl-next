@@ -20,11 +20,11 @@ warning[abstract-element]: container holds `AbstractVector{Int}`, which is not c
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
 
-warning[abstract-element]: container holds `Function`, which is not concrete
-  --> src/AbstractElementPositive.jl:14:33
+warning[abstract-element]: container holds `Number`, which is not concrete
+  --> src/AbstractElementPositive.jl:14:29
    |
-14 | handlers()::Set{Function} = Set{Function}()
-   |                                 ^^^^^^^^ abstract element type
+14 | counts()::Set{Number} = Set{Number}()
+   |                             ^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
