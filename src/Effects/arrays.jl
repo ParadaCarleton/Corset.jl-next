@@ -633,7 +633,7 @@ function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tup
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return (nothing, nothing, nothing)
     statement.head === :call || return (nothing, nothing, nothing)
-    splatted(walk, statement) && return (base_name(call_callee(walk, statement)), nothing, nothing)
+    splatted(walk, statement) && return (base_name(called_function(walk, statement)), nothing, nothing)
     callee, found = call_parts(walk, statement)
     operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
     return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)

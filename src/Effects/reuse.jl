@@ -140,7 +140,7 @@ function iterate_result(walk::Walk, @nospecialize(operand::Any))::Bool
         statement = walk.ir.stmts[value.id][:stmt]
         if statement isa Core.PhiNode
             append!(pending, (statement.values[edge] for edge in eachindex(statement.values) if isassigned(statement.values, edge)))
-        elseif !(statement isa Expr && statement.head === :call && call_callee(walk, statement) === iterate)
+        elseif !(statement isa Expr && statement.head === :call && called_function(walk, statement) === iterate)
             return false
         end
     end
@@ -225,7 +225,7 @@ function dotcall_result(walk::Walk, @nospecialize(operand::Any))::Bool
     value = underlying(walk, operand)
     value isa Core.SSAValue || return false
     statement = walk.ir.stmts[value.id][:stmt]
-    return statement isa Expr && statement.head === :call && call_callee(walk, statement) === Broadcast.materialize
+    return statement isa Expr && statement.head === :call && called_function(walk, statement) === Broadcast.materialize
 end
 
 """Whether events `one` and `other` are one statement and operand path of one starts with path of other."""

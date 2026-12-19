@@ -70,7 +70,7 @@ function view_result(walk::Walk, @nospecialize(operand::Any))::Bool
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return false
     statement.head === :call || return false
-    return call_callee(walk, statement) in ALIAS_FUNCTIONS
+    return called_function(walk, statement) in ALIAS_FUNCTIONS
 end
 
 """IR value that `operand` passes on unchanged through `π` nodes, `identity` and `typeassert` calls, or `operand` itself."""
@@ -79,7 +79,7 @@ function underlying(walk::Walk, @nospecialize(operand::Any))::Any
         statement = walk.ir.stmts[operand.id][:stmt]
         if statement isa Core.PiNode
             operand = statement.val
-        elseif statement isa Expr && statement.head === :call && call_callee(walk, statement) in (identity, typeassert)
+        elseif statement isa Expr && statement.head === :call && called_function(walk, statement) in (identity, typeassert)
             operand = statement.args[2]
         else
             break

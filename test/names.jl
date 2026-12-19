@@ -622,7 +622,9 @@ end
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
     walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
-    matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
+    plain = Expr(:call, QuoteNode(identity), 1)
+    @test Effects.called_function(walk, plain) === identity
+    matched = Effects.call_callee(walk, plain)
     unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
     @test matched == Callee.Methods([which(identity, (Int,))])
     # No method matches: call throws.

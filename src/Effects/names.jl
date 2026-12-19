@@ -150,16 +150,16 @@ constant_value(walk::Walk, @nospecialize(operand::Any))::Any = (found = constant
 splatted(walk::Walk, call::Expr)::Bool = constant_value(walk, call.args[1]) === Core._apply_iterate
 
 """Function that call `call` calls, splatted call included; `nothing` when inference does not know callee."""
-call_callee(walk::Walk, call::Expr)::Any = called(walk.ir, call, walk.ir.sptypes)
+called_function(walk::Walk, call::Expr)::Any = called(walk.ir, call, walk.ir.sptypes)
 
 """
-Called function (`call_callee`) and operands of call `call`: keyword call drops keyword tuple. Splatted call
+Called function (`called_function`) and operands of call `call`: keyword call drops keyword tuple. Splatted call
 (`splatted`) has no operand positions, so it throws.
 """
 function call_parts(walk::Walk, call::Expr)::Tuple{Any, Vector{Any}}
     head = constant_value(walk, call.args[1])
     head === Core._apply_iterate && throw(ArgumentError("splatted call has no operand positions"))
-    return call_callee(walk, call), head === Core.kwcall ? call.args[4:end] : call.args[2:end]
+    return called_function(walk, call), head === Core.kwcall ? call.args[4:end] : call.args[2:end]
 end
 
 """Step that constant field operand `field` names: field name, tuple position, or `nothing` when not constant."""
@@ -667,7 +667,7 @@ Events of call `call`, statement `index` (`effects.md`, Writes, sources 1 to 3, 
 package closures it invokes. Call that compiler proves `effect_free` invokes no closure that writes caller state.
 """
 function call_events(walk::Walk, call::Expr, index::Integer)::Tuple{Vector{Event}, Vector{ClosureWrite}}
-    splatted(walk, call) && return splat_events(walk, call_callee(walk, call), call), ClosureWrite[]
+    splatted(walk, call) && return splat_events(walk, called_function(walk, call), call), ClosureWrite[]
     callee, operands = call_parts(walk, call)
     found = Event[]
     if callee in STORE_BUILTINS
