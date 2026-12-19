@@ -135,8 +135,8 @@ function choice_claims(claims::AbstractVector{Claims})::Claims
 end
 
 """
-Claims of IR statement during index proof: `Pending` before proof computes any input of it, else `Computed`, which
-can hold no claim. Meet with `Pending` keeps other side.
+Claims of IR statement during index proof. Every statement starts `Pending`. Non-φ statement turns `Computed` at its
+first visit. φ node stays `Pending` while every input does. `Computed` can hold no claim. Meet skips `Pending` inputs.
 """
 @data ClaimState begin
     Pending()
@@ -423,11 +423,11 @@ function settle_claims!(proof::Proof)::Bool
 end
 
 """
-Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof): unproven indices
-into arrays with offset axes, contracts of index arguments, and package calls that pass arrays with offset axes.
-`lines` gives source statement of each IR statement, `spans` span of each source statement. One unproven fact per
-indexing call: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
-inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and `index_contracts`.
+Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof). Facts: unproven
+indices into arrays with offset axes, contracts of index arguments, and package calls that pass offset arrays. `lines`
+gives source statement of each IR statement. `spans` gives span of each source statement. Each indexing call gives
+one fact: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
+inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and from `index_contracts`.
 """
 function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
     Base.require_one_based_indexing(lines, spans)
