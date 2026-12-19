@@ -31,15 +31,15 @@ const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
 Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
-Add dependencies of untyped constructions to `edges`.
+Add dependencies of untyped constructions to `edges`. `chosen`: unit signature is narrower than method signature.
 """
-function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Built}
+function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, chosen::Bool)::Vector{Built}
     found = Built[]
     uses = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        construction = contents!(edges, call, code, parameters, index)
+        construction = contents!(edges, call, code, parameters, index, chosen)
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
         narrowed = isa_variant(construction.contents, Contents.Untyped) ? construction.contents.type : nothing
@@ -78,13 +78,13 @@ end
 
 """Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof. Add lookup to `edges`."""
 base_dispatch!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool =
-    base_methods!(edges, Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+    base_methods!(edges, Tuple{(argument_type(code, operand, parameters) for operand in call.args)...})
 
-"""Whether all known dispatch of call with callee and argument `types` uses Base or Core methods."""
-function base_methods!(edges::AbstractVector{Any}, types::AbstractVector{Any})::Bool
+"""Whether all known dispatch of call with `signature` uses Base or Core methods. Record lookup edge."""
+function base_methods!(edges::AbstractVector{Any}, @nospecialize(signature::Type))::Bool
     # Method added later for these types changes answer: lookup edge invalidates cached facts.
-    push!(edges, Tuple{types...})
-    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
+    push!(edges, signature)
+    matches = Base._methods_by_ftype(signature, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
     return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
 end
@@ -94,16 +94,18 @@ Values of construction without element type: call of `callee` on argument `types
 can take call, since its result need not match inferred container. Add dependencies to `edges`.
 """
 function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{Type})::Contents.Type
-    base_methods!(edges, Any[Core.Typeof(callee); types]) || return Contents.Overloaded()
-    return Contents.Untyped(returned!(edges, callee, types))
+    arguments = Any[Core.Typeof(callee); types]
+    base_methods!(edges, Tuple{arguments...}) || return Contents.Overloaded()
+    return Contents.Untyped(call_result!(edges, arguments))
 end
 
 """
 Container type that `call` declares and values it puts in container (`Declared`).
 Return `nothing` for call that builds no container, or one with `settled` element type.
-Infer construction without element type for `Untyped`, and add its dependencies to `edges`.
+Infer construction without element type for `Untyped`, and add its dependencies to `edges`. In `chosen` unit, other
+callers can give literal values of other types, so literal of several values counts as `Promoting`.
 """
-function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer)::Union{Nothing, Declared}
+function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, chosen::Bool)::Union{Nothing, Declared}
     argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee = constant(call.args[1], code, parameters)
     element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
@@ -112,7 +114,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
-        allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
+        (allequal(values) && (length(values) == 1 || !chosen)) || return (declared = Vector{element}, contents = Contents.Promoting())
         return (declared = Vector{element}, contents = untyped!(edges, Base.vect, values))
     end
     if callee === collect && !isnothing(element) && length(call.args) == 3
@@ -194,7 +196,23 @@ True without `narrowed` type: fix does not apply.
 """
 function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, tracked::Function, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
     isnothing(narrowed) && return true
-    return base_methods!(edges, Any[tracked(operand) ? narrowed : CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+    return base_methods!(edges, Tuple{(tracked(operand) ? narrowed : argument_type(code, operand, parameters) for operand in call.args)...})
+end
+
+"""
+Whether each one-value write that variadic writer `call` delegates to reaches Base or Core methods, at container type
+before and after fix (`narrowed`): `append!(out, xs, ys)` calls `append!(out, xs)`, then `append!(out, ys)`. Add
+lookups to `edges`.
+"""
+function delegated_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
+    length(call.args) <= 3 && return true
+    callee = argument_type(code, call.args[1], parameters)
+    containers = Type[argument_type(code, call.args[2], parameters)]
+    isnothing(narrowed) || push!(containers, narrowed)
+    for container in containers, position in 3:length(call.args)
+        base_methods!(edges, Tuple{callee, container, argument_type(code, call.args[position], parameters)}) || return false
+    end
+    return true
 end
 
 """
@@ -202,8 +220,9 @@ Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
 `converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
-Known read or write must also reach Base or Core methods on `narrowed` container type, which fix gives; else
-`overloaded`.
+Used result of writer can alias container. Record unknown write until scan can follow that result.
+Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
+Otherwise mark construction `overloaded`.
 """
 function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
     written, converted = Type[], Type[]
@@ -237,16 +256,33 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             target = constant(call.args[2], code, parameters)
             push!(converted, target isa Type ? target : Any)
             escapes = true
+            if !isnothing(narrowed)
+                (base_dispatch!(edges, call, code, parameters) && narrowed_base!(edges, call, code, parameters, tracked, narrowed)) || (overloaded = true)
+            end
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
-                narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                (narrowed_base!(edges, call, code, parameters, tracked, narrowed) && delegated_base!(edges, call, code, parameters, narrowed)) || (overloaded = true)
+                if !isempty(uses.value_users[position]) || Meta.isexpr(code.code[position], :(=))
+                    push!(written, Any)
+                    escapes = true
+                end
             else
                 push!(written, Any)
                 escapes = true
             end
-        elseif callee in READERS && (callee isa Core.Builtin || base_dispatch!(edges, call, code, parameters))
-            callee isa Core.Builtin || narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+        elseif callee in READERS
+            if !(callee isa Core.Builtin)
+                if !base_dispatch!(edges, call, code, parameters)
+                    escapes = true
+                    isnothing(narrowed) || (overloaded = true)
+                else
+                    narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
+                    if callee === getindex && typeintersect(statement_type(code, position), AbstractArray) !== Union{}
+                        escapes = true
+                    end
+                end
+            end
         else
             escapes = true
         end

@@ -238,6 +238,16 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
 ]
 
 @testset "inference stage" begin
+    @testset "call-reached element facts exclude other callers" begin
+        unit = typed("partial_elements", Float64)
+        definition = unit.site.span
+        fact = only(
+            fact for fact in FACTS.element_values if fact.span.file == definition.file &&
+                definition.first_byte <= fact.span.first_byte <= definition.last_byte
+        )
+        @test fact.chosen
+        @test fact.written == [Float64]
+    end
     @testset "native code cache leaves results alone" begin
         # Fixture still shows native dependence: cached `g` of `Primed` gives other result.
         @test twin_cdf(Primed, Core.Compiler.NativeInterpreter()) != twin_cdf(Unprimed, Core.Compiler.NativeInterpreter())

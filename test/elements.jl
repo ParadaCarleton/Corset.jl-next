@@ -131,12 +131,33 @@ module ElementCases
     struct Tagged <: Marker end
     Base.length(::Vector{Tagged}) = 0
     counted_tags() = length(Marker[Tagged()])
+    struct Counted <: Marker end
+    Base.append!(items::Vector{Counted}, ::Vector{Int}) = items
+    function appended()
+        out = Marker[Counted()]
+        append!(out, Int[], Int[])
+        return length(out)
+    end
+    struct Converted <: Marker end
+    Base.convert(::Type{AbstractVector}, ::Vector{Converted}) = Converted[]
+    converted_markers() = convert(AbstractVector, Marker[Converted()])
+    abstract type Record end
+    struct Entry <: Record end
+    Base.length(::Vector{Record}) = 0
+    counted_records() = length(Record[Entry()])
+    sliced(x::Int) = Real[x][:]
+    function written_through_push_result(x::Int)
+        out = Real[x]
+        alias = push!(out, x)
+        push!(alias, 0.5)
+        return length(out)
+    end
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
-function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[])::Vector{Corset.Elements.Built}
+function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[]; chosen::Bool = false)::Vector{Corset.Elements.Built}
     code = first(only(code_typed(f, types; optimize = false)))
-    return constructions!(edges, code, Core.Compiler.VarState[])
+    return constructions!(edges, code, Core.Compiler.VarState[], chosen)
 end
 
 @testset "constructions with values give untyped type" begin
@@ -148,7 +169,7 @@ end
     @test literal.declared == Vector{ElementCases.Holder}
     @test literal.escapes
     @test isempty(literal.written)
-    @test Tuple{typeof(Base.vect), holder, holder} in edges
+    @test count(==(Tuple{typeof(Base.vect), holder, holder}), edges) == 1
     @test any(edge -> edge isa Core.MethodInstance && edge.def.name === :vect, edges)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
@@ -268,7 +289,7 @@ end
 @testset "unrelated calls skip operand types" begin
     code = first(only(code_typed(ElementCases.literal, Tuple{Int}; optimize = false)))
     call = Expr(:call, tuple, 1, Expr(:call, sin, 2))
-    @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1))
+    @test isnothing(Corset.Elements.contents!(Any[], call, code, Core.Compiler.VarState[], 1, false))
 end
 
 @testset "package method of untyped construction gives overloaded contents" begin
@@ -284,8 +305,44 @@ end
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
 end
 
+@testset "conversion that package overloads on narrowed type gives overloaded contents" begin
+    converted = only(built(ElementCases.converted_markers, Tuple{}))
+    @test AbstractVector in converted.converted
+    @test isa_variant(converted.contents, Contents.Overloaded)
+end
+
 @testset "read that package overloads on narrowed type gives overloaded contents" begin
-    tags = only(built(ElementCases.counted_tags, Tuple{}))
+    edges = Any[]
+    tags = only(built(ElementCases.counted_tags, Tuple{}, edges))
     @test isa_variant(tags.contents, Contents.Overloaded)
     @test !tags.escapes
+    @test Tuple{typeof(length), Vector{ElementCases.Marker}} in edges
+    @test Tuple{typeof(length), Vector{ElementCases.Tagged}} in edges
+end
+
+@testset "read that package overloads on original type gives overloaded contents" begin
+    record = only(built(ElementCases.counted_records, Tuple{}))
+    @test isa_variant(record.contents, Contents.Overloaded)
+    @test record.escapes
+end
+
+@testset "slice of narrowed container can expose its element type" begin
+    sliced = only(built(ElementCases.sliced, Tuple{Int}))
+    @test isa_variant(sliced.contents, Contents.Untyped)
+    @test sliced.escapes
+end
+
+@testset "used writer result can alias container" begin
+    aliased = only(built(ElementCases.written_through_push_result, Tuple{Int}))
+    @test aliased.written == [Int, Any]
+    @test aliased.escapes
+end
+
+@testset "variadic writer checks each delegated write after narrowing" begin
+    @test isa_variant(only(built(ElementCases.appended, Tuple{})).contents, Contents.Overloaded)
+end
+
+@testset "literal of several values in chosen unit can promote" begin
+    @test isa_variant(only(built(ElementCases.literal, Tuple{Int}; chosen = true)).contents, Contents.Promoting)
+    @test isa_variant(only(built(ElementCases.annotated, Tuple{Int}; chosen = true)).contents, Contents.Untyped)
 end
