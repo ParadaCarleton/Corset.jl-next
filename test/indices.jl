@@ -99,6 +99,24 @@ mixed_sum(xs::T, ys::T, zs::U) where {T <: AbstractVector{Float64}, U <: DenseVe
 chained_sum(xs::T, ys::T, zs::S) where {T <: AbstractVector{Float64}, S <: T} = sum(xs) + sum(ys) + sum(zs)
 bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T} = sum(xs)
 
+"""Index array in tuple on offset branch through alias with open alternative."""
+function mixed_index(box, fallback, flag)
+    xs = first(box)
+    firstindex(xs) == 1 && return 0
+    pick = flag ? getindex : fallback
+    return pick(xs, 1)
+end
+
+"""Pass array to function argument without known indexing alternative."""
+open_index(xs, fallback) = fallback(xs, 1)
+
+"""Pass stand-in to alias with captured closure as possible callee."""
+function closure_index(xs, flag, index)
+    firstindex(xs) == 1 && return xs
+    pick = flag ? copy : (values -> values[index])
+    return pick(xs)
+end
+
 @testset "offset stand-in replaces array stand-in where bounds allow" begin
     vector = ArrayStandIn{Float64, 1}
     @test offset_type(vector) == OffsetArray{Float64, 1, vector}
@@ -110,19 +128,6 @@ bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T
     dense, plain = DenseStandIn{Float64, 1}, ArrayStandIn{Float64, 1}
     @test isnothing(offset_signature(only(methods(dense_sum)), Tuple{typeof(dense_sum), dense}))
     @test offset_signature(only(methods(any_sum)), Tuple{typeof(any_sum), plain, dense}) == Tuple{typeof(any_sum), OffsetArray{Float64, 1, plain}, dense}
-    # Lowered code keeps indexing that one-based stand-in drops.
-    @test Effects.lowered_indexing(only(methods(Positive.offset_only))) && !Effects.lowered_indexing(only(methods(dense_sum)))
-    @test Effects.lowered_indexing(only(methods(Positive.aliased_offset)))
-    # Slot read of alias is its own SSA statement before call (`%8 = _3; (%8)(xs, 1)`).
-    aliased = Tuple{typeof(Positive.aliased_pick), ArrayStandIn{Int, 1}}
-    @test Effects.lowered_passes(only(methods(Positive.aliased_pick)), aliased, Set{Module}([Positive]))
-    @test !Effects.lowered_passes(only(methods(dense_sum)), Tuple{typeof(dense_sum), dense}, Set{Module}([Positive]))
-    # Slot alias of array argument (`ys = xs`) passes it too.
-    @test Effects.lowered_passes(only(methods(Positive.renamed_pick)), Tuple{typeof(Positive.renamed_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    @test Effects.lowered_passes(only(methods(Positive.copied_pick)), Tuple{typeof(Positive.copied_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    @test Effects.lowered_passes(only(methods(Positive.computed_pick)), Tuple{typeof(Positive.computed_pick), ArrayStandIn{Int, 1}}, Set{Module}([Positive]))
-    # Callee slot that holds `copy` or computed function stays unresolved.
-    @test Effects.lowered_passes(only(methods(Positive.either_pick)), Tuple{typeof(Positive.either_pick), ArrayStandIn{Int, 1}, Bool}, Set{Module}([Positive]))
     # Arguments that share type variable change together.
     offset = OffsetArray{Float64, 1, plain}
     @test offset_signature(only(methods(same_sum)), Tuple{typeof(same_sum), plain, plain}) == Tuple{typeof(same_sum), offset, offset}
@@ -135,6 +140,24 @@ bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T
     @test !Effects.lower_bounded(only(methods(chained_sum)).sig)
     # No array stand-in to replace: no blind spot.
     @test isnothing(offset_signature(only(methods(bounded_sum)), Tuple{typeof(bounded_sum), Ref{Dict{Vector{Float64}, Int}}, Vector{Float64}}))
+end
+
+@testset "lowered prefilter recognizes direct indexing and stand-in passes" begin
+    modules = Set{Module}([Positive, @__MODULE__])
+    reaches(callee, arguments::Type...) = Effects.lowered_reaches(only(methods(callee)), Tuple{typeof(callee), arguments...}, modules)
+    array = ArrayStandIn{Int, 1}
+    @test reaches(Positive.offset_only, array)
+    @test reaches(Positive.aliased_offset, array)
+    @test reaches(mixed_index, Tuple{array}, Function, Bool)
+    @test !reaches(open_index, Tuple{array}, Function)
+    @test reaches(open_index, array, Function)
+    @test !reaches(dense_sum, DenseStandIn{Float64, 1})
+    @test reaches(Positive.aliased_pick, array)
+    @test reaches(Positive.renamed_pick, array)
+    @test reaches(Positive.copied_pick, array)
+    @test reaches(Positive.computed_pick, array)
+    @test reaches(Positive.either_pick, array, Bool)
+    @test reaches(closure_index, array, Bool, Int)
 end
 
 @testset "dimension count has no upper limit" begin
@@ -189,10 +212,46 @@ end
     @test apart[1] != Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{Int}})
 end
 
-"""Index proof for calls that need only operand types and axes roots."""
+"""Index proof for statements that need only operand types, claims, and axes roots."""
 function proof_for_index_calls(ir::Effects.CC.IRCode)::Effects.Proof
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Effects.Place.Type, Set{Effects.Place.Type}}(), Set{Module}(), Base.get_world_counter())
-    return Effects.Proof(walk, Union{Nothing, Effects.Claims}[], Dict{Any, Any}(), IdDict{Any, Bool}())
+    return Effects.Proof(walk, fill(Effects.ClaimState.Pending(), length(ir.stmts)), Dict{Any, Any}(), IdDict{Any, Bool}())
+end
+
+@testset "index proof reports unsettled loop claims" begin
+    compiler = Effects.CC
+    depth = Effects.ROUNDS + 1
+    xs, ys, stop = Core.Argument(1), Core.Argument(2), Core.Argument(3)
+    first_phi, last_phi = 3, depth + 2
+    read, back_edge = last_phi + 1, last_phi + 2
+    statements = compiler.InstructionStream(back_edge + 1)
+    fill!(statements.type, Int)
+    statements.stmt[1] = Expr(:call, firstindex, xs)
+    statements.stmt[2] = Expr(:call, firstindex, ys)
+    for index in first_phi:last_phi
+        carried = Core.SSAValue(index == last_phi ? 2 : index + 1)
+        statements.stmt[index] = Core.PhiNode(Int32[2, back_edge], Any[Core.SSAValue(1), carried])
+    end
+    statements.stmt[read] = Expr(:call, getindex, xs, Core.SSAValue(first_phi))
+    statements.stmt[back_edge] = Core.GotoIfNot(stop, first_phi)
+    statements.stmt[end] = Core.ReturnNode(Core.SSAValue(read))
+    cfg = compiler.compute_basic_blocks(statements.stmt)
+    debug = compiler.DebugInfoStream(statements.line)
+    array = OffsetArray{Int, 1, ArrayStandIn{Int, 1}}
+    ir = compiler.IRCode(statements, cfg, debug, Any[array, array, Bool], Expr[], compiler.VarState[])
+    proof = proof_for_index_calls(ir)
+
+    @test !Effects.settle_claims!(proof)
+    @test !isempty(Effects.known_claims(proof.claims[first_phi]))
+    @test Effects.settle_claims!(proof)
+    @test isempty(Effects.known_claims(proof.claims[first_phi]))
+
+    file = parse_file("loop.jl", "read_index(xs, ys, stop)\n", Role.package)
+    spot = Span(file.path, 1, 1, Precision.line)
+    site = Effects.MethodSite(only(methods(dense_sum)), file, nothing, spot)
+    _, blind_spots = Effects.index_facts(proof.walk, site, ones(Int, length(statements)), [spot])
+    @test only(blind_spots).cause == Effects.INDEX_CLAIM_LIMIT
+    @test only(blind_spots).span == spot
 end
 
 @testset "materialize shares axes only in unary form" begin
