@@ -419,7 +419,8 @@ end
     end
 
     @testset "stored units" begin
-        @test !isempty(UNITS.typed) && isempty(UNITS.stored)
+        @test !isempty(UNITS.typed)
+        @test isempty(UNITS.stored)
         @test isempty(stored_keys(UInt8[], unit_summary!))
         @test isempty(stored_keys(UInt8[], effects_record!))
         # Run that keeps records needs store: check before stages run.

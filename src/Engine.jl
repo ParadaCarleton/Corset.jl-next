@@ -122,10 +122,13 @@ function store_key(path::String, package::PackageFacts, files::AbstractVector{Fa
     return Cache.method_key(path, root, [file.path for file in files], Inference.shape(package, root), Base.load_path(), cache)
 end
 
-"""Method-store key and saved bytes. Empty bytes mark cache miss."""
+"""Key of method store and bytes of store cache holds under it (`read_store`): empty on miss."""
 const StoreRead = @NamedTuple{key::String, saved::Vector{UInt8}}
 
-"""Read method-store key and saved bytes for checked `path`, `package` and analyzed `files`."""
+"""
+Key of method store of checked `path` with `package` and analyzed `files` in cache `cache`, and bytes of store it holds
+(`Inference.saved_store!`): empty on miss. Entry with empty bytes throws: saved store is never empty.
+"""
 function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::StoreRead
     key = store_key(path, package, files, cache)
     saved = Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
