@@ -1,13 +1,13 @@
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
-of every callee fresh node (`nothing`: callee makes none), callee places mapped so far with and without origins below
+of every callee fresh node (empty: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
 struct CallSite
     arguments::Vector{Targets}
     derived::Vector{Sources}
     index::Int
-    fresh::Union{Nothing, Targets}
+    fresh::Targets
     places::Dict{Place.Type, Targets}
     below::Dict{Place.Type, Targets}
     sources::Dict{Int, Sources}
@@ -18,7 +18,7 @@ Call site at statement `index` of callee with `summary`: its fresh nodes merge i
 merge is exact. One fresh node merges exactly; several need check (`merges_exactly`).
 """
 function CallSite(arguments::AbstractVector{Targets}, derived::AbstractVector{Sources}, index::Integer, summary::Summary)::CallSite
-    merged = summary.fresh == 0 ? nothing : Targets(Origin.Allocation(index) => (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT)
+    merged = summary.fresh == 0 ? Targets() : Targets(Origin.Allocation(index) => (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT)
     return CallSite(arguments, derived, index, merged, Dict{Place.Type, Targets}(), Dict{Place.Type, Targets}(), Dict{Int, Sources}())
 end
 
@@ -67,7 +67,7 @@ shared by later calls at `site`: callers only read it.
 function map_node!(flow::Flow, node::Node.Type, site::CallSite)::Targets
     return @match node begin
         Node.Placed(place) => site_place!(flow, site, place)
-        Node.Fresh(_) => something(site.fresh)
+        Node.Fresh(_) => site.fresh
         Node.Outside() => site_place!(flow, site, Place.At(Root.Elsewhere(), NO_STEPS))
     end
 end
@@ -149,7 +149,7 @@ function apply!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index
     if defers && deferred(arguments)
         defer!(flow, index, (variant, arguments))
     else
-        apply_accesses!(flow, writes, reads, site, summary, defers, callees, nothing, scheduler_access(flow, method, operands))
+        apply_accesses!(flow, writes, reads, site, summary, defers, callees, Set{Deferred}(), scheduler_access(flow, method, operands))
     end
     return nothing
 end
@@ -167,19 +167,17 @@ end
 
 """
 Accesses of callee `summary` at `site` into `writes` and `reads`, and its callback records: record waits again when
-`defers` and callable still holds caller object, else resolves here. `seen` holds records resolved at site; first
-record resolved makes it, since most calls have none. Only settled round (`Flow`) maps accesses: round empties them
+`defers` and callable still holds caller object, else resolves here. `seen` holds records resolved at site. Only settled round (`Flow`) maps accesses: round empties them
 first. Every round resolves records, so variants of records count as read (`summary!`). `scheduled`: task state access
 of callee is scheduler access of caller (`scheduler_access`).
 """
-function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::Union{Nothing, AbstractSet{Deferred}}, scheduled::Bool)::Nothing
+function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred}, scheduled::Bool)::Nothing
     flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
     for callback in summary.callbacks
         record = (callback.variant, Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
         if defers && deferred(last(record))
             defer!(flow, site.index, record)
         else
-            isnothing(seen) && (seen = Set{Deferred}())
             resolve!(flow, writes, reads, site.index, record, defers, callees, seen)
         end
     end
