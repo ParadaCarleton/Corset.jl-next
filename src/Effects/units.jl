@@ -128,6 +128,12 @@ function call_operands(statement::Expr)::Vector{Any}
     return statement.args[6:(5 + length(statement.args[3]::Core.SimpleVector))]
 end
 
+"""Method matches of call (`@match` needs type before use): `Found` up to `DISPATCH_LIMIT` (empty: call throws), `TooMany` past it."""
+@data Matches begin
+    Found(Vector{Core.MethodMatch})
+    TooMany()
+end
+
 """
 Callee of call `statement` in `walk` (`Callee`): builtin, foreign function, methods of up to `DISPATCH_LIMIT` matches,
 else open. Splatted call and call of function stand-in, which stands for any function, are open.
@@ -142,12 +148,6 @@ function call_callee(walk::Walk, statement::Expr)::Callee.Type
         Matches.Found(matches) => methods_callee(Method[match.method for match in matches])
         Matches.TooMany() => Callee.Open()
     end
-end
-
-"""Method matches of call: `Found` up to `DISPATCH_LIMIT` (empty: call throws), `TooMany` past it."""
-@data Matches begin
-    Found(Vector{Core.MethodMatch})
-    TooMany()
 end
 
 """Method matches of call `statement` in `walk` by operand types (`Matches`)."""
