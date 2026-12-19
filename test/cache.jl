@@ -214,6 +214,7 @@ Core.eval(
         producers = Set(first(splitext(first(splitpath(relpath(file, source))))) for file in files)
         @test Set(found[1] for file in files for found in eachmatch(r"\.\.+([A-Z]\w*)", read(file, String))) ⊆ producers
         @test "Inference" in producers && "Effects" in producers && isdisjoint(producers, ("Rules", "Engine", "CLI", "Launch"))
+        @test joinpath(source, "Elements.jl") in files
         @test joinpath(source, "Inference", "failures.jl") in files && Cache.producer_digest() == Cache.producer_digest()
         # Warm call parses no file: it allocates 2.6 MiB; parse of every file allocates 30 MiB.
         @test (@allocated Cache.producer_digest()) < 10 * 2^20
