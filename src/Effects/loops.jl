@@ -55,9 +55,9 @@ function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{}, Vector{Any
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return ()
     statement.head === :call || return ()
-    splatted(walk, statement) && return ()
     called_function(walk, statement) === iterate || return ()
-    return last(call_parts(walk, statement))
+    parts = call_parts(walk, statement)
+    return isnothing(parts) ? () : parts.operands
 end
 
 """
@@ -109,8 +109,9 @@ function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), 
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    splatted(walk, statement) && return nothing
-    callee, operands = call_parts(walk, statement)
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
     store = callee in STORE_BUILTINS
     position = store ? 1 : bang_function(callee) ? written_position(walk, callee, operands) : nothing
     isnothing(position) && return nothing
@@ -141,8 +142,9 @@ function origins(walk::Walk, @nospecialize(operand::Any))::Base.IdSet{Any}
         statement isa Core.PiNode && (push!(pending, statement.val); continue)
         statement isa Expr || continue
         statement.head === :call || continue
-        splatted(walk, statement) && continue
-        callee, operands = call_parts(walk, statement)
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        (; callee, operands) = parts
         (!(callee in ALIAS_FUNCTIONS) || callee in ELEMENT_ALIASES) && continue
         append!(pending, aliased_operands(walk, callee, operands))
     end

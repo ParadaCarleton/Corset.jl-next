@@ -22,8 +22,9 @@ function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Co
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    splatted(walk, statement) && return nothing
-    callee, operands = call_parts(walk, statement)
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
     (!bang_function(callee) || callee in UNALIAS_FUNCTIONS) && return nothing
     position = written_position(walk, callee, operands)
     isnothing(position) && return nothing

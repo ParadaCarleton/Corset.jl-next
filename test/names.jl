@@ -448,6 +448,21 @@ end
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
+@testset "call parts require positional operands" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    empty_call = something(Effects.call_parts(walk, Expr(:call, zip)))
+    @test empty_call.callee === zip
+    @test isempty(empty_call.operands)
+    keyword_call = Expr(:call, Core.kwcall, (rev = true,), sort, 1:3)
+    parts = something(Effects.call_parts(walk, keyword_call))
+    @test parts.callee === sort
+    @test parts.operands == Any[1:3]
+    splat = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.call_parts(walk, splat) === nothing
+    @test Effects.called_function(walk, splat) === zip
+end
+
 @testset "no operand storage for non-iterate statements" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())

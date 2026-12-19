@@ -221,8 +221,9 @@ function computed_claims!(proof::Proof, index::Integer, @nospecialize(statement:
     statement isa Core.PiNode && return operand_claims(proof, statement.val)
     statement isa Expr || return Claims()
     statement.head === :call || return Claims()
-    splatted(proof.walk, statement) && return Claims()
-    callee, operands = call_parts(proof.walk, statement)
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return Claims()
+    (; callee, operands) = parts
     shared = shared_root(proof, callee, operands)
     isnothing(shared) || (proof.roots[Core.SSAValue(index)] = something(shared))
     return call_claims(proof, callee, operands)
@@ -258,8 +259,9 @@ function broadcast_arrays!(found::AbstractSet{Any}, seen::AbstractSet{<:Integer}
     statement = proof.walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return false
     statement.head === :call || return false
-    splatted(proof.walk, statement) && return false
-    callee, operands = call_parts(proof.walk, statement)
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return false
+    (; callee, operands) = parts
     callee === Broadcast.broadcasted || return false
     for part in @view(operands[2:end])
         broadcast_arrays!(found, seen, proof, part) || return false
@@ -507,7 +509,7 @@ function one_based_guards(proof::Proof)::Vector{Tuple{Int, Any}}
     for index in 1:length(proof.walk.ir.stmts)
         parts = call_of(proof.walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         callee === Base.require_one_based_indexing || continue
         append!(found, ((index, root(proof, operand)) for operand in arrays(proof, operands)))
     end
@@ -537,26 +539,25 @@ end
 function compared_axes(proof::Proof, @nospecialize(condition::Any))::Union{Nothing, Tuple{Bool, Any, Any}}
     parts = call_of(proof.walk, condition)
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     (callee in (==, isequal, !=) && length(operands) == 2) || return nothing
     roots = Any[]
     for operand in operands
         inner = call_of(proof.walk, operand)
         isnothing(inner) && return nothing
-        (first(inner) === axes && length(last(inner)) == 1) || return nothing
-        push!(roots, root(proof, only(last(inner))))
+        (inner.callee === axes && length(inner.operands) == 1) || return nothing
+        push!(roots, root(proof, only(inner.operands)))
     end
     return (callee !== (!=), roots[1], roots[2])
 end
 
 """Callee and operands of call that IR `operand` of `walk` is, after `π` nodes; `nothing` for other value."""
-function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, Tuple{Any, Vector{Any}}}
+function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, CallParts}
     value = underlying(walk, operand)
     value isa Core.SSAValue || return nothing
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    splatted(walk, statement) && return nothing
     return call_parts(walk, statement)
 end
 
@@ -573,7 +574,7 @@ Indexing call at statement `index` of `proof` into array whose axes can start an
 function offset_indexing(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:Tuple{Integer, Any}}, index::Integer)::Union{Nothing, Tuple{Any, Any, Int, Vector{Any}, Union{Nothing, Int}}}
     parts = call_of(proof.walk, Core.SSAValue(index))
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     start = get(INDEXING, callee, 0)
     (start > 0 && length(operands) >= start - 1) || return nothing
     array = operands[1]
@@ -651,8 +652,9 @@ function index_call(proof::Proof, domtree::CC.DomTree, guards::AbstractVector{<:
     statement isa Expr || return nothing
     statement.head === :call || return nothing
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
-    splatted(proof.walk, statement) && return nothing
-    _, operands = call_parts(proof.walk, statement)
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return nothing
+    operands = parts.operands
     matches = known_candidates(call_matches(proof.walk, statement))
     isempty(matches) && return nothing
     callees = Type[match.method.sig for match in matches if match.method.module in proof.walk.modules]
@@ -824,7 +826,7 @@ function indexes_stand_in(walk::Walk)::Bool
     for index in 1:length(walk.ir.stmts)
         parts = call_of(walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         haskey(INDEXING, callee) && !isempty(operands) && holds_stand_in(operand_type(walk, operands[1])) && return true
     end
     return false
@@ -839,8 +841,9 @@ function passes_stand_in(walk::Walk)::Bool
         statement = walk.ir.stmts[index][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
-        splatted(walk, statement) && continue
-        _, operands = call_parts(walk, statement)
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        operands = parts.operands
         any(@nospecialize(operand) -> (type = operand_type(walk, operand); type <: AbstractArray && holds_stand_in(type)), operands) || continue
         any(match -> match.method.module in walk.modules, known_candidates(call_matches(walk, statement))) && return true
     end
