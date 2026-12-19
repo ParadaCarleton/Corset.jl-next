@@ -164,12 +164,9 @@ path: constant root, no mutable holder on it. Code can rebind other root or repo
 and for `written` place that is non-constant global itself: write there can rebind global, so it names no object.
 """
 function current_objects(place::Place.Type, written::Bool)::Union{Nothing, @NamedTuple{path::Vector{Any}, settled::Bool}}
-    ref = root_global(place)
-    ref isa GlobalRef || return nothing
-    steps = @match place begin
-        Place.At(_, steps) => steps
-        # Place covers everything below its root: no one object.
-        Place.Deep(_) => return nothing
+    (; ref, steps) = @match place begin
+        Place.At(Root.Global(ref), steps) => (; ref, steps)
+        _ => return nothing
     end
     isdefined(ref.mod, ref.name) || return nothing
     fixed = isconst(ref.mod, ref.name)

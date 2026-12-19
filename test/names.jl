@@ -623,6 +623,7 @@ object_place(name::Symbol, steps::Step.Type...)::Place.Type = Place.At(Root.Glob
     @test isnothing(current_objects(object_place(:unset), false)) && isnothing(current_objects(object_place(:HELD, Step.Field(:missing)), false))
     @test isnothing(current_objects(Place.Deep(Root.Global(GlobalRef(ObjectCases, :HELD))), false))
     @test isnothing(current_objects(Place.At(Root.Parameter(2), Step.Type[]), false))
+    @test isnothing(current_objects(Place.At(Root.Elsewhere(), Step.Type[Step.Element()]), false))
     # Moshi variants are immutable, so table hits compare by `===`; call `==` directly.
     @test Step.Position(1) == Step.Position(1) && Step.Position(1) != Step.Position(2)
     @test Place.Deep(Root.Parameter(2)) == Place.Deep(Root.Parameter(2)) && Place.Deep(Root.Parameter(2)) != Place.Deep(Root.Parameter(3))
