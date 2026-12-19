@@ -307,9 +307,15 @@ end
         entry = Cache.Stamped(listing, bytes, 0.0)
 
         hit = start_run(nothing, Module[], Library(Dict(key => entry)))
-        @test isempty(Summaries.variant_parameters!(hit, instance))
+        parameters = Summaries.variant_parameters!(hit, instance)
+        @test isempty(parameters)
         @test key in hit.cache.hits
         @test !haskey(hit.bodies, instance)
+
+        push!(parameters, 2)
+        another = start_run(nothing, Module[], hit.cache.library)
+        @test isempty(Summaries.variant_parameters!(another, instance))
+        @test key in another.cache.hits
 
         miss = start_run(nothing, Module[], Library(Dict("other" => entry)))
         @test Summaries.listed!(miss, instance)

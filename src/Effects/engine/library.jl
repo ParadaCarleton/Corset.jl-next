@@ -381,7 +381,7 @@ stored_summary!(run::Run, variant::Variant)::Union{Nothing, Summary} = listed!(r
     Miss()
 end
 
-"""Variant parameters of library cache for `instance` (`stored_value!`)."""
+"""Variant parameters of library cache for `instance` (`stored_value!`). Each hit deserializes its own set."""
 function stored_parameters!(run::Run, instance::Core.MethodInstance)::StoredParameters.Type
     listed!(run, instance) || return StoredParameters.Miss()
     stored = stored_value!(run, Set{Int}, instance_entry_key!(run, run.cache.closure, "parameters", instance), instance)
