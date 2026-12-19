@@ -1,6 +1,7 @@
 # Name tier walk over one unit (`effects.md`, Name trust): roots, writes, reads and call facts.
 
 using ..StandIns: StandIns
+using Moshi.Data: isa_variant
 
 """
 Caller-visible places one IR value can be or lie beneath (`places`), places stored inside it (`inner`: fresh object
