@@ -164,6 +164,15 @@ end
     @test Corset.Widening.with_swaps([Int, Float64], Dict(1 => Float32), (1,)) == Any[Float32, Float64]
 end
 
+"""Match each call in `file` against `indexed` without collecting candidates."""
+function scan_call_matches(file::Facts.SyntaxFile, indexed::IndexedPattern)::Vector{Facts.Match}
+    found = Facts.Match[]
+    for node in Facts.forms(file, "call")
+        Facts.try_match!(found, indexed, node)
+    end
+    return found
+end
+
 """Kinds of `indexed` roots that take any node, and head names of each other kind; throws for `Every`."""
 function root_kinds(indexed::IndexedPattern)::@NamedTuple{unfiltered::Set{Corset.Syntax.JS.Kind}, heads::Dict{Corset.Syntax.JS.Kind, Set{Symbol}}}
     return @match indexed.roots begin
@@ -188,6 +197,12 @@ end
     @test length(Facts.matches(code, stamped)) == 6 && length(Facts.matches(code, dated)) == 1
     # Unrelated calls cost no match attempt: 1000 Argus matches allocate megabytes.
     @test @allocated(Facts.matches(code, dated)) < 10_000
+    # All calls reach matcher, but none match. Compare allocation with a direct scan of same calls.
+    many_calls = Corset.Syntax.parse_file("calls.jl", "g(2)\n"^4096, Role.package)
+    any_head = IndexedPattern(@pattern {f}(1))
+    @test isempty(scan_call_matches(many_calls, any_head))
+    @test isempty(Facts.matches(many_calls, any_head))
+    @test @allocated(Facts.matches(many_calls, any_head)) <= @allocated(scan_call_matches(many_calls, any_head)) + 4096
     @test mixed.unfiltered == Set([Corset.Syntax.JS.K"vect"])
     @test root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x})))).heads[Corset.Syntax.JS.K"call"] == Set([:f, :g])
     # Alternative with any head lifts head filter of its kind.

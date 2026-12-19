@@ -58,32 +58,24 @@ end
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
 function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
     found = Match[]
-    for node in candidates(file, indexed.roots)
-        try_match!(found, indexed, node)
+    @match indexed.roots begin
+        Roots.Every() => begin
+            for index in (file.forms, file.leaves), nodes in values(index), node in nodes
+                try_match!(found, indexed, node)
+            end
+        end
+        Roots.Kinds(unfiltered, heads) => begin
+            for index in (file.forms, file.leaves)
+                for kind in unfiltered, node in get(index, kind, ())
+                    try_match!(found, indexed, node)
+                end
+                for (kind, names) in heads, node in get(index, kind, ())
+                    root_head(node) in names && try_match!(found, indexed, node)
+                end
+            end
+        end
     end
     return sort!(found; by = match -> JS.first_byte(match.node))
-end
-
-"""Nodes of `file` that pattern with `roots` can match."""
-function candidates(file::SyntaxFile, roots::Roots.Type)::Vector{SyntaxNode}
-    return @match roots begin
-        Roots.Every() => all_nodes(file)
-        Roots.Kinds(unfiltered, heads) => kind_nodes(file, unfiltered, heads)
-    end
-end
-
-"""Nodes of `file` of kind in `unfiltered`, and nodes of kind in `heads` whose `root_head` that kind lists."""
-function kind_nodes(file::SyntaxFile, unfiltered::AbstractSet{Kind}, heads::AbstractDict{Kind, Set{Symbol}})::Vector{SyntaxNode}
-    found = SyntaxNode[]
-    for index in (file.forms, file.leaves)
-        for kind in unfiltered
-            append!(found, get(index, kind, SyntaxNode[]))
-        end
-        for (kind, names) in heads, node in get(index, kind, SyntaxNode[])
-            root_head(node) in names && push!(found, node)
-        end
-    end
-    return found
 end
 
 """Push match of `indexed` at `node` to `found` when pattern matches."""
