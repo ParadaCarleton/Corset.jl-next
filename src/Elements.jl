@@ -9,7 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
-using ..Widening: statement_call, code_argextype, call_result!, reads!
+using ..Widening: statement_call, code_argextype, call_result!, reads!, MATCHES
 
 const CC = Core.Compiler
 
@@ -60,6 +60,14 @@ function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), argum
     return call_result!(edges, types)
 end
 
+"""Whether all known dispatch of `call` uses Base methods. Open lookup gives no proof."""
+function base_construction(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+    types = Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args]
+    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
+    matches isa Vector && !isempty(matches) || return false
+    return all(match -> (match::Core.MethodMatch).method.module === Base, matches)
+end
+
 """
 Values that `call` puts in container it builds (`Contents`).
 Return `nothing` for a non-construction or a settled element type.
@@ -69,6 +77,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee = constant(call.args[1], code, parameters)
     if callee === getindex && length(call.args) >= 2 && vague_type(call.args[2], code, parameters)
+        base_construction(call, code, parameters) || return nothing
         values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return Contents.Empty()
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
@@ -76,11 +85,13 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         return Contents.Untyped(returned!(edges, Base.vect, values))
     end
     if callee === collect && length(call.args) == 3 && vague_type(call.args[2], code, parameters)
+        base_construction(call, code, parameters) || return nothing
         return Contents.Untyped(returned!(edges, collect, Type[argument(3)]))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
+    base_construction(call, code, parameters) || return nothing
     length(call.args) == 1 && return Contents.Empty()
     argument(2) === UndefInitializer && return Contents.Empty()
     length(call.args) == 2 || return nothing

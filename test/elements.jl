@@ -92,6 +92,9 @@ module ElementCases
     concrete(xs) = Int[x for x in xs]
     owned(xs) = Any[x for x in xs]
     bare(xs) = Set(xs)
+    struct CustomIndex{T} end
+    Base.getindex(::Type{CustomIndex}, number::Int) = string(number)
+    indexed(number) = CustomIndex[number]
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -176,4 +179,5 @@ end
     @test isempty(built(ElementCases.concrete, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.owned, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.bare, Tuple{Vector{Int}}))
+    @test isempty(built(ElementCases.indexed, Tuple{Int}))
 end
