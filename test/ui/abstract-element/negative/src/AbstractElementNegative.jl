@@ -43,4 +43,7 @@ Base.getindex(::Type{Pair2}, first::Int, second::Int) = Pair2{Int}(first, second
 """Point built through own `getindex`."""
 origin()::Pair2{Int} = Pair2[0, 0]
 
+"""Point built through own `getindex` after splatting indices."""
+splat_point(coordinates::Tuple{Int, Int})::Pair2{Int} = Pair2[coordinates...]
+
 end

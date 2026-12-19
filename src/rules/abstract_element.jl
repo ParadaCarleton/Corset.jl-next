@@ -98,21 +98,34 @@ function settled(type::Type)::Bool
     return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
 end
 
-"""Type that head `node` of `T[…]` names when Base builds literal from it; `nothing` for indexing and for own `getindex`."""
-function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Union{Nothing, Type}
+"""Whether `node` names literal element type and applicable indexing methods belong to Base."""
+function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::AbstractVector{SyntaxNode}, world::UInt)::Bool
     head = kind_name(node) == "curly" ? children_of(node)[1] : node
-    kind_name(head) == "Identifier" && Symbol(source(file, head)) in scope.variables && return nothing
+    kind_name(head) == "Identifier" && Symbol(source(file, head)) in scope.variables && return false
     type = resolve_type(scope.mod, file, head)
-    isnothing(type) && return nothing
-    # `SA[1, 2]` of StaticArrays runs own `getindex`: no `Vector{SA}`.
-    return invoked_method(Tuple{typeof(getindex), Type{type}}, world).module === Base ? type : nothing
+    isnothing(type) && return false
+    selector = Type{type}
+    if head !== node
+        if type === Union
+            members = [resolve_type(scope.mod, file, member) for member in children_of(node)[2:end]]
+            all(member -> member isa Type, members) || return false
+            selector = Type{Union{members...}}
+        else
+            selector = Type{<:type}
+        end
+    end
+    indices = any(item -> kind_name(item) == "...", items) ? Vararg{Any} : Vararg{Any, length(items)}
+    return all(method -> method.module === Base, matching_methods(Tuple{typeof(getindex), selector, indices}, world))
 end
 
 """Element type nodes of construction `node` that are not concrete in `scope`."""
 function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Vector{SyntaxNode}
     kind, parts = kind_name(node), children_of(node)
-    if kind == "ref" || kind in TYPED_LITERALS
-        return !isnothing(literal_type(scope, file, parts[1], world)) && vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
+    if kind == "ref"
+        return vague(scope, file, parts[1]) && literal_type(scope, file, parts[1], @view(parts[2:end]), world) ? [parts[1]] : SyntaxNode[]
+    end
+    if kind in TYPED_LITERALS
+        return vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
     end
     kind == "call" || return SyntaxNode[]
     if call_head(node) == "similar"
