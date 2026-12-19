@@ -474,11 +474,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test facts.failing == FACTS.failing && facts.disruptions == FACTS.disruptions && spots == SPOTS && isnothing(last(infer_package(PACKAGE, FILES, nothing, nothing)))
         # Store keeps closures, keyword bodies and generated code, but no generated instance on closure type.
         @test named(code for code in fresh if !stored(code)) == ["generated_apply", "regenerated"]
-        again = infer_package(PACKAGE, FILES, StoreRequest(view(saved, :), false, SubString(realpath(CASE)); tally = true), nothing)
+        again = infer_package(PACKAGE, FILES, StoreRequest(saved, false, realpath(CASE); tally = true), nothing)
         @test again[1].failing == facts.failing && again[1].disruptions == facts.disruptions && again[2] == spots && stored_keys(saved_store!(something(again[4])), unit_summary!) == kept && !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::AbstractVector{SyntaxFile}, store::AbstractVector{UInt8}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, StoreRequest(store, false, realpath(CASE); tally = true), nothing)
-        run_without_store(files::AbstractVector{SyntaxFile}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, nothing, nothing)
+        run_on(files::Vector{SyntaxFile}, store::Vector{UInt8}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, StoreRequest(store, false, realpath(CASE); tally = true), nothing)
+        run_without_store(files::Vector{SyntaxFile}) = infer_package(Corset.Package.package_facts(PACKAGE.modules, files), files, nothing, nothing)
         refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} = named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).

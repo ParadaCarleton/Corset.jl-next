@@ -126,8 +126,7 @@ end
 const StoreRead = @NamedTuple{key::String, saved::Vector{UInt8}}
 
 """Read method-store key and saved bytes for checked `path`, `package` and analyzed `files`."""
-function read_store(path::AbstractString, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::AbstractString)::StoreRead
-    path, cache = String(path), String(cache)
+function read_store(path::String, package::PackageFacts, files::AbstractVector{Facts.SyntaxFile}, cache::String)::StoreRead
     key = store_key(path, package, files, cache)
     saved = Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root = nothing)
     isnothing(saved) && return (key = key, saved = UInt8[])

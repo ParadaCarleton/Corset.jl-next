@@ -71,8 +71,7 @@ struct StoreRequest
 end
 
 """Store request that counts units only when `tally` holds."""
-StoreRequest(saved::AbstractVector{UInt8}, effects::Bool, root::AbstractString; tally::Bool = false)::StoreRequest =
-    StoreRequest(convert(Vector{UInt8}, saved), effects, String(root), tally)
+StoreRequest(saved::Vector{UInt8}, effects::Bool, root::String; tally::Bool = false)::StoreRequest = StoreRequest(saved, effects, root, tally)
 
 """Code digest of package method `id` (`code_digest`), `memo` cached; `""` when method is gone."""
 function method_code_now!(context::StoreContext, id::String)::String

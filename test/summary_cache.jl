@@ -457,7 +457,7 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Facts.Role.package) for path in (callee, caller)]
                 return invokelatest(Corset.Package.package_facts, Module[invokelatest(getglobal, Main, :StableStore)], files), files
             end
-            stage(package::Facts.PackageFacts, files::AbstractVector{Facts.SyntaxFile}, saved::AbstractVector{UInt8}, root::AbstractString = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
+            stage(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}, saved::Vector{UInt8}, root::String = original) = invokelatest(infer_package, package, files, StoreRequest(saved, true, realpath(root)), nothing)
             uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
             _, _, units, runtime = stage(package, files, UInt8[])
@@ -518,7 +518,7 @@ end
             rm(Cache.entry(cache, entry))
             # Inference run keeps no records; effects run infers their units again.
             @test isnothing(staged(false)[3]) && !isempty(stored_keys(saved(), unit_summary!)) && isempty(stored_keys(saved(), effects_record!))
-            hit = Corset.Engine.read_store(SubString(CASE), PACKAGE, FILES, SubString(cache))
+            hit = Corset.Engine.read_store(CASE, PACKAGE, FILES, cache)
             @test hit.key == miss.key && hit.saved == saved()
             _, _, facts, spots = staged(true)
             @test fact_text(facts) == fact_text(RUN.facts) && spots == RUN.spots && stored_keys(saved(), effects_record!) == stored_keys(saved(), unit_summary!)
