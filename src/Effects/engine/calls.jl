@@ -387,7 +387,7 @@ function resolve(ir::CC.IRCode, operands::AbstractVector{Operand.Type}, world::U
     end
     stand_in_call(ir, callee, operands) && return Outcome.Open(operands)
     latest = latest_call(ir, callee, operands)
-    isnothing(latest) || return resolve(ir, latest, world, limit)
+    isempty(latest) || return resolve(ir, latest, world, limit)
     if !isnothing(callee) && something(callee) === Base.Threads.threading_run && length(operands) == 3
         # Thread number varies, so it takes no operand: operand constant would make variant.
         spawned = spawn_call(Operand.Type[operands[2]], Any[operand_type(ir, operands[2]), Int], world, limit)
@@ -402,15 +402,15 @@ end
 
 """
 Operands of call that `Base.invokelatest_gr` with constant `GlobalRef` makes (`@invokelatest`), directly or with
-keywords (`Core.kwcall`): binding read takes place of reference. `nothing` for other calls.
+keywords (`Core.kwcall`): binding read takes place of reference. None for other calls: call always has operand.
 """
-function latest_call(ir::CC.IRCode, callee::Union{Nothing, Some{Any}}, operands::AbstractVector{Operand.Type})::Union{Nothing, Vector{Operand.Type}}
+function latest_call(ir::CC.IRCode, callee::Union{Nothing, Some{Any}}, operands::AbstractVector{Operand.Type})::Union{Tuple{}, Vector{Operand.Type}}
     Base.require_one_based_indexing(operands)
-    isnothing(callee) && return nothing
+    isnothing(callee) && return ()
     head = something(callee) === Core.kwcall ? 3 : 1
-    length(operands) > head && is_constant(ir, operands[head], Base.invokelatest_gr) || return nothing
+    length(operands) > head && is_constant(ir, operands[head], Base.invokelatest_gr) || return ()
     reference = operand_constant(ir, operands[head + 1])
-    (isnothing(reference) || !(something(reference) isa GlobalRef)) && return nothing
+    (isnothing(reference) || !(something(reference) isa GlobalRef)) && return ()
     return Operand.Type[operands[1:(head - 1)]; Operand.Value(something(reference)); operands[(head + 2):end]]
 end
 
@@ -460,23 +460,22 @@ function keyword_role(ir::CC.IRCode, effects::CallEffects, arguments::AbstractVe
     0 < rest <= length(arguments) && rest in effects.reads || return false
     any(roles -> rest in roles, (effects.writes, effects.result, effects.elements, effects.aliases)) && return false
     any(pair -> rest in pair, [effects.stores; effects.copies]) && return false
-    values = keyword_types(operand_type(ir, last(arguments)))
-    return !isnothing(values) && all(value -> typeintersect(value, Base.Callable) === Union{}, values)
+    return keywords_hold_no_callable(operand_type(ir, last(arguments)))
 end
 
 """
-Types that values of keyword tuple of `type` can take: field types of upper bound of its value tuple
-(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`); `nothing` when bound has no fixed fields.
+Whether values of keyword tuple of `type` cannot be callable: upper bound of its value tuple has fixed fields
+(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`), and no field type meets `Base.Callable`. Open fields can hold callable.
 """
-function keyword_types(@nospecialize(type::Any))::Union{Nothing, Vector{Any}}
+function keywords_hold_no_callable(@nospecialize(type::Any))::Bool
     body = Base.unwrap_unionall(type)
-    body isa DataType || return nothing
-    body.name === Base.typename(NamedTuple) || return nothing
+    body isa DataType || return false
+    body.name === Base.typename(NamedTuple) || return false
     values = last(body.parameters)
     values isa TypeVar && (values = values.ub)
-    values isa DataType || return nothing
-    values <: Tuple && !Base.isvatuple(values) || return nothing
-    return collect(Any, fieldtypes(values))
+    values isa DataType || return false
+    values <: Tuple && !Base.isvatuple(values) || return false
+    return all(value -> typeintersect(value, Base.Callable) === Union{}, fieldtypes(values))
 end
 
 """Positions among `count` arguments that take role of `position` in `effects`: from `rest` on, all; past end, none."""

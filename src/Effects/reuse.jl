@@ -271,7 +271,6 @@ with its certainty. `counts` holds starts of each underlying operand: two show r
 """
 function joint_starts!(found::AbstractVector{IteratorEvent}, counts::AbstractDict{Any, <:Integer}, walk::Walk, event::IteratorEvent)::Nothing
     parts = joint_operands(walk, event.operand)
-    isnothing(parts) && return nothing
     for (inner, part) in enumerate(parts)
         key = underlying(walk, part)
         get(counts, key, 0) >= 2 && continue
@@ -283,15 +282,17 @@ function joint_starts!(found::AbstractVector{IteratorEvent}, counts::AbstractDic
     return nothing
 end
 
-"""Operands of `zip` or `Iterators.product` call that IR `operand` of `walk` is, after `π` nodes; `nothing` for other value."""
-function joint_operands(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, Vector{Any}}
+"""
+Operands of `zip` or `Iterators.product` call that IR `operand` of `walk` is, after `π` nodes; none for other value.
+`zip()` iterates nothing, as value of other call with no stateful iterator does.
+"""
+function joint_operands(walk::Walk, @nospecialize(operand::Any))::Union{Tuple{}, Vector{Any}}
     root = underlying(walk, operand)
-    root isa Core.SSAValue || return nothing
+    root isa Core.SSAValue || return ()
     statement = walk.ir.stmts[root.id][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
+    (statement isa Expr && statement.head === :call) || return ()
     callee, operands = call_parts(walk, statement)
-    return callee in JOINT_FUNCTIONS ? operands : nothing
+    return callee in JOINT_FUNCTIONS && !isnothing(operands) ? operands : ()
 end
 
 """
@@ -331,7 +332,7 @@ function renewal(walk::Walk, @nospecialize(operand::Any))::Tuple{Set{Int}, Set{I
         push!(seen, current.id)
         block = CC.block_for_inst(walk.ir.cfg, current.id)
         loaded = loaded_operands(walk, walk.ir.stmts[current.id][:stmt])
-        if isnothing(loaded)
+        if isempty(loaded)
             push!(renew, block)
         else
             push!(reload, block)
@@ -341,15 +342,14 @@ function renewal(walk::Walk, @nospecialize(operand::Any))::Tuple{Set{Int}, Set{I
     return renew, reload
 end
 
-"""Container and key operands of load statement (`getindex`, field load, `first`) in `walk`; `nothing` for other statement."""
-function loaded_operands(walk::Walk, @nospecialize(statement::Any))::Union{Nothing, Vector{Any}}
-    statement isa Expr || return nothing
-    statement.head === :call || return nothing
+"""Container and key operands of load statement (`getindex`, field load, `first`) in `walk`; none for other statement."""
+function loaded_operands(walk::Walk, @nospecialize(statement::Any))::Union{Tuple{}, Vector{Any}}
+    (statement isa Expr && statement.head === :call) || return ()
     callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands)) && return nothing
+    (isnothing(operands) || isempty(operands)) && return ()
     # `T[a, b]` is array literal: new object.
     loads = callee in LOAD_BUILTINS || callee in (getproperty, first, last, only) || (callee === getindex && !(operand_type(walk, operands[1]) <: Type))
-    return loads ? operands : nothing
+    return loads ? operands : ()
 end
 
 """

@@ -278,23 +278,29 @@ parameter_origin(origin::Origin.Type)::Bool = @match origin begin
     _ => false
 end
 
+"""Stores of callee caller sees: `Call` sees every store; `Task` body gives only fresh nodes caller reaches."""
+@data Visible begin
+    Call()
+    Task(Set{Node.Type})
+end
+
 """
 Callee stores between caller objects at `site`, global bindings and result. Result of `task` body goes into task
 (`TASK_RESULT`), fresh object of call statement. New objects of body that caller cannot reach stay in task
 (`caller_stored`).
 """
 function apply_stores!(flow::Flow, site::CallSite, summary::Summary, task::Bool)::Nothing
-    reached = task ? task_reached(summary) : nothing
+    visible = task ? Visible.Task(task_reached(summary)) : Visible.Call()
     for ((node, step), nodes) in summary.edges
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) || store!(flow, map_node!(flow, node, site), step, map_nodes!(flow, stored, site))
     end
     for (node, nodes) in summary.backing
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) || store_backing!(flow, map_node!(flow, node, site), map_nodes!(flow, stored, site))
     end
     for (node, nodes) in summary.spread
-        stored = caller_stored(node, nodes, reached)
+        stored = caller_stored(node, nodes, visible)
         isempty(stored) || store!(flow, map_node!(flow, node, site), nothing, map_nodes!(flow, stored, site))
     end
     for (binding, nodes) in summary.bound
@@ -305,12 +311,19 @@ function apply_stores!(flow::Flow, site::CallSite, summary::Summary, task::Bool)
     return nothing
 end
 
+"""Stored `nodes` from `holder` that caller sees (`Visible`)."""
+function caller_stored(holder::Node.Type, nodes::Nodes, visible::Visible.Type)::Nodes
+    return @match visible begin
+        Visible.Call() => nodes
+        Visible.Task(reached) => task_stored(holder, nodes, reached)
+    end
+end
+
 """
-Stored `nodes` from `holder` that caller sees; task body gives fresh nodes caller `reached` (`task_reached`). Body
-keeps new object in unknown object, such as task storage of new task: caller load from it gives unknown object anyway.
+Stored `nodes` from `holder` that caller of task sees: fresh nodes caller `reached` (`task_reached`). Body keeps new
+object in unknown object, such as task storage of new task: caller load from it gives unknown object anyway.
 """
-function caller_stored(holder::Node.Type, nodes::Nodes, reached::Union{Nothing, AbstractSet{Node.Type}})::Nodes
-    isnothing(reached) && return nodes
+function task_stored(holder::Node.Type, nodes::Nodes, reached::AbstractSet{Node.Type})::Nodes
     fresh_node(holder) && !(holder in reached) && return Nodes()
     holder == Node.Outside() || return nodes
     return filter(((node, _),) -> !fresh_node(node), nodes)
