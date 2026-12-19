@@ -263,7 +263,8 @@ Core.eval(
             edited = contents()
             @test edited[1] == original[1] && edited[2] != original[2]
             write_files(developed, "JuliaProject.toml" => "version = \"1.0.0\"\n")
-            julia_project = contents()[2]
+            julia_project = Cache.package_content(ids[2], SubString(developed), [depot])
+            @test julia_project == contents()[2]
             write_files(developed, "JuliaProject.toml" => "version = \"2.0.0\"\n")
             @test contents()[2] != julia_project
             # Preferences of package count too.
@@ -298,6 +299,9 @@ Core.eval(
         # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
         @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == Cache.OwnerTexts.Known(String[])
         @test texts(Main) == untracked
+        memo = Dict{Module, Cache.OwnerTexts.Type}()
+        @test Cache.owner_texts!(memo, Main, DEPOT_PATH) == untracked
+        @test memo[Main] == untracked
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
         own = texts(Corset).texts
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
@@ -312,6 +316,8 @@ Core.eval(
                 roots["User"], "JuliaProject.toml" => project("User", deps), "Project.toml" => project("User"),
                 "src/User.jl" => "module User\nusing Lib: Lib\nend\n",
             )
+            @test Set(Cache.dependency_ids(SubString(joinpath(roots["User"], "JuliaProject.toml")))) ==
+                Set([Base.PkgId(uuids["Lib"], "Lib"), Base.PkgId(uuids["Absent"], "Absent")])
             extension = "\n[weakdeps]\nTrigger = \"$(uuids["Trigger"])\"\n\n[extensions]\nHostTriggerExt = \"Trigger\"\n"
             write_files(roots["Host"], "Project.toml" => project("Host", extension), "src/Host.jl" => "module Host\nf(x) = 1\nend\n")
             write_files(roots["Host"], "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n")

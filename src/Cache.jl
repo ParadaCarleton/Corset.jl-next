@@ -303,7 +303,7 @@ Content text of package `id` at `root` for library entry key: name, UUID, then `
 Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
 by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
 """
-function package_content(id::Base.PkgId, root::String, depots::AbstractVector{String})::String
+function package_content(id::Base.PkgId, root::AbstractString, depots::AbstractVector{String})::String
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
     store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
     # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
@@ -369,7 +369,7 @@ and compiler of system image (root module of its own, without package directory)
 it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
 parent and triggers. `texts` caches answers by root module.
 """
-function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
+function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
     root = Base.moduleroot(mod)
     (root === Base || root === Core || root === Base.Compiler) && return OwnerTexts.Known(String[])
     haskey(texts, root) && return texts[root]
@@ -412,7 +412,7 @@ function precompiled(id::Base.PkgId)::Bool
 end
 
 """Packages in `deps` of `project` file."""
-function dependency_ids(project::String)::Vector{Base.PkgId}
+function dependency_ids(project::AbstractString)::Vector{Base.PkgId}
     deps = get(TOML.parsefile(project), "deps", Dict{String, Any}())::Dict{String, Any}
     return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
 end
