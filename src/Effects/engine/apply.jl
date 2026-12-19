@@ -1,13 +1,13 @@
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
-of every callee fresh node (empty: callee makes none), callee places mapped so far with and without origins below
+of every callee fresh node (`nothing`: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
 struct CallSite
     arguments::Vector{Targets}
     derived::Vector{Sources}
     index::Int
-    fresh::Targets
+    fresh::Union{Nothing, Targets}
     places::Dict{Place.Type, Targets}
     below::Dict{Place.Type, Targets}
     sources::Dict{Int, Sources}
@@ -18,7 +18,7 @@ Call site at statement `index` of callee with `summary`: its fresh nodes merge i
 merge is exact. One fresh node merges exactly; several need check (`merges_exactly`).
 """
 function CallSite(arguments::AbstractVector{Targets}, derived::AbstractVector{Sources}, index::Integer, summary::Summary)::CallSite
-    merged = summary.fresh == 0 ? Targets() : Targets(Origin.Allocation(index) => (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT)
+    merged = summary.fresh == 0 ? nothing : Targets(Origin.Allocation(index) => (summary.fresh == 1 || merges_exactly(summary)) ? NO_DOUBT : BLIND_DOUBT)
     return CallSite(arguments, derived, index, merged, Dict{Place.Type, Targets}(), Dict{Place.Type, Targets}(), Dict{Int, Sources}())
 end
 
@@ -67,7 +67,7 @@ shared by later calls at `site`: callers only read it.
 function map_node!(flow::Flow, node::Node.Type, site::CallSite)::Targets
     return @match node begin
         Node.Placed(place) => site_place!(flow, site, place)
-        Node.Fresh(_) => site.fresh
+        Node.Fresh(_) => something(site.fresh)
         Node.Outside() => site_place!(flow, site, Place.At(Root.Elsewhere(), NO_STEPS))
     end
 end
