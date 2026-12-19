@@ -298,6 +298,36 @@ end
         end
     end
 
+    @testset "empty stored parameters skip body scan" begin
+        corset_precompile(push!, Vector{Int}, Int)
+        instance = instance_of(push!, Vector{Int}, Int)
+        cold = start_run(nothing, Module[])
+        key = something(Summaries.instance_entry_key!(cold, cold.cache.closure, "parameters", instance))
+        listing = instance_key!(cold, instance)
+        bytes = serialized(LibraryEntry(Set{Int}(), Pair{Any, Bool}[]))
+        entry = Cache.Stamped(listing, bytes, 0.0)
+
+        hit = start_run(nothing, Module[], Library(Dict(key => entry)))
+        parameters = Summaries.variant_parameters!(hit, instance)
+        @test isempty(parameters)
+        @test key in hit.cache.hits
+        @test !haskey(hit.bodies, instance)
+
+        push!(parameters, 2)
+        another = start_run(nothing, Module[], hit.cache.library)
+        @test isempty(Summaries.variant_parameters!(another, instance))
+        @test key in another.cache.hits
+
+        miss = start_run(nothing, Module[], Library(Dict("other" => entry)))
+        @test Summaries.listed!(miss, instance)
+        ir = Summaries.CC.IRCode()
+        operands = Summaries.Operand.Type[Summaries.Operand.Value(Core.Argument(2)), Summaries.Operand.Value(QuoteNode(:field))]
+        outcome = Summaries.Outcome.Builtin(Core.getfield, operands)
+        miss.bodies[instance] = Summaries.Body(ir, Int[], nothing, Union{Nothing, Summaries.Outcome.Type}[outcome], [false], [false], false, false, true)
+        @test Summaries.variant_parameters!(miss, instance) == Set([2])
+        @test isempty(miss.cache.hits)
+    end
+
     @testset "portable entries" begin
         # Entry marks depot of RNG site file, so summary built under other depot reads file of local depot.
         mktempdir(@__DIR__; prefix = ".jl_") do depot
