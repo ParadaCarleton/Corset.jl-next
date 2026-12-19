@@ -341,7 +341,8 @@ end
 
 """Container and key operands of load statement (`getindex`, field load, `first`) in `walk`; none for other statement."""
 function loaded_operands(walk::Walk, @nospecialize(statement::Any))::Union{Tuple{}, Vector{Any}}
-    (statement isa Expr && statement.head === :call) || return ()
+    statement isa Expr || return ()
+    statement.head === :call || return ()
     callee, operands = call_parts(walk, statement)
     (isnothing(operands) || isempty(operands)) && return ()
     # `T[a, b]` is array literal: new object.
