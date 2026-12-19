@@ -95,7 +95,7 @@ function string_gaps(type::Type, name::String, world::UInt)::Vector{String}
 end
 
 """Methods iterator with `IteratorSize` of inferred type `sized` needs: none unless trait settles to `HasLength` or `HasShape`."""
-sized_methods(sized::Type)::Vector{Function} = sized === Union{} || !(sized <: Union{Base.HasLength, Base.HasShape}) ? Function[] : sized <: Base.HasShape ? [length, size] : [length]
+sized_methods(sized::Type)::Vector{Function} = sized === Union{} || !(sized <: Union{Base.HasLength, Base.HasShape}) ? Function[] : sized <: Base.HasShape ? [length, size] : [length] # corset: allow abstract-element -- each trait function has own type
 
 """
 Calls iterator struct `type` named `name` misses in `world`, as `IteratorSize` of inferred type `sized` needs; methods on

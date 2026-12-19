@@ -37,7 +37,7 @@ end
 
 """Types and functions package `modules` define, by binding; Aqua.jl gives each extension own package id, so extensions need list."""
 function owned(modules::AbstractVector{Module})::Vector{Union{Function, Type}}
-    package, found = Set(modules), Union{Function, Type}[]
+    package, found = Set(modules), Union{Function, Type}[] # corset: allow abstract-element -- each function and type of package has own type
     for mod in modules, name in names(mod; all = true)
         isdefined(mod, name) || continue
         binding = getglobal(mod, name)

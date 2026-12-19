@@ -190,7 +190,7 @@ function build!(env::String, project::ProjectFacts, tiers::AbstractVector{<:Abst
     develop = [Pkg.PackageSpec(; path) for path in unique!([realpath(root), realpath(corset_root())])]
     tests = test_specs(project)
     local_tests, registered = filter(spec -> !isnothing(spec.path), tests), filter(spec -> isnothing(spec.path), tests)
-    failures, tried = Exception[], Set{Set{Base.UUID}}()
+    failures, tried = Exception[], Set{Set{Base.UUID}}() # corset: allow abstract-element -- each tier fails with own exception type
     for free in tiers
         uuids = freed(deps, free)
         uuids in tried && continue
