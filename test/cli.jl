@@ -796,7 +796,8 @@ end
         environment = joinpath(root, "env", "Project.toml")
         mkpath(dirname(environment))
         write(environment, "")
-        @test isnothing(Discovery.test_loads(environment, uuid, Base.PkgId[]))
+        @test Discovery.test_loads(environment, uuid, Base.PkgId[]) ==
+            Corset.Facts.TestLoads.Unresolved()
         shared, other = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
         manifest = """
         manifest_format = "2.0"
@@ -829,11 +830,58 @@ end
             uuid,
             [Base.PkgId(remote, "Remote"), Base.PkgId(Base.UUID(rand(UInt128)), "Ghost")],
         )
-        @test [id.name for id in loads] == ["Helper", "Remote", "Shared", "Targets"] && Base.PkgId(shared, "Shared") in loads
-        @test isnothing(
-            Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[])
+        resolved_loads(
+            packages::Pair{<:AbstractString,Base.UUID}...
+        )::Corset.Facts.TestLoads.Type = Corset.Facts.TestLoads.Resolved([
+            Base.PkgId(id, name) for (name, id) in packages
+        ])
+        expected_loads = resolved_loads(
+            "Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid
         )
-        @test [id.name for id in Discovery.project_facts(root; environment).test_loads] == ["Helper", "Mono", "Remote", "Shared", "Targets"]
+        @test loads == expected_loads
+        @test hash(loads) == hash(expected_loads)
+        @test Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]) ==
+            Corset.Facts.TestLoads.Unresolved()
+        @test Discovery.project_facts(root; environment).test_loads == resolved_loads(
+            "Helper" => helper,
+            "Mono" => mono,
+            "Remote" => remote,
+            "Shared" => shared,
+            "Targets" => uuid,
+        )
+        # Extension trigger arrives through a test dependency in the resolved environment.
+        write(
+            joinpath(root, "Project.toml"),
+            replace(
+                project,
+                "\n[extras]" => "\nShared = \"$shared\"\n\n[extensions]\nSharedExt = \"Shared\"\n\n[extras]",
+            ),
+        )
+        write(
+            joinpath(mkpath(joinpath(root, "ext")), "SharedExt.jl"),
+            "module SharedExt\nend\n",
+        )
+        function extension_findings(
+            environment::Union{Nothing,String}
+        )::Vector{Corset.Facts.Finding}
+            sources = Discovery.discover(root; environment)
+            facts = Corset.Facts.FactSet(
+                sources.files,
+                sources.entries,
+                Corset.Facts.Ban[],
+                sources.project,
+                nothing,
+                nothing,
+                nothing,
+                nothing,
+                nothing,
+            )
+            return Corset.Engine.run_rules(
+                facts, [Corset.Rules.entry(Symbol("untested-extension"))]
+            )
+        end
+        @test only(extension_findings(nothing)).kind == :untested_extension
+        @test isempty(extension_findings(environment))
     end
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c 'exit 3'`))) == 3
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c "kill -KILL \$\$"`))) == 101
@@ -966,7 +1014,7 @@ end
             Corset.Facts.Extension[],
             Corset.Facts.TestDeps.none,
             Base.PkgId[],
-            nothing,
+            Corset.Facts.TestLoads.Unresolved(),
         )
         spots = Package.moved_versions(project)
         header = first(findfirst("[[deps.JSON]]", manifest))

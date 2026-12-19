@@ -11,6 +11,7 @@ using ..Facts:
     ProjectFacts,
     Extension,
     TestDeps,
+    TestLoads,
     ancestors,
     include_calls,
     include_target,
@@ -84,7 +85,7 @@ function project_facts(
     test_deps, tests = test_dependencies(root, project)
     uuid = tryparse(Base.UUID, string(get(project, "uuid", "")))
     loads =
-        isnothing(uuid) || isnothing(environment) ? nothing :
+        isnothing(uuid) || isnothing(environment) ? TestLoads.Unresolved() :
         test_loads(environment, uuid, tests)
     return ProjectFacts(
         name,
@@ -101,19 +102,19 @@ end
 
 """
 Packages that load with package `uuid` and its test dependencies `tests`: their transitive `[deps]` in Manifest of
-`environment` project file, sorted by name. `nothing` when Manifest is missing or lacks package.
+`environment` project file, sorted by name. `Unresolved` when Manifest is missing or lacks package.
 """
 function test_loads(
     environment::String, uuid::Base.UUID, tests::AbstractVector{Base.PkgId}
-)::Union{Nothing,Vector{Base.PkgId}}
+)::TestLoads.Type
     manifest = Base.project_file_manifest_path(environment)
-    isnothing(manifest) && return nothing
+    isnothing(manifest) && return TestLoads.Unresolved()
     entries = table(parse_toml(manifest), "deps")
     found = Dict(
         Base.UUID(entry["uuid"]) => (name, entry) for (name, list) in entries for
         entry in list
     )
-    haskey(found, uuid) || return nothing
+    haskey(found, uuid) || return TestLoads.Unresolved()
     pending, seen = [uuid; [test.uuid for test in tests]], Set{Base.UUID}()
     while !isempty(pending)
         next = pop!(pending)
@@ -127,7 +128,9 @@ function test_loads(
             [Base.UUID(only(entries[dep])["uuid"]) for dep in deps],
         )
     end
-    return sort!([Base.PkgId(id, first(found[id])) for id in seen]; by=id -> id.name)
+    return TestLoads.Resolved(
+        sort!([Base.PkgId(id, first(found[id])) for id in seen]; by=id -> id.name)
+    )
 end
 
 """Trigger names of extension `name` from its `[extensions]` entry `triggers`: one name or list of names."""

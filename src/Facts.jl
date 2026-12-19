@@ -8,12 +8,25 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using Moshi.Data: @data
+using Moshi.Derive: @derive
+using Moshi.Match: @match
 using JuliaSyntax: JuliaSyntax as JS, SyntaxNode, Kind
 using ReadOnlyArrays: ReadOnlyVector
 using ..Interpreters: Interpreter
 
 export Precision,
-    Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, Weak, Exit, EffectKind
+    Tier,
+    Confidence,
+    Group,
+    Stage,
+    Role,
+    BindingKind,
+    TestDeps,
+    TestLoads,
+    Weak,
+    Exit,
+    EffectKind
 export Span, Label, Edit, Fix, Finding, BlindSpot, RuleEntry
 export SyntaxFile,
     SyntaxNode,
@@ -138,6 +151,7 @@ export takes_docstring,
     owned_lines,
     line_deletion,
     module_top_insertion
+export test_packages
 export negation,
     exits,
     terms,
@@ -361,10 +375,19 @@ struct Extension
 end
 
 """
+Packages that load with package and its test dependencies. `Resolved`: from Manifest of environment that loads package,
+by name. `Unresolved`: run loads no environment, or its Manifest is missing or lacks package.
+"""
+@data TestLoads begin
+    Resolved(Vector{Base.PkgId})
+    Unresolved()
+end
+@derive TestLoads[Hash, Eq, Show]
+
+"""
 Project.toml facts of package (`syntax` stage, read before load): name, uuid (`nothing` when absent or invalid), root
-directory, module file, direct dependencies, extensions by name, where tests list dependencies, and test dependencies
-other than direct ones, by name. `test_loads`: packages that load with package and its test dependencies, by name, from
-Manifest of environment that loads package; `nothing` when that environment does not resolve package.
+directory, module file, direct dependencies, extensions by name, where tests list dependencies, test dependencies other
+than direct ones, by name, and packages that load in tests.
 """
 struct ProjectFacts
     name::String
@@ -375,7 +398,16 @@ struct ProjectFacts
     extensions::Vector{Extension}
     test_deps::TestDeps.T
     tests::Vector{Base.PkgId}
-    test_loads::Union{Nothing,Vector{Base.PkgId}}
+    test_loads::TestLoads.Type
+end
+
+"""Direct dependencies and packages known to load with the test environment."""
+function test_packages(project::ProjectFacts)::Set{Base.PkgId}
+    packages = union!(Set(project.deps), project.tests)
+    return @match project.test_loads begin
+        TestLoads.Resolved(loads) => union!(packages, loads)
+        TestLoads.Unresolved() => packages
+    end
 end
 
 """

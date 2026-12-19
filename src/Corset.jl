@@ -184,7 +184,7 @@ function package_workload()::Nothing
             Facts.Extension[],
             Facts.TestDeps.none,
             Base.PkgId[],
-            nothing,
+            Facts.TestLoads.Unresolved(),
         )
         sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
         settings = Config.settings(
