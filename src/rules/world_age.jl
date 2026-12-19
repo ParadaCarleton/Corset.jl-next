@@ -34,7 +34,7 @@ using ...Facts
 
 const NAME = Symbol("world-age")
 """Module eval `node` defines in, as written: `M` in `Core.eval(M, ex)` and `@eval M ex`; `nothing` for current module."""
-function eval_target(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
+function eval_target(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,String}
     pieces = children_of(node)
     length(pieces) == 3 || return nothing
     target = source(file, pieces[2])
@@ -45,7 +45,7 @@ end
 Name call reaches function definition inside `node` by, which evaluates code: Base-normalized name in current module,
 `M.f` in other module `M`. `nothing` when none.
 """
-function evaluated_definition(file::SyntaxFile, node::SyntaxNode)::Union{Nothing, String}
+function evaluated_definition(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,String}
     is_eval = base_macro(node) == "@eval" || call_head(node) == "eval"
     is_eval || return nothing
     target = eval_target(file, node)
@@ -56,7 +56,8 @@ function evaluated_definition(file::SyntaxFile, node::SyntaxNode)::Union{Nothing
             signature = children_of(signature)[1]
         end
         kind_name(signature) == "call" || continue
-        return isnothing(target) ? call_head(signature) : "$target.$(source(file, children_of(signature)[1]))"
+        return isnothing(target) ? call_head(signature) :
+               "$target.$(source(file, children_of(signature)[1]))"
     end
     return nothing
 end
@@ -71,17 +72,27 @@ end
 """Whether call `node` is signature of method definition, as in `f(x) = …`: definition, no call."""
 function is_signature(node::SyntaxNode)::Bool
     child, parent = node, parent_of(node)
-    while !isnothing(parent) && kind_name(parent) in ("where", "::") && children_of(parent)[1] === child
+    while !isnothing(parent) &&
+          kind_name(parent) in ("where", "::") &&
+          children_of(parent)[1] === child
         child, parent = parent, parent_of(parent)
     end
-    return !isnothing(parent) && kind_name(parent) == "function" && children_of(parent)[1] === child
+    return !isnothing(parent) &&
+           kind_name(parent) == "function" &&
+           children_of(parent)[1] === child
 end
 
 """Fix wrapping call `node` in `Base.invokelatest`; manual when call passes keywords."""
 function latest_fix(file::SyntaxFile, node::SyntaxNode)::Fix
     parts = children_of(node)
-    any(part -> kind_name(part) == "parameters", parts) && return manual_fix("call through `Base.invokelatest`")
-    return replace_fix(file, node, "Base.invokelatest(" * join((source(file, part) for part in parts), ", ") * ")", Tier.safe)
+    any(part -> kind_name(part) == "parameters", parts) &&
+        return manual_fix("call through `Base.invokelatest`")
+    return replace_fix(
+        file,
+        node,
+        "Base.invokelatest(" * join((source(file, part) for part in parts), ", ") * ")",
+        Tier.safe,
+    )
 end
 
 """Findings for calls in same function body after `eval` defines called function."""
@@ -90,21 +101,30 @@ function findings(facts::FactSet)::Vector{Finding}
     for file in facts.files, definition in forms(file, "function")
         body = children_of(definition)[end]
         kind_name(body) == "block" || continue
-        defined = Dict{String, Any}()
+        defined = Dict{String,Any}()
         for statement in children_of(body)
             name = evaluated_definition(file, statement)
-            isnothing(name) || (defined[name] = statement; continue)
+            isnothing(name) || (defined[name]=statement; continue)
             for node in descendants(statement)
                 index = findfirst(in(keys(defined)), call_names(file, node))
                 (isnothing(index) || is_signature(node)) && continue
                 called = call_names(file, node)[index]
                 push!(
-                    found, finding(
-                        NAME, file, node; kind = :same_world_call, confidence = Confidence.definite,
-                        message = "`$called` is called in world older than its definition",
-                        label = "MethodError: method too new", why = "running function keeps world it started in; `eval` adds method to newer world",
-                        fix = latest_fix(file, node), causes = [Label(span(file, defined[called]), "defined by `eval` here")],
-                    )
+                    found,
+                    finding(
+                        NAME,
+                        file,
+                        node;
+                        kind=:same_world_call,
+                        confidence=Confidence.definite,
+                        message="`$called` is called in world older than its definition",
+                        label="MethodError: method too new",
+                        why="running function keeps world it started in; `eval` adds method to newer world",
+                        fix=latest_fix(file, node),
+                        causes=[
+                            Label(span(file, defined[called]), "defined by `eval` here")
+                        ],
+                    ),
                 )
             end
         end

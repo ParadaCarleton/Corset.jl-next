@@ -23,7 +23,7 @@ struct CallSummary
 end
 
 """Call summaries of one unit, each keyed by source statement and span, in statement order (`add_calls!`)."""
-const UnitCalls = Vector{Pair{Tuple{Int, Span}, CallSummary}}
+const UnitCalls = Vector{Pair{Tuple{Int,Span},CallSummary}}
 
 """
 Verdict of one unit for verdict of its method (`engine.md`, Units): accesses with cause spans, result aliases, holds
@@ -42,7 +42,7 @@ struct UnitVerdict
     calls::UnitCalls
     spots::Vector{BlindSpot}
     closed_world::Bool
-    cut::Union{Nothing, Span}
+    cut::Union{Nothing,Span}
     own_cut::Bool
 end
 
@@ -61,7 +61,8 @@ function holds_operands(@nospecialize(statement::Any))::Bool
     statement isa Core.PiNode && return true
     statement isa Expr || return false
     statement.head in (:new, :splatnew) && return true
-    return statement.head === :call && statement.args[1] in (GlobalRef(Core, :tuple), Core.tuple)
+    return statement.head === :call &&
+           statement.args[1] in (GlobalRef(Core, :tuple), Core.tuple)
 end
 
 """
@@ -82,17 +83,20 @@ end
 Arguments at `positions` that each call statement of `code` passes: argument itself, tuple or new object (closure)
 built from it, or constant that holds `TaskLocalRNG` (`holds_task_rng`).
 """
-function passed_arguments(code::Code, positions::AbstractVector{<:Integer})::Dict{Int, Set{Int}}
-    held, passed = Dict{Int, Set{Int}}(), Dict{Int, Set{Int}}()
+function passed_arguments(
+    code::Code, positions::AbstractVector{<:Integer}
+)::Dict{Int,Set{Int}}
+    held, passed = Dict{Int,Set{Int}}(), Dict{Int,Set{Int}}()
     for index in 1:length(code.ir.stmts)
         statement, carried = code.ir.stmts[index][:stmt], Set{Int}()
         for reference in CC.userefs(statement)
             operand = reference[]
             operand isa Core.Argument && operand.n in positions && push!(carried, operand.n)
             operand isa Core.SSAValue && union!(carried, get(held, operand.id, Set{Int}()))
-            operand isa Union{Core.Argument, Core.SSAValue, GlobalRef, Expr} && continue
+            operand isa Union{Core.Argument,Core.SSAValue,GlobalRef,Expr} && continue
             # Bare `TaskLocalRNG()` constant is `default_rng()`; constant that holds it captured RNG argument.
-            holds_task_rng(operand isa QuoteNode ? operand.value : operand, 3) && union!(carried, positions)
+            holds_task_rng(operand isa QuoteNode ? operand.value : operand, 3) &&
+                union!(carried, positions)
         end
         isempty(carried) && continue
         isnothing(code.outcomes[index]) || (passed[index] = carried)
@@ -102,7 +106,8 @@ function passed_arguments(code::Code, positions::AbstractVector{<:Integer})::Dic
 end
 
 """Whether `summary` draws from default RNG: reads it. Write alone draws nothing: new task advances caller RNG."""
-reaches_default_rng(summary::Summary)::Bool = any(((_, _, kind),) -> kind == EffectKind.default_rng, keys(summary.reads))
+reaches_default_rng(summary::Summary)::Bool =
+    any(((_, _, kind),) -> kind == EffectKind.default_rng, keys(summary.reads))
 
 """
 Whether call statement `index` of `code` in `run` reaches default RNG: callee summary does, or builtin gets `Task`.
@@ -117,7 +122,8 @@ function reaches_default_rng(run::Run, code::Code, index::Integer)::Bool
     end
     isnothing(outcome) && return false
     return @match something(outcome) begin
-        Outcome.Builtin(_, operands) => any(@nospecialize(operand) -> operand_type(code.ir, operand) <: Task, operands)
+        Outcome.Builtin(_, operands) =>
+            any(@nospecialize(operand) -> operand_type(code.ir, operand) <: Task, operands)
         _ => false
     end
 end
@@ -131,23 +137,47 @@ function chosen_rng_arguments(run::Run, root::Variant)::Vector{Int}
     types = tuple_parameters(instance.specTypes)
     method = instance.def::Method
     # Method that declares `TaskLocalRNG` chose default RNG itself.
-    positions = [position + 1 for position in rng_positions(method) if position + 1 <= length(types) && types[position + 1] === Random.TaskLocalRNG && takes_every_rng(method, position)]
+    positions = [
+        position + 1 for
+        position in rng_positions(method) if position + 1 <= length(types) &&
+            types[position + 1] === Random.TaskLocalRNG &&
+            takes_every_rng(method, position)
+    ]
     isempty(positions) && return positions
     passed = passed_arguments(code, positions)
-    reaching = filter(index -> reaches_default_rng(run, code, index), eachindex(code.outcomes))
+    reaching = filter(
+        index -> reaches_default_rng(run, code, index), eachindex(code.outcomes)
+    )
     all(index -> haskey(passed, index), reaching) || return Int[]
-    return sort!(collect(reduce(union, (passed[index] for index in reaching); init = Set{Int}())))
+    return sort!(
+        collect(reduce(union, (passed[index] for index in reaching); init=Set{Int}()))
+    )
 end
 
 """
 `accesses` with each default RNG access moved to argument at each of `positions` (`chosen_rng_arguments`): kind stays
 default RNG, since draw still touches `Task` state; `possible` when several arguments share it.
 """
-function chosen_rng(accesses::AbstractVector{Access}, positions::AbstractVector{<:Integer})::Vector{Access}
+function chosen_rng(
+    accesses::AbstractVector{Access}, positions::AbstractVector{<:Integer}
+)::Vector{Access}
     isempty(positions) && return accesses
-    moved(access::Access, position::Integer)::Access =
-        Access(Place.At(Root.Parameter(position), NO_STEPS), false, EffectKind.default_rng, length(positions) == 1 ? access.confidence : Confidence.possible, access.callback, access.cause, access.site, access.through)
-    return [found for access in accesses for found in (access.kind == EffectKind.default_rng ? [moved(access, position) for position in positions] : [access])]
+    moved(access::Access, position::Integer)::Access = Access(
+        Place.At(Root.Parameter(position), NO_STEPS),
+        false,
+        EffectKind.default_rng,
+        length(positions) == 1 ? access.confidence : Confidence.possible,
+        access.callback,
+        access.cause,
+        access.site,
+        access.through,
+    )
+    return [
+        found for access in accesses for found in (
+            access.kind == EffectKind.default_rng ?
+            [moved(access, position) for position in positions] : [access]
+        )
+    ]
 end
 
 """
@@ -157,17 +187,22 @@ reaches takes RNG keyword of every RNG (`rng_keyword`), or method of same functi
 """
 function offers_rng(signature::Type, world::UInt)::Bool
     types = tuple_parameters(signature)
-    first(types) === typeof(Core.kwcall) && return offers_rng(Base.rewrap_unionall(Tuple{types[3:end]...}, signature), world)
+    first(types) === typeof(Core.kwcall) &&
+        return offers_rng(Base.rewrap_unionall(Tuple{types[3:end]...}, signature), world)
     # Added argument goes before trailing varargs.
     added = Base.isvarargtype(last(types)) ? length(types) - 1 : length(types)
-    for method in matching_methods(Base.rewrap_unionall(Tuple{first(types), Vararg{Any}}, signature), world)
+    for method in matching_methods(
+        Base.rewrap_unionall(Tuple{first(types),Vararg{Any}}, signature), world
+    )
         signature <: method.sig && rng_keyword(method, true, world) && return true
         for position in rng_positions(method)
             reads_argument(method, position) || continue
             passed = position < length(types) && types[position + 1] === Random.TaskLocalRNG
             passed || position <= added || continue
             rest = types[(position + (passed ? 2 : 1)):end]
-            Base.rewrap_unionall(Tuple{types[1:position]..., Random.AbstractRNG, rest...}, signature) <: method.sig && return true
+            Base.rewrap_unionall(
+                Tuple{types[1:position]...,Random.AbstractRNG,rest...}, signature
+            ) <: method.sig && return true
         end
     end
     return false
@@ -177,7 +212,7 @@ end
 Dependency line that draws default RNG at statement `cause` of `root` in `run`: site of first callee summary that holds
 one, and whether that callee offers own RNG (`offers_rng`). `nothing` without such callee, or when file lost that line.
 """
-function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing, DrawSite}
+function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing,DrawSite}
     code = run.codes[root]
     cause in eachindex(code.callees) || return nothing
     for callee in code.callees[cause]
@@ -186,7 +221,10 @@ function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing, Draw
         file = string(site.file::Symbol)
         starts = isfile(file) ? line_starts(read(file, String)) : Int[]
         site.line in eachindex(starts) || return nothing
-        return DrawSite(Span(file, starts[site.line], starts[site.line], Precision.line), offers_rng(first(callee).specTypes, run.world))
+        return DrawSite(
+            Span(file, starts[site.line], starts[site.line], Precision.line),
+            offers_rng(first(callee).specTypes, run.world),
+        )
     end
     return nothing
 end
@@ -196,28 +234,58 @@ function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
     own_cut = !isempty(typed.cuts)
     # Unit that always throws on stand-ins shows no behavior of declared signature.
     typed.result === Union{} && return UnitVerdict(
-        false, Access[], Access[], BlindAccess[], BlindAccess[], Place.Type[], UnguardedHold[], UnitCalls(),
-        [BlindSpot("always throws on stand-ins", typed.site.span)], false, nothing, own_cut,
+        false,
+        Access[],
+        Access[],
+        BlindAccess[],
+        BlindAccess[],
+        Place.Type[],
+        UnguardedHold[],
+        UnitCalls(),
+        [BlindSpot("always throws on stand-ins", typed.site.span)],
+        false,
+        nothing,
+        own_cut,
     )
     summary, own = root_summary!(run, root), held_summary(run.slots, root)
     span_of(cause::Integer)::Span = cause_span(typed, run.codes[root], cause)
-    site_of(cause::Integer)::Union{Nothing, DrawSite} = draw_span(run, root, cause)
-    kind_of(place::Place.Type)::EffectKind.T = path_kind(run.codes[root].ir, first(root).def::Method, place)
-    writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, summary.rng, typed.provenance)
+    site_of(cause::Integer)::Union{Nothing,DrawSite} = draw_span(run, root, cause)
+    kind_of(place::Place.Type)::EffectKind.T =
+        path_kind(run.codes[root].ir, first(root).def::Method, place)
+    writes, blind_writes = verdict_accesses(
+        summary.writes, own.writes, span_of, site_of, summary.rng, typed.provenance
+    )
     held_writes, held_blind = lock_writes(summary, span_of, kind_of)
     unguarded, spots = unguarded_holds(summary, span_of)
     append!(spots, blind_alias_spots(summary, first(root).def::Method, typed.site.span))
-    reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, summary.rng, typed.provenance)
+    reads, blind_reads = verdict_accesses(
+        summary.reads, own.reads, span_of, site_of, summary.rng, typed.provenance
+    )
     chosen = chosen_rng_arguments(run, root)
     cut = summary.cut ? cut_span(run, typed, root) : nothing
     return UnitVerdict(
-        true, [chosen_rng(writes, chosen); held_writes], chosen_rng(reads, chosen), [blind_writes; held_blind], blind_reads, result_aliases(summary), unguarded,
-        unit_calls!(run, root, span_of), spots, summary.closed_world, cut, own_cut,
+        true,
+        [chosen_rng(writes, chosen); held_writes],
+        chosen_rng(reads, chosen),
+        [blind_writes; held_blind],
+        blind_reads,
+        result_aliases(summary),
+        unguarded,
+        unit_calls!(run, root, span_of),
+        spots,
+        summary.closed_world,
+        cut,
+        own_cut,
     )
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitVerdict, calls::UnitCalls)::UnitVerdict = UnitVerdict((name === :calls ? calls : getfield(record, name) for name in fieldnames(UnitVerdict))...)
+with_calls(record::UnitVerdict, calls::UnitCalls)::UnitVerdict = UnitVerdict(
+    (
+        name === :calls ? calls : getfield(record, name) for
+        name in fieldnames(UnitVerdict)
+    )...,
+)
 
 """
 Callee of call fact as method store keeps it: signatures of methods (`Callee.Methods`), or callee itself. Deserialized
@@ -238,29 +306,42 @@ once per signature type.
 struct MethodLookup
     world::UInt
     roots::Cache.Roots
-    methods::IdDict{Type, Method}
+    methods::IdDict{Type,Method}
 end
 
 """Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
-MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup = MethodLookup(world, roots, IdDict{Type, Method}())
+MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup =
+    MethodLookup(world, roots, IdDict{Type,Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
-loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
+loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type =
+    stored isa Vector{Type} ?
+    methods_callee(Method[method_of!(signature, lookup) for signature in stored]) :
+    stored::Callee.Type
 
 """Method of world of `lookup` whose signature is `signature`; other method or none throws."""
 function method_of!(signature::Type, lookup::MethodLookup)::Method
     found = get(lookup.methods, signature, nothing)
     isnothing(found) || return found
     method = Base._which(signature; lookup.world).method
-    method.sig == signature || throw(ArgumentError("method store names method $signature, which world $(lookup.world) lacks"))
+    method.sig == signature || throw(
+        ArgumentError(
+            "method store names method $signature, which world $(lookup.world) lacks"
+        ),
+    )
     return lookup.methods[signature] = method
 end
 
 """Call summary `fact` with callee `callee`."""
-with_callee(fact::CallSummary, callee::Callee.Type)::CallSummary = CallSummary((name === :callee ? callee : getfield(fact, name) for name in fieldnames(CallSummary))...)
+with_callee(fact::CallSummary, callee::Callee.Type)::CallSummary = CallSummary(
+    (
+        name === :callee ? callee : getfield(fact, name) for
+        name in fieldnames(CallSummary)
+    )...,
+)
 
 """Call facts of unit as method store keeps them: fact with open callee, and its callee (`stored_callee`)."""
-const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallSummary, Any}}
+const StoredCalls = Vector{Tuple{Tuple{Int,Span},CallSummary,Any}}
 
 """Record bytes of unit without code (`record_bytes`): name tier and engine both keep `nothing`."""
 codeless_record()::Vector{UInt8} = serialized(nothing)
@@ -270,9 +351,14 @@ Bytes of unit `record` for method store entry (`Inference.Entry`), spans counted
 `nothing` marks unit without code. Span outside frame in one of `owned` files (`Cache.Owned`) gives `nothing`: entry cannot keep
 record. Dependency line (`DrawSite`) keeps its bytes.
 """
-function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame, owned::Cache.Owned)::Union{Nothing, Vector{UInt8}}
+function record_bytes(
+    record::Union{Nothing,UnitVerdict}, frame::Cache.Frame, owned::Cache.Owned
+)::Union{Nothing,Vector{UInt8}}
     isnothing(record) && return codeless_record()
-    calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
+    calls = StoredCalls([
+        (key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for
+        (key, fact) in record.calls
+    ])
     return Cache.framed((with_calls(record, UnitCalls()), calls), frame, owned)
 end
 
@@ -280,21 +366,45 @@ end
 Unit record that method store entry keeps in `bytes` (`record_bytes`), spans back at `frame`; `lookup` finds its
 callees. `nothing` for unit without code. Entry without record throws: `effects` run infers such unit instead.
 """
-function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
-    isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame, lookup.roots)
+function unit_record!(
+    bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame
+)::Union{Nothing,UnitVerdict}
+    isempty(bytes) && throw(
+        ArgumentError(
+            "method store entry keeps no effects record; effects run must infer its unit",
+        ),
+    )
+    stored = deserialized(
+        Union{Nothing,Tuple{UnitVerdict,StoredCalls}}, IOBuffer(bytes), frame, lookup.roots
+    )
     isnothing(stored) && return nothing
     record, calls = stored
-    return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))
+    return with_calls(
+        record,
+        UnitCalls([
+            key => with_callee(fact, loaded_callee!(callee, lookup)) for
+            (key, fact, callee) in calls
+        ]),
+    )
 end
 
 """
 Effects record of each unit in inference order, with its method: typed unit takes its record in `fresh`, stored unit
 (`Units.stored`) its record in `stored`. Order keeps first cause per access (`worst`), as run that infers all.
 """
-function ordered_records(units::Units, fresh::AbstractVector{Union{Nothing, T}}, stored::AbstractVector{Union{Nothing, T}})::Vector{Pair{Method, Union{Nothing, T}}} where {T}
-    positions = [[(index, 0) for index in eachindex(units.typed)]; [(unit.position, 1) for unit in units.stored]]
-    methods = Method[[typed.site.method for typed in units.typed]; [unit.site.method for unit in units.stored]]
-    records = Union{Nothing, T}[fresh; stored]
+function ordered_records(
+    units::Units,
+    fresh::AbstractVector{Union{Nothing,T}},
+    stored::AbstractVector{Union{Nothing,T}},
+)::Vector{Pair{Method,Union{Nothing,T}}} where {T}
+    positions = [
+        [(index, 0) for index in eachindex(units.typed)];
+        [(unit.position, 1) for unit in units.stored]
+    ]
+    methods = Method[
+        [typed.site.method for typed in units.typed];
+        [unit.site.method for unit in units.stored]
+    ]
+    records = Union{Nothing,T}[fresh; stored]
     return [methods[index] => records[index] for index in sortperm(positions)]
 end

@@ -12,14 +12,16 @@ function root_alternatives(node::JS.TreeNode)::Vector{Any}
 end
 
 """Kinds of leaves that write name: identifier and macro names."""
-const NAME_LEAVES = (JS.K"Identifier", JS.K"MacroName", JS.K"StringMacroName", JS.K"CmdMacroName")
+const NAME_LEAVES = (
+    JS.K"Identifier", JS.K"MacroName", JS.K"StringMacroName", JS.K"CmdMacroName"
+)
 
 """
 Last name `node` writes, through module path, parameters and `var"…"`: `:now` for `now`, `Dates.now` and `var"now"`,
 `Symbol("@spawn")` for `Threads.@spawn`, `:Vector` for `Vector{Int}`. `nothing` for computed name, pattern variable and
 leaf `.`.
 """
-function final_name(node::JS.TreeNode)::Union{Nothing, Symbol}
+function final_name(node::JS.TreeNode)::Union{Nothing,Symbol}
     kind = JS.kind(node)
     kind in NAME_LEAVES && return node.val::Symbol
     # Leaf `.` of relative import path (`using ..Facts`) writes no name.
@@ -32,9 +34,11 @@ Name that indexes `node` as pattern root: `final_name` of callee for call, of ma
 for `ref`, of field for `.`; `nothing` for other kinds. Pattern and code that it matches give same name. Kinds
 compare as `Kind`: matcher computes head of each candidate node, and `kind_name` allocates.
 """
-function root_head(node::JS.TreeNode)::Union{Nothing, Symbol}
+function root_head(node::JS.TreeNode)::Union{Nothing,Symbol}
     kind = JS.kind(node)
     kind == JS.K"." && return final_name(node)
     kind in (JS.K"call", JS.K"macrocall", JS.K"ref") || return nothing
-    return final_name(JS.children(node)[kind == JS.K"call" && JS.is_infix_op_call(node) ? 2 : 1])
+    return final_name(
+        JS.children(node)[kind == JS.K"call" && JS.is_infix_op_call(node) ? 2 : 1]
+    )
 end

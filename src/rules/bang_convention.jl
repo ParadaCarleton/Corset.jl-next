@@ -58,7 +58,7 @@ const STATE_KINDS = (EffectKind.memory, EffectKind.task_local)
 const HINTS = (:sizehint!,)
 
 """Function `method` adds to: singleton function instance, or `nothing` for constructor or callable object."""
-function method_function(method::Method)::Union{Nothing, Function}
+function method_function(method::Method)::Union{Nothing,Function}
     type = tuple_parameters(method.sig)[1]
     (type isa DataType && isdefined(type, :instance)) || return nothing
     callee = type.instance
@@ -66,10 +66,14 @@ function method_function(method::Method)::Union{Nothing, Function}
 end
 
 """Globals whose state package method result holds (`aliases`): caller gets reference to it."""
-returned_globals(effects::EffectsFacts)::Set{GlobalRef} = Set{GlobalRef}(ref for method in effects.methods for ref in map(root_global, method.aliases) if !isnothing(ref))
+returned_globals(effects::EffectsFacts)::Set{GlobalRef} = Set{GlobalRef}(
+    ref for method in effects.methods for
+    ref in map(root_global, method.aliases) if !isnothing(ref)
+)
 
 """Object that global `ref` holds now; `nothing` when unassigned."""
-held_object(ref::GlobalRef)::Union{Nothing, Some{Any}} = isdefinedglobal(ref.mod, ref.name) ? Some{Any}(getglobal(ref.mod, ref.name)) : nothing
+held_object(ref::GlobalRef)::Union{Nothing,Some{Any}} =
+    isdefinedglobal(ref.mod, ref.name) ? Some{Any}(getglobal(ref.mod, ref.name)) : nothing
 
 """
 Whether write to `place` of global `ref` assigns binding itself: place has no steps, and binding type is bits type, so
@@ -78,7 +82,9 @@ contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
     steps = place_steps(place)
-    return !isnothing(steps) && isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+    return !isnothing(steps) &&
+           isempty(steps) &&
+           isbitstype(Core.get_binding_type(ref.mod, ref.name))
 end
 
 """
@@ -92,12 +98,21 @@ function exposed(ref::GlobalRef, place::Place.Type, returned::AbstractSet{Global
     ref in returned && return true
     !isempty(returned) && !isconst(ref.mod, ref.name) && return true
     held = held_object(ref)
-    same(other::GlobalRef)::Bool = (object = held_object(other); !isnothing(held) && !isnothing(object) && something(object) === something(held))
-    return any(other -> (!isconst(other.mod, other.name) && same_package(other.mod, ref)) || same(other), returned)
+    same(other::GlobalRef)::Bool = (
+        object=held_object(other);
+        !isnothing(held) && !isnothing(object) && something(object) === something(held)
+    )
+    return any(
+        other ->
+            (!isconst(other.mod, other.name) && same_package(other.mod, ref)) ||
+            same(other),
+        returned,
+    )
 end
 
 """Whether module `owner` belongs to package of global `ref`: same root module."""
-same_package(owner::Module, ref::GlobalRef)::Bool = Base.moduleroot(owner) === Base.moduleroot(ref.mod)
+same_package(owner::Module, ref::GlobalRef)::Bool =
+    Base.moduleroot(owner) === Base.moduleroot(ref.mod)
 
 """
 Whether code of package of `ref` makes write `access` of `method`: method belongs there, or call at write reaches methods
@@ -106,7 +121,8 @@ Dependency `!` function promises visible write, so its caller needs `!` too.
 """
 function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
     same_package(method.site.method.module, ref) && return true
-    hidden(callee::Method)::Bool = same_package(callee.module, ref) && !endswith(string(callee.name), '!')
+    hidden(callee::Method)::Bool =
+        same_package(callee.module, ref) && !endswith(string(callee.name), '!')
     function hidden_call(call::CallFact)::Bool
         call.span == access.cause || return false
         callees = callee_methods(call.callee)
@@ -119,10 +135,14 @@ end
 Whether `access` of `method` writes private state: global of any module, not public, whose state no package result
 holds, that code of its package writes (`own_write`).
 """
-function private_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
+function private_write(
+    method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}
+)::Bool
     ref = root_global(access.place)
     isnothing(ref) && return false
-    return !Base.ispublic(ref.mod, ref.name) && !exposed(ref, access.place, returned) && own_write(method, access, ref)
+    return !Base.ispublic(ref.mod, ref.name) &&
+           !exposed(ref, access.place, returned) &&
+           own_write(method, access, ref)
 end
 
 """
@@ -130,12 +150,16 @@ Whether `access` of `method` writes array of scratch field (`lifecycle.md`, Fiel
 field steps through declared concrete field types. Write to array object writes its elements. Each package reader
 refills that array first.
 """
-function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey})::Bool
+function scratch_write(
+    method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey}
+)::Bool
     steps = place_steps(access.place)
     (isnothing(steps) || isempty(steps)) && return false
     # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
     arguments = length(tuple_parameters(method.site.method.sig)) - 1
-    position = findfirst(position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments)
+    position = findfirst(
+        position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments
+    )
     isnothing(position) && return false
     type = argument_type(method.site.method, something(position))
     key = nothing
@@ -159,10 +183,16 @@ end
 Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private
 state, not scratch field write.
 """
-function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}, scratch::AbstractSet{FieldKey})::Bool
+function state_write(
+    method::MethodEffects,
+    access::Access,
+    returned::AbstractSet{GlobalRef},
+    scratch::AbstractSet{FieldKey},
+)::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
-    return !private_write(method, access, returned) && !scratch_write(method, access, scratch)
+    return !private_write(method, access, returned) &&
+           !scratch_write(method, access, scratch)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""
@@ -172,31 +202,59 @@ iteration_state(access::Access)::Bool = place_root(access.place) == Root.Paramet
 function trusted_write(method::MethodEffects, access::Access)::Bool
     method.name_writes || return false
     position = subject_position(method.site.method)
-    return !isnothing(position) && place_root(access.place) == Root.Parameter(something(position) + 1)
+    return !isnothing(position) &&
+           place_root(access.place) == Root.Parameter(something(position) + 1)
 end
 
 """Fix for method of `callee`: rename for package function, manual change of method for function of other module."""
-function rename_fix(callee::Function, modules::AbstractVector{Module}, own::String, other::String)::Fix
+function rename_fix(
+    callee::Function, modules::AbstractVector{Module}, own::String, other::String
+)::Fix
     return manual_fix(parentmodule(callee) in modules ? own : other)
 end
 
 """`missing` finding for `method` of `callee` with first definite state write `access`."""
-function missing_finding(method::MethodEffects, callee::Function, access::Access, modules::AbstractVector{Module})::Finding
-    name, text = string(nameof(callee)::Symbol), place_text(method.site.method, access.place)
+function missing_finding(
+    method::MethodEffects, callee::Function, access::Access, modules::AbstractVector{Module}
+)::Finding
+    name, text = string(nameof(callee)::Symbol),
+    place_text(method.site.method, access.place)
     return Finding(
-        NAME, :missing, Confidence.definite, "method of `$name` writes `$text`, but name has no `!`", Label(name_span(method.site), "name has no `!`"),
-        [Label(access.cause, "writes `$text`")], "caller reads name without `!` as promise that call changes nothing it can see",
-        rename_fix(callee, modules, "rename `$name` to `$(name)!`, with call sites", "copy argument before write, or move write to `!` function"),
+        NAME,
+        :missing,
+        Confidence.definite,
+        "method of `$name` writes `$text`, but name has no `!`",
+        Label(name_span(method.site), "name has no `!`"),
+        [Label(access.cause, "writes `$text`")],
+        "caller reads name without `!` as promise that call changes nothing it can see",
+        rename_fix(
+            callee,
+            modules,
+            "rename `$name` to `$(name)!`, with call sites",
+            "copy argument before write, or move write to `!` function",
+        ),
     )
 end
 
 """`spurious` finding for `method` of `!` function `callee` that writes nothing and returns new value."""
-function spurious_finding(method::MethodEffects, callee::Function, modules::AbstractVector{Module})::Finding
+function spurious_finding(
+    method::MethodEffects, callee::Function, modules::AbstractVector{Module}
+)::Finding
     name = string(nameof(callee)::Symbol)
     return Finding(
-        NAME, :spurious, Confidence.definite, "method of `$name` writes nothing, but name ends in `!`", Label(name_span(method.site), "`!` promises write"),
-        [Label(method.site.span, "compiler proves no write; result is new value")], "caller trusts `!` and drops result, which holds new state",
-        rename_fix(callee, modules, "rename `$name` to `$(chop(name))`, with call sites", "write argument that `$name` promises to change"),
+        NAME,
+        :spurious,
+        Confidence.definite,
+        "method of `$name` writes nothing, but name ends in `!`",
+        Label(name_span(method.site), "`!` promises write"),
+        [Label(method.site.span, "compiler proves no write; result is new value")],
+        "caller trusts `!` and drops result, which holds new state",
+        rename_fix(
+            callee,
+            modules,
+            "rename `$name` to `$(chop(name))`, with call sites",
+            "write argument that `$name` promises to change",
+        ),
     )
 end
 
@@ -212,14 +270,23 @@ function findings(facts::FactSet)::Vector{Finding}
         (startswith(name, '#') || startswith(name, '@') || name == "__init__") && continue
         if method.name_writes && endswith(name, "!")
             (endswith(name, "!!") || nameof(callee) in HINTS) && continue
-            method.effect_free && isempty(method.writes) && method.new_result && push!(found, spurious_finding(method, callee, modules))
+            method.effect_free &&
+                isempty(method.writes) &&
+                method.new_result &&
+                push!(found, spurious_finding(method, callee, modules))
         else
             # Flag, not `callee`: closure over function value compiles once per function.
             iterating = callee === iterate
             # Base names higher-order functions without `!` (`map`, `foreach`): callable argument owns its writes.
-            kept = [access for access in method.writes if !access.callback && state_write(method, access, returned, scratch) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
-            writes = sort(kept; by = access -> access.cause.first_byte)
-            isempty(writes) || push!(found, missing_finding(method, callee, first(writes), modules))
+            kept = [
+                access for access in method.writes if !access.callback &&
+                    state_write(method, access, returned, scratch) &&
+                    !trusted_write(method, access) &&
+                    !(iterating && iteration_state(access))
+            ]
+            writes = sort(kept; by=access -> access.cause.first_byte)
+            isempty(writes) ||
+                push!(found, missing_finding(method, callee, first(writes), modules))
         end
     end
     return found

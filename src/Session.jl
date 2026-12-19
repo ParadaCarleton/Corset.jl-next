@@ -18,14 +18,20 @@ using ..CLI: CLI
 Whether Julia options change optimized code of files under `root`: coverage mode `coverage` or allocation mode `malloc`
 (0 off, 1 user code, 2 all code, 3 code under `tracked` path). Path test is prefix test, as Julia's.
 """
-tracking(coverage::Integer, malloc::Integer, tracked::String, root::String)::Bool =
-    any(mode -> mode in (1, 2) || (mode == 3 && (startswith(root, tracked) || startswith(tracked, root))), (coverage, malloc))
+tracking(coverage::Integer, malloc::Integer, tracked::String, root::String)::Bool = any(
+    mode ->
+        mode in (1, 2) ||
+        (mode == 3 && (startswith(root, tracked) || startswith(tracked, root))),
+    (coverage, malloc),
+)
 
 """Path that coverage and allocation mode 3 track in this process; empty when none. Julia keeps option text for process life."""
-tracked_path()::String = (path = Base.JLOptions().tracked_path; path == C_NULL ? "" : unsafe_string(path))
+tracked_path()::String =
+    (path=Base.JLOptions().tracked_path; path == C_NULL ? "" : unsafe_string(path))
 
 """Digest of analyzed files of `sources`, paths and text: name of one source revision."""
-revision(sources::Sources)::String = bytes2hex(sha256(join(file.path * "\0" * file.text * "\0" for file in sources.files)))[1:16]
+revision(sources::Sources)::String =
+    bytes2hex(sha256(join(file.path * "\0" * file.text * "\0" for file in sources.files)))[1:16]
 
 """
 Cache directory of in-process checks. Session definitions can shape its entries, so `corset check` keeps its own
@@ -44,7 +50,10 @@ Note on crash of earlier session that unfinished `crash` records of journal `dir
 prints: crash of lone inference skips it; crash beside other inferences runs each alone.
 """
 function crash_note(crash::AbstractVector{Record}, directory::String)::String
-    what = last(crash).alone ? "crashed inferring $(last(crash).label); check skips it (blind spot)" : "crashed during $(length(crash)) inferences at once; check runs each alone"
+    what =
+        last(crash).alone ?
+        "crashed inferring $(last(crash).label); check skips it (blind spot)" :
+        "crashed during $(length(crash)) inferences at once; check runs each alone"
     return "corset: earlier session $what. Delete $directory to retry. Report: $(log_file(directory))"
 end
 
@@ -58,28 +67,43 @@ session loaded before edits, or changed at REPL prompt, loads as copy of its cur
 Crash journal outlives session: after Julia abort in inference, later checks skip crashed method until edit to analyzed
 file. Check keeps own cache (`session_cache`).
 """
-function check(path::AbstractString; flags::Flags = Flags(), cache::Union{Nothing, String} = session_cache(), timings::Bool = false)::Report
+function check(
+    path::AbstractString;
+    flags::Flags=Flags(),
+    cache::Union{Nothing,String}=session_cache(),
+    timings::Bool=false,
+)::Report
     real = realpath(path)
-    tracking(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log, tracked_path(), real) &&
-        error("coverage or allocation tracking changes code of $real; run `corset check` in shell")
-    crashes, prefix = get_scratch!(Base.moduleroot(@__MODULE__), "crashes"), journal_prefix(real)
+    tracking(
+        Base.JLOptions().code_coverage, Base.JLOptions().malloc_log, tracked_path(), real
+    ) && error(
+        "coverage or allocation tracking changes code of $real; run `corset check` in shell",
+    )
+    crashes, prefix = get_scratch!(Base.moduleroot(@__MODULE__), "crashes"),
+    journal_prefix(real)
     found = Engine.inputs(real, flags)
     name = prefix * revision(last(found))
     # Journal of earlier revision names crash in code that edit replaced.
-    foreach(old -> rm(joinpath(crashes, old); recursive = true), filter(old -> startswith(old, prefix) && old != name, readdir(crashes)))
+    foreach(
+        old -> rm(joinpath(crashes, old); recursive=true),
+        filter(old -> startswith(old, prefix) && old != name, readdir(crashes)),
+    )
     journal = mkpath(joinpath(crashes, name))
     crash = unfinished(records(journal))
     isempty(crash) || println(stderr, crash_note(crash, journal))
     note = timings ? metrics_note(current_task()) : nothing
     isnothing(note) || println(stderr, note)
-    report = Engine.report(Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...)
+    report = Engine.report(
+        Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...
+    )
     # Journal that holds no crash serves no later run.
-    isempty(unfinished(records(journal))) && rm(journal; recursive = true)
+    isempty(unfinished(records(journal))) && rm(journal; recursive=true)
     foreach(warning -> println(stderr, warning), CLI.warnings(report))
     return report
 end
 
 """Text of `report` as `corset check` prints it."""
-Base.show(io::IO, ::MIME"text/plain", report::Report)::Nothing = CLI.write_report(io, report, "text")
+Base.show(io::IO, ::MIME"text/plain", report::Report)::Nothing =
+    CLI.write_report(io, report, "text")
 
 end

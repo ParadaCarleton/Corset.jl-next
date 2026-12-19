@@ -44,22 +44,32 @@ const MIN_PREFIX_FIELDS = 3
 function findings(facts::FactSet)::Vector{Finding}
     found = Finding[]
     for file in facts.files, definition in forms(file, "struct")
-        groups = Dict{String, Vector{Any}}()
+        groups = Dict{String,Vector{Any}}()
         for node in struct_fields(definition)
             name = identifier_name(node)
             occursin('_', name) || continue
             push!(get!(() -> Any[], groups, first(split(name, '_'))), node)
         end
-        for (prefix, nodes) in sort!(collect(groups); by = first)
+        for (prefix, nodes) in sort!(collect(groups); by=first)
             length(nodes) >= MIN_PREFIX_FIELDS || continue
             push!(
-                found, finding(
-                    NAME, file, nodes[1]; kind = :shared_prefix, confidence = Confidence.definite,
-                    message = "$(length(nodes)) fields of `$(source(file, definition_name(definition)))` share prefix `$(prefix)_`",
-                    label = "first `$(prefix)_` field", why = "shared prefix names hidden struct; grouping it lets code pass it as one value",
-                    fix = manual_fix("move `$(prefix)_*` fields into struct, then use `$prefix.field`"),
-                    causes = [Label(span(file, node), "same prefix") for node in nodes[2:end]],
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    nodes[1];
+                    kind=:shared_prefix,
+                    confidence=Confidence.definite,
+                    message="$(length(nodes)) fields of `$(source(file, definition_name(definition)))` share prefix `$(prefix)_`",
+                    label="first `$(prefix)_` field",
+                    why="shared prefix names hidden struct; grouping it lets code pass it as one value",
+                    fix=manual_fix(
+                        "move `$(prefix)_*` fields into struct, then use `$prefix.field`"
+                    ),
+                    causes=[
+                        Label(span(file, node), "same prefix") for node in nodes[2:end]
+                    ],
+                ),
             )
         end
     end

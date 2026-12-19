@@ -37,8 +37,10 @@ const NAME = Symbol("untested-extension")
 
 """Where to list `names` so tests install them, for package whose tests list dependencies as `test_deps` says."""
 function test_fix(test_deps::TestDeps.T, names::String)::Fix
-    test_deps == TestDeps.target && return manual_fix("add $names to `[targets].test` in Project.toml")
-    test_deps == TestDeps.project && return manual_fix("add $names to `[deps]` of test/Project.toml")
+    test_deps == TestDeps.target &&
+        return manual_fix("add $names to `[targets].test` in Project.toml")
+    test_deps == TestDeps.project &&
+        return manual_fix("add $names to `[deps]` of test/Project.toml")
     return manual_fix("add test/Project.toml with $names in `[deps]`")
 end
 
@@ -46,7 +48,9 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     project = facts.project
     isnothing(project) && return Finding[]
-    installed = Set([project.deps; project.tests; something(project.test_loads, Base.PkgId[])])
+    installed = Set(
+        [project.deps; project.tests; something(project.test_loads, Base.PkgId[])]
+    )
     by_path = Dict(file.path => file for file in facts.files)
     found = Finding[]
     for extension in project.extensions
@@ -56,12 +60,20 @@ function findings(facts::FactSet)::Vector{Finding}
         names = join(("`$(trigger.name)`" for trigger in absent), ", ", " and ")
         triggers = length(absent) == 1 ? "trigger" : "triggers"
         modules = forms(file, "module")
-        primary = isempty(modules) ? Span(file.path, 1, 1, Precision.line) : span(file, children_of(first(modules))[1])
+        primary =
+            isempty(modules) ? Span(file.path, 1, 1, Precision.line) :
+            span(file, children_of(first(modules))[1])
         push!(
-            found, Finding(
-                NAME, :untested_extension, Confidence.definite, "test dependencies lack $names, $triggers of extension `$(extension.name)`",
-                Label(primary, "tests skip this extension"), Label[],
-                "extension loads only after every trigger loads, so tests skip its code", test_fix(project.test_deps, names),
+            found,
+            Finding(
+                NAME,
+                :untested_extension,
+                Confidence.definite,
+                "test dependencies lack $names, $triggers of extension `$(extension.name)`",
+                Label(primary, "tests skip this extension"),
+                Label[],
+                "extension loads only after every trigger loads, so tests skip its code",
+                test_fix(project.test_deps, names),
             ),
         )
     end

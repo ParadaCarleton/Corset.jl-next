@@ -40,14 +40,19 @@ const NAME = :annotation
 function untyped(node::SyntaxNode)::Vector{SyntaxNode}
     kind = kind_name(node)
     # Keyword splat cannot carry type: `f(; options::Any...)` is syntax error.
-    kind == "parameters" && return reduce(vcat, (untyped(child) for child in children_of(node) if kind_name(child) != "..."); init = SyntaxNode[])
+    kind == "parameters" && return reduce(
+        vcat,
+        (untyped(child) for child in children_of(node) if kind_name(child) != "...");
+        init=SyntaxNode[],
+    )
     kind in ("=", "kw", "...") && return untyped(children_of(node)[1])
     kind == "Identifier" && return identifier_name(node) == "_" ? SyntaxNode[] : [node]
     return kind == "tuple" ? [node] : SyntaxNode[]
 end
 
 """Whether `definition` sits inside function body, so it is closure."""
-is_local(definition::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
+is_local(definition::SyntaxNode)::Bool =
+    any(ancestor -> kind_name(ancestor) in ("function", "->", "do"), ancestors(definition))
 
 """Fix when guess (`AnnotationGuess`) covers none of `causes`: reader knows intended types."""
 const MANUAL = "annotate with intended abstract types; `::Any` accepts anything on purpose"
@@ -56,37 +61,65 @@ const MANUAL = "annotate with intended abstract types; `::Any` accepts anything 
 Fix of finding with `causes` from inference `guesses` by cause span: edits of guessed causes at tier of least safe
 guess, and types each guess saw; `manual` when no cause has guess.
 """
-function annotation_fix(causes::AbstractVector{Label}, guesses::AbstractDict{Span, AnnotationGuess})::Fix
-    chosen = AnnotationGuess[guesses[label.span] for label in causes if haskey(guesses, label.span)]
+function annotation_fix(
+    causes::AbstractVector{Label}, guesses::AbstractDict{Span,AnnotationGuess}
+)::Fix
+    chosen = AnnotationGuess[
+        guesses[label.span] for label in causes if haskey(guesses, label.span)
+    ]
     isempty(chosen) && return manual_fix(MANUAL)
-    written = join(("`$(guess.edit.replacement)` (seen: $(join(("`$type`" for type in guess.evidence), ", ")))" for guess in chosen), ", ")
+    written = join(
+        (
+            "`$(guess.edit.replacement)` (seen: $(join(("`$type`" for type in guess.evidence), ", ")))"
+            for guess in chosen
+        ),
+        ", ",
+    )
     rest = length(chosen) < length(causes) ? "; annotate rest by hand" : ""
-    return Fix("annotate with inferred types: $written$rest", [guess.edit for guess in chosen], maximum(guess.tier for guess in chosen))
+    return Fix(
+        "annotate with inferred types: $written$rest",
+        [guess.edit for guess in chosen],
+        maximum(guess.tier for guess in chosen),
+    )
 end
 
 """Findings for named methods with untyped arguments or no result type; fix uses inference guesses when run has them."""
 function findings(facts::FactSet)::Vector{Finding}
-    guesses = Dict{Span, AnnotationGuess}(guess.cause => guess for guess in facts.inference.guesses)
+    guesses = Dict{Span,AnnotationGuess}(
+        guess.cause => guess for guess in facts.inference.guesses
+    )
     found = Finding[]
     for file in facts.files, definition in forms(file, "function")
         parts = signature(definition)
         (isnothing(parts) || is_local(definition)) && continue
-        causes = [Label(span(file, argument), "no type") for parameter in parts.arguments for argument in untyped(parameter)]
+        causes = [
+            Label(span(file, argument), "no type") for parameter in parts.arguments for
+            argument in untyped(parameter)
+        ]
         parts.typed || push!(causes, Label(span(file, parts.call), "no result type"))
         isempty(causes) && continue
         name = definition_name(definition)
         push!(
-            found, finding(
-                NAME, file, name; kind = :missing_type, confidence = Confidence.definite, causes,
-                message = "`$(source(file, name))` signature lacks types", label = "method defined here",
-                why = "reader must read body to learn what function accepts and returns",
-                fix = annotation_fix(causes, guesses),
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                name;
+                kind=:missing_type,
+                confidence=Confidence.definite,
+                causes,
+                message="`$(source(file, name))` signature lacks types",
+                label="method defined here",
+                why="reader must read body to learn what function accepts and returns",
+                fix=annotation_fix(causes, guesses),
+            ),
         )
     end
     return found
 end
 
-const ENTRY = RuleEntry(NAME, Group.readability, [71], Stage.syntax, Stage.inference, findings)
+const ENTRY = RuleEntry(
+    NAME, Group.readability, [71], Stage.syntax, Stage.inference, findings
+)
 
 end

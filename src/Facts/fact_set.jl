@@ -10,7 +10,7 @@ struct FactSet
     files::Vector{SyntaxFile}
     entries::Vector{String}
     bans::Vector{Ban}
-    project::Union{Nothing, ProjectFacts}
+    project::Union{Nothing,ProjectFacts}
     stages::Set{Stage.T}
     package::PackageFacts
     inference::InferenceFacts
@@ -18,15 +18,40 @@ struct FactSet
     lifecycle::LifecycleFacts
     external::ExternalFacts
     function FactSet(
-            files::AbstractVector{SyntaxFile}, entries::AbstractVector{String}, bans::AbstractVector{Ban},
-            project::Union{Nothing, ProjectFacts}, package::Union{Nothing, PackageFacts}, inference::Union{Nothing, InferenceFacts},
-            effects::Union{Nothing, EffectsFacts}, lifecycle::Union{Nothing, LifecycleFacts}, external::Union{Nothing, ExternalFacts},
-        )::FactSet
-        ran = (Stage.package => package, Stage.inference => inference, Stage.effects => effects, Stage.lifecycle => lifecycle, Stage.external => external)
+        files::AbstractVector{SyntaxFile},
+        entries::AbstractVector{String},
+        bans::AbstractVector{Ban},
+        project::Union{Nothing,ProjectFacts},
+        package::Union{Nothing,PackageFacts},
+        inference::Union{Nothing,InferenceFacts},
+        effects::Union{Nothing,EffectsFacts},
+        lifecycle::Union{Nothing,LifecycleFacts},
+        external::Union{Nothing,ExternalFacts},
+    )::FactSet
+        ran = (
+            Stage.package => package,
+            Stage.inference => inference,
+            Stage.effects => effects,
+            Stage.lifecycle => lifecycle,
+            Stage.external => external,
+        )
         return new(
-            files, entries, bans, project, Set(Stage.T[Stage.syntax; Stage.scope; Stage.T[stage for (stage, found) in ran if !isnothing(found)]]),
-            @something(package, PackageFacts()), @something(inference, InferenceFacts()), @something(effects, EffectsFacts()),
-            @something(lifecycle, LifecycleFacts()), @something(external, ExternalFacts()),
+            files,
+            entries,
+            bans,
+            project,
+            Set(
+                Stage.T[
+                    Stage.syntax;
+                    Stage.scope;
+                    Stage.T[stage for (stage, found) in ran if !isnothing(found)]
+                ],
+            ),
+            @something(package, PackageFacts()),
+            @something(inference, InferenceFacts()),
+            @something(effects, EffectsFacts()),
+            @something(lifecycle, LifecycleFacts()),
+            @something(external, ExternalFacts()),
         )
     end
 end

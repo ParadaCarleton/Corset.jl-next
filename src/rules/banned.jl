@@ -33,16 +33,25 @@ const NAME = :banned
 """Nodes of `file` that `ban` matches: pattern matches, or bound names regex matches whole."""
 function matched(file::SyntaxFile, ban::Ban)::Vector{SyntaxNode}
     ban.target isa Regex || return [match.node for match in matches(file, ban.target)]
-    return [site.name for site in file.bindings if occursin(ban.target, identifier_name(site.name))]
+    return [
+        site.name for
+        site in file.bindings if occursin(ban.target, identifier_name(site.name))
+    ]
 end
 
 """Findings for code that matches project bans."""
 function findings(facts::FactSet)::Vector{Finding}
     return [
         finding(
-            NAME, file, node; kind = ban.target isa Regex ? :name : :pattern, confidence = Confidence.definite,
-            message = "`$(source(file, node))` matches project ban `$(ban.text)`", label = "banned by project",
-            why = ban.reason, fix = manual_fix("rewrite as ban reason asks"),
+            NAME,
+            file,
+            node;
+            kind=ban.target isa Regex ? :name : :pattern,
+            confidence=Confidence.definite,
+            message="`$(source(file, node))` matches project ban `$(ban.text)`",
+            label="banned by project",
+            why=ban.reason,
+            fix=manual_fix("rewrite as ban reason asks"),
         ) for ban in facts.bans for file in facts.files for node in matched(file, ban)
     ]
 end

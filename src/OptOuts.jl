@@ -30,12 +30,15 @@ between. Corset reads no such comment, so its finding still reports.
 const LEGACY = r"^#\s*lint:\s*(?:[a-z0-9]+(?:-[a-z0-9]+)*?(?:-(?<form>file|begin|end))?(?![\w-]))?"
 
 """Replacement for each old form: same scope in `# corset:` grammar."""
-const LEGACY_FIX = let block = "put lines in one statement (`begin` block) and write `# corset: allow <rule> -- <reason>` above it"
-    Dict(
-        "line" => "write `# corset: allow <rule> -- <reason>` after code on that line",
-        "file" => "write `# corset: allow-file <rule> -- <reason>` above first code", "begin" => block, "end" => block,
-    )
-end
+const LEGACY_FIX =
+    let block = "put lines in one statement (`begin` block) and write `# corset: allow <rule> -- <reason>` above it"
+        Dict(
+            "line" => "write `# corset: allow <rule> -- <reason>` after code on that line",
+            "file" => "write `# corset: allow-file <rule> -- <reason>` above first code",
+            "begin" => block,
+            "end" => block,
+        )
+    end
 
 """Opt-out grammar: form, comma-separated rule names, optional `--` reason."""
 const GRAMMAR = r"^#\s*corset:\s*(?<form>allow-file|allow)\s+(?<rules>[a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*(?:--(?<reason>.*))?$"
@@ -48,9 +51,22 @@ struct OptOut
 end
 
 """Problem finding at comment `bytes` of `file`."""
-problem(file::SyntaxFile, bytes::UnitRange{<:Integer}, kind::Symbol, message::String, why::String, fix::String)::Finding = Finding(
-    NAME, kind, Confidence.definite, message, Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
-    Label[], why, Facts.manual_fix(fix),
+problem(
+    file::SyntaxFile,
+    bytes::UnitRange{<:Integer},
+    kind::Symbol,
+    message::String,
+    why::String,
+    fix::String,
+)::Finding = Finding(
+    NAME,
+    kind,
+    Confidence.definite,
+    message,
+    Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
+    Label[],
+    why,
+    Facts.manual_fix(fix),
 )
 
 """Byte layout of `file`, built once per file so each lookup stays cheap."""
@@ -59,13 +75,13 @@ struct Layout
     "Bytes holding code: anything besides whitespace and comments."
     code::BitVector
     "Last byte of outermost node starting at each byte; `toplevel` excluded."
-    stops::Dict{Int, Int}
+    stops::Dict{Int,Int}
 end
 
 function Layout(file::SyntaxFile)::Layout
     code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(file.text))
     foreach(comment -> code[comment] .= false, file.comments)
-    stops = Dict{Int, Int}()
+    stops = Dict{Int,Int}()
     for node in Facts.all_nodes(file)
         Facts.kind_name(node) == "toplevel" && continue
         bytes = Facts.trimmed_bytes(file.text, node)
@@ -75,12 +91,15 @@ function Layout(file::SyntaxFile)::Layout
 end
 
 """Whether bytes `range` hold code."""
-holds_code(layout::Layout, range::UnitRange{<:Integer})::Bool = any(view(layout.code, range))
+holds_code(layout::Layout, range::UnitRange{<:Integer})::Bool =
+    any(view(layout.code, range))
 
 """Bytes of line holding byte `index`, newline excluded."""
 function line_bytes(text::String, index::Integer)::UnitRange{Int}
     start = something(findprev(==(UInt8('\n')), codeunits(text), index), 0) + 1
-    stop = something(findnext(==(UInt8('\n')), codeunits(text), index), ncodeunits(text) + 1) - 1
+    stop =
+        something(findnext(==(UInt8('\n')), codeunits(text), index), ncodeunits(text) + 1) -
+        1
     return start:stop
 end
 
@@ -92,38 +111,65 @@ function next_statement(layout::Layout, index::Integer)::UnitRange{Int}
 end
 
 """Opt-out in comment `bytes` of layout's file, problem finding, or `nothing` when comment does not address Corset."""
-function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::AbstractSet{Symbol})::Union{OptOut, Finding, Nothing}
+function read_comment(
+    layout::Layout, bytes::UnitRange{<:Integer}, known::AbstractSet{Symbol}
+)::Union{OptOut,Finding,Nothing}
     file = layout.file
     text = String(codeunits(file.text)[bytes])
     legacy = match(LEGACY, text)
     isnothing(legacy) || return problem(
-        file, bytes, :legacy, "old `# lint:` opt-out form", "Corset reads no `# lint:` comment, so finding it names still reports",
+        file,
+        bytes,
+        :legacy,
+        "old `# lint:` opt-out form",
+        "Corset reads no `# lint:` comment, so finding it names still reports",
         LEGACY_FIX[something(legacy[:form], "line")],
     )
     occursin(ADDRESSED, text) || return nothing
     # Same placement test as `Facts.private_starts`, so accepted marker always marks.
-    occursin(Facts.PRIVATE, text) && return Facts.own_line(file, bytes) ? nothing : problem(
-            file, bytes, :late_private, "`private` after code", "`private` marks next statement, so it needs own line",
-            "move comment to own line above definition",
-        )
+    occursin(Facts.PRIVATE, text) && return Facts.own_line(file, bytes) ? nothing :
+           problem(
+        file,
+        bytes,
+        :late_private,
+        "`private` after code",
+        "`private` marks next statement, so it needs own line",
+        "move comment to own line above definition",
+    )
     parsed = match(GRAMMAR, text)
     isnothing(parsed) && return problem(
-        file, bytes, :malformed, "malformed opt-out comment", "Corset cannot tell which rule comment allows",
+        file,
+        bytes,
+        :malformed,
+        "malformed opt-out comment",
+        "Corset cannot tell which rule comment allows",
         "write `# corset: allow <rule> -- <reason>`",
     )
     isempty(strip(something(parsed[:reason], ""))) && return problem(
-        file, bytes, :no_reason, "opt-out gives no reason", "reason tells later readers why finding does not apply",
+        file,
+        bytes,
+        :no_reason,
+        "opt-out gives no reason",
+        "reason tells later readers why finding does not apply",
         "add reason after `--`",
     )
     rules = Symbol.(split(parsed[:rules], r"\s*,\s*"))
     unknown = filter(∉(known), rules)
     isempty(unknown) || return problem(
-        file, bytes, :unknown_rule, "opt-out names no rule: `$(join(unknown, "`, `"))`", "misspelled rule name suppresses nothing",
+        file,
+        bytes,
+        :unknown_rule,
+        "opt-out names no rule: `$(join(unknown, "`, `"))`",
+        "misspelled rule name suppresses nothing",
         "use rule name that `corset explain` lists",
     )
     if parsed[:form] == "allow-file"
         holds_code(layout, 1:(first(bytes) - 1)) && return problem(
-            file, bytes, :late_file, "`allow-file` after code", "file-wide opt-out must open file, so reader sees it first",
+            file,
+            bytes,
+            :late_file,
+            "`allow-file` after code",
+            "file-wide opt-out must open file, so reader sees it first",
             "move comment above first code line",
         )
         return OptOut(rules, bytes, 1:ncodeunits(file.text))
@@ -137,7 +183,12 @@ end
 Findings no opt-out covers, and problems: bad comments plus opt-out rules that suppressed nothing. `known` holds rule
 names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
 """
-function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
+function apply(
+    facts::FactSet,
+    findings::AbstractVector{Finding},
+    known::AbstractSet{Symbol},
+    checked::AbstractSet{Symbol},
+)::Tuple{Vector{Finding},Vector{Finding}}
     problems = Finding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files
@@ -148,10 +199,13 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
             read isa Finding && push!(problems, read)
         end
     end
-    kept, used = Finding[], Set{Tuple{String, UnitRange{Int}, Symbol}}()
+    kept, used = Finding[], Set{Tuple{String,UnitRange{Int},Symbol}}()
     for finding in findings
         span = finding.primary.span
-        cover = findfirst(optout -> finding.rule in optout.rules && span.first_byte in optout.scope, optouts[span.file])
+        cover = findfirst(
+            optout -> finding.rule in optout.rules && span.first_byte in optout.scope,
+            optouts[span.file],
+        )
         if isnothing(cover)
             push!(kept, finding)
         else
@@ -160,10 +214,15 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
     end
     for file in facts.files, optout in optouts[file.path], rule in optout.rules
         (rule in checked && !((file.path, optout.comment, rule) in used)) && push!(
-            problems, problem(
-                file, optout.comment, :unused, "opt-out for `$rule` suppresses nothing",
-                "stale opt-out would hide later findings of `$rule` here", "delete `$rule` from comment, or move comment to code it covers",
-            )
+            problems,
+            problem(
+                file,
+                optout.comment,
+                :unused,
+                "opt-out for `$rule` suppresses nothing",
+                "stale opt-out would hide later findings of `$rule` here",
+                "delete `$rule` from comment, or move comment to code it covers",
+            ),
         )
     end
     return kept, problems

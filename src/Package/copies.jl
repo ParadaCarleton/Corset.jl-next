@@ -18,12 +18,16 @@ end
 Source files of loaded package or extension `id` whose size or CRC-32c differ from its package image header: loaded
 methods keep code from before those edits. `nothing` when it loaded without image, so edits cannot show.
 """
-function changed_files(id::Base.PkgId)::Union{Nothing, Vector{String}}
+function changed_files(id::Base.PkgId)::Union{Nothing,Vector{String}}
     origin = get(Base.pkgorigins, id, nothing)
     (isnothing(origin) || isnothing(origin.cachepath)) && return nothing
     _, (_, sources, _) = Base.parse_cache_header(origin.cachepath)
-    edited(file::String, size::Integer, hash::UInt32)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
-    return [source.filename for source in sources if edited(source.filename, source.fsize, source.hash)]
+    edited(file::String, size::Integer, hash::UInt32)::Bool =
+        !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
+    return [
+        source.filename for
+        source in sources if edited(source.filename, source.fsize, source.hash)
+    ]
 end
 
 """
@@ -31,13 +35,16 @@ Whether `type` names type or function of `roots` anywhere: parameter, bound wher
 `Vararg` element, or value parameter (`Val{Package.Fast}`) by its type.
 """
 function mentions(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
-    type isa UnionAll && return mentions(type.var.lb, roots) || mentions(type.var.ub, roots) || mentions(type.body, roots)
+    type isa UnionAll && return mentions(type.var.lb, roots) ||
+           mentions(type.var.ub, roots) ||
+           mentions(type.body, roots)
     type isa Union && return mentions(type.a, roots) || mentions(type.b, roots)
     type isa Core.TypeofVararg && return isdefined(type, :T) && mentions(type.T, roots)
     type isa TypeVar && return false
     type isa Module && return Base.moduleroot(type) in roots
     type isa DataType || return mentions(typeof(type), roots)
-    return Base.moduleroot(type.name.module) in roots || any(parameter -> mentions(parameter, roots), type.parameters)
+    return Base.moduleroot(type.name.module) in roots ||
+           any(parameter -> mentions(parameter, roots), type.parameters)
 end
 
 """
@@ -50,7 +57,8 @@ function requires(@nospecialize(type::Any), roots::Base.IdSet{Module})::Bool
     type isa Union && return requires(type.a, roots) && requires(type.b, roots)
     (type isa Core.TypeofVararg || type isa TypeVar) && return false
     type isa DataType || return requires(typeof(type), roots)
-    return Base.moduleroot(type.name.module) in roots || any(parameter -> requires(parameter, roots), type.parameters)
+    return Base.moduleroot(type.name.module) in roots ||
+           any(parameter -> requires(parameter, roots), type.parameters)
 end
 
 """Methods that session defined at REPL in modules of `roots`, or with signature that names their types or functions."""
@@ -58,7 +66,9 @@ function repl_methods(roots::Base.IdSet{Module})::Vector{Method}
     found = Method[]
     Base.visit(Core.methodtable) do method
         # Module test first: file name string allocates, and table holds every method of session.
-        (Base.moduleroot(method.module) in roots || mentions(method.sig, roots)) && startswith(string(method.file), "REPL[") && push!(found, method)
+        (Base.moduleroot(method.module) in roots || mentions(method.sig, roots)) &&
+            startswith(string(method.file), "REPL[") &&
+            push!(found, method)
     end
     return found
 end
@@ -68,23 +78,37 @@ Whether package `root` of `project`, loaded before this run, can differ from its
 since load, load without image (edits cannot show), method defined at REPL, or extension whose triggers loaded
 (`spots` holds `nothing`) that Julia did not activate: it threw, or it is new since load.
 """
-function stale(project::ProjectFacts, root::Module, spots::AbstractVector{Union{Nothing, BlindSpot}})::Bool
-    extensions = [Base.get_extension(root, Symbol(extension.name)) for (extension, spot) in zip(project.extensions, spots) if isnothing(spot)]
+function stale(
+    project::ProjectFacts, root::Module, spots::AbstractVector{Union{Nothing,BlindSpot}}
+)::Bool
+    extensions = [
+        Base.get_extension(root, Symbol(extension.name)) for
+        (extension, spot) in zip(project.extensions, spots) if isnothing(spot)
+    ]
     any(isnothing, extensions) && return true
     modules = Module[root; extensions]
-    changed(mod::Module)::Bool = (files = changed_files(Base.PkgId(mod)); isnothing(files) || !isempty(files))
+    changed(mod::Module)::Bool =
+        (files=changed_files(Base.PkgId(mod)); isnothing(files) || !isempty(files))
     return any(changed, modules) || !isempty(repl_methods(Base.IdSet{Module}(modules)))
 end
 
 """Fresh root module for copy of package `id`: own parent, package UUID, absent from table of loaded packages."""
 function stand_in(id::Base.PkgId)::Module
     root = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), Symbol(id.name), C_NULL)
-    ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), root, convert(NTuple{2, UInt64}, id.uuid))
+    ccall(
+        :jl_set_module_uuid,
+        Cvoid,
+        (Any, NTuple{2,UInt64}),
+        root,
+        convert(NTuple{2,UInt64}, id.uuid),
+    )
     return root
 end
 
 """Error Julia throws when package entry defines no module of package `name`."""
-missing_module(name::Symbol)::ErrorException = ErrorException("package `$name` did not define the expected module `$name`, check for typos in package module name")
+missing_module(name::Symbol)::ErrorException = ErrorException(
+    "package `$name` did not define the expected module `$name`, check for typos in package module name",
+)
 
 """
 Evaluate `module` expression `form` into stand-in `root`: name must match, as Julia requires of package module.
@@ -104,15 +128,28 @@ function evaluate_module!(root::Module, form::Expr)::Nothing
 end
 
 """Spellings of `@doc` that docstring and macro call before `module` parse to."""
-const DOC_MACROS = (GlobalRef(Core, Symbol("@doc")), Symbol("@doc"), Expr(:., :Core, QuoteNode(Symbol("@doc"))), Expr(:., :Base, QuoteNode(Symbol("@doc"))))
+const DOC_MACROS = (
+    GlobalRef(Core, Symbol("@doc")),
+    Symbol("@doc"),
+    Expr(:., :Core, QuoteNode(Symbol("@doc"))),
+    Expr(:., :Base, QuoteNode(Symbol("@doc"))),
+)
 
 """
 `module` expression of documented module `form`, as `@doc` expands it in `toplevel`: docstring call ends module body, so
 docstring expression runs inside module after its code.
 """
 function documented_module(form::Expr, toplevel::Module)::Expr
-    expanded = macroexpand(toplevel, form; recursive = false)
-    (Meta.isexpr(expanded, :toplevel) && length(expanded.args) == 1 && Meta.isexpr(only(expanded.args), :module)) || throw(ArgumentError("`@doc` before module expands to other code than module; copy load cannot run it"))
+    expanded = macroexpand(toplevel, form; recursive=false)
+    (
+        Meta.isexpr(expanded, :toplevel) &&
+        length(expanded.args) == 1 &&
+        Meta.isexpr(only(expanded.args), :module)
+    ) || throw(
+        ArgumentError(
+            "`@doc` before module expands to other code than module; copy load cannot run it",
+        ),
+    )
     return only(expanded.args)
 end
 
@@ -121,13 +158,25 @@ Form that copy load evaluates for top-level `form` of package entry, in `topleve
 `__toplevel__`: `module`, documented or not, goes into `root` once (`defined`), and its name binds `root` there, as Julia
 binds it. Other forms (`__precompile__()`) run as Julia runs them.
 """
-function entry_form!(form::Any, root::Module, defined::Base.RefValue{Bool}, toplevel::Module)::Any
-    documented = Meta.isexpr(form, :macrocall) && length(form.args) == 4 && form.args[1] in DOC_MACROS && Meta.isexpr(form.args[4], :module)
+function entry_form!(
+    form::Any, root::Module, defined::Base.RefValue{Bool}, toplevel::Module
+)::Any
+    documented =
+        Meta.isexpr(form, :macrocall) &&
+        length(form.args) == 4 &&
+        form.args[1] in DOC_MACROS &&
+        Meta.isexpr(form.args[4], :module)
     inner = documented ? documented_module(form, toplevel) : form
     Meta.isexpr(inner, :module) || return form
-    defined[] && throw(ArgumentError("package entry defines more than one module; copy load takes one"))
+    defined[] && throw(
+        ArgumentError("package entry defines more than one module; copy load takes one")
+    )
     defined[] = true
-    return Expr(:toplevel, Expr(:call, evaluate_module!, root, QuoteNode(inner)), Expr(:const, Expr(:(=), nameof(root), root)))
+    return Expr(
+        :toplevel,
+        Expr(:call, evaluate_module!, root, QuoteNode(inner)),
+        Expr(:const, Expr(:(=), nameof(root), root)),
+    )
 end
 
 """
@@ -152,7 +201,12 @@ function evaluate!(copied::Copy, entry::String)::Nothing
         Base.ScopedValues.@with COPY_CODE => true begin
             task_local_storage(:SOURCE_PATH, entry) do
                 toplevel = Module()
-                Base.include_string(form -> entry_form!(form, root, defined, toplevel), toplevel, read(entry, String), entry)
+                Base.include_string(
+                    form -> entry_form!(form, root, defined, toplevel),
+                    toplevel,
+                    read(entry, String),
+                    entry,
+                )
             end
             defined[] || throw(missing_module(nameof(root)))
             # `__init__` that includes file adds copy file too.
@@ -175,7 +229,8 @@ function initialize(root::Module)::Nothing
 end
 
 """Copy of package `id`: fresh stand-in root, no files yet, current world."""
-fresh_copy(id::Base.PkgId)::Copy = Copy(stand_in(id), String[], Base.get_world_counter(), Ref(typemax(UInt)))
+fresh_copy(id::Base.PkgId)::Copy =
+    Copy(stand_in(id), String[], Base.get_world_counter(), Ref(typemax(UInt)))
 
 """
 Value of `work()` while table of loaded packages maps id of each copy in `copies` to that copy, as fresh process maps
@@ -186,9 +241,15 @@ code, since Julia runs package code without that lock and package code may wait 
 function with_copies(work::Function, copies::AbstractVector{Copy}; hold::Bool)::Any
     isempty(copies) && return work()
     # Lock is reentrant: swap and restore take it again inside.
-    hold && return @lock Base.require_lock with_copies(work, copies; hold = false)
+    hold && return @lock Base.require_lock with_copies(work, copies; hold=false)
     ids = [Base.PkgId(copied.root) for copied in copies]
-    replaced = @lock Base.require_lock [(previous = get(Base.loaded_modules, id, nothing); Base.loaded_modules[id] = copied.root; previous) for (id, copied) in zip(ids, copies)]
+    replaced = @lock Base.require_lock [
+        (
+            previous=get(Base.loaded_modules, id, nothing);
+            Base.loaded_modules[id]=copied.root;
+            previous
+        ) for (id, copied) in zip(ids, copies)
+    ]
     try
         return work()
     finally
@@ -213,7 +274,7 @@ const COPIES = Base.Semaphore(1)
 const COPYING = ReentrantLock()
 
 """Task that deletes methods of copies `retire!` got last; `nothing` once `retired` waited for it."""
-const RETIRING = Ref{Union{Nothing, Task}}(nothing)
+const RETIRING = Ref{Union{Nothing,Task}}(nothing)
 
 """
 Whether copy code runs in this task or task it started (`evaluate!`): check it starts would wait for own copies. Task
@@ -223,7 +284,9 @@ const COPY_CODE = Base.ScopedValues.ScopedValue(false)
 
 """Wait until no copy of other check is live: its methods are in method table this load would read."""
 function copies_gone()::Nothing
-    COPY_CODE[] && error("check started from package copy code or task it started; check would wait for own copies, so start it from other task")
+    COPY_CODE[] && error(
+        "check started from package copy code or task it started; check would wait for own copies, so start it from other task",
+    )
     Base.acquire(COPIES)
     Base.release(COPIES)
     retired()
@@ -236,7 +299,9 @@ end
 for `retire!`; abort meanwhile retires them before it unwinds. Copy load waits while copies of other check are live, and
 holds `COPIES` until `retire!` of its copies.
 """
-function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, BlindSpot}})::Loaded
+function copy_load!(
+    sources::Sources, spots::AbstractVector{Union{Nothing,BlindSpot}}
+)::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
     copies = Copy[]
@@ -248,22 +313,56 @@ function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, Blind
         push!(copies, root)
         thrown = failure(() -> evaluate!(root, project.entry))
         if !isnothing(thrown)
-            finding = load_error(thrown..., project.entry, files, "package", "rules after `syntax` stage did not run")
-            return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)], copies)
+            finding = load_error(
+                thrown...,
+                project.entry,
+                files,
+                "package",
+                "rules after `syntax` stage did not run",
+            )
+            return Loaded(
+                sources,
+                nothing,
+                [finding],
+                [
+                    BlindSpot("package did not load", finding.primary.span);
+                    moved_versions(project)
+                ],
+                copies,
+            )
         end
         # Copy that throws holds part of extension: rules skip it, as Julia skips extension that throws.
         loads, errors, blind_spots = [root], Finding[], BlindSpot[]
         for (extension, spot) in zip(project.extensions, spots)
             isnothing(spot) || (push!(blind_spots, something(spot)); continue)
-            copied = fresh_copy(Base.PkgId(Base.uuid5(id.uuid, extension.name), extension.name))
+            copied = fresh_copy(
+                Base.PkgId(Base.uuid5(id.uuid, extension.name), extension.name)
+            )
             push!(copies, copied)
-            thrown = with_copies(() -> failure(() -> evaluate!(copied, extension.file)), [root, copied]; hold = false)
+            thrown = with_copies(
+                () -> failure(() -> evaluate!(copied, extension.file)),
+                [root, copied];
+                hold=false,
+            )
             isnothing(thrown) && (push!(loads, copied); continue)
-            finding = load_error(thrown..., extension.file, files, "extension `$(extension.name)`", "rules did not see extension")
+            finding = load_error(
+                thrown...,
+                extension.file,
+                files,
+                "extension `$(extension.name)`",
+                "rules did not see extension",
+            )
             push!(errors, finding)
             push!(blind_spots, BlindSpot("extension did not load", finding.primary.span))
         end
-        return Base.invokelatest(copies_loaded, sources, loads, errors, [blind_spots; moved_versions(project)], copies)::Loaded
+        return Base.invokelatest(
+            copies_loaded,
+            sources,
+            loads,
+            errors,
+            [blind_spots; moved_versions(project)],
+            copies,
+        )::Loaded
     catch
         retire!(copies)
         rethrow()
@@ -271,9 +370,19 @@ function copy_load!(sources::Sources, spots::AbstractVector{Union{Nothing, Blind
 end
 
 """`Loaded` of copies `loads` of package of `sources`, in world that sees their bindings; `copies` go to `retire!`."""
-function copies_loaded(sources::Sources, loads::AbstractVector{Copy}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+function copies_loaded(
+    sources::Sources,
+    loads::AbstractVector{Copy},
+    errors::Vector{Finding},
+    blind_spots::Vector{BlindSpot},
+    copies::Vector{Copy},
+)::Loaded
     modules = reduce(vcat, [module_tree(copied.root) for copied in loads])
-    included = reduce(vcat, [copied.files for copied in loads if first(copied.files) in sources.entries]; init = String[])
+    included = reduce(
+        vcat,
+        [copied.files for copied in loads if first(copied.files) in sources.entries];
+        init=String[],
+    )
     return loaded(sources, modules, included, errors, blind_spots, copies)
 end
 
@@ -281,7 +390,9 @@ end
 function owned(method::Method, roots::Base.IdSet{Module})::Bool
     head = Base.unwrap_unionall(first(tuple_parameters(method.sig)))
     # Constructor `(::Type{T})(…)` belongs to `T`.
-    head isa DataType && head.name === Base.typename(Type) && (head = Base.unwrap_unionall(only(head.parameters)))
+    head isa DataType &&
+        head.name === Base.typename(Type) &&
+        (head = Base.unwrap_unionall(only(head.parameters)))
     return head isa DataType && Base.moduleroot(head.name.module) in roots
 end
 
@@ -296,7 +407,9 @@ function retired()::Nothing
         wait(something(task))
     finally
         # Interrupted wait leaves running task for next caller.
-        @lock COPYING RETIRING[] === task && istaskdone(something(task)) && (RETIRING[] = nothing)
+        @lock COPYING RETIRING[] === task &&
+            istaskdone(something(task)) &&
+            (RETIRING[] = nothing)
     end
     return nothing
 end
@@ -307,9 +420,20 @@ other modules (`@eval Base`) while their copy loaded. Methods on copy functions 
 them. Method that Revise defines from copy file after copy load stays: in loaded package (id of copy), or later world.
 """
 function copy_methods(copies::AbstractVector{Copy})::Vector{Method}
-    roots, ids = Base.IdSet{Module}(copied.root for copied in copies), Set(Base.PkgId(copied.root) for copied in copies)
-    loads = [(start = copied.world, ended = copied.ended[], files = Set{Symbol}(Symbol(file) for file in copied.files)) for copied in copies]
-    during(method::Method)::Bool = any(load -> load.start < method.primary_world <= load.ended && method.file in load.files, loads)
+    roots, ids = Base.IdSet{Module}(copied.root for copied in copies),
+    Set(Base.PkgId(copied.root) for copied in copies)
+    loads = [
+        (
+            start=copied.world,
+            ended=copied.ended[],
+            files=Set{Symbol}(Symbol(file) for file in copied.files),
+        ) for copied in copies
+    ]
+    during(method::Method)::Bool = any(
+        load ->
+            load.start < method.primary_world <= load.ended && method.file in load.files,
+        loads,
+    )
     found = Method[]
     Base.visit(Core.methodtable) do method
         root = Base.moduleroot(method.module)
@@ -332,10 +456,14 @@ function retire!(copies::AbstractVector{Copy})::Nothing
         try
             roots = Base.IdSet{Module}(copied.root for copied in copies)
             found = copy_methods(copies)
-            foreach(Base.delete_method, filter(method -> !requires(method.sig, roots), found))
+            foreach(
+                Base.delete_method, filter(method -> !requires(method.sig, roots), found)
+            )
             rest = filter(method -> requires(method.sig, roots), found)
             # `RETIRING` holds task before release, so next holder of `COPIES` waits for it.
-            @lock COPYING RETIRING[] = Timings.spawn(() -> foreach(Base.delete_method, rest))
+            @lock COPYING RETIRING[] = Timings.spawn(
+                () -> foreach(Base.delete_method, rest)
+            )
         finally
             Base.release(COPIES)
         end

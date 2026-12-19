@@ -25,7 +25,9 @@ module Juxtaposition
 using ...Facts
 
 const NAME = :juxtaposition
-const PATTERN = IndexedPattern(@pattern ~or({left} / {right}, {left}^{right}, {left} // {right}, {left} \ {right}))
+const PATTERN = IndexedPattern(
+    @pattern ~or({left} / {right}, {left}^{right}, {left} // {right}, {left} \ {right})
+)
 
 """Whether `node` is wrapped in parentheses in source: nearest non-space byte before it is `(`."""
 function parenthesized(file::SyntaxFile, node::SyntaxNode)::Bool
@@ -44,14 +46,22 @@ function findings(facts::FactSet)::Vector{Finding}
         right = binding(match, :right)
         kind_name(right) == "juxtapose" && !parenthesized(file, right) || continue
         operator = call_head(match.node)
-        explicit = source(file, binding(match, :left)) * operator * "(" * source(file, right) * ")"
+        explicit =
+            source(file, binding(match, :left)) * operator * "(" * source(file, right) * ")"
         push!(
-            found, finding(
-                NAME, file, match.node; kind = :tight_juxtaposition, confidence = Confidence.definite,
-                message = "`$(source(file, match.node))` means `$explicit`", label = "parsed as `$explicit`",
-                why = "juxtaposition binds tighter than `$operator`; readers often read left to right",
-                fix = replace_fix(file, match.node, explicit, Tier.safe), causes = [Label(span(file, right), "one factor")],
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                match.node;
+                kind=:tight_juxtaposition,
+                confidence=Confidence.definite,
+                message="`$(source(file, match.node))` means `$explicit`",
+                label="parsed as `$explicit`",
+                why="juxtaposition binds tighter than `$operator`; readers often read left to right",
+                fix=replace_fix(file, match.node, explicit, Tier.safe),
+                causes=[Label(span(file, right), "one factor")],
+            ),
         )
     end
     return found

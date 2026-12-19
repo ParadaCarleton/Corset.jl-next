@@ -40,18 +40,24 @@ const NAME = Symbol("shadowed-base")
 
 """Whether binding `name` of `mod` holds function `mod` created under name of exported Base function."""
 function shadows(mod::Module, name::Symbol)::Bool
-    Base.isexported(Base, name) && isdefined(Base, name) && isdefined(mod, name) || return false
+    Base.isexported(Base, name) && isdefined(Base, name) && isdefined(mod, name) ||
+        return false
     binding_owner(mod, name) === mod || return false
     created, base = getglobal(mod, name), getglobal(Base, name)
-    return created isa Function && base isa Function && created !== base && parentmodule(created) === mod
+    return created isa Function &&
+           base isa Function &&
+           created !== base &&
+           parentmodule(created) === mod
 end
 
 """Whether `type` names type of package `modules`, in parameters, unions and `where` bodies included."""
 function names_own_type(type::Any, modules::AbstractSet{Module})::Bool
     type isa UnionAll && return names_own_type(Base.unwrap_unionall(type), modules)
-    type isa Union && return names_own_type(type.a, modules) || names_own_type(type.b, modules)
+    type isa Union &&
+        return names_own_type(type.a, modules) || names_own_type(type.b, modules)
     type isa DataType || return false
-    return parentmodule(type) in modules || any(parameter -> names_own_type(parameter, modules), type.parameters)
+    return parentmodule(type) in modules ||
+           any(parameter -> names_own_type(parameter, modules), type.parameters)
 end
 
 """Whether `method` signature names package type in argument other than function itself."""
@@ -61,16 +67,40 @@ function own_signature(method::Method, modules::AbstractSet{Module})::Bool
 end
 
 """Exported Base functions that Julia manual interfaces ask types to extend, plus display, comparison and conversion."""
-const INTERFACE = Set(
-    [
-        :iterate, :eltype, :length, :size, :getindex, :setindex!, :firstindex, :lastindex, :axes, :similar, :IndexStyle, :strides, :stride,
-        :propertynames, :getproperty, :setproperty!, :copy, :copyto!, :show, :isequal, :hash, :isless, :convert, :promote_rule,
-    ]
-)
+const INTERFACE = Set([
+    :iterate,
+    :eltype,
+    :length,
+    :size,
+    :getindex,
+    :setindex!,
+    :firstindex,
+    :lastindex,
+    :axes,
+    :similar,
+    :IndexStyle,
+    :strides,
+    :stride,
+    :propertynames,
+    :getproperty,
+    :setproperty!,
+    :copy,
+    :copyto!,
+    :show,
+    :isequal,
+    :hash,
+    :isless,
+    :convert,
+    :promote_rule,
+])
 
 """Confidence of shadow `name` with method `sites`: definite for operator or interface function when each signature names package type."""
-function shadow_confidence(name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module})::Confidence.T
-    meant = (Base.isoperator(name) || name in INTERFACE) && all(site -> own_signature(site.method, modules), sites)
+function shadow_confidence(
+    name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module}
+)::Confidence.T
+    meant =
+        (Base.isoperator(name) || name in INTERFACE) &&
+        all(site -> own_signature(site.method, modules), sites)
     return meant ? Confidence.definite : Confidence.possible
 end
 
@@ -78,15 +108,23 @@ end
 qualified(name::Symbol)::String = Base.isoperator(name) ? "Base.:$name" : "Base.$name"
 
 """Fix for shadow with method `sites`: qualify each definition name, or manual when site lacks node or signature names no package type."""
-function shadow_fix(name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module})::Fix
+function shadow_fix(
+    name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module}
+)::Fix
     exact = all(site -> !isnothing(site.node), sites)
-    exact && all(site -> own_signature(site.method, modules), sites) || return manual_fix("rename function, or extend `$(qualified(name))` for package types only")
-    edits = [Edit(span(site.file, definition_name(site.node)), qualified(name)) for site in sites]
+    exact && all(site -> own_signature(site.method, modules), sites) || return manual_fix(
+        "rename function, or extend `$(qualified(name))` for package types only"
+    )
+    edits = [
+        Edit(span(site.file, definition_name(site.node)), qualified(name)) for site in sites
+    ]
     return Fix("extend `$(qualified(name))`", edits, Tier.likely)
 end
 
 """Method `sites` of function with type `created`."""
-function function_sites(sites::AbstractVector{MethodSite}, created::Type)::Vector{MethodSite}
+function function_sites(
+    sites::AbstractVector{MethodSite}, created::Type
+)::Vector{MethodSite}
     # Loop: closure over type value passed to `filter` compiles once per value.
     found = MethodSite[]
     for site in sites
@@ -100,18 +138,26 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     modules = Set(package.modules)
     found = Finding[]
-    for mod in package.modules, name in names(mod; all = true)
+    for mod in package.modules, name in names(mod; all=true)
         shadows(mod, name) || continue
         sites = function_sites(package.methods, typeof(getglobal(mod, name)))
         isempty(sites) && continue
-        others = [Label(name_span(site), "another method of new function") for site in sites[2:end]]
+        others = [
+            Label(name_span(site), "another method of new function") for
+            site in sites[2:end]
+        ]
         push!(
-            found, Finding(
-                NAME, :shadowed_base, shadow_confidence(name, sites, modules), "`$name` defines new function; `Base.$name` gains no method",
-                Label(name_span(sites[1]), "creates `$(nameof(mod)).$name`"), others,
+            found,
+            Finding(
+                NAME,
+                :shadowed_base,
+                shadow_confidence(name, sites, modules),
+                "`$name` defines new function; `Base.$name` gains no method",
+                Label(name_span(sites[1]), "creates `$(nameof(mod)).$name`"),
+                others,
                 "callers of `Base.$name` never reach these methods, and `$name` inside module no longer reaches Base",
                 shadow_fix(name, sites, modules),
-            )
+            ),
         )
     end
     return found

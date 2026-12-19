@@ -50,7 +50,8 @@ end
 
 """Body text of branch `node` at `indent`: ternary becomes nested `if`; parentheses drop; block gives one line per statement."""
 body(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
-    kind_name(node) == "?" ? if_text(branches(file, node, indent), indent) : body_text(file, node, indent)
+    kind_name(node) == "?" ? if_text(branches(file, node, indent), indent) :
+    body_text(file, node, indent)
 
 """Branches of ternary `node` at `indent`: literal branch drops; ternary in `else` branch joins as `elseif`."""
 function branches(file::SyntaxFile, node::SyntaxNode, indent::String)::Vector{Branch}
@@ -66,8 +67,13 @@ end
 """Fix for statement ternary `node`: `safe` rewrite as `if`, or manual when statement shares lines, holds comment or keeps no code."""
 function rewrite_fix(file::SyntaxFile, node::SyntaxNode)::Fix
     indent = statement_indent(file, node)
-    (isnothing(indent) || !rewritable(node)) && return manual_fix("rewrite as `if` statement")
-    return Fix("rewrite as `if` statement", [Edit(span(file, node), if_text(branches(file, node, indent), indent))], Tier.safe)
+    (isnothing(indent) || !rewritable(node)) &&
+        return manual_fix("rewrite as `if` statement")
+    return Fix(
+        "rewrite as `if` statement",
+        [Edit(span(file, node), if_text(branches(file, node, indent), indent))],
+        Tier.safe,
+    )
 end
 
 """Findings for ternaries whose value goes unused."""
@@ -76,12 +82,18 @@ function findings(facts::FactSet)::Vector{Finding}
     for file in facts.files, node in forms(file, "?")
         discarded(node) && !branch(node) || continue
         push!(
-            found, finding(
-                NAME, file, node; kind = :dropped_value, confidence = Confidence.definite,
-                message = "ternary runs code as statement", label = "picked value dropped",
-                why = "`?:` picks between values and `if` runs code; reader looks for use of value that never comes",
-                fix = rewrite_fix(file, node),
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                node;
+                kind=:dropped_value,
+                confidence=Confidence.definite,
+                message="ternary runs code as statement",
+                label="picked value dropped",
+                why="`?:` picks between values and `if` runs code; reader looks for use of value that never comes",
+                fix=rewrite_fix(file, node),
+            ),
         )
     end
     return found

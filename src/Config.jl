@@ -6,7 +6,8 @@ command-line flags. Rule level beats group level.
 """
 module Config
 
-using Configurations: Configurations, @option, from_dict, FieldTypeConversionError, OptionField
+using Configurations:
+    Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
 using TOML: TOML
 using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, Stage
@@ -22,15 +23,18 @@ struct ConfigError <: Exception
     message::String
 end
 
-Base.showerror(io::IO, error::ConfigError)::Nothing = print(io, "config error: ", error.message)
+Base.showerror(io::IO, error::ConfigError)::Nothing =
+    print(io, "config error: ", error.message)
 
 """One `banned` entry as written: Argus `pattern` or binding `name` regex, and `reason`."""
 @option struct BanTable
-    pattern::Union{Nothing, String} = nothing
-    name::Union{Nothing, String} = nothing
+    pattern::Union{Nothing,String} = nothing
+    name::Union{Nothing,String} = nothing
     reason::String
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
-    BanTable(pattern::Union{Nothing, String}, name::Union{Nothing, String}, reason::String)::BanTable = new(pattern, name, reason)
+    BanTable(
+        pattern::Union{Nothing,String}, name::Union{Nothing,String}, reason::String
+    )::BanTable = new(pattern, name, reason)
 end
 
 """
@@ -38,32 +42,43 @@ One preferences table as written. `nothing` marks key left out, so later table o
 Table holds preferences of package Corset, so PrecompileTools reads `precompile_workload` there; config ignores it.
 """
 @option struct Table
-    kind::Union{Nothing, String} = nothing
-    confidence::Union{Nothing, String} = nothing
-    fix_tier::Union{Nothing, String} = nothing
-    levels::Dict{String, String} = Dict{String, String}()
-    banned::Union{Nothing, Vector{BanTable}} = nothing
-    precompile_workload::Union{Nothing, Bool} = nothing
-    effects::Union{Nothing, Bool} = nothing
+    kind::Union{Nothing,String} = nothing
+    confidence::Union{Nothing,String} = nothing
+    fix_tier::Union{Nothing,String} = nothing
+    levels::Dict{String,String} = Dict{String,String}()
+    banned::Union{Nothing,Vector{BanTable}} = nothing
+    precompile_workload::Union{Nothing,Bool} = nothing
+    effects::Union{Nothing,Bool} = nothing
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
     function Table(
-            kind::Union{Nothing, String}, confidence::Union{Nothing, String}, fix_tier::Union{Nothing, String}, levels::Dict{String, String},
-            banned::Union{Nothing, Vector{BanTable}}, precompile_workload::Union{Nothing, Bool}, effects::Union{Nothing, Bool},
-        )::Table
+        kind::Union{Nothing,String},
+        confidence::Union{Nothing,String},
+        fix_tier::Union{Nothing,String},
+        levels::Dict{String,String},
+        banned::Union{Nothing,Vector{BanTable}},
+        precompile_workload::Union{Nothing,Bool},
+        effects::Union{Nothing,Bool},
+    )::Table
         return new(kind, confidence, fix_tier, levels, banned, precompile_workload, effects)
     end
 end
 
 # Typed field reads: Configurations default ends in `convert(T, ::Any)`, which later packages invalidate.
 """Text or switch field `name` of option type `O`; other TOML value is conversion error."""
-function Configurations.from_dict(::Type{O}, ::OptionField{name}, ::Type{T}, setting::Any)::T where {O <: Union{Table, BanTable}, name, T <: Union{String, Bool}}
-    return setting isa T ? setting : throw(FieldTypeConversionError(typeof(setting), name, T, O))
+function Configurations.from_dict(
+    ::Type{O}, ::OptionField{name}, ::Type{T}, setting::Any
+)::T where {O<:Union{Table,BanTable},name,T<:Union{String,Bool}}
+    return setting isa T ? setting :
+           throw(FieldTypeConversionError(typeof(setting), name, T, O))
 end
 
 """Table `levels` as TOML parses it: each level is text field."""
-function Configurations.from_dict(::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String, String}}, levels::Any)::Dict{String, String}
-    levels isa Dict{String, Any} || throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String, String}, Table))
-    read = Dict{String, String}()
+function Configurations.from_dict(
+    ::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String,String}}, levels::Any
+)::Dict{String,String}
+    levels isa Dict{String,Any} ||
+        throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String,String}, Table))
+    read = Dict{String,String}()
     for (key, level) in levels
         read[key] = from_dict(Table, field, String, level)
     end
@@ -75,13 +90,13 @@ Command-line settings; each beats config file value. `syntax_only` sets each rul
 `allow`. `effects` turns effects engine on or off (`nothing`: config decides).
 """
 @kwdef struct Flags
-    levels::Vector{Pair{String, Level.T}} = Pair{String, Level.T}[]
-    kind::Union{Nothing, Kind.T} = nothing
-    confidence::Union{Nothing, Confidence.T} = nothing
-    tier::Union{Nothing, Tier.T} = nothing
+    levels::Vector{Pair{String,Level.T}} = Pair{String,Level.T}[]
+    kind::Union{Nothing,Kind.T} = nothing
+    confidence::Union{Nothing,Confidence.T} = nothing
+    tier::Union{Nothing,Tier.T} = nothing
     deny_warnings::Bool = false
     syntax_only::Bool = false
-    effects::Union{Nothing, Bool} = nothing
+    effects::Union{Nothing,Bool} = nothing
 end
 
 """Level that config or flags give one group or rule, and where it was set."""
@@ -99,7 +114,7 @@ rules that read syntax report findings, and fixes of later stages stay out. `eff
     kind::Kind.T
     confidence::Confidence.T
     tier::Tier.T
-    levels::Dict{String, LevelSetting}
+    levels::Dict{String,LevelSetting}
     deny_warnings::Bool
     syntax_only::Bool
     effects::Bool
@@ -108,9 +123,22 @@ end
 
 """Groups each kind enables, and highest fix tier it applies. No kind enables `restriction`: its rules are opt-in."""
 const PRESETS = Dict(
-    Kind.library => (Set([Group.correctness, Group.safety, Group.performance, Group.composability, Group.readability]), Tier.likely),
-    Kind.application => (Set([Group.correctness, Group.safety, Group.performance, Group.readability]), Tier.breaking),
-    Kind.script => (Set([Group.correctness, Group.safety, Group.readability]), Tier.breaking),
+    Kind.library => (
+        Set([
+            Group.correctness,
+            Group.safety,
+            Group.performance,
+            Group.composability,
+            Group.readability,
+        ]),
+        Tier.likely,
+    ),
+    Kind.application => (
+        Set([Group.correctness, Group.safety, Group.performance, Group.readability]),
+        Tier.breaking,
+    ),
+    Kind.script =>
+        (Set([Group.correctness, Group.safety, Group.readability]), Tier.breaking),
 )
 
 """Level `kind` preset gives `group`: correctness `deny`, other enabled groups `warn`, rest `allow`."""
@@ -120,7 +148,7 @@ function preset_level(kind::Kind.T, group::Group.T)::Level.T
 end
 
 """Parsed TOML `file`; syntax error becomes config error."""
-function parse_toml(file::String)::Dict{String, Any}
+function parse_toml(file::String)::Dict{String,Any}
     try
         return TOML.parsefile(file)
     catch error
@@ -136,7 +164,11 @@ function read_table(file::String, keys::Tuple{Vararg{String}})::Table
     for (depth, key) in enumerate(keys)
         haskey(data, key) || return Table()
         data = data[key]
-        data isa AbstractDict || throw(ConfigError("$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))"))
+        data isa AbstractDict || throw(
+            ConfigError(
+                "$file: `$(join(keys[1:depth], "."))` must be table, not $(typeof(data))",
+            ),
+        )
     end
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
@@ -148,23 +180,25 @@ end
 
 """Table `under` with every key `over` sets replaced; `levels` merge name by name, `banned` list replaces whole list."""
 overlay(under::Table, over::Table)::Table = Table(;
-    kind = something(over.kind, under.kind, Some(nothing)),
-    confidence = something(over.confidence, under.confidence, Some(nothing)),
-    fix_tier = something(over.fix_tier, under.fix_tier, Some(nothing)),
-    levels = merge(under.levels, over.levels),
-    banned = something(over.banned, under.banned, Some(nothing)),
-    effects = something(over.effects, under.effects, Some(nothing)),
+    kind=something(over.kind, under.kind, Some(nothing)),
+    confidence=something(over.confidence, under.confidence, Some(nothing)),
+    fix_tier=something(over.fix_tier, under.fix_tier, Some(nothing)),
+    levels=merge(under.levels, over.levels),
+    banned=something(over.banned, under.banned, Some(nothing)),
+    effects=something(over.effects, under.effects, Some(nothing)),
 )
 
 """
 Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
 string types, so package that adds one would invalidate callers.
 """
-config_error(text::String, detail::AbstractString)::ConfigError = ConfigError(Base.inferencebarrier(string)(text, detail)::String)
+config_error(text::String, detail::AbstractString)::ConfigError =
+    ConfigError(Base.inferencebarrier(string)(text, detail)::String)
 
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
 function ban(entry::BanTable)::Ban
-    xor(isnothing(entry.pattern), isnothing(entry.name)) || throw(ConfigError("banned entry needs exactly one of `pattern` and `name`"))
+    xor(isnothing(entry.pattern), isnothing(entry.name)) ||
+        throw(ConfigError("banned entry needs exactly one of `pattern` and `name`"))
     isempty(strip(entry.reason)) && throw(ConfigError("banned entry needs reason"))
     isnothing(entry.name) || return Ban(entry.name, name_regex(entry.name), entry.reason)
     try
@@ -191,22 +225,32 @@ end
 bans(table::Table)::Vector{Ban} = map(ban, something(table.banned, BanTable[]))
 
 """Value of enum `T` named `name`; error names config `key` and valid choices."""
-function parse_enum(::Type{T}, name::String, key::String)::T where {T <: Enum}
+function parse_enum(::Type{T}, name::String, key::String)::T where {T<:Enum}
     index = findfirst(value -> string(value) == name, instances(T))
-    isnothing(index) && throw(ConfigError("$key is $(repr(name)); choose one of $(join(string.(instances(T)), ", "))"))
+    isnothing(index) && throw(
+        ConfigError(
+            "$key is $(repr(name)); choose one of $(join(string.(instances(T)), ", "))"
+        ),
+    )
     return instances(T)[index]
 end
 
 """Kind from `setting`; without setting, `script` outside any project and `application` for nameless project."""
-function project_kind(setting::Union{Nothing, String}, project::Union{Nothing, AbstractDict{String, Any}})::Kind.T
+function project_kind(
+    setting::Union{Nothing,String}, project::Union{Nothing,AbstractDict{String,Any}}
+)::Kind.T
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
     isnothing(project) && return Kind.script
     haskey(project, "name") || return Kind.application
-    throw(ConfigError("package needs kind in [preferences.Corset] or --kind: \"library\" or \"application\""))
+    throw(
+        ConfigError(
+            "package needs kind in [preferences.Corset] or --kind: \"library\" or \"application\"",
+        ),
+    )
 end
 
 """Directory of nearest Project.toml at or above `path`; `nothing` when no project encloses it."""
-function project_root(path::String)::Union{Nothing, String}
+function project_root(path::String)::Union{Nothing,String}
     directory = abspath(isdir(path) ? path : dirname(abspath(path)))
     while !isfile(joinpath(directory, "Project.toml"))
         parent = dirname(directory)
@@ -229,42 +273,79 @@ const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
 const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
-function settings(root::Union{Nothing, String}, flags::Flags, rules::AbstractVector{RuleEntry})::Settings
+function settings(
+    root::Union{Nothing,String}, flags::Flags, rules::AbstractVector{RuleEntry}
+)::Settings
     project = isnothing(root) ? nothing : parse_toml(joinpath(root, "Project.toml"))
     table = isnothing(root) ? Table() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, project) : something(flags.kind)
-    names = Set([map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]])
-    levels = Dict{String, LevelSetting}()
-    written = [name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels]
-    for (source, pairs) in ("config" => written, "command line" => flags.levels), (name, level) in pairs
-        name in names || throw(ConfigError("$source level names no rule or group: $(repr(name))"))
+    names = Set(
+        [map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]]
+    )
+    levels = Dict{String,LevelSetting}()
+    written = [
+        name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels
+    ]
+    for (source, pairs) in ("config" => written, "command line" => flags.levels),
+        (name, level) in pairs
+
+        name in names ||
+            throw(ConfigError("$source level names no rule or group: $(repr(name))"))
         levels[name] = LevelSetting(level, source)
     end
     # Rule whose findings read later stage needs loaded package.
-    later = flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) : RuleEntry[]
-    foreach(entry -> levels[string(entry.name)] = LevelSetting(Level.allow, "--syntax-only"), later)
-    confidence = something(flags.confidence, isnothing(table.confidence) ? Confidence.definite : parse_enum(Confidence.T, table.confidence, "confidence"))
-    tier = something(flags.tier, isnothing(table.fix_tier) ? last(PRESETS[kind]) : parse_enum(Tier.T, table.fix_tier, "fix_tier"))
+    later =
+        flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) :
+        RuleEntry[]
+    foreach(
+        entry -> levels[string(entry.name)] = LevelSetting(Level.allow, "--syntax-only"),
+        later,
+    )
+    confidence = something(
+        flags.confidence,
+        isnothing(table.confidence) ? Confidence.definite :
+        parse_enum(Confidence.T, table.confidence, "confidence"),
+    )
+    tier = something(
+        flags.tier,
+        isnothing(table.fix_tier) ? last(PRESETS[kind]) :
+        parse_enum(Tier.T, table.fix_tier, "fix_tier"),
+    )
     effects = something(flags.effects, table.effects, EFFECTS_DEFAULT)
-    return Settings(; kind, confidence, tier, levels, flags.deny_warnings, flags.syntax_only, effects, bans = bans(table))
+    return Settings(;
+        kind,
+        confidence,
+        tier,
+        levels,
+        flags.deny_warnings,
+        flags.syntax_only,
+        effects,
+        bans=bans(table),
+    )
 end
 
 """
 Level of `entry` under `settings`, and where it was set. Effects engine off sets rules of `EFFECTS_STAGES` to `allow`.
 Rule setting beats group setting; group setting beats preset.
 """
-function level_of(settings::Settings, entry::RuleEntry)::Tuple{Level.T, String}
-    !settings.effects && entry.stage in EFFECTS_STAGES && return Level.allow, "effects engine off"
+function level_of(settings::Settings, entry::RuleEntry)::Tuple{Level.T,String}
+    !settings.effects &&
+        entry.stage in EFFECTS_STAGES &&
+        return Level.allow, "effects engine off"
     rule, group = string(entry.name), string(entry.group)
-    haskey(settings.levels, rule) && return settings.levels[rule].level, "`$rule` set in $(settings.levels[rule].source)"
-    haskey(settings.levels, group) && return settings.levels[group].level, "$group group set in $(settings.levels[group].source)"
+    haskey(settings.levels, rule) &&
+        return settings.levels[rule].level, "`$rule` set in $(settings.levels[rule].source)"
+    haskey(settings.levels, group) && return settings.levels[group].level,
+    "$group group set in $(settings.levels[group].source)"
     return preset_level(settings.kind, entry.group), "$group group, $(settings.kind) preset"
 end
 
 """Rules among `rules` that config or flags of `settings` set by name to `warn` or `deny`, though effects engine is off."""
 function unrun_rules(settings::Settings, rules::AbstractVector{RuleEntry})::Vector{Symbol}
     settings.effects && return Symbol[]
-    named(entry::RuleEntry)::Bool = haskey(settings.levels, string(entry.name)) && settings.levels[string(entry.name)].level != Level.allow
+    named(entry::RuleEntry)::Bool =
+        haskey(settings.levels, string(entry.name)) &&
+        settings.levels[string(entry.name)].level != Level.allow
     return [entry.name for entry in rules if entry.stage in EFFECTS_STAGES && named(entry)]
 end
 

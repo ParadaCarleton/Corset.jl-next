@@ -34,10 +34,10 @@ using ...Facts
 const NAME = Symbol("module-inception")
 
 """Name of module definition `node`; `nothing` when name is not plain identifier."""
-module_name(node::SyntaxNode)::Union{Nothing, String} = identifier_name(children_of(node)[1])
+module_name(node::SyntaxNode)::Union{Nothing,String} = identifier_name(children_of(node)[1])
 
 """Nearest module that encloses `node`; `nothing` at top level."""
-function parent_module(node::SyntaxNode)::Union{Nothing, SyntaxNode}
+function parent_module(node::SyntaxNode)::Union{Nothing,SyntaxNode}
     parent = parent_of(node)
     while !isnothing(parent) && kind_name(parent) != "module"
         parent = parent_of(parent)
@@ -54,13 +54,19 @@ function findings(facts::FactSet)::Vector{Finding}
         isnothing(name) && continue
         module_name(outer) == name || continue
         push!(
-            found, finding(
-                NAME, file, children_of(inner)[1]; kind = :same_name, confidence = Confidence.definite,
-                message = "module `$name` is nested in module of same name", label = "inner module takes name `$name`",
-                why = "outside code must write `$name.$name.x`; inside parent, `$name` no longer means parent",
-                fix = manual_fix("rename inner module, or move its body into parent `$name`"),
-                causes = [Label(span(file, children_of(outer)[1]), "parent module `$name`")],
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                children_of(inner)[1];
+                kind=:same_name,
+                confidence=Confidence.definite,
+                message="module `$name` is nested in module of same name",
+                label="inner module takes name `$name`",
+                why="outside code must write `$name.$name.x`; inside parent, `$name` no longer means parent",
+                fix=manual_fix("rename inner module, or move its body into parent `$name`"),
+                causes=[Label(span(file, children_of(outer)[1]), "parent module `$name`")],
+            ),
         )
     end
     return found
