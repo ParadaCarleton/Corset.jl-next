@@ -739,6 +739,12 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     for broken in ("missing-kind", "bad-level", "unknown-rule", "unknown-key", "broken-toml", "not-table")
         @test_throws ConfigError fixture_settings(broken)
     end
+    mktempdir() do directory
+        # Caller found project root before Project.toml disappeared. Overrides still require that project file.
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nkind = \"application\"\n")
+        @test_throws "No such file" Config.settings(directory, Flags(), REGISTRY)
+        @test_throws "No such file" Config.settings(directory, Flags(; kind = Kind.library), REGISTRY)
+    end
     # `--syntax-only` sets rules whose findings read later stage to `allow`; rules that read syntax keep levels.
     quick = fixture_settings("library", Flags(; syntax_only = true))
     @test quick.syntax_only && level(quick, "approx-zero") == Level.deny && level(quick, "annotation") == level(library, "annotation")
