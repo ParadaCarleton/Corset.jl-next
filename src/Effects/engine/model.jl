@@ -282,8 +282,8 @@ empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(Accesses(), Accesse
 """Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
 const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
 
-"""`methods` each once, in source order (`methods_callee`): summaries agree whatever order draws reach them."""
-source_methods(methods::AbstractVector{Method})::Vector{Method} = something(callee_methods(methods_callee(methods)))
+"""`methods` each once, in source order (`ordered_methods`): summaries agree whatever order draws reach them."""
+source_methods(methods::AbstractVector{Method})::Vector{Method} = ordered_methods(methods)
 
 """Earlier of statements `first` and `second`; 0 stands for none."""
 first_statement(first::Integer, second::Integer)::Int = iszero(first) ? second : iszero(second) ? first : min(first, second)

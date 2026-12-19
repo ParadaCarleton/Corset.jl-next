@@ -587,8 +587,9 @@ end
     walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
     matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
     unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
-    @test callee_methods(matched) == [which(identity, (Int,))]
-    @test isempty(something(callee_methods(unmatched)))
+    @test matched == Callee.Methods([which(identity, (Int,))])
+    # No method matches: call throws.
+    @test unmatched == Callee.Methods(Method[])
     @test Effects.known_candidates(Effects.DispatchLookup.TooMany{Core.MethodMatch}()) === ()
 end
 

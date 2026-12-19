@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, known_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -2973,7 +2973,7 @@ end
 
 @testset "call facts" begin
     memory_kind, lock_kind = EffectKind.memory, EffectKind.synchronization
-    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, something(callee_methods(call.callee), Method[]))]
+    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, known_methods(call.callee))]
     # Unit keeps discarded call that compaction deletes: no effect, no throw, terminates.
     dropped = only(calls_to(:drop_calls!, :abs))
     @test !dropped.used && isempty(dropped.kinds) && !dropped.throws && dropped.terminates

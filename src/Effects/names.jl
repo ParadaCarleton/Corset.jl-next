@@ -909,7 +909,7 @@ none seen. Keyword call dispatches to keyword sorter, which hides claim of keywo
 """
 function callee_claims(walk::Walk, call::Expr, callee::Callee.Type)::Bool
     constant_value(walk, call.args[1]) === Core.kwcall && return true
-    isnothing(callee_methods(callee)) && return false
+    isa_variant(callee, Callee.Methods) || return false
     return any(match -> match_claims(walk, match), known_candidates(call_matches(walk, call)))
 end
 

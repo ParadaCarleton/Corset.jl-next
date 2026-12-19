@@ -77,8 +77,10 @@ no object sits there (`global calls::Int += 1`). Place without steps is also obj
 contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
-    steps = place_steps(place)
-    return !isnothing(steps) && isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+    return @match place begin
+        Place.At(_, steps) => isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+        Place.Deep(_) => false
+    end
 end
 
 """
@@ -109,8 +111,8 @@ function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
     hidden(callee::Method)::Bool = same_package(callee.module, ref) && !endswith(string(callee.name), '!')
     function hidden_call(call::CallFact)::Bool
         call.span == access.cause || return false
-        callees = callee_methods(call.callee)
-        return !isnothing(callees) && !isempty(callees) && all(hidden, callees)
+        callees = known_methods(call.callee)
+        return !isempty(callees) && all(hidden, callees)
     end
     return any(hidden_call, method.calls)
 end
@@ -131,8 +133,14 @@ field steps through declared concrete field types. Write to array object writes 
 refills that array first.
 """
 function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey})::Bool
-    steps = place_steps(access.place)
-    (isnothing(steps) || isempty(steps)) && return false
+    return @match access.place begin
+        Place.At(_, steps) => !isempty(steps) && scratch_path(method, access, steps, scratch)
+        Place.Deep(_) => false
+    end
+end
+
+"""Whether field `steps` of `access` place go from argument of `method` to scratch field (`scratch_write`)."""
+function scratch_path(method::MethodEffects, access::Access, steps::AbstractVector{Step.Type}, scratch::AbstractSet{FieldKey})::Bool
     # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
     arguments = length(tuple_parameters(method.site.method.sig)) - 1
     position = findfirst(position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments)

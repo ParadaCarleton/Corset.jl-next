@@ -3,7 +3,7 @@
 using Test: @test, @testset, @test_throws
 using Corset: Corset
 using Corset.Cache: Cache, serialized, deserialized
-using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, callee_methods
+using Corset.Facts: Facts, MethodEffects, Callee, BlindSpot, known_methods
 using Corset.Inference: Inference, infer_package, StoreRequest, saved_store!, stored_keys, unit_summary!, effects_record!, entry_key, edge_instance
 using Corset.Effects.Summaries:
     Summaries, MethodVerdict, UnitVerdict, Library, LibraryEntry, Summary, Run, Variant, Closure, start_run, solve!, dispatch, known_candidates, root_summary!, same, cached_effects,
@@ -375,7 +375,7 @@ end
         owned = Cache.Owned(Set(file.path for file in FILES), realpath(CASE))
         round_trip(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame) = unit_record!(something(record_bytes(record, frame, owned)), lookup, frame)
         @test all(repr(round_trip(record, frame)) == repr(record) for (record, frame) in zip(RECORDS, frames))
-        signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in something(callee_methods(fact.callee), Method[]))
+        signatures = Set(method.sig for record in RECORDS if !isnothing(record) for (_, fact) in record.calls for method in known_methods(fact.callee))
         @test !isempty(signatures) && keys(lookup.methods) == signatures
         decode_all(lookup::MethodLookup)::Nothing = foreach((record, frame) -> unit_record!(something(record_bytes(record, frame, owned)), lookup, frame), RECORDS, frames)
         decode_all(lookup)
@@ -402,8 +402,8 @@ end
         @test isempty(mismatches(RECORDS, serial))
         calls = [fact for record in RECORDS if !isnothing(record) for (_, fact) in record.calls]
         # Round trip covers callee methods, dead call and intrinsic function.
-        callees = [callee_methods(fact.callee) for fact in calls]
-        @test any(found -> !isnothing(found) && !isempty(found), callees) && any(found -> !isnothing(found) && isempty(found), callees)
+        @test any(fact -> !isempty(known_methods(fact.callee)), calls)
+        @test any(fact -> fact.callee == Callee.Methods(Method[]), calls)
         @test any(fact -> intrinsic_callee(fact.callee), calls)
         @test isnothing(round_trip(nothing, first(frames)))
         @test_throws ArgumentError unit_record!(UInt8[], lookup, first(frames))
