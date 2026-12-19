@@ -594,7 +594,7 @@ function placed_elements(built::AbstractVector{Elements.Built}, site::MethodSite
         span = spans[construction.index]
         span.precision == Precision.exact && span == site.span && continue
         span.precision == Precision.line && lines[searchsortedlast(starts, span.first_byte)] != 1 && continue
-        push!(found, ElementValues(span, construction.declared, construction.contents, construction.written, construction.escapes))
+        push!(found, ElementValues(span, construction.declared, construction.contents, construction.written, construction.converted, construction.escapes))
     end
     return found
 end
