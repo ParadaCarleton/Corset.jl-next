@@ -214,6 +214,64 @@ end
     @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
 end
 
+module ElementFixCases
+    abstract type Item end
+    struct Sample <: Item end
+    const IntegralDict = Dict{K, V} where {K <: Integer, V}
+    Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
+end
+
+@testset "abstract-element uses container parameters for write checks" begin
+    (; AbstractElement) = Corset.Rules
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Item, Sample) = ElementFixCases
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    vector = ElementValues(span, Vector{Item}, Contents.Untyped(Vector{Sample}), Type[Sample], false)
+    table = ElementValues(span, Dict{Int, Item}, Contents.Untyped(Dict{Int, Sample}), Type[Pair{Int, Sample}], false)
+    @test AbstractElement.typed_by_values(vector)
+    @test AbstractElement.typed_by_values(table)
+end
+
+@testset "abstract-element indexes constructions by file and line" begin
+    rule = Corset.Rules.AbstractElement
+    (; Precision, Span, children_of) = Corset.Facts
+    file = Corset.Syntax.parse_file("element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package)
+    other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
+    scope = rule.Scope(Base, Set{Symbol}())
+    line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
+    next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
+    elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
+    constructions = rule.Construction[]
+    for (source, location) in ((file, line), (file, line), (file, next), (other, elsewhere))
+        push!(constructions, (file = source, node = source.tree, line = location, scope = scope, elements = children_of(source.tree)))
+    end
+    @test rule.line_counts(constructions) == Dict(line => 2, next => 1, elsewhere => 1)
+end
+
+@testset "abstract-element span lookup accepts dictionary interfaces" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    exact = Span("elements.jl", 3, 9, Precision.exact)
+    line = Span(exact.file, 1, 1, Precision.line)
+    known = ElementValues(exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], false)
+    ambiguous = ElementValues(line, Vector{Real}, Contents.Promoting(), Type[], false)
+    by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
+    head = Base.unwrap_unionall(Array).name
+    @test rule.construction_facts(exact, line, head, by_span, true) == [known, ambiguous]
+    @test isempty(rule.construction_facts(exact, line, head, by_span, false))
+end
+
+@testset "abstract-element edits preserve constructor identity" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    file = Corset.Syntax.parse_file("elements.jl", "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)", Role.package)
+    alias, table, vector = Corset.Facts.children_of(file.tree)
+    @test ElementFixCases.IntegralDict{Int, Real} === Dict{Int, Real}
+    @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int, Real}))
+    @test rule.drop_edit(scope, file, table, Dict{Int, Real}).replacement == "Dict"
+    @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package

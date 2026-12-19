@@ -161,7 +161,12 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
 - Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
 - Rule keeps `package` stage; `fix_stage = inference`.
-- Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type. Tier `safe` without escape; `likely` with escape, since callers can write other types.
+- Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
+- Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
+- Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
+- Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
+- Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
+- `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
 - Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
 - Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
 
