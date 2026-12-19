@@ -65,7 +65,7 @@ end
 """
 Package methods, generator instances, callees and types that inference reads behind compiler `edges`.
 Walk package methods and dependency specializations that name package types. Read callees and types from call signatures too.
-Return `nothing` for an unindexed method in analyzed `files` or a generator signature that store cannot read (`holds_gensym`).
+Return `nothing` for unindexed method in analyzed `files` or generator signature that store cannot read (`holds_gensym`).
 """
 function dependency_methods!(memo::StoreMemo, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile})::Union{Nothing, Tuple{Vector{Method}, Vector{Core.MethodInstance}, Set{Pair{Symbol, Core.TypeName}}, Set{Core.TypeName}}}
     found, staged, visited, stack = Method[], Core.MethodInstance[], Base.IdSet{Core.MethodInstance}(), append!(Any[], edges)
@@ -531,10 +531,9 @@ function method_index(files::AbstractDict{String, SyntaxFile}, modules::Abstract
 end
 
 """
-Store entry of `inferred` result of `site` on `signature`, whose inferences gave compiler `edges`, call signatures of
-typed code included (`call_signatures`); `nothing` when result holds span in other analyzed file (`framed_result`), walk gives none (`dependency_methods!`),
-generator crashed earlier run (crash `journal`), or it reads method outside `method_index`. `memo` caches digests;
-`hashes` give file digests by path.
+Store entry of `inferred` result of `site` on `signature`, with compiler `edges` and call signatures (`call_signatures`).
+Return `nothing` if framing, dependency discovery or generator digest fails. `memo` caches digests.
+`hashes` gives file digests by path.
 """
 function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
     haskey(memo.ids, site.method) || return nothing
@@ -602,9 +601,9 @@ end
 const FramedResult = @NamedTuple{source::Source, bytes::Vector{UInt8}}
 
 """
-`Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
-scope when they lie in file of method, `nothing` when one lies in other of `owned` files (`Cache.Owned`). Span in other
-file keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below owned root.
+Source and bytes of `inferred` result of `site`. Try method lines (`region`), then whole file.
+Return `nothing` if owned span lies outside file frame. Dependency spans keep their positions (`Cache.framed`).
+File `hashes` use path keys. Source names file by store path below owned root.
 """
 function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, FramedResult}
     path, lines = site.file.path, region(site)
@@ -696,9 +695,8 @@ function journaled_entry!(journal::Union{Nothing, Journal}, key::String, memo::S
 end
 
 """
-`entry` that also reads package methods, generator instances and package names of inference behind compiler `edges`;
-`nothing` when edges are unknown, walk gives none (`dependency_methods!`), generator crashed (`staged_record`), or
-entry reads method outside `method_index`.
+Extend `entry` with package methods, generator instances and package names that inference reads behind compiler `edges`.
+Return `nothing` for unknown edges, unavailable dependencies (`dependency_methods!`) or unavailable generator digest (`staged_record`).
 Offset inference of effects stage can read methods unit inference never reached. `memo` caches digests.
 """
 function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, AbstractVector{Any}}, files::AbstractDict{String, SyntaxFile}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
