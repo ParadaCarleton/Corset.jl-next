@@ -80,8 +80,8 @@ end
 
 """Name of Base query function (`QUERIES`) that every method of `call` belongs to; `nothing` for other callee."""
 function query_name(call::CallFact)::Union{Nothing, String}
-    name, methods = callee_name(call.callee), callee_methods(call.callee)
-    (isnothing(name) || isnothing(methods) || isempty(methods)) && return nothing
+    name, methods = callee_name(call.callee), known_methods(call.callee)
+    (isnothing(name) || isempty(methods)) && return nothing
     return name in QUERIES && all(method -> Base.moduleroot(method.module) === Base, methods) ? name : nothing
 end
 

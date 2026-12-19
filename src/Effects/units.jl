@@ -138,14 +138,16 @@ function call_callee(walk::Walk, statement::Expr)::Callee.Type
     head === Core._apply_iterate && return Callee.Open()
     head isa Core.Builtin && return Callee.Builtin(head)
     holds_stand_in(operand_type(walk, statement.args[1])) && return Callee.Open()
-    matches = call_matches(walk, statement)
-    return isnothing(matches) ? Callee.Open() : methods_callee(Method[match.method for match in matches])
+    return @match call_matches(walk, statement) begin
+        DispatchLookup.Found(matches) => methods_callee(Method[match.method for match in matches])
+        DispatchLookup.TooMany() => Callee.Open()
+    end
 end
 
-"""Method matches of call `statement` in `walk` by operand types, up to `DISPATCH_LIMIT`; `nothing` when more match."""
-function call_matches(walk::Walk, statement::Expr)::Union{Nothing, Vector{Core.MethodMatch}}
+"""Method matches of call `statement` in `walk` by operand types."""
+function call_matches(walk::Walk, statement::Expr)::DispatchLookup.Type{Core.MethodMatch}
     matches = Base._methods_by_ftype(Tuple{Any[operand_type(walk, operand) for operand in statement.args]...}, DISPATCH_LIMIT, walk.world)
-    return matches isa Vector ? Core.MethodMatch[match for match in matches] : nothing
+    return matches isa Vector ? DispatchLookup.Found{Core.MethodMatch}(Core.MethodMatch[match for match in matches]) : DispatchLookup.TooMany{Core.MethodMatch}()
 end
 
 """

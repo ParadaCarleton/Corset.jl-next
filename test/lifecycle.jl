@@ -211,6 +211,13 @@ end
     @test only(arrays(:leaked)).field == key("Leaky", :leak)
     # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
     @test FACTS.scratch == [key("Bounded", :bounded), key("Circle", :corners), key("Gauge", :gauge), key("Pan", :pan), key("Square", :corners), key("Work", :buffer)]
+    scratch_method = which(CASES.scratch_sum, (CASES.Work, Vector{Float64}))
+    scratch_keys = Set(FACTS.scratch)
+    buffer_path = Facts.Step.Type[Facts.Step.Field(:buffer)]
+    for (position, expected) in ((1, false), (2, true), (3, false), (4, false))
+        place = Facts.Place.At(Facts.Root.Parameter(position), buffer_path)
+        @test Corset.Rules.BangConvention.scratch_write(scratch_method, place, scratch_keys) == expected
+    end
     # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
     @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
     # Load of `Any` field can be array: its read fails field that other method fills.

@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, known_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -12,8 +12,8 @@ using Corset.Effects.Summaries:
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
     special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Balance, empty_balance, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
-    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
-    after_successors, component_graph
+    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keywords_hold_no_callable, over_budget, outside_targets!, unknown, Slot, held_summary,
+    after_successors, component_graph, DispatchLookup, known_candidates
 using Supposition: Supposition, Data, @check, @composed
 using Moshi.Data: isa_variant
 using Random: Random, Xoshiro, AbstractRNG
@@ -1136,10 +1136,11 @@ end
         return Set{Core.MethodInstance}(edge.def for edge in instance.cache.edges if edge isa Core.CodeInstance)
     end
     world = Base.get_world_counter()
-    @test Set(something(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
-    @test Set(something(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_candidates(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
+    @test Set(known_candidates(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_candidates(dispatch([typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
     # Split keeps limit of unsplit call: each member matches one method of two.
-    @test isnothing(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1))
+    @test isa_variant(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1), DispatchLookup.TooMany)
     # Split member that never returns leaves store of other member exact.
     @test doubts(summary_of(reroot!, SplitTree, SplitNode).writes) == Dict(top(2) => NO_DOUBT)
     # Throw that `try` catches or that ends task body leaves write of other member `possible`.
@@ -1218,8 +1219,13 @@ end
     @test doubts(summary_of(rounded_any, Any, Any).writes) == Dict((parameter(2), true) => sourced(2, 3), (parameter(3), true) => sourced(2, 3))
     @test doubts(summary_of(hinted!, Any).writes) == Dict((parameter(2), true) => sourced(2))
     # Keyword tuple with abstract value takes upper bound of its value tuple.
-    @test keyword_types(NamedTuple{(:a,), <:Tuple{Tuple{Any}}}) == [Tuple{Any}] && keyword_types(@NamedTuple{a::Int}) == [Int]
-    @test isnothing(keyword_types(Int)) && isnothing(keyword_types(NamedTuple))
+    @test keywords_hold_no_callable(NamedTuple{(:a,), <:Tuple{Tuple{Any}}})
+    @test keywords_hold_no_callable(@NamedTuple{a::Int})
+    @test !keywords_hold_no_callable(@NamedTuple{by::typeof(sin)})
+    @test !keywords_hold_no_callable(@NamedTuple{by::Union{Int, typeof(sin)}})
+    # Open fields can hold callable.
+    @test !keywords_hold_no_callable(Int)
+    @test !keywords_hold_no_callable(NamedTuple)
     # Logger interface: `handle_message` writes logger as IO; logged value takes no write. `@warn` uses global logger.
     @test doubts(summary_of(logged!, Base.AbstractLogger, Vector{Int}).writes) == Dict((parameter(2), false, EffectKind.io) => none)
     logger = (Place.At(Root.Global(GlobalRef(Base.CoreLogging, :_global_logstate)), Step.Type[Step.Field(:logger)]), false, EffectKind.io)
@@ -1614,10 +1620,12 @@ four_way(x::Symbol) = x
     # Join must reach every call native inference resolves.
     @test JOIN_LIMIT >= Summaries.CC.InferenceParams().max_methods
     world = Base.get_world_counter()
-    @test length(something(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
-    @test isnothing(dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT))
+    @test length(known_candidates(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
+    capped = dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT)
+    @test isa_variant(capped, DispatchLookup.TooMany)
+    @test known_candidates(capped) === ()
     # Package code joins; library code keeps run-time dispatch open.
-    @test isnothing(dispatch(Any[typeof(three_way), Any], world, 1))
+    @test isa_variant(dispatch(Any[typeof(three_way), Any], world, 1), DispatchLookup.TooMany)
     package_run = start_run(nothing, [@__MODULE__])
     @test join_limit(package_run, root_instance(world, three_way, Int)) == JOIN_LIMIT
     @test join_limit(package_run, root_instance(world, push!, Vector{Int}, Int)) == 1
@@ -1651,6 +1659,7 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    @test Facts.ordered_methods([reverse(one_line); first(one_line)]) == known_methods(methods_callee(one_line))
     # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
     @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
@@ -2978,8 +2987,10 @@ end
 end
 
 @testset "call facts" begin
+    @test all(callee -> known_methods(callee) === (), (Callee.Builtin(Core.ifelse), Callee.Foreign(), Callee.Open()))
+    @test known_methods(Callee.Methods(Method[])) == Method[]
     memory_kind, lock_kind = EffectKind.memory, EffectKind.synchronization
-    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, something(callee_methods(call.callee), Method[]))]
+    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, known_methods(call.callee))]
     # Unit keeps discarded call that compaction deletes: no effect, no throw, terminates.
     dropped = only(calls_to(:drop_calls!, :abs))
     @test !dropped.used && isempty(dropped.kinds) && !dropped.throws && dropped.terminates

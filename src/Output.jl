@@ -23,14 +23,14 @@ function label_data(report::Report, label::Label, primary::Bool)::Dict{String, A
     )
 end
 
-"""Fix of finding as plain data; `nothing` without fix."""
-fix_data(report::Report, fix::Union{Nothing, Fix})::Union{Nothing, Dict{String, Any}} = isnothing(fix) ? nothing : record(
-        "text" => fix.text, "tier" => string(fix.tier),
-        "edits" => [
-            record("file" => relpath(edit.span.file, report.root), "first_byte" => edit.span.first_byte, "last_byte" => edit.span.last_byte, "replacement" => edit.replacement)
+"""`fix` of finding as plain data."""
+fix_data(report::Report, fix::Fix)::Dict{String, Any} = record(
+    "text" => fix.text, "tier" => string(fix.tier),
+    "edits" => [
+        record("file" => relpath(edit.span.file, report.root), "first_byte" => edit.span.first_byte, "last_byte" => edit.span.last_byte, "replacement" => edit.replacement)
             for edit in fix.edits
-        ],
-    )
+    ],
+)
 
 """Corset JSON report: one entry per diagnostic, baselined count and stale baseline entries."""
 function json_report(report::Report)::Dict{String, Any}
@@ -40,7 +40,8 @@ function json_report(report::Report)::Dict{String, Any}
             "rule" => string(finding.rule), "kind" => string(finding.kind), "level" => string(diagnostic.level),
             "level_source" => diagnostic.source, "confidence" => string(finding.confidence), "message" => finding.message,
             "why" => finding.why, "labels" => [label_data(report, finding.primary, true); [label_data(report, cause, false) for cause in finding.causes]],
-            "fix" => fix_data(report, finding.fix),
+            # Finding without fix writes JSON `null`.
+            "fix" => isnothing(finding.fix) ? nothing : fix_data(report, finding.fix),
         )
     end
     stale = [record("rule" => key.rule, "file" => key.file, "definition" => key.definition) for key in report.stale]
