@@ -13,7 +13,7 @@ using Corset.Effects.Summaries:
     special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Balance, empty_balance, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
     beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
-    after_successors, component_graph
+    after_successors, component_graph, DispatchLookup, known_candidates
 using Supposition: Supposition, Data, @check, @composed
 using Moshi.Data: isa_variant
 using Random: Random, Xoshiro, AbstractRNG
@@ -1127,10 +1127,11 @@ end
         return Set{Core.MethodInstance}(edge.def for edge in instance.cache.edges if edge isa Core.CodeInstance)
     end
     world = Base.get_world_counter()
-    @test Set(something(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
-    @test Set(something(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_candidates(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
+    @test Set(known_candidates(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_candidates(dispatch([typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
     # Split keeps limit of unsplit call: each member matches one method of two.
-    @test isnothing(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1))
+    @test isa_variant(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1), DispatchLookup.TooMany)
     # Split member that never returns leaves store of other member exact.
     @test doubts(summary_of(reroot!, SplitTree, SplitNode).writes) == Dict(top(2) => NO_DOUBT)
     # Throw that `try` catches or that ends task body leaves write of other member `possible`.
@@ -1605,10 +1606,12 @@ four_way(x::Symbol) = x
     # Join must reach every call native inference resolves.
     @test JOIN_LIMIT >= Summaries.CC.InferenceParams().max_methods
     world = Base.get_world_counter()
-    @test length(something(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
-    @test isnothing(dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT))
+    @test length(known_candidates(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
+    capped = dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT)
+    @test isa_variant(capped, DispatchLookup.TooMany)
+    @test known_candidates(capped) === ()
     # Package code joins; library code keeps run-time dispatch open.
-    @test isnothing(dispatch(Any[typeof(three_way), Any], world, 1))
+    @test isa_variant(dispatch(Any[typeof(three_way), Any], world, 1), DispatchLookup.TooMany)
     package_run = start_run(nothing, [@__MODULE__])
     @test join_limit(package_run, root_instance(world, three_way, Int)) == JOIN_LIMIT
     @test join_limit(package_run, root_instance(world, push!, Vector{Int}, Int)) == 1
