@@ -41,11 +41,21 @@ const HELD = Dict{Core.TypeName, Int}(
 """Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
-"""Where method definition holds syntax: module that resolves its names, and names of its type parameters."""
+"""Module of method and names bound inside it."""
 struct Scope
     mod::Module
     variables::Set{Symbol}
 end
+
+"""Whether leftmost name of `node` is bound inside method."""
+function locally_bound(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
+    kind_name(node) in ("Identifier", ".") || return false
+    return Symbol(first(split(source(file, node), '.'; limit = 2))) in scope.variables
+end
+
+"""Type of name `node` when method has no local binding of its leftmost name."""
+scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type} =
+    locally_bound(scope, file, node) ? nothing : resolve_type(scope.mod, file, node)
 
 """Names of type parameters of method `method`: `T` of `f(x::T) where {T}`."""
 function parameter_names(method::Method)::Set{Symbol}
@@ -74,7 +84,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("<:", ">:") && return true
     if kind_name(node) == "curly"
         parts = children_of(node)
-        head = resolve_type(scope.mod, file, parts[1])
+        head = scoped_type(scope, file, parts[1])
         isnothing(head) && return false
         head === Union && return any(part -> vague(scope, file, part), parts[2:end])
         head <: Type && return false
@@ -82,8 +92,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
         return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
     end
-    kind_name(node) == "Identifier" && Symbol(source(file, node)) in scope.variables && return false
-    type = resolve_type(scope.mod, file, node)
+    type = scoped_type(scope, file, node)
     (isnothing(type) || type === Any || type === Type) && return false
     return !settled(type)
 end
@@ -101,13 +110,12 @@ end
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
 function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::AbstractVector{SyntaxNode}, world::UInt)::Bool
     head = kind_name(node) == "curly" ? children_of(node)[1] : node
-    kind_name(head) == "Identifier" && Symbol(source(file, head)) in scope.variables && return false
-    type = resolve_type(scope.mod, file, head)
+    type = scoped_type(scope, file, head)
     isnothing(type) && return false
     selector = Type{type}
     if head !== node
         if type === Union
-            members = [resolve_type(scope.mod, file, member) for member in children_of(node)[2:end]]
+            members = [scoped_type(scope, file, member) for member in children_of(node)[2:end]]
             all(member -> member isa Type, members) || return false
             selector = Type{Union{members...}}
         else
@@ -128,13 +136,13 @@ function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world:
         return vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
     end
     kind == "call" || return SyntaxNode[]
-    if call_head(node) == "similar"
+    if call_head(node) == "similar" && !locally_bound(scope, file, callee_node(node))
         arguments = filter(part -> kind_name(part) != "parameters", parts[2:end])
         return length(arguments) >= 2 && vague(scope, file, arguments[2]) ? [arguments[2]] : SyntaxNode[]
     end
     callee = parts[1]
     kind_name(callee) == "curly" || return SyntaxNode[]
-    head = resolve_type(scope.mod, file, children_of(callee)[1])
+    head = scoped_type(scope, file, children_of(callee)[1])
     held = isnothing(head) ? 0 : get(HELD, Base.unwrap_unionall(head).name, 0)
     return SyntaxNode[part for part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)]
 end
@@ -170,11 +178,24 @@ function enclosing_scope(scopes::IdDict{SyntaxNode, Scope}, node::SyntaxNode)::U
     return nothing
 end
 
+"""Add names of local bindings to method scopes."""
+function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{SyntaxFile})::Nothing
+    for file in files, binding in file.bindings
+        binding.kind == BindingKind.field && continue
+        scope = enclosing_scope(scopes, binding.name)
+        isnothing(scope) && continue
+        name = identifier_name(binding.name)
+        isnothing(name) || push!(scope.variables, Symbol(name))
+    end
+    return nothing
+end
+
 """Findings for containers that package methods build with element type that is not concrete."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     isnothing(package) && return Finding[]
     scopes, found = definition_scopes(package), Finding[]
+    bind_locals!(scopes, facts.files)
     for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
         scope = enclosing_scope(scopes, node)
         isnothing(scope) && continue

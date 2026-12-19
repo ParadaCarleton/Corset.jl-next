@@ -33,6 +33,18 @@ nested()::Dict{String, Vector{Int}} = Dict{String, Vector{Int}}()
 """Indexing passes."""
 indexed(values::Vector{Int})::Int = values[1]
 
+"""Index argument whose name also denotes a Base type."""
+indexed_argument(Real::Vector{Int})::Int = Real[1]
+
+"""Index a local whose name also denotes a Base type."""
+function indexed_local(values::Vector{Int})::Int
+    Number = values
+    return Number[1]
+end
+
+"""Call an argument whose name also denotes a Base function."""
+call_local(similar::F, values::Vector{Int}) where {F} = similar(values, Real)
+
 """Point with own `getindex` on its type: `Pair2[1, 2]` builds no vector."""
 struct Pair2{T}
     first::T
