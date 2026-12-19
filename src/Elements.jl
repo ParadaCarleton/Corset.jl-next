@@ -125,7 +125,9 @@ end
 
 """Element type inference proves for iterable `type`. Add lookup dependencies to `edges`."""
 function iterable_element!(edges::AbstractVector{Any}, @nospecialize(type::Type))::Type
-    result = returned!(edges, eltype, Type[Type{type}])
+    type_argument = Type[Type{type}]
+    returned!(edges, Base.IteratorEltype, type_argument) === Base.HasEltype || return Any
+    result = returned!(edges, eltype, type_argument)
     result isa DataType && Base.isType(result) || return Any
     element = only(result.parameters)
     return element isa Type ? element : Any

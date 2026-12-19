@@ -39,6 +39,12 @@ module ElementCases
     Base.IteratorSize(::Type{ThrowingEltype}) = Base.SizeUnknown()
     Base.iterate(::ThrowingEltype) = nothing
     Base.eltype(::Type{ThrowingEltype}) = error("eltype is unavailable")
+    struct UnknownItems end
+    Base.IteratorSize(::Type{UnknownItems}) = Base.SizeUnknown()
+    Base.IteratorEltype(::Type{UnknownItems}) = Base.EltypeUnknown()
+    Base.eltype(::Type{UnknownItems}) = Int
+    Base.iterate(::UnknownItems) = (0.5, nothing)
+    Base.iterate(::UnknownItems, ::Nothing) = nothing
     function opaque_items(items)
         out = Holder[]
         append!(out, items)
@@ -144,6 +150,7 @@ end
     opaque = only(built(ElementCases.opaque_items, Tuple{ElementCases.ThrowingEltype}, edges))
     @test opaque.written == [Any]
     @test Tuple{typeof(eltype), Type{ElementCases.ThrowingEltype}} in edges
+    @test only(built(ElementCases.opaque_items, Tuple{ElementCases.UnknownItems})).written == [Any]
 end
 
 @testset "write scan handles reached calls with missing operands" begin
