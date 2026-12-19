@@ -383,8 +383,8 @@ function owner_texts!(texts::IdDict{Module, OwnerTexts.Type}, mod::Module, depot
     dependencies = if extension
         Base.EXT_PRIMED[id]
     else
-        project = project_file(something(directory))
-        isnothing(project) && return OwnerTexts.Untracked()
+        project = Base.locate_project_file(something(directory))
+        project isa AbstractString || return OwnerTexts.Untracked()
         dependency_ids(project)
     end
     own = root === Base.moduleroot(@__MODULE__)
@@ -409,12 +409,6 @@ value of build, as content key assumes (`package_content`).
 function precompiled(id::Base.PkgId)::Bool
     origin = get(Base.pkgorigins, id, nothing)
     return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
-end
-
-"""Project file of package `root` (`Project.toml` or `JuliaProject.toml`); `nothing` without one."""
-function project_file(root::String)::Union{Nothing, String}
-    found = findfirst(isfile, joinpath.(root, Base.project_names))
-    return isnothing(found) ? nothing : joinpath(root, Base.project_names[found])
 end
 
 """Packages in `deps` of `project` file."""

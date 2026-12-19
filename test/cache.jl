@@ -308,7 +308,10 @@ Core.eval(
             write_files(roots["Lib"], "Project.toml" => project("Lib"), "src/Lib.jl" => "module Lib\nf(x) = x\nend\n")
             # Dependency that never loads adds no text.
             deps = "\n[deps]\nLib = \"$(uuids["Lib"])\"\nAbsent = \"$(uuids["Absent"])\"\n"
-            write_files(roots["User"], "Project.toml" => project("User", deps), "src/User.jl" => "module User\nusing Lib: Lib\nend\n")
+            write_files(
+                roots["User"], "JuliaProject.toml" => project("User", deps), "Project.toml" => project("User"),
+                "src/User.jl" => "module User\nusing Lib: Lib\nend\n",
+            )
             extension = "\n[weakdeps]\nTrigger = \"$(uuids["Trigger"])\"\n\n[extensions]\nHostTriggerExt = \"Trigger\"\n"
             write_files(roots["Host"], "Project.toml" => project("Host", extension), "src/Host.jl" => "module Host\nf(x) = 1\nend\n")
             write_files(roots["Host"], "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n")
