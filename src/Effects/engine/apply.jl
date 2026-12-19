@@ -166,8 +166,9 @@ function scheduler_access(flow::Flow, method::Method, operands::AbstractVector{O
 end
 
 """
-Apply callee accesses at `site` to `writes` and `reads` in settled round. That round empties accesses first.
-Apply callback records in every round (`apply_callbacks!`). `scheduled` marks task state access as scheduler access (`scheduler_access`).
+Accesses of callee `summary` at `site` into `writes` and `reads`, and its callback records (`apply_callbacks!`). Only
+settled round (`Flow`) maps accesses: round empties them first. `scheduled`: task state access of callee is scheduler
+access of caller (`scheduler_access`).
 """
 function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, scheduled::Bool)::Nothing
     flow.settled && map_accesses!(flow, writes, reads, site, summary, scheduled)
@@ -176,15 +177,15 @@ function apply_accesses!(flow::Flow, writes::OriginAccesses, reads::OriginAccess
     return nothing
 end
 
-"""Map callback parameters to caller arguments at `site`."""
+"""Record of `callback` at call `site`: its variant, and caller targets of each callback parameter (`map_nodes!`)."""
 function callback_record!(flow::Flow, site::CallSite, callback::Callback)::Deferred
     return (variant = callback.variant, arguments = Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters])
 end
 
 """
-Apply callback records of `summary` at `site`. Defer when `defers` and callable still holds caller object.
-Resolve remaining callbacks into `writes` and `reads`. Track resolved records in `seen`.
-Resolve in every round so variants count as read (`summary!`).
+Callback records of callee `summary` at `site`: record waits again when `defers` and callable still holds caller
+object, else resolves here into `writes` and `reads`. `seen` holds records resolved at site. Every round resolves
+records, so variants of records count as read (`summary!`).
 """
 function apply_callbacks!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, site::CallSite, summary::Summary, defers::Bool, callees::Callees, seen::AbstractSet{Deferred})::Nothing
     for callback in summary.callbacks
