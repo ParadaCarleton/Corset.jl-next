@@ -73,6 +73,10 @@ mutable struct Counter
 end
 Base.hash(counter::Counter, h::UInt) = hash(objectid(counter), h)
 
+"""One possible key; hash needs no fields."""
+struct SingletonKey end
+Base.hash(::SingletonKey, h::UInt) = hash(SingletonKey, h)
+
 """Label compared by text; hash reads fewer fields than equality."""
 struct Label
     text::String
