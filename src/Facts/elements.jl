@@ -27,7 +27,7 @@ end
 Values that container holds when built. `Empty`: none (`T[]`, `Vector{T}()`, `Vector{T}(undef, n)`). `Untyped`:
 construction without element type gives `type`, from inference. `Promoting`: literal values differ in type, so literal
 without element type converts them to common type. `Overloaded`: package method can take construction without element
-type, so inferred type of Base method does not apply.
+type, or reads or writes container once it takes inferred type; fix would change behavior.
 """
 @data Contents begin
     Empty()
@@ -43,8 +43,8 @@ Construction in package unit of container whose element type is not `settled` (`
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
 `written` holds types that known writes of unit store. `converted` holds target types of `convert` calls on it.
-`escapes` marks uses beyond known reads and writes. `chosen`: Corset chose some argument type of unit (stand-in), so
-other callers can give other values and writes.
+`escapes` marks uses beyond known reads and writes. `chosen`: unit signature is narrower than method signature
+(stand-in, or call that package makes), so other callers can give other values and writes.
 Field stores and returns are such uses. Units of one method can disagree, so each unit keeps own fact.
 """
 struct ElementValues

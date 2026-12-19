@@ -284,8 +284,8 @@ end
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
 end
 
-@testset "read that package overloads on narrowed type escapes" begin
+@testset "read that package overloads on narrowed type gives overloaded contents" begin
     tags = only(built(ElementCases.counted_tags, Tuple{}))
-    @test tags.contents.type == Vector{ElementCases.Tagged}
-    @test tags.escapes
+    @test isa_variant(tags.contents, Contents.Overloaded)
+    @test !tags.escapes
 end
