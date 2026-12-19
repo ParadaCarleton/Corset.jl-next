@@ -76,12 +76,14 @@ function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), argum
     return call_result!(edges, types)
 end
 
-"""Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof."""
-base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool =
-    base_methods(Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+"""Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof. Add lookup to `edges`."""
+base_dispatch!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool =
+    base_methods!(edges, Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
 
 """Whether all known dispatch of call with callee and argument `types` uses Base or Core methods."""
-function base_methods(types::AbstractVector{Any})::Bool
+function base_methods!(edges::AbstractVector{Any}, types::AbstractVector{Any})::Bool
+    # Method added later for these types changes answer: lookup edge invalidates cached facts.
+    push!(edges, Tuple{types...})
     matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
     return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
@@ -92,7 +94,7 @@ Values of construction without element type: call of `callee` on argument `types
 can take call, since its result need not match inferred container. Add dependencies to `edges`.
 """
 function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{Type})::Contents.Type
-    base_methods(Any[Core.Typeof(callee); types]) || return Contents.Overloaded()
+    base_methods!(edges, Any[Core.Typeof(callee); types]) || return Contents.Overloaded()
     return Contents.Untyped(returned!(edges, callee, types))
 end
 
@@ -106,7 +108,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     callee = constant(call.args[1], code, parameters)
     element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
     if callee === getindex && !isnothing(element)
-        base_dispatch(call, code, parameters) || return nothing
+        base_dispatch!(edges, call, code, parameters) || return nothing
         values = Type[argument(position) for position in 3:length(call.args)]
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
@@ -114,7 +116,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
         return (declared = Vector{element}, contents = untyped!(edges, Base.vect, values))
     end
     if callee === collect && !isnothing(element) && length(call.args) == 3
-        base_dispatch(call, code, parameters) || return nothing
+        base_dispatch!(edges, call, code, parameters) || return nothing
         declared = statement_type(code, index)
         declared isa DataType && declared <: Array{element} || return nothing
         return (declared = declared, contents = untyped!(edges, collect, Type[argument(3)]))
@@ -122,7 +124,7 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
-    base_dispatch(call, code, parameters) || return nothing
+    base_dispatch!(edges, call, code, parameters) || return nothing
     (length(call.args) == 1 || argument(2) === UndefInitializer) && return (declared = callee, contents = Contents.Empty())
     values = Type[argument(position) for position in 2:length(call.args)]
     return (declared = callee, contents = untyped!(edges, untyped_constructor(callee, held), values))
@@ -190,9 +192,9 @@ end
 Whether `call` reaches Base or Core methods once container operands (`tracked`) take `narrowed` type, as after fix.
 True without `narrowed` type: fix does not apply.
 """
-function narrowed_base(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, tracked::Function, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
+function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, tracked::Function, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
     isnothing(narrowed) && return true
-    return base_methods(Any[tracked(operand) ? narrowed : CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
+    return base_methods!(edges, Any[tracked(operand) ? narrowed : CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args])
 end
 
 """
@@ -236,15 +238,15 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             push!(converted, target isa Type ? target : Any)
             escapes = true
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
-            if base_dispatch(call, code, parameters)
+            if base_dispatch!(edges, call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
-                narrowed_base(call, code, parameters, tracked, narrowed) || (overloaded = true)
+                narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
             else
                 push!(written, Any)
                 escapes = true
             end
-        elseif callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters))
-            callee isa Core.Builtin || narrowed_base(call, code, parameters, tracked, narrowed) || (overloaded = true)
+        elseif callee in READERS && (callee isa Core.Builtin || base_dispatch!(edges, call, code, parameters))
+            callee isa Core.Builtin || narrowed_base!(edges, call, code, parameters, tracked, narrowed) || (overloaded = true)
         else
             escapes = true
         end
