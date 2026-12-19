@@ -99,6 +99,17 @@ mixed_sum(xs::T, ys::T, zs::U) where {T <: AbstractVector{Float64}, U <: DenseVe
 chained_sum(xs::T, ys::T, zs::S) where {T <: AbstractVector{Float64}, S <: T} = sum(xs) + sum(ys) + sum(zs)
 bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T} = sum(xs)
 
+"""Index array in tuple on offset branch through alias with open alternative."""
+function mixed_index(box, fallback, flag)
+    xs = first(box)
+    firstindex(xs) == 1 && return 0
+    pick = flag ? getindex : fallback
+    return pick(xs, 1)
+end
+
+"""Pass array to function argument without known indexing alternative."""
+open_index(xs, fallback) = fallback(xs, 1)
+
 @testset "offset stand-in replaces array stand-in where bounds allow" begin
     vector = ArrayStandIn{Float64, 1}
     @test offset_type(vector) == OffsetArray{Float64, 1, vector}
@@ -113,6 +124,8 @@ bounded_sum(lookup::Ref{Dict{K, Int}}, xs::T) where {T <: AbstractVector, K >: T
     # Lowered code keeps indexing that one-based stand-in drops.
     @test Effects.lowered_indexing(only(methods(Positive.offset_only))) && !Effects.lowered_indexing(only(methods(dense_sum)))
     @test Effects.lowered_indexing(only(methods(Positive.aliased_offset)))
+    @test Effects.lowered_indexing(only(methods(mixed_index)))
+    @test !Effects.lowered_indexing(only(methods(open_index)))
     # Slot read of alias is its own SSA statement before call (`%8 = _3; (%8)(xs, 1)`).
     aliased = Tuple{typeof(Positive.aliased_pick), ArrayStandIn{Int, 1}}
     @test Effects.lowered_passes(only(methods(Positive.aliased_pick)), aliased, Set{Module}([Positive]))

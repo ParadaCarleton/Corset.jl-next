@@ -74,11 +74,10 @@ lowered_calls(code::AbstractVector{Any})::Vector{Expr} =
     Expr[call for statement in code for call in (statement isa Expr && statement.head === :(=) ? statement.args[2] : statement,) if call isa Expr && call.head === :call]
 
 """
-Globals lowered callee operand can be: `Only` these globals, or `Open` when one alternative is no global (call result,
-argument slot, or value that aliases do not follow).
+Known globals of lowered callee. `Open` also allows unknown alternatives, such as call results or argument slots.
 """
 @data CalleeGlobals begin
-    Open()
+    Open(Set{GlobalRef})
     Only(Set{GlobalRef})
 end
 
@@ -86,16 +85,16 @@ end
 function callee_globals(aliases::AbstractDict{Any, <:AbstractSet{Any}}, @nospecialize(callee::Any), arguments::Integer)::CalleeGlobals.Type
     roots = lowered_roots(aliases, callee)
     globals = Set{GlobalRef}(root for root in roots if root isa GlobalRef)
-    isempty(globals) && return CalleeGlobals.Open()
+    isempty(globals) && return CalleeGlobals.Open(globals)
     unresolved = any(root -> root === COMPUTED || (root isa Core.SlotNumber && root.id <= arguments), roots)
-    return unresolved ? CalleeGlobals.Open() : CalleeGlobals.Only(globals)
+    return unresolved ? CalleeGlobals.Open(globals) : CalleeGlobals.Only(globals)
 end
 
-"""Globals of `found`; none for `Open` callee."""
-function known_globals(found::CalleeGlobals.Type)::Union{Tuple{}, Set{GlobalRef}}
+"""Known globals of `found`, including when callee is open."""
+function known_globals(found::CalleeGlobals.Type)::Set{GlobalRef}
     return @match found begin
         CalleeGlobals.Only(globals) => globals
-        CalleeGlobals.Open() => ()
+        CalleeGlobals.Open(globals) => globals
     end
 end
 
@@ -119,6 +118,6 @@ function lowered_indexing(method::Method)::Bool
     code = Base.uncompressed_ast(method).code
     aliases = lowered_aliases(code)
     indexing(callee::GlobalRef)::Bool = isdefined(callee.mod, callee.name) && haskey(INDEXING, getglobal(callee.mod, callee.name))
-    # Unresolved callee counts as no indexing: function argument `f(xs)` would infer every higher-order method again.
+    # Unknown alternatives alone do not imply indexing. Known indexing alternatives still count.
     return any(call -> any(indexing, known_globals(callee_globals(aliases, call.args[1], method.nargs))), lowered_calls(code))
 end
