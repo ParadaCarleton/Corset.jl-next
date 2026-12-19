@@ -2,10 +2,9 @@
 `abstract-element` (F122): container built with abstract element type.
 
 ## Description
-Reports typed literal and comprehension (`Real[]`, `Real[x for x in xs]`), container constructor (`Vector{Real}()`,
-`Dict{String, Number}()`, `Set{Function}()`) and `similar(x, Real)` in package methods, when element, key or value
-type is not concrete. Abstract type, bare or partial parametric type (`Vector`, `Array{Int}`), bound (`Vector{<:Real}`)
-and union with such member are not concrete.
+Reports containers with abstract element, key or value types in package methods.
+Checks typed literals, comprehensions, container constructors and `similar`.
+Bare and partial parametric types count, as do bounds and unions with abstract members.
 
 ## Rationale
 Container of abstract element type boxes each element, and each read infers as abstract type: calls on it dispatch at
@@ -77,8 +76,9 @@ function free_parameters(type::Type)::Int
 end
 
 """
-Whether type syntax `node` of `file` names element type that is not concrete in `scope`: abstract type, bare or partial
-parametric type, bound, or union with such member. `Any`, `Type`, type parameter and syntax that names no type pass.
+Whether `node` names abstract element type in `scope`.
+Includes bare and partial parametric types, bounds and unions with abstract members.
+`Any`, `Type`, type parameters and unresolved syntax pass.
 """
 function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("<:", ">:") && return true
@@ -98,8 +98,8 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
 end
 
 """
-Whether container stores values of `type` inline or as tagged union: concrete type, union of such types, or tuple of
-such types (`Tuple{Union{Nothing, Int}, Int}` is union of two concrete tuples).
+Whether `type` is concrete or is a union of concrete types.
+Tuple qualifies when all its parameters qualify.
 """
 function settled(type::Type)::Bool
     isconcretetype(type) && return true
