@@ -278,10 +278,10 @@ parameter_origin(origin::Origin.Type)::Bool = @match origin begin
     _ => false
 end
 
-"""Stores of callee caller sees: `Call` sees every store; `Task` body gives only fresh nodes caller reaches."""
+"""Stores of callee caller sees: `Call` sees every store; `Spawned` task body gives only fresh nodes caller reaches."""
 @data Visible begin
     Call()
-    Task(Set{Node.Type})
+    Spawned(Set{Node.Type})
 end
 
 """
@@ -290,7 +290,7 @@ Callee stores between caller objects at `site`, global bindings and result. Resu
 (`caller_stored`).
 """
 function apply_stores!(flow::Flow, site::CallSite, summary::Summary, task::Bool)::Nothing
-    visible = task ? Visible.Task(task_reached(summary)) : Visible.Call()
+    visible = task ? Visible.Spawned(task_reached(summary)) : Visible.Call()
     for ((node, step), nodes) in summary.edges
         stored = caller_stored(node, nodes, visible)
         isempty(stored) || store!(flow, map_node!(flow, node, site), step, map_nodes!(flow, stored, site))
@@ -315,7 +315,7 @@ end
 function caller_stored(holder::Node.Type, nodes::Nodes, visible::Visible.Type)::Nodes
     return @match visible begin
         Visible.Call() => nodes
-        Visible.Task(reached) => task_stored(holder, nodes, reached)
+        Visible.Spawned(reached) => task_stored(holder, nodes, reached)
     end
 end
 
