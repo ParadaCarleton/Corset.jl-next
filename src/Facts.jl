@@ -152,25 +152,21 @@ struct SyntaxFile
 end
 
 """
-Argus pattern plus filter on root nodes it can match: kind, then `root_head` (last name of callee, macro, indexed value
-or field). `nothing` filter means pattern variable sits at root; head set `nothing` means any head.
+Root nodes Argus pattern can match. `Every` admits all nodes. `Kinds` admits every node of `unfiltered` kind.
+For other kinds, `heads` lists allowed root names. Root name is last written name of callee, macro, indexed value, or field.
 """
-struct IndexedPattern
-    pattern::Pattern
-    roots::Union{Nothing, Dict{Kind, Union{Nothing, Set{Symbol}}}}
+@data Roots begin
+    Every()
+    struct Kinds
+        unfiltered::Set{Kind}
+        heads::Dict{Kind, Set{Symbol}}
+    end
 end
 
-"""`pattern` indexed by root alternatives, so matcher tries only candidate nodes."""
-function IndexedPattern(pattern::Pattern)::IndexedPattern
-    alternatives = root_alternatives(pattern.src)
-    any(node -> startswith(kind_name(node), "~"), alternatives) && return IndexedPattern(pattern, nothing)
-    roots = Dict{Kind, Union{Nothing, Set{Symbol}}}()
-    for node in alternatives
-        kind, head = JS.kind(node), root_head(node)
-        previous = get(roots, kind, Set{Symbol}())
-        roots[kind] = isnothing(head) || isnothing(previous) ? nothing : push!(previous, head)
-    end
-    return IndexedPattern(pattern, roots)
+"""Argus pattern plus filter on root nodes it can match (`pattern_roots.jl`)."""
+struct IndexedPattern
+    pattern::Pattern
+    roots::Roots.Type
 end
 
 """Indexed pattern from Argus pattern `text`, as config writes it; bad pattern throws `ArgumentError`."""
@@ -427,8 +423,6 @@ ExternalFacts()::ExternalFacts = ExternalFacts(Tuple{MethodSite, MethodSite}[], 
 
 include("Facts/fact_set.jl")
 
-include("Facts/pattern_roots.jl")
-
 """
 Base function name call `node` calls, read as written (operator for infix call): `"error"` for `error(…)` and `Base.error(…)`.
 `nothing` for other nodes, computed callee, and function of module outside `BASE_MODULES`.
@@ -549,26 +543,7 @@ leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Ki
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
 
-"""Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
-function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
-    found = Match[]
-    if isnothing(indexed.roots)
-        foreach(node -> try_match!(found, indexed, node), all_nodes(file))
-    else
-        for (kind, heads) in indexed.roots, index in (file.forms, file.leaves), node in get(index, kind, SyntaxNode[])
-            isnothing(heads) || root_head(node) in heads || continue
-            try_match!(found, indexed, node)
-        end
-    end
-    return sort!(found; by = match -> JS.first_byte(match.node))
-end
-
-"""Push match of `indexed` at `node` to `found` when pattern matches."""
-function try_match!(found::AbstractVector{Match}, indexed::IndexedPattern, node::SyntaxNode)::Nothing
-    result = Base.inferencebarrier(syntax_match)(indexed.pattern, node)
-    result isa BindingSet && push!(found, Match(node, result))
-    return nothing
-end
+include("Facts/pattern_roots.jl")
 
 """Syntax node bound to pattern variable `name` in `match`."""
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src
