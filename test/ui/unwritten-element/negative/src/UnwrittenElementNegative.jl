@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `unwritten-element`: arrays written before read, and arrays whose uses leave method."""
 module UnwrittenElementNegative
 

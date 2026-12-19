@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 valid(x) = x > 0 && x < 10
 
 function classify(x)

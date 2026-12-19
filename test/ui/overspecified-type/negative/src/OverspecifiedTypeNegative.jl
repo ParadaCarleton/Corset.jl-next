@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose annotations name what code needs, or fast paths beside generic methods."""
 module OverspecifiedTypeNegative
 

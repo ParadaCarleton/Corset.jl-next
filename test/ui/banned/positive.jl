@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 @show total
 clock = ccall(:clock, Int32, ())
 tmp = 1

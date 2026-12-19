@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function start(jobs)
     tasks = [Threads.@spawn run(job) for job in jobs]
     foreach(wait, tasks)

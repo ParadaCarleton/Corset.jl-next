@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function check(x)
     x > 0 || throw(DomainError(x))
     return nothing

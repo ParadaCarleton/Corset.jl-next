@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Explicit imports, and bare `using` of Base and own modules."""
 module ImplicitImportNegative
 

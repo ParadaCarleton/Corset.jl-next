@@ -1,5 +1,5 @@
 # ==> src/TypeDisruptionPositive.jl
-# runic: off
+#! format: off
 module TypeDisruptionPositive
 
 scaled(x::AbstractFloat) = x * oftype(x, 0.5)

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose iterators leave element type to Base default."""
 module IteratorTraitsPositive
 

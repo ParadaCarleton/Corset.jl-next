@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module IntermediateWideningPositive
 
 half32(x::AbstractFloat) = Float32(x * 0.5)

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 area(width::Real, height::Real)::Real = width * height
 
 ignore(_, ::Int)::Nothing = nothing

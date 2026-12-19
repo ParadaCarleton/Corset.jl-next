@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module LostNarrowingNegative
 
 function head_args(x::Any)

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Attached docstring."""
 area(r) = π * r^2
 

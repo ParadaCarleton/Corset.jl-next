@@ -3,7 +3,7 @@
 # Set CORSET_BLESS=1 to rewrite snapshots.
 # Package case is directory test/ui/<rule>/<case>/; package loads only for rule after `syntax` stage.
 # Package case with own Manifest.toml loads its dependencies from it (path entries).
-# Each case file starts with `# runic: off`: formatter must not normalize syntax cases test.
+# Each case file starts with `#! format: off`: formatter must not normalize syntax cases test.
 # Cases run on all threads as tasks; `@test` runs in main task, which fetches each result.
 
 using Corset: Corset
@@ -121,7 +121,7 @@ function package_facts(case::String, stage::Stage.T)::FactSet
     )
 end
 
-"""Source file of `case` that must start with `# runic: off`: case file, or module file of package case."""
+"""Source file of `case` that must start with `#! format: off`: case file, or module file of package case."""
 case_file(case::String)::String =
     isdir(case) ? first(Corset.Discovery.discover(case; environment=nothing).entries) : case
 
@@ -280,7 +280,7 @@ const FIX_TASKS = [
     # Testset per case: error of one case leaves results of other cases.
     @testset "$stem" for (case, stem) in zip(cases, stems)
         path = joinpath(directory, case)
-        @test startswith(read(case_file(path), String), "# runic: off\n")
+        @test startswith(read(case_file(path), String), "#! format: off\n")
         rendered, fixed = fetch(CASE_TASKS[path])::Tuple{String,String}
         @test snapshot(joinpath(directory, stem * ".out"), rendered)
         @test snapshot(joinpath(directory, stem * ".fixed.jl"), fixed)

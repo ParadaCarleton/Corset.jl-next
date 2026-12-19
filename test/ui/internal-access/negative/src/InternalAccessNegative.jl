@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Public names and own internal names."""
 module InternalAccessNegative
 

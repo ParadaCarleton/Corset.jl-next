@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function check(n)
     n >= 0 || error("n must be non-negative")
     return n

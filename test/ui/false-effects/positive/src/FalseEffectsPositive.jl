@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module FalseEffectsPositive
 
 const CALLS = Ref(0)

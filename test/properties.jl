@@ -288,7 +288,7 @@ function statement_text(text::String, node::JS.SyntaxNode)::String
     top, bottom = line_of(JS.first_byte(node)), line_of(JS.last_byte(node))
     while top > 1 &&
           occursin(r"^\s*#(?!=)", lines[top - 1]) &&
-          lines[top - 1] != "# runic: off"
+          lines[top - 1] != "#! format: off"
         top -= 1
     end
     return dedent(lines[top:bottom])

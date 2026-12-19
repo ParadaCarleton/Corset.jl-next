@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module StatefulReusePositive
 
 # Loop after `first` starts argument again: stateful iterator skips first element.

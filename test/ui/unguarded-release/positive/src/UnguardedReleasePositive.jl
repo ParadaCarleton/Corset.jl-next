@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module UnguardedReleasePositive
 
 function store!(cache::Dict{String, Int}, cache_lock::ReentrantLock, key::String)
