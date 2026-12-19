@@ -883,13 +883,14 @@ function same_lowered(unit::Core.MethodInstance, offset::Core.MethodInstance, wo
 end
 
 """
-Compiler edges of offset inference of unit (`unit_indices`): `Known` list, empty when unit needs no offset inference,
-or `Failed` inference whose callees stay unknown, so store cannot check its record.
+Compiler edges of offset inference of unit (`unit_indices`). `Known` holds edges from completed inference.
+`Skipped` means offset inference did not run. `Failed` leaves callees unknown and prevents storing record.
 """
 @data OffsetEdges begin
     struct Known
         edges::Vector{Any}
     end
+    Skipped()
     Failed()
 end
 
@@ -905,10 +906,10 @@ drop its indexing branch.
 function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::UnitIndexResult
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
-    (Base.hasgenerator(method) || reaches) || return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Known(Any[]))
+    (Base.hasgenerator(method) || reaches) || return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Skipped())
     signature = offset_signature(method, typed.signature)
-    isnothing(signature) && return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Known(Any[]))
-    signature isa String && return (; facts = IndexFacts(), spots = [BlindSpot(signature, typed.site.span)], edges = OffsetEdges.Known(Any[]))
+    isnothing(signature) && return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Skipped())
+    signature isa String && return (; facts = IndexFacts(), spots = [BlindSpot(signature, typed.site.span)], edges = OffsetEdges.Skipped())
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
     inferred isa String && return (; facts = IndexFacts(), spots = [BlindSpot(inferred, typed.site.span)], edges = OffsetEdges.Failed())
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)

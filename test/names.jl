@@ -209,7 +209,10 @@ end
         return !isnothing(instance) && instance.def isa Method && instance.def.name === :offset_helper
     end
     # Only offset inference takes branch to `offset_helper`, so store entry must read it through effects stage edges.
+    @test isa_variant(EDGES[position], Effects.OffsetEdges.Known)
     @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position].edges)
+    unindexed = only(index for index in eachindex(EDGES) if UNITS.typed[index].site.method.name === :add)
+    @test isa_variant(EDGES[unindexed], Effects.OffsetEdges.Skipped)
     files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
     entry = Corset.Inference.Entry(Corset.Inference.Source("file", Corset.Inference.Scope.file, "hash"), Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
     memo = Corset.Inference.store_context(RUNTIME).memo
@@ -236,7 +239,7 @@ end
         close(suspected.io)
         @test !isnothing(results.fresh[1])
         @test isnothing(results.fresh[2])
-        @test isempty(results.edges[2].edges)
+        @test isa_variant(results.edges[2], Effects.OffsetEdges.Skipped)
         @test !isnothing(results.fresh[3])
         starts = [record for record in Corset.Inference.records(directory) if !record.finished]
         @test length(starts) == 2 && all(record -> record.alone == (record.key == offset_key || Threads.nthreads(:default) == 1), starts)
