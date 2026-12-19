@@ -136,13 +136,8 @@ function path_overlap(read::Access, write::Access, meets::Bool)::Union{Nothing,C
     any(index -> steps[index] == Step.Element(), shared) && return Confidence.possible
     length(steps) == length(others) && return Confidence.definite
     covered = length(steps) > length(others) ? write.below : read.below
-    return if covered
-        Confidence.definite
-    elseif meets
-        Confidence.possible
-    else
-        nothing
-    end
+    covered && return Confidence.definite
+    return meets ? Confidence.possible : nothing
 end
 
 """
@@ -566,10 +561,9 @@ function findings(facts::FactSet)::Vector{Finding}
                 reported_below(method, entry, hides, signatures, modules) ||
                 (kept[entry.input] = entry)
         end
-        for entry in sort!(
-            collect(values(kept));
-            by=entry -> (entry.access.cause.first_byte, string(entry.input)),
-        )
+        entries = collect(values(kept))
+        sort!(entries; by=entry -> (entry.access.cause.first_byte, string(entry.input)))
+        for entry in entries
             push!(found, input_finding(method, entry))
         end
     end

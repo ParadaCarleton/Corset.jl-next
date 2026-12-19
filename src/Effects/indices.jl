@@ -244,10 +244,9 @@ function shared_root(
         isempty(operands) && return nothing
         operand_type(proof.walk, operands[1]) <: AbstractArray || return nothing
         # `similar(x, T)` keeps axes; `similar(x, n)` makes new ones.
-        all(
-            @nospecialize(operand) -> operand_type(proof.walk, operand) <: Type,
-            @view(operands[2:end]),
-        ) || return nothing
+        walk, rest = proof.walk, @view(operands[2:end])
+        typed = all(@nospecialize(operand) -> operand_type(walk, operand) <: Type, rest)
+        typed || return nothing
         return Some{Any}(root(proof, operands[1]))
     end
     callee === Broadcast.materialize || return nothing
@@ -400,9 +399,8 @@ function found_claims(
     claims = index_claims(proof, first(found), path)
     self_keyed(operand_type(proof.walk, first(found))) || return claims
     elements = stepped(operand_claims(proof, first(found)), 0)
-    return union!(
-        claims, foldr((step, inner) -> prefixed(inner, step), path; init=elements)
-    )
+    reached = foldr((step, inner) -> prefixed(inner, step), path; init=elements)
+    return union!(claims, reached)
 end
 
 """`length(x)`, `size(x, d)` and `ndims(x)` are absolute; `size(x)` holds absolute count in each field."""
@@ -416,17 +414,14 @@ function absolute_claims(
            Claims(Claim(Absolute(), 0, (dimension,)) for dimension in 1:count)
 end
 
+"""Position of tuple or pair field that `first` or `second` names."""
+const FIELD_POSITIONS = (first=1, second=2)
+
 """Claims of field `field` of `operand`; destructuring (`indexed_iterate`) puts field in tuple with state."""
 function field_claims(
     proof::Proof, @nospecialize(operand::Any), @nospecialize(field::Any), destructured::Bool
 )::Claims
-    position = if field === :first
-        1
-    elseif field === :second
-        2
-    else
-        field
-    end
+    position = field isa Symbol ? get(FIELD_POSITIONS, field, field) : field
     position isa Integer || return Claims()
     claims = operand_claims(proof, operand)
     found = stepped(claims, position)
@@ -442,14 +437,9 @@ function end_claims(
     claims, type = operand_claims(proof, operand), operand_type(proof.walk, operand)
     type <: Union{Tuple,Pair} || return stepped(claims, 0)
     callee === first && return stepped(claims, 1)
-    count = if type <: Pair
-        2
-    elseif type isa DataType && !Base.isvatuple(type)
-        fieldcount(type)
-    else
-        nothing
-    end
-    return isnothing(count) ? Claims() : stepped(claims, count)
+    type <: Pair && return stepped(claims, 2)
+    (type isa DataType && !Base.isvatuple(type)) || return Claims()
+    return stepped(claims, fieldcount(type))
 end
 
 """

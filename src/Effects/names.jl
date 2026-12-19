@@ -1304,13 +1304,8 @@ function done_missing!(
         missing_result(done_type)
     else
         answers = Union{Nothing,Confidence.T}[done_missing!(memo, walk, part) for part in parts]
-        if all(isnothing, answers)
-            nothing
-        elseif all(==(Confidence.definite), answers)
-            Confidence.definite
-        else
-            Confidence.possible
-        end
+        all(isnothing, answers) && return memo[type] = nothing
+        all(==(Confidence.definite), answers) ? Confidence.definite : Confidence.possible
     end
     memo[type] = found
     return found

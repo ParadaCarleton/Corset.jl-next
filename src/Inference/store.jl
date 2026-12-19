@@ -920,17 +920,9 @@ function with_edges!(
     (isnothing(read_digests) || any(isnothing, records)) && return nothing
     digests = unique!(append!(copy(entry.methods), read_digests))
     names = sort!(unique!(append!(copy(entry.names), read_names(memo, callees, types))))
-    return Entry(
-        entry.source,
-        digests,
-        unique!(
-            staged -> staged.key,
-            append!(copy(entry.staged), Staged[something(record) for record in records]),
-        ),
-        names,
-        entry.inferred,
-        entry.effects,
-    )
+    kept = append!(copy(entry.staged), Staged[something(record) for record in records])
+    distinct = unique!(staged -> staged.key, kept)
+    return Entry(entry.source, digests, distinct, names, entry.inferred, entry.effects)
 end
 
 """

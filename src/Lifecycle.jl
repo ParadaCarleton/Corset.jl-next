@@ -54,14 +54,10 @@ Order of `key`: `FieldKey` has no `isless`, so loads from two structs at one sta
 """
 function sort_key(key::ArrayKey)::Tuple{String,Int,Int,Int,Int,String,String}
     field = key.field
-    loaded = if field isa FieldKey
-        (0, field.type, string(field.name))
-    elseif field isa OpenLoad
-        (1, string(field.receiver), string(field.name))
-    else
-        (0, "", "")
-    end
-    return (key.file, key.first_byte, key.last_byte, key.statement, loaded...)
+    head = (key.file, key.first_byte, key.last_byte, key.statement)
+    field isa FieldKey && return (head..., 0, field.type, string(field.name))
+    field isa OpenLoad && return (head..., 1, string(field.receiver), string(field.name))
+    return (head..., 0, "", "")
 end
 
 """

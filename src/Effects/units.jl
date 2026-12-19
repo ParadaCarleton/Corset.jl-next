@@ -354,11 +354,8 @@ function merged_indices(units::AbstractVector{IndexFacts})::IndexFacts
         append!(contracts, unit.contracts)
         append!(calls, unit.calls)
     end
-    return IndexFacts(
-        surest(unproven, index_key),
-        unique!(contracts),
-        unique!(call -> (call.site, call.callees, call.arrays, call.claims), calls),
-    )
+    distinct = unique!(call -> (call.site, call.callees, call.arrays, call.claims), calls)
+    return IndexFacts(surest(unproven, index_key), unique!(contracts), distinct)
 end
 
 """Merge key of unproven index: indexing call bytes."""

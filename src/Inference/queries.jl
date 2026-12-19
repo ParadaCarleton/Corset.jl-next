@@ -136,13 +136,9 @@ function method_text_now!(context::StoreContext, id::String)::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
     file = context.files[string(method.file)]
-    lines = region(
-        get!(
-            () -> Package.method_site(method, file, context.lines[file.path]),
-            context.sites,
-            method,
-        ),
-    )
+    file_lines = context.lines[file.path]
+    site = get!(() -> Package.method_site(method, file, file_lines), context.sites, method)
+    lines = region(site)
     return isnothing(lines) ? "" : text_digest(file.text, lines)
 end
 
