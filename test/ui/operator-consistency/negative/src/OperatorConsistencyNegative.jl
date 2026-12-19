@@ -103,4 +103,14 @@ function Base.hash(frame::Frame, h::UInt)
     frame = frame.pixel
     return hash(frame.x, hash(frame.y, h))
 end
+
+"""Version ordered through helper: `isless` passes argument whole, so fields it reads stay unknown."""
+struct Version
+    major::Int
+    minor::Int
+end
+version_key(version::Version) = (version.major, version.minor)
+Base.:(==)(a::Version, b::Version) = a.major == b.major && a.minor == b.minor
+Base.hash(version::Version, h::UInt) = hash(version.minor, hash(version.major, h))
+Base.isless(a::Version, b::Version) = isless(version_key(a), version_key(b))
 end
