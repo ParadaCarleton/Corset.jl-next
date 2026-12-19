@@ -576,12 +576,13 @@ construction of unit gets none: rule could not tell them apart.
 """
 function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance)::Vector{ElementValues}
     built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance))
-    return placed_elements(built, typed.site, typed.spans, any(!=(Provenance.code), typed.provenance))
+    # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
+    return placed_elements(built, typed.site, typed.spans, !(typed.site.method.sig <: typed.signature))
 end
 
 """
 Keep exact construction spans and line spans on lines with one construction. Skip whole definition span. `chosen`:
-Corset chose some argument type of unit.
+unit signature is narrower than method signature.
 """
 function placed_elements(built::AbstractVector{Elements.Built}, site::MethodSite, spans::AbstractVector{Span}, chosen::Bool)::Vector{ElementValues}
     starts = site.file.starts

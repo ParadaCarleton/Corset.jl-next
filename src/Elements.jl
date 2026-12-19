@@ -43,8 +43,10 @@ function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, paramet
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
         narrowed = isa_variant(construction.contents, Contents.Untyped) ? construction.contents.type : nothing
-        (; written, converted, escapes) = writes!(edges, code, parameters, index, uses, narrowed)
-        push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, converted = converted, escapes = escapes))
+        (; written, converted, escapes, overloaded) = writes!(edges, code, parameters, index, uses, narrowed)
+        # Use that reaches package method at narrowed type would change behavior after fix.
+        contents = overloaded ? Contents.Overloaded() : construction.contents
+        push!(found, (index = index, declared = construction.declared, contents = contents, written = written, converted = converted, escapes = escapes))
     end
     return found
 end
@@ -198,16 +200,17 @@ Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes.
 Container in reassigned slot escapes because later reads can see another value.
 `converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
-Known read or write must also reach Base or Core methods on `narrowed` container type, which fix gives; else escape.
+Known read or write must also reach Base or Core methods on `narrowed` container type, which fix gives; else
+`overloaded`.
 """
-function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool}
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
     written, converted = Type[], Type[]
     held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
     users = Set{Int}(uses.value_users[index])
     statement = code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
-        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, converted = converted, escapes = true)
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, converted = converted, escapes = true, overloaded = false)
         push!(held, slot)
         for position in uses.slot_users[slot.id]
             if code.code[position] === slot
@@ -219,7 +222,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         end
     end
     tracked(@nospecialize(operand::Any))::Bool = operand isa Union{Core.SlotNumber, Core.SSAValue} && operand in held
-    escapes = false
+    escapes, overloaded = false, false
     for position in sort!(collect(users))
         position == index && continue
         call = statement_call(code.code[position])
@@ -235,16 +238,18 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         elseif callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
             if base_dispatch(call, code, parameters)
                 append!(written, written_types!(edges, callee, call, code, parameters))
-                narrowed_base(call, code, parameters, tracked, narrowed) || (escapes = true)
+                narrowed_base(call, code, parameters, tracked, narrowed) || (overloaded = true)
             else
                 push!(written, Any)
                 escapes = true
             end
-        elseif !(callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters) && narrowed_base(call, code, parameters, tracked, narrowed)))
+        elseif callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters))
+            callee isa Core.Builtin || narrowed_base(call, code, parameters, tracked, narrowed) || (overloaded = true)
+        else
             escapes = true
         end
     end
-    return (; written, converted, escapes)
+    return (; written, converted, escapes, overloaded)
 end
 
 end
