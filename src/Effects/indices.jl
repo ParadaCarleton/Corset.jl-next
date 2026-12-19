@@ -424,6 +424,9 @@ function settle_claims!(proof::Proof)::Bool
     return false
 end
 
+"""Index facts and blind spots of one scan."""
+const IndexScan = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}}
+
 """
 Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof). Facts: unproven
 indices into arrays with offset axes, contracts of index arguments, and package calls that pass offset arrays. `lines`
@@ -431,14 +434,14 @@ gives source statement of each IR statement. `spans` gives span of each source s
 one fact: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
 inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and from `index_contracts`.
 """
-function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
+function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::IndexScan
     Base.require_one_based_indexing(lines, spans)
     method, file = method_site.method, method_site.file
     span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
     count = length(walk.ir.stmts)
     proof = Proof(walk, fill(ClaimState.Pending(), count), Dict{Any, Any}(), IdDict{Any, Bool}())
     # A later back edge can still invalidate an apparent proof.
-    settle_claims!(proof) || return IndexFacts(), [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
+    settle_claims!(proof) || return (; facts = IndexFacts(), spots = [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)])
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks), one_based_guards(proof), axes_agreements(proof)
     found, contracts, calls, spots = Tuple{UnprovenIndex, Any, Any}[], IndexContract[], IndexCall[], BlindSpot[]
     for index in 1:count
@@ -458,7 +461,7 @@ function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{
         cause = source isa Core.SSAValue ? span_of(source.id) : nothing
         push!(found, (UnprovenIndex(site, cause == site ? nothing : cause, value_text(walk, method, array), confidence), array, operands))
     end
-    return IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls), unique!(spots)
+    return (; facts = IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls), spots = unique!(spots))
 end
 
 """
@@ -914,6 +917,6 @@ function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, jo
     inferred isa String && return (; facts = IndexFacts(), spots = [BlindSpot(inferred, typed.site.span)], edges = OffsetEdges.Failed())
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    facts, spots = index_facts(offset_walk, typed.site, lines, typed.spans)
+    (; facts, spots) = index_facts(offset_walk, typed.site, lines, typed.spans)
     return (; facts, spots, edges = OffsetEdges.Known(inferred.edges))
 end

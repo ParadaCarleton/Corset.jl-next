@@ -249,9 +249,9 @@ end
     file = parse_file("loop.jl", "read_index(xs, ys, stop)\n", Role.package)
     spot = Span(file.path, 1, 1, Precision.line)
     site = Effects.MethodSite(only(methods(dense_sum)), file, nothing, spot)
-    _, blind_spots = Effects.index_facts(proof.walk, site, ones(Int, length(statements)), [spot])
-    @test only(blind_spots).cause == Effects.INDEX_CLAIM_LIMIT
-    @test only(blind_spots).span == spot
+    scan = Effects.index_facts(proof.walk, site, ones(Int, length(statements)), [spot])
+    @test only(scan.spots).cause == Effects.INDEX_CLAIM_LIMIT
+    @test only(scan.spots).span == spot
 end
 
 @testset "materialize shares axes only in unary form" begin
