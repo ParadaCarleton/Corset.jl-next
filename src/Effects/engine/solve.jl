@@ -187,8 +187,9 @@ Whether native inference `edges` (callee code instances) reach instance whose co
 types: method that `claims!` effects, instance that stand-ins cut (`cut!`), or callee without cached code. Search that
 finds none marks every instance it visited trusted.
 """
-function reaches_untrusted!(run::Run, edges::Union{AbstractVector{Any}, Core.SimpleVector})::Bool
-    visited, pending = Base.IdSet{Core.MethodInstance}(), Union{AbstractVector{Any}, Core.SimpleVector}[edges]
+function reaches_untrusted!(run::Run, edges::EdgeList)::Bool where {EdgeList <: Union{AbstractVector, Core.SimpleVector}}
+    # Pending lists hold caller list type and callee `edges` (`SimpleVector`): two concrete types.
+    visited, pending = Base.IdSet{Core.MethodInstance}(), Union{EdgeList, Core.SimpleVector}[edges]
     while !isempty(pending)
         for edge in pop!(pending)
             edge isa Union{Core.CodeInstance, Core.MethodInstance} || continue
