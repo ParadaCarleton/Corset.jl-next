@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws
 using Corset: Corset
-using Corset.Narrowing: Narrowing, Flow, losses, meet, Proven
+using Corset.Narrowing: Narrowing, Flow, losses, meet, Outcome, Proven, same
 
 """Methods whose narrowing `Narrowing.losses` scans; `Main` callers see them through this module."""
 module NarrowingCases
@@ -70,7 +70,11 @@ end
     @testset "join" begin
         left, right = Proven(1 => (Int, 3), 2 => (Expr, 4)), Proven(1 => (Float64, 2))
         @test meet(left, right) == Proven(1 => (Union{Int, Float64}, 2))
-        @test meet(nothing, right) === right && meet(left, nothing) === left
+        left_outcome, right_outcome = Outcome.Proves(left), Outcome.Proves(right)
+        @test meet(Outcome.Never(), right_outcome) === right_outcome
+        @test meet(left_outcome, Outcome.Never()) === left_outcome
+        @test same(meet(left_outcome, right_outcome), Outcome.Proves(meet(left, right)))
+        @test !same(Outcome.Never(), Outcome.Proves(Proven()))
     end
     @testset "graph must cover code" begin
         (; instance, code, flow) = something(Corset.Inference.infer(only(methods(cases.guarded)), Tuple{typeof(cases.guarded), Any}))
