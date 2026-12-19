@@ -3,6 +3,7 @@ using Corset: Corset
 using Corset.Facts: Facts, MethodEffects, Access, Callee, Place, Root, Step, Confidence, EffectKind, BlindSpot, ArrayOperand, OperandIndex, IndexSource, callee_name, place_text, root_global, subject_position, step_child, current_objects
 using Corset.Inference: infer_package
 using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
+using Moshi.Data: isa_variant
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
@@ -699,7 +700,7 @@ end
     @test_throws ArgumentError record_bytes(nothing, verdict, frame, owned)
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
-    @test record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned) == Corset.Cache.Framed.Outside()
+    @test isa_variant(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned), Corset.Cache.Framed.Outside)
     # Decode on threads gives each stored unit record of serial decode, in unit order.
     frames = [Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site))) for typed in UNITS.typed]
     stored = [
