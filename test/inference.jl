@@ -608,10 +608,15 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         spanned(span::Corset.Facts.Span) = Inferred(Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], [])
         site = first(site for site in PACKAGE.methods if !isnothing(region(site)) && first(something(region(site))) > 1)
         hashes, owned = Dict(site.file.path => "digest"), Corset.Cache.Owned(Set([site.file.path, "/elsewhere.jl"]), dirname(dirname(site.file.path)))
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)), hashes, owned))) == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
+        outside_region = Corset.Facts.Span(site.file.path, 1, 1, Precision.exact)
+        framed = something(framed_result(site, spanned(outside_region), hashes, owned))
+        @test framed.source == Source("@root/src/" * basename(site.file.path), Scope.file, "digest")
+        frame = Corset.Inference.entry_frame(framed.source, site)
+        restored = Corset.Cache.deserialized(Inferred, IOBuffer(framed.bytes), frame, Corset.Cache.Roots())
+        @test first(only(restored.endless_calls)) == outside_region
         @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, owned))
         # Span in file outside run keeps region scope.
-        @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, owned))).scope == Scope.region
+        @test something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, owned)).source.scope == Scope.region
     end
     @testset "crash journal" begin
         mktempdir() do directory

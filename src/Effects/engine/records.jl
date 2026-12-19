@@ -266,9 +266,8 @@ const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallSummary, Any}}
 codeless_record()::Vector{UInt8} = serialized(nothing)
 
 """
-Bytes of unit `record` for method store entry (`Inference.Entry`), spans counted from `frame` (`Cache.framed`);
-`nothing` marks unit without code. Span outside frame in one of `owned` files (`Cache.Owned`) gives `Outside`: entry
-cannot keep record. Dependency line (`DrawSite`) keeps its bytes.
+Method store bytes of unit `record`, spans counted from `frame` (`Cache.framed`). `nothing` record marks unit without
+code. Span outside frame in one of `owned` files gives `Outside`. Dependency line (`DrawSite`) keeps its bytes.
 """
 function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame, owned::Cache.Owned)::Cache.Framed.Type
     isnothing(record) && return Cache.Framed.Kept(codeless_record())
