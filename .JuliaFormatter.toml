@@ -1,0 +1,18 @@
+style = "blue"
+margin = 92
+# Blue defaults below rewrite code, not layout. Corset lints imports and calls itself.
+import_to_using = false
+pipe_to_function_call = false
+always_use_return = false
+conditional_to_if = false
+# Wrap long one-line definitions into `function ... end`.
+short_to_long_function_def = true
+# Fixtures are deliberate unformatted inputs of lint-rule tests.
+ignore = [
+    "test/ui",
+    "test/optout",
+    "test/inference",
+    "test/lifecycle/LifecycleCases",
+    "test/config/library",
+    "test/private",
+]
