@@ -29,8 +29,8 @@ end
 
 const CASES, FILES, PACKAGE = case_package()
 
-"""Units and store runtime of inference run that `saved` method store serves (`nothing`: empty store); run needs records."""
-function inferred(saved::Union{Nothing, Vector{UInt8}})::Tuple{Inference.Units, Inference.StoreRuntime}
+"""Units and runtime for inference that needs records. Empty `saved` bytes start a fresh store."""
+function inferred(saved::AbstractVector{UInt8})::Tuple{Inference.Units, Inference.StoreRuntime}
     _, _, units, runtime = infer_package(PACKAGE, FILES, StoreRequest(saved, true, realpath(CASE)), nothing)
     return units, something(runtime)
 end
@@ -54,7 +54,7 @@ function mismatches(left::Vector{Union{Nothing, UnitVerdict}}, right::Vector{Uni
     return [(index, differing(x, y)) for (index, (x, y)) in enumerate(zip(left, right)) if repr(x) != repr(y)]
 end
 
-const UNITS, RUNTIME = inferred(nothing)
+const UNITS, RUNTIME = inferred(UInt8[])
 const FACTS, SPOTS, RECORDS, LIBRARY = cached_effects(PACKAGE, UNITS, NONE_STORED, nothing, Library())
 
 """`effects` stage run of every unit without library cache: name tier records with engine verdicts."""
@@ -419,6 +419,7 @@ end
     end
 
     @testset "stored units" begin
+        @test !isempty(UNITS.typed) && isempty(UNITS.stored)
         # Run that keeps records needs store: check before stages run.
         @test_throws "needs store request" Corset.Engine.run_stages(PACKAGE, FILES, nothing, true, true, false, Library(), nothing, nothing)
         @test isempty(stored_keys(saved_store!(RUNTIME), effects_record!))
