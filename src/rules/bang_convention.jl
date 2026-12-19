@@ -149,7 +149,8 @@ function scratch_write(method::Method, place::Place.Type, scratch::AbstractSet{F
         body = Base.unwrap_unionall(type)
         body isa DataType || return false
         isabstracttype(body) && return false
-        name = findfirst(field -> step == Step.Field(field), fieldnames(body))
+        # Composed function: closure in function with `@match` would box `step`.
+        name = findfirst(isequal(step) ∘ Step.Field, fieldnames(body))
         isnothing(name) && return false
         field = fieldname(body, something(name))
         key, type = FieldKey(type_key(body), field), fieldtype(body, field)
