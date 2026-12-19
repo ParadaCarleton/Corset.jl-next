@@ -333,11 +333,10 @@ end
 const PendingRecord = @NamedTuple{framed::Cache.Framed.Type, edges::Union{Nothing, Vector{Any}}}
 
 """
-Keep effects record of each unit that inference stage of store `runtime` inferred (`Inference.keep_record!`): typed unit
-of `units` its name record and engine verdict in effects `run`, other unit (no code) `codeless_record`. Record also
-reads methods behind compiler edges of its effects stage; unit keeps no record when they are unknown
-(`Inference.with_edges!`). Generators run under crash journal of store context, as lazy inputs do. Units store served
-keep their records.
+Keep effects records for units that inference of `runtime` produced (`Inference.keep_record!`).
+Typed units take name records and engine verdicts from `run`. Units without code take `codeless_record`.
+Include methods behind compiler edges (`Inference.with_edges!`). Skip records with unknown edges.
+Run generators under store crash journal. Units read from store keep their records.
 """
 function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun)::Nothing
     context = Inference.store_context(runtime)

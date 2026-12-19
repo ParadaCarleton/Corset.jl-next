@@ -602,9 +602,9 @@ end
 const FramedResult = @NamedTuple{source::Source, bytes::Vector{UInt8}}
 
 """
-`Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
-scope when they lie in file of method, `nothing` when one lies in other of `owned` files (`Cache.Owned`). Span in other
-file keeps its bytes (`Cache.framed`). File `hashes` by path. Source names file by store path below owned root.
+Source and bytes of `inferred` result of `site`. Try method lines (`region`), then its whole file.
+Return `nothing` if owned span lies outside file frame. Dependency spans keep their positions (`Cache.framed`).
+File `hashes` are keyed by path. Source names file by store path below owned root.
 """
 function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, FramedResult}
     path, lines = site.file.path, region(site)

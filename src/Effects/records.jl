@@ -38,10 +38,9 @@ with_callee(fact::CallFact, callee::Callee.Type)::CallFact = CallFact((name === 
 const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallFact, Any}}
 
 """
-Bytes of unit `record` and engine `verdict` for method store entry (`Inference.Entry`), spans counted from `frame`;
-`nothing` for both marks unit without record (`Summaries.codeless_record`). One record without other throws: both
-tiers judge same units. Span outside frame in one of `owned` files (`Cache.Owned`) gives `Outside`: entry cannot keep
-record. Dependency line (`DrawSite`) keeps its bytes (`Cache.framed`).
+Method store bytes of unit `record` and engine `verdict`, with spans counted from `frame`.
+Both inputs must be present or both `nothing`. Two `nothing` inputs mark unit without code (`Summaries.codeless_record`).
+Span outside frame in `owned` file gives `Outside`. Dependency line (`DrawSite`) keeps its bytes (`Cache.framed`).
 """
 function record_bytes(record::Union{Nothing, UnitEffects}, verdict::Union{Nothing, Summaries.UnitVerdict}, frame::Frame, owned::Cache.Owned)::Cache.Framed.Type
     isnothing(record) == isnothing(verdict) || throw(ArgumentError(isnothing(record) ? "unit has engine verdict without name record" : "unit has name record without engine verdict"))
