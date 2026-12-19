@@ -2972,6 +2972,8 @@ end
 end
 
 @testset "call facts" begin
+    @test all(callee -> known_methods(callee) === (), (Callee.Builtin(Core.ifelse), Callee.Foreign(), Callee.Open()))
+    @test known_methods(Callee.Methods(Method[])) == Method[]
     memory_kind, lock_kind = EffectKind.memory, EffectKind.synchronization
     calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, known_methods(call.callee))]
     # Unit keeps discarded call that compaction deletes: no effect, no throw, terminates.

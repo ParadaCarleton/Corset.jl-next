@@ -426,12 +426,13 @@ callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin
 end
 
 """
-Methods of `callee` that dispatch reaches; none for builtin, foreign or open callee. Reader that calls this answers "no
-method" for those: match `Callee` to tell them from call that throws (`Methods` with none).
+Methods of `callee` that dispatch reaches.
+Builtin, foreign and open callees give empty tuple.
+Match `Callee` directly when absence of methods needs explanation.
 """
-known_methods(callee::Callee.Type)::Vector{Method} = @match callee begin
+known_methods(callee::Callee.Type)::Union{Tuple{}, Vector{Method}} = @match callee begin
     Callee.Methods(methods) => methods
-    _ => Method[]
+    _ => ()
 end
 
 """
