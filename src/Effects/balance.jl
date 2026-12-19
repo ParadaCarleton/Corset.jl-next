@@ -141,20 +141,20 @@ struct ValueReach
     escapes::BitSet
 end
 
-"""Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
-@data RootUsers begin
-    Unbuilt()
-    Built(Dict{Any, Vector{Int}})
-end
+"""Root users are still unbuilt. A built index can be empty."""
+struct UnbuiltRootUsers end
+
+"""Statement users by root."""
+const RootUsers = Dict{Any, Vector{Int}}
 
 """Reach of fresh resource values of one walk, kept per value; `users` of each root serve all."""
 mutable struct Reaches
-    users::RootUsers.Type
+    users::Union{UnbuiltRootUsers, RootUsers}
     values::Dict{Int, ValueReach}
 end
 
 """Reaches of walk before any value asks."""
-Reaches()::Reaches = Reaches(RootUsers.Unbuilt(), Dict{Int, ValueReach}())
+Reaches()::Reaches = Reaches(UnbuiltRootUsers(), Dict{Int, ValueReach}())
 
 """Reach of resource value `identity` of `walk` that `reaches` keeps; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, walk::Walk, identity::Integer)::ValueReach
@@ -163,16 +163,15 @@ function value_reach!(reaches::Reaches, walk::Walk, identity::Integer)::ValueRea
 end
 
 """Statement users of each root of `walk` that `reaches` keeps; builds them on first call."""
-function built_users!(reaches::Reaches, walk::Walk)::Dict{Any, Vector{Int}}
-    return @match reaches.users begin
-        RootUsers.Built(users) => users
-        RootUsers.Unbuilt() => (built = root_users(walk); reaches.users = RootUsers.Built(built); built)
-    end
+function built_users!(reaches::Reaches, walk::Walk)::RootUsers
+    users = reaches.users
+    users isa UnbuiltRootUsers || return users
+    return reaches.users = root_users(walk)
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
-function root_users(walk::Walk)::Dict{Any, Vector{Int}}
-    users = Dict{Any, Vector{Int}}()
+function root_users(walk::Walk)::RootUsers
+    users = RootUsers()
     for index in 1:length(walk.ir.stmts), reference in CC.userefs(walk.ir.stmts[index][:stmt])
         push!(get!(Vector{Int}, users, resource_root(walk, reference[])), index)
     end

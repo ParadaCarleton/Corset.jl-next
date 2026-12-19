@@ -306,6 +306,16 @@ hold_shape(name::Symbol)::Vector{Tuple{EffectKind.T, Confidence.T}} = [(hold.kin
     @test 40 <= length(visited) <= length(ir.stmts)
 end
 
+@testset "release balance stores root-user index directly" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    cache = Effects.Reaches()
+    @test cache.users isa Effects.UnbuiltRootUsers
+    users = Effects.built_users!(cache, walk)
+    @test cache.users === users
+    @test Effects.built_users!(cache, walk) === users
+end
+
 @testset "release balance" begin
     # Throw while lock, slot or file is held, outside every `try`: exact count gives `definite`.
     @test hold_shape(:hold_lock!) == [(EffectKind.synchronization, DEFINITE)]
