@@ -342,14 +342,15 @@ keep their records.
 function store_records!(runtime::Inference.StoreRuntime, units::Inference.Units, run::StageRun)::Nothing
     context = Inference.store_context(runtime)
     pending = Dict{String, PendingRecord}()
-    for (typed, record, verdict, unit_edges) in zip(units.typed, run.fresh, run.verdicts, run.edges)
+    for index in eachindex(units.typed, run.fresh, run.verdicts, run.edges)
+        typed, record, verdict = units.typed[index], run.fresh[index], run.verdicts[index]
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
         isnothing(record) && haskey(pending, key) && continue
         made = get(context.fresh, key, nothing)
         isnothing(made) && continue
         framed = record_bytes(record, verdict, Inference.entry_frame(last(made).source, typed.site), Cache.Owned(keys(context.files), context.memo.root))
-        pending[key] = (framed = framed, edges = unit_edges)
+        pending[key] = (framed = framed, edges = run.edges[index])
     end
     codeless = (framed = Cache.Framed.Kept(Summaries.codeless_record()), edges = Any[])
     for (key, (id, entry)) in context.fresh
