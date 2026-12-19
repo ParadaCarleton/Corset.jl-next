@@ -214,6 +214,23 @@ end
     @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
 end
 
+module ElementFixCases
+    abstract type Item end
+    struct Sample <: Item end
+    Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
+end
+
+@testset "abstract-element uses container parameters for write checks" begin
+    (; AbstractElement) = Corset.Rules
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Item, Sample) = ElementFixCases
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    vector = ElementValues(span, Vector{Item}, Contents.Untyped(Vector{Sample}), Type[Sample], false)
+    table = ElementValues(span, Dict{Int, Item}, Contents.Untyped(Dict{Int, Sample}), Type[Pair{Int, Sample}], false)
+    @test AbstractElement.typed_by_values(vector)
+    @test AbstractElement.typed_by_values(table)
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package

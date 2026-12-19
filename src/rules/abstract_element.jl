@@ -209,7 +209,8 @@ function fits(untyped::Type, fact::ElementValues)::Bool
     held = Facts.HELD[declared.name]
     all(position -> Facts.settled(untyped.parameters[position]) && untyped.parameters[position] <: declared.parameters[position], 1:held) || return false
     untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] || return false
-    return all(written -> written <: eltype(untyped), fact.written)
+    element = held == 1 ? untyped.parameters[1] : Pair{untyped.parameters[1], untyped.parameters[2]}
+    return all(written -> written <: element, fact.written)
 end
 
 """
