@@ -222,9 +222,10 @@ end
 const COMBINATION_LIMIT = 10
 
 """
-Whether `edit` of `method` keeps dispatch beside each other method of its function, under every combination of other
-fixes of both (`edits`): signatures stay disjoint or nested, so no call becomes ambiguous and no method replaces other.
-Other method with unbuilt fixes fails; `nothing` past `COMBINATION_LIMIT`. Other methods come from package `world`.
+Check `edit` of `method` against every sibling in package `world`.
+Compare all combinations of other edits for both methods.
+Each signature pair must be disjoint or strictly nested.
+Unbuilt sibling edits fail check. Return `nothing` past `COMBINATION_LIMIT`.
 """
 function dispatch_safe(method::Method, edit::Edit, edits::MethodEdits, world::UInt)::Union{Nothing, Bool}
     own = Edit[other for other in edits.built[method] if other.position != edit.position]
