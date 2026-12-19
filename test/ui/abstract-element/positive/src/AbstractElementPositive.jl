@@ -2,7 +2,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, mixed
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -46,6 +46,9 @@ function extended(values::Vector{Int})::Int
     push!(out, 0)
     return length(out)
 end
+
+"""Values pair that callers receive as built: fix narrows their element type."""
+exposed(x::Float64) = Real[x, 2x]
 
 """List whose later write stores other type: fix stays manual."""
 function mixed(x::Int)::Vector{Real}

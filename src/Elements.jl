@@ -208,9 +208,11 @@ variadic(@nospecialize(callee::Any), call::Expr)::Bool = length(call.args) > 3 &
 
 """
 Types that statements of `code` write into container at statement `index`.
-Use `uses` to check whether container escapes beyond known reads and writes.
-Container in reassigned slot escapes because later reads can see another value.
-`converted` holds target types of `convert` calls on container, as result annotation makes; such call escapes too.
+Use `uses` to check whether container escapes beyond known reads and writes: return, array-valued read, or other use.
+Use other than known read, write, conversion or return (unknown call, alias slot, splat) can write unseen: it adds `Any`
+to `written`. Container in reassigned slot does too, since later writes can reach it.
+`converted` holds target types of `convert` calls on container, as result annotation makes. Call to abstract target
+escapes: its result keeps narrowed type.
 Used result of writer can alias container. Record unknown write until scan can follow that result.
 Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
 Otherwise mark construction `overloaded`.
@@ -222,7 +224,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
     statement = code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
-        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, converted = converted, escapes = true, overloaded = false)
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = Type[Any], converted = converted, escapes = true, overloaded = false)
         push!(held, slot)
         for position in uses.slot_users[slot.id]
             if code.code[position] === slot
@@ -237,16 +239,20 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
     escapes, overloaded = false, false
     for position in sort!(collect(users))
         position == index && continue
-        call = statement_call(code.code[position])
+        statement = code.code[position]
+        call = statement_call(statement)
         if isnothing(call)
             escapes = true
+            # Alias slot or field store can take writes this scan does not see.
+            statement isa Core.ReturnNode || push!(written, Any)
             continue
         end
         callee = constant(call.args[1], code, parameters)
         if callee === convert && length(call.args) == 3 && tracked(call.args[3]) && !tracked(call.args[2])
             target = constant(call.args[2], code, parameters)
             push!(converted, target isa Type ? target : Any)
-            escapes = true
+            # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
+            (target isa Type && isconcretetype(target)) || (escapes = true)
             if !isnothing(narrowed)
                 (base_dispatch!(edges, call, code, parameters) && narrowed_base!(edges, call, code, parameters, tracked, narrowed)) || (overloaded = true)
             end
@@ -275,6 +281,8 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
                 end
             end
         else
+            # Unknown callee (`_apply_iterate` of splat too) can write into container.
+            push!(written, Any)
             escapes = true
         end
     end
