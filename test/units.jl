@@ -791,28 +791,32 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     @test_throws "banned name \"(\": PCRE compilation error" Config.ban(Config.BanTable(; name = "(", reason = "r"))
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         # LocalPreferences.toml merges as in Preferences.jl: `levels` name by name, `banned` list whole.
-        write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
+        project_file = joinpath(directory, "Project.toml")
+        write(project_file, "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nlevels = { b = \"deny\" }\n")
-        @test length(Config.project_table(directory).banned) == 1
-        @test Config.project_table(directory).levels == Dict("a" => "warn", "b" => "deny")
+        @test length(Config.project_config(directory).table.banned) == 1
+        @test Config.project_config(directory).table.levels == Dict("a" => "warn", "b" => "deny")
+        snapshot = Config.parse_toml(project_file)
+        write(project_file, "[preferences.Corset]\nlevels = { a = \"allow\" }\n")
+        @test Config.project_table(project_file, snapshot).levels == Dict("a" => "warn", "b" => "deny")
+        write(project_file, "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = []\n")
-        @test isempty(Config.project_table(directory).banned)
+        @test isempty(Config.project_config(directory).table.banned)
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n__clear__ = [\"banned\"]\n[Corset.levels]\n__clear__ = [\"a\"]\nb = \"deny\"\n")
-        cleared = Config.project_table(directory)
+        cleared = Config.project_config(directory).table
         @test isempty(cleared.banned)
         @test cleared.levels == Dict("b" => "deny")
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n__clear__ = [1]\n")
-        @test_throws "LocalPreferences.toml: `__clear__` must list preference names" Config.project_table(directory)
+        @test_throws "LocalPreferences.toml: `__clear__` must list preference names" Config.project_config(directory)
         # Error in one file names that file.
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nkind = 1\n")
-        @test_throws "LocalPreferences.toml: " Config.project_table(directory)
+        @test_throws "LocalPreferences.toml: " Config.project_config(directory)
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = [{ name = \"x\", reason = \"r\", group = \"correctness\" }]\n")
         @test_throws ConfigError Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",))
         # PrecompileTools switch shares table: config reads past it.
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nprecompile_workload = false\nkind = \"script\"\n")
         @test Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",)).kind == "script"
         # Missing key means defaults; key holding other value than table is error.
-        project_file = joinpath(directory, "Project.toml")
         write(project_file, "name = \"P\"\n")
         @test Config.read_table(project_file, ("preferences", "Corset")) == Config.Table()
         # Field of wrong TOML type is config error: text field, level, ban text.
