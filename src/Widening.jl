@@ -299,9 +299,9 @@ untracked_argument(@nospecialize(weak_value::Any), origins::AbstractVector)::Boo
 
 """
 Add to `found` weak values of typed `code` that meet input, except `dropped` keys; whether any is new. Call meets
-input when argument holds float stand-in, weak value converts, result type changes with weak values converted, and
-input absorbs them: with input swapped to `Float64`, conversion changes nothing. So `x => 0.5` and `get(table, x, 0.5)`
-do not meet `x`. Name that converts input meets it at once. Builtins (`getfield(t, 2)`) change no result type, so scan
+input when argument holds float stand-in, weak value converts, and result type changes with weak values converted.
+Input must also absorb them: with input swapped to `Float64`, conversion changes nothing. So `x => 0.5` and
+`get(table, x, 0.5)` do not meet `x`. Name that converts input meets it at once. Builtins (`getfield(t, 2)`) change no result type, so scan
 skips them. Adds instances meeting test infers to compiler `edges`.
 """
 function meetings!(found::AbstractDict{<:Tuple{Integer, Integer}, Origin}, dropped::AbstractSet{<:Tuple{Integer, Integer}}, edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
