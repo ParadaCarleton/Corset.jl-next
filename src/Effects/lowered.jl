@@ -20,9 +20,9 @@ function lowered_passes(aliases::AbstractDict, calls::AbstractVector{Expr}, argu
 end
 
 """
-Globals and slots that each slot or SSA value of lowered `code` can hold: function alias (`g = getindex`) and array
-alias (`ys = xs`) through slot assignments, slot reads and SSA values. Call result holds slots of its operands, since
-it can keep their axes (`copy(xs)`), and `COMPUTED`. Rounds run until no set grows, so loops count.
+Globals and slots reachable from each slot or SSA value in lowered `code`.
+Follow slot assignments and reads to find function and array aliases. Call results hold operand slots because they can keep their axes.
+Repeat until all sets settle to include aliases from loops.
 """
 function lowered_aliases(code::AbstractVector{Any})::Dict{Any, Set{Any}}
     aliases = Dict{Any, Set{Any}}()
