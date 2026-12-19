@@ -619,6 +619,17 @@ end
             original_extension, id = Base.get_extension(original, :EditedExt), Base.PkgId(original)
             # Unchanged package that session loaded before: facts of loaded module.
             @test first(Corset.Package.load(sources()).facts.modules) === original
+            # Loaded package keeps the path of an image that may have been pruned.
+            origin = Base.pkgorigins[id]
+            image = origin.cachepath
+            without_image = try
+                origin.cachepath = joinpath(package, "pruned.ji")
+                Corset.Package.load(sources())
+            finally
+                origin.cachepath = image
+            end
+            @test length(without_image.copies) == 2
+            Corset.Package.retire!(without_image.copies)
             # Edit to extension alone: package image of root still matches, extension image does not.
             ext_file = joinpath(package, "ext", "EditedExt.jl")
             write(ext_file, replace(read(ext_file, String), "end\n" => "Edited.extended(::Int) = 0\nend\n"))

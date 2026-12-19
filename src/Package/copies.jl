@@ -15,13 +15,19 @@ struct Copy
 end
 
 """
-Whether loaded methods of package or extension `id` can keep code from before source edits: source file size or
-CRC-32c differs from its package image header. Package loaded without image counts: edits cannot show.
+Whether loaded package or extension `id` needs a copy. Missing image prevents validation. Missing source, changed size,
+or changed CRC-32c makes image stale.
 """
 function edited_since_image(id::Base.PkgId)::Bool
     origin = get(Base.pkgorigins, id, nothing)
     (isnothing(origin) || isnothing(origin.cachepath)) && return true
-    _, (_, sources, _) = Base.parse_cache_header(origin.cachepath)
+    header = try
+        Base.parse_cache_header(origin.cachepath)
+    catch failure
+        failure isa SystemError && failure.errnum == Base.Libc.ENOENT || rethrow()
+        return true
+    end
+    _, (_, sources, _) = header
     edited(file::String, size::Integer, hash::UInt32)::Bool = !isfile(file) || filesize(file) != size || open(Base._crc32c, file) != hash
     return any(source -> edited(source.filename, source.fsize, source.hash), sources)
 end
