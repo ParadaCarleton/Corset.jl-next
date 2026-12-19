@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, known_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -1645,6 +1645,7 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    @test Facts.ordered_methods([reverse(one_line); first(one_line)]) == known_methods(methods_callee(one_line))
     # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
     @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
@@ -2972,8 +2973,10 @@ end
 end
 
 @testset "call facts" begin
+    @test all(callee -> known_methods(callee) === (), (Callee.Builtin(Core.ifelse), Callee.Foreign(), Callee.Open()))
+    @test known_methods(Callee.Methods(Method[])) == Method[]
     memory_kind, lock_kind = EffectKind.memory, EffectKind.synchronization
-    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, something(callee_methods(call.callee), Method[]))]
+    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, known_methods(call.callee))]
     # Unit keeps discarded call that compaction deletes: no effect, no throw, terminates.
     dropped = only(calls_to(:drop_calls!, :abs))
     @test !dropped.used && isempty(dropped.kinds) && !dropped.throws && dropped.terminates

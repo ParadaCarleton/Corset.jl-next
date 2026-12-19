@@ -1,6 +1,7 @@
 # Name tier walk over one unit (`effects.md`, Name trust): roots, writes, reads and call facts.
 
 using ..StandIns: StandIns
+using Moshi.Data: isa_variant
 
 """
 Caller-visible places one IR value can be or lie beneath (`places`), places stored inside it (`inner`: fresh object
@@ -909,7 +910,7 @@ none seen. Keyword call dispatches to keyword sorter, which hides claim of keywo
 """
 function callee_claims(walk::Walk, call::Expr, callee::Callee.Type)::Bool
     constant_value(walk, call.args[1]) === Core.kwcall && return true
-    isnothing(callee_methods(callee)) && return false
+    isa_variant(callee, Callee.Methods) || return false
     return any(match -> match_claims(walk, match), known_candidates(call_matches(walk, call)))
 end
 

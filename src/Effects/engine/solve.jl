@@ -429,7 +429,7 @@ function draw_paths!(run::Run, flow::Flow, callees::Callees)::DrawPaths
             end
         end
     end
-    return DrawPaths((source_methods(through), direct))
+    return DrawPaths((ordered_methods(through), direct))
 end
 
 """

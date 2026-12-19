@@ -226,8 +226,13 @@ const Collected = Tuple{Vector{Access}, Vector{Access}, Vector{BlindAccess}, Vec
 """Callee of call statement over two units of method: methods of both; open when either is other callee."""
 function merge_callees(first::Callee.Type, second::Callee.Type)::Callee.Type
     first == second && return first
-    left, right = callee_methods(first), callee_methods(second)
-    return isnothing(left) || isnothing(right) ? Callee.Open() : methods_callee([left; right])
+    return @match first begin
+        Callee.Methods(left) => @match second begin
+            Callee.Methods(right) => methods_callee([left; right])
+            _ => Callee.Open()
+        end
+        _ => Callee.Open()
+    end
 end
 
 """Summary of call statement over two units of method (`CallSummary`)."""

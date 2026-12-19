@@ -161,9 +161,10 @@ path: constant root, no mutable holder on it. Code can rebind other root or repo
 and for `written` place that is non-constant global itself: write there can rebind global, so it names no object.
 """
 function current_objects(place::Place.Type, written::Bool)::Union{Nothing, @NamedTuple{path::Vector{Any}, settled::Bool}}
-    ref, steps = root_global(place), place_steps(place)
-    ref isa GlobalRef || return nothing
-    isnothing(steps) && return nothing
+    (; ref, steps) = @match place begin
+        Place.At(Root.Global(ref), steps) => (; ref, steps)
+        _ => return nothing
+    end
     isdefined(ref.mod, ref.name) || return nothing
     fixed = isconst(ref.mod, ref.name)
     written && !fixed && isempty(steps) && return nothing
@@ -175,12 +176,6 @@ function current_objects(place::Place.Type, written::Bool)::Union{Nothing, @Name
         push!(found, something(next))
     end
     return (path = found, settled = settled)
-end
-
-"""Steps of `place`; `nothing` for place that covers everything below its root."""
-place_steps(place::Place.Type)::Union{Nothing, AbstractVector{Step.Type}} = @match place begin
-    Place.At(_, steps) => steps
-    Place.Deep(_) => nothing
 end
 
 """Whether argument of declared `type` can hold random number generator; `Any` counts for none."""
@@ -412,7 +407,10 @@ callee_key(method::Method)::Tuple{String, Symbol, Int32, Symbol, Int32} = (strin
 Callee `Methods` of `methods`, each once, in source order (`callee_key`, then signature). Dispatch and unit merge give
 methods in varying order, so facts and their equality depend on none.
 """
-methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(tie_order(unique(methods), callee_key, signature_text))
+methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(ordered_methods(methods))
+
+"""`methods` each once, in source order (`callee_key`, then signature), as `methods_callee` keeps them."""
+ordered_methods(methods::AbstractVector{Method})::Vector{Method} = tie_order(unique(methods), callee_key, signature_text)
 
 """Name of function `callee` calls: method name shared by every method, or builtin name; else `nothing`."""
 callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin
@@ -421,10 +419,14 @@ callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin
     _ => nothing
 end
 
-"""Methods of `callee` that dispatch reaches (none: call throws); `nothing` for builtin, foreign or open callee."""
-callee_methods(callee::Callee.Type)::Union{Nothing, Vector{Method}} = @match callee begin
+"""
+Methods of `callee` that dispatch reaches.
+Builtin, foreign and open callees give empty tuple.
+Match `Callee` directly when absence of methods needs explanation.
+"""
+known_methods(callee::Callee.Type)::Union{Tuple{}, Vector{Method}} = @match callee begin
     Callee.Methods(methods) => methods
-    _ => nothing
+    _ => ()
 end
 
 """
