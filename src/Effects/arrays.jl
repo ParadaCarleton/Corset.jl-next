@@ -73,10 +73,12 @@ end
 """Allocation kind of statement `index` of `walk`, its callee and operands; `nothing` when statement allocates no array."""
 function allocation(walk::Walk, index::Integer)::Union{Nothing, Tuple{AllocationKind.T, Any, Vector{Any}}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
     allocated_type(CC.widenconst(walk.ir.stmts[index][:type])) || return nothing
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
     kind = call_allocation(walk, callee, operands)
     return isnothing(kind) ? nothing : (something(kind), callee, operands)
 end
@@ -112,21 +114,19 @@ that is no constant, or package `getproperty` method, gives key without name. Re
 (`open_receiver`) gives `OpenLoad` when result can be array; position name gives `nothing` name there, and package
 `getproperty` receivers go in its `custom` type. `nothing` for other statement.
 """
-function field_load(walk::Walk, index::Integer)::Union{Nothing, FieldKey, OpenLoad}
-    statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
-    callee, operands = call_parts(walk, statement)
-    (callee in (getfield, getproperty) && !isnothing(operands) && length(something(operands)) >= 2) || return nothing
-    object = operand_type(walk, something(operands)[1])
+function field_load(walk::Walk, index::Integer, parts::CallParts)::Union{Nothing, FieldKey, OpenLoad}
+    (; callee, operands) = parts
+    (callee in (getfield, getproperty) && length(operands) >= 2) || return nothing
+    object = operand_type(walk, operands[1])
     body = package_struct(walk, object)
     array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
     if isnothing(body)
         (array && open_receiver(object)) || return nothing
-        constant = constant_value(walk, something(operands)[2])
+        constant = constant_value(walk, operands[2])
         return OpenLoad(object, constant isa Symbol ? constant : nothing, callee === getproperty ? package_getproperty(walk, object) : Union{})
     end
     default = callee === getfield || generic_match(walk, Tuple{typeof(getproperty), object, Symbol}, Tuple{typeof(getproperty), Any, Symbol}) == Confidence.definite
-    name = default ? constant_value(walk, something(operands)[2]) : nothing
+    name = default ? constant_value(walk, operands[2]) : nothing
     key = type_key(something(body))
     generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
     name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
@@ -373,7 +373,7 @@ function same_extent(walk::Walk, @nospecialize(operand::Any), extent::Extent)::B
     !isnothing(extent.source) && root === underlying(walk, extent.source) && return true
     counted = isnothing(extent.size) ? nothing : call_of(walk, extent.size)
     isnothing(counted) && return false
-    counter, counted_operands = something(counted)
+    counter, counted_operands = counted.callee, counted.operands
     return counter === length && length(counted_operands) == 1 && underlying(walk, only(counted_operands)) === root
 end
 
@@ -383,7 +383,7 @@ function written_roots(walk::Walk)::Base.IdSet{Any}
     for index in 1:length(walk.ir.stmts)
         call = call_of(walk, Core.SSAValue(index))
         isnothing(call) && continue
-        callee, operands = something(call)
+        (; callee, operands) = call
         bang_function(callee) || continue
         position = written_position(walk, callee, operands)
         isnothing(position) || push!(roots, underlying(walk, operands[something(position)]))
@@ -399,10 +399,13 @@ function statement_event(walk::Walk, index::Integer, current::Core.SSAValue, ext
     statement = walk.ir.stmts[index][:stmt]
     statement isa Core.PiNode && return :same
     statement isa Union{Core.PhiNode, Core.PhiCNode, Core.UpsilonNode} && return [(ArrayEventKind.joined, Coverage.unknown, Int[])]
-    statement isa Expr && statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
-    callee, operands = call_parts(walk, statement)
-    positions = isnothing(operands) ? Int[] : Int[position for (position, operand) in enumerate(operands) if operand === current]
+    statement isa Expr || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     # Splat hides positions; use as callee passes array on.
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    (; callee, operands) = parts
+    positions = Int[position for (position, operand) in enumerate(operands) if operand === current]
     isempty(positions) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     return call_event(walk, index, callee, operands, positions, extent)
 end
@@ -415,7 +418,7 @@ array (`eachindex`, `LinearIndices`, `CartesianIndices`) or of source that it co
 function covering_range(walk::Walk, @nospecialize(range::Any), extent::Extent)::Bool
     call = call_of(walk, range)
     isnothing(call) && return false
-    callee, operands = something(call)
+    (; callee, operands) = call
     value, source = extent.value, extent.source
     # Source that `!` call writes can shrink after allocation (`pop!(x)`).
     covered(root::Any)::Bool = root === underlying(walk, value) || (!(root in extent.written) && !isnothing(source) && root === underlying(walk, source))
@@ -428,7 +431,7 @@ function covering_range(walk::Walk, @nospecialize(range::Any), extent::Extent)::
     !isnothing(extent.size) && underlying(walk, stop) === underlying(walk, extent.size) && return true
     counted = call_of(walk, stop)
     isnothing(counted) && return false
-    counter, counted_operands = something(counted)
+    counter, counted_operands = counted.callee, counted.operands
     return counter in (length, lastindex) && operand_type(walk, value) <: Union{Array, BitArray} && any(covers, counted_operands)
 end
 
@@ -443,13 +446,14 @@ function fill_loops(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
         statement = ir.stmts[write][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
-        callee, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        (; callee, operands) = parts
         (callee === setindex! && length(operands) == 3 && operands[1] === current) || continue
         index = underlying(walk, operands[3])
         loaded = call_of(walk, index)
-        (isnothing(loaded) || something(loaded)[1] !== getfield || constant_value(walk, something(loaded)[2][2]) !== 1) && continue
-        phi = underlying(walk, something(loaded)[2][1])
+        (isnothing(loaded) || loaded.callee !== getfield || constant_value(walk, loaded.operands[2]) !== 1) && continue
+        phi = underlying(walk, loaded.operands[1])
         phi isa Core.SSAValue || continue
         ir.stmts[phi.id][:stmt] isa Core.PhiNode || continue
         steps = fill_steps(walk, flow, domtree, phi, write, extent)
@@ -474,9 +478,9 @@ function fill_steps(walk::Walk, flow::Flow, domtree::CC.DomTree, phi::Core.SSAVa
     step isa Core.SSAValue || return nothing
     started, stepped = call_of(walk, start), call_of(walk, step)
     (isnothing(started) || isnothing(stepped)) && return nothing
-    (something(started)[1] === iterate && something(stepped)[1] === iterate && length(something(started)[2]) == 1) || return nothing
-    range = something(started)[2][1]
-    (something(stepped)[2][1] === range && covering_range(walk, range, extent)) || return nothing
+    (started.callee === iterate && stepped.callee === iterate && length(started.operands) == 1) || return nothing
+    range = started.operands[1]
+    (stepped.operands[1] === range && covering_range(walk, range, extent)) || return nothing
     step_block = CC.block_for_inst(ir.cfg, step.id)
     CC.dominates(domtree, CC.block_for_inst(ir.cfg, write), step_block) || return nothing
     # Loop exit other than step skips writes of later iterations: `break`. Return and throw leave method.
@@ -489,16 +493,16 @@ end
 
 """Whether every array or tuple operand of broadcast that statement `index` materializes is `value`: result keeps its axes."""
 function same_axes(walk::Walk, index::Integer, value::Core.SSAValue)::Bool
-    pending, seen = Any[only(something(call_of(walk, Core.SSAValue(index)))[2])], Set{Any}()
+    pending, seen = Any[only(something(call_of(walk, Core.SSAValue(index))).operands)], Set{Any}()
     while !isempty(pending)
         operand = pop!(pending)
         # Broadcast can reuse one inner broadcast many times: visit each once.
         operand in seen && continue
         push!(seen, operand)
         call = call_of(walk, operand)
-        if !isnothing(call) && something(call)[1] === Base.broadcasted
+        if !isnothing(call) && call.callee === Base.broadcasted
             # First operand is function that broadcast applies.
-            append!(pending, something(call)[2][2:end])
+            append!(pending, call.operands[2:end])
         elseif operand_type(walk, operand) <: Union{AbstractArray, Tuple}
             underlying(walk, operand) === value || return false
         end
@@ -508,16 +512,16 @@ end
 
 """Statements of `broadcasted` calls that build broadcast which statement `index` materializes."""
 function broadcast_tree(walk::Walk, index::Integer)::Set{Int}
-    found, pending = Set{Int}(), Any[only(something(call_of(walk, Core.SSAValue(index)))[2])]
+    found, pending = Set{Int}(), Any[only(something(call_of(walk, Core.SSAValue(index))).operands)]
     while !isempty(pending)
         operand = underlying(walk, pop!(pending))
         call = call_of(walk, operand)
-        (isnothing(call) || something(call)[1] !== Base.broadcasted) && continue
+        (isnothing(call) || call.callee !== Base.broadcasted) && continue
         # Broadcast can reuse one inner broadcast many times: visit each once.
         operand.id in found && continue
         push!(found, operand.id)
         # First operand is function that broadcast applies.
-        append!(pending, something(call)[2][2:end])
+        append!(pending, call.operands[2:end])
     end
     return found
 end
@@ -624,19 +628,24 @@ function rebind_pair(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVec
     return nothing
 end
 
+"""Call metadata for array event: Base callee, array operand position, and Base function passed first."""
+const ArrayCall = @NamedTuple{callee::Union{Nothing, Symbol}, position::Union{Nothing, Int}, operator::Union{Nothing, Symbol}}
+
 """
-Call at statement `index` of `walk` that uses `current`: Base function it calls, first position of `current` among its
-positional operands, and Base function it takes as first operand (`vcat` in `reduce(vcat, a)`). `nothing` for each part
-that statement lacks: other statement or callee, splat, operand that is no Base function.
+Call at statement `index` of `walk` that uses `current` (`ArrayCall`). `callee`: Base function it calls. `position`:
+first position of `current` among its positional operands. `operator`: Base function it takes as first operand (`vcat`
+in `reduce(vcat, a)`). `nothing` for each part that statement lacks: other statement or callee, splat, operand that is
+no Base function.
 """
-function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tuple{Union{Nothing, Symbol}, Union{Nothing, Int}, Union{Nothing, Symbol}}
+function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::ArrayCall
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return (nothing, nothing, nothing)
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return (base_name(callee), nothing, nothing)
-    found = something(operands)
-    operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
-    return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)
+    statement isa Expr || return (; callee = nothing, position = nothing, operator = nothing)
+    statement.head === :call || return (; callee = nothing, position = nothing, operator = nothing)
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return (; callee = base_name(called_function(walk, statement)), position = nothing, operator = nothing)
+    operator = isempty(parts.operands) ? nothing : base_name(constant_value(walk, first(parts.operands)))
+    position = findfirst(@nospecialize(operand) -> operand === current, parts.operands)
+    return (; callee = base_name(parts.callee), position, operator)
 end
 
 """
@@ -665,7 +674,8 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
                 continue
             end
             for (event, coverage, indices) in found
-                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), statement_call(walk, user, current)..., view, lines[user])))
+                call = statement_call(walk, user, current)
+                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), call.callee, call.position, call.operator, view, lines[user])))
             end
         end
     end
@@ -701,10 +711,14 @@ function unit_arrays(walk::Walk, lines::AbstractVector{<:Integer}, spans::Abstra
             push!(found, ArraySource(index, kind, nothing, callee, operands))
             continue
         end
-        field = field_load(walk, index)
+        statement = walk.ir.stmts[index][:stmt]
+        statement isa Expr || continue
+        statement.head === :call || continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        field = field_load(walk, index, parts)
         isnothing(field) && continue
-        callee, operands = call_parts(walk, walk.ir.stmts[index][:stmt])
-        push!(found, ArraySource(index, AllocationKind.field, field, callee, something(operands)))
+        push!(found, ArraySource(index, AllocationKind.field, field, parts.callee, parts.operands))
     end
     isempty(found) && return ArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)

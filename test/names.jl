@@ -459,6 +459,61 @@ end
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
+@testset "call parts require positional operands" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    empty_call = something(Effects.call_parts(walk, Expr(:call, zip)))
+    @test empty_call.callee === zip
+    @test isempty(empty_call.operands)
+    keyword_call = Expr(:call, Core.kwcall, (rev = true,), sort, 1:3)
+    parts = something(Effects.call_parts(walk, keyword_call))
+    @test parts.callee === sort
+    @test parts.operands == Any[1:3]
+    splat = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.call_parts(walk, splat) === nothing
+    @test Effects.called_function(walk, splat) === zip
+end
+
+@testset "array call metadata names its fields" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    array = Core.SSAValue(2)
+    ir.stmts[1][:stmt] = Expr(:call, reduce, vcat, array)
+    call = Effects.statement_call(walk, 1, array)
+    @test call.callee === :reduce
+    @test call.position === 2
+    @test call.operator === :vcat
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, reduce, array)
+    splat = Effects.statement_call(walk, 1, array)
+    @test splat.callee === :reduce
+    @test isnothing(splat.position)
+    @test isnothing(splat.operator)
+end
+
+@testset "no operand storage for non-iterate statements" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, length, 1:2)
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, iterate, (1:2,))
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, iterate, 1:2, 1)
+    @test Effects.iterate_operands(walk, 1) == Any[1:2, 1]
+end
+
+@testset "underlying operand of direct calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    result, argument = Core.SSAValue(1), Core.Argument(2)
+    ir.stmts[1][:stmt] = Expr(:call, identity, argument)
+    @test Effects.underlying(walk, result) === argument
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, identity, argument)
+    @test Effects.underlying(walk, result) === result
+    ir.stmts[1][:stmt] = Expr(:call, Core.kwcall, (;), identity, argument)
+    @test Effects.underlying(walk, result) === result
+end
+
 @testset "joint operands require direct iterator calls" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
@@ -633,7 +688,9 @@ end
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
     walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
-    matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
+    plain = Expr(:call, QuoteNode(identity), 1)
+    @test Effects.called_function(walk, plain) === identity
+    matched = Effects.call_callee(walk, plain)
     unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
     @test matched == Callee.Methods([which(identity, (Int,))])
     # No method matches: call throws.
