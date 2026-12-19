@@ -17,7 +17,7 @@ const CC = Core.Compiler
 const WRITERS = Base.IdSet{Any}([push!, pushfirst!, append!, prepend!, insert!, setindex!])
 
 """Calls that only read container at their arguments: container stays tracked."""
-const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, get, in, keys, values, pairs, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
+const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, in, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
 
 """Construction at statement `index`: values when built, types that later writes store, and whether container escapes."""
 const Built = @NamedTuple{index::Int, contents::Contents.Type, written::Vector{Type}, escapes::Bool}

@@ -75,6 +75,12 @@ module ElementCases
         push!(out, Holder(0.5))
         return length(out)
     end
+    function aliased_default(table)
+        out = Holder[Holder(1)]
+        selected = get(table, :missing, out)
+        push!(selected, Holder(0.5))
+        return length(out)
+    end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
@@ -143,6 +149,11 @@ end
 @testset "write scan handles reached calls with missing operands" begin
     incomplete = only(built(ElementCases.incomplete_insert, Tuple{}))
     @test incomplete.written == [Any]
+end
+
+@testset "using a container as lookup default can return it" begin
+    table = Dict{Symbol, Vector{ElementCases.Holder}}
+    @test only(built(ElementCases.aliased_default, Tuple{table})).escapes
 end
 
 @testset "settled element types and bare constructors give no construction" begin
