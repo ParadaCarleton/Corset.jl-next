@@ -172,6 +172,13 @@ end
 """Table of TOML `data`; error names `source`."""
 function parse_table(data::AbstractDict{String}, source::String)::Table
     fields = preference_fields(data, source)
+    isempty(fields) && return Table()
+    # Configurations embeds mutable field defaults in its generated method.
+    if !haskey(fields, "levels") || !haskey(fields, "banned")
+        fields = Dict{String, Any}(fields)
+        get!(Dict{String, Any}, fields, "levels")
+        get!(Vector{BanTable}, fields, "banned")
+    end
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
         return Base.inferencebarrier(from_dict)(Table, fields)::Table
