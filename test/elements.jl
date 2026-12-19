@@ -32,6 +32,7 @@ module ElementCases
     pairs_table(xs) = Dict{Int, Holder}(x => Holder(x) for x in xs)
     two_pairs(x) = Dict{Int, Holder}(1 => Holder(x), 2 => Holder(x))
     square(n) = Matrix{Holder}(undef, n, n)
+    scalar_box() = Array{Holder, 0}(undef)
     function keyed(xs)
         table = Dict{Int, Holder}()
         for x in xs
@@ -161,6 +162,9 @@ end
     square = only(built(ElementCases.square, Tuple{Int}))
     @test isa_variant(square.contents, Contents.Empty)
     @test square.declared == Matrix{ElementCases.Holder}
+    scalar = only(built(ElementCases.scalar_box, Tuple{}))
+    @test isa_variant(scalar.contents, Contents.Empty)
+    @test scalar.declared == Array{ElementCases.Holder, 0}
     counted = only(built(ElementCases.counted, Tuple{Vector{Int}}))
     @test counted.written == [holder, holder]
     @test !counted.escapes

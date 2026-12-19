@@ -72,12 +72,12 @@ function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), argum
     return call_result!(edges, types)
 end
 
-"""Whether all known dispatch of `call` uses Base methods. Open lookup gives no proof."""
+"""Whether all known dispatch of `call` uses Base or Core methods. Open lookup gives no proof."""
 function base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
     types = Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args]
     matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
     matches isa Vector && !isempty(matches) || return false
-    return all(match -> (match::Core.MethodMatch).method.module === Base, matches)
+    return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
 end
 
 """
