@@ -128,24 +128,18 @@ function private_write(method::MethodEffects, access::Access, returned::Abstract
 end
 
 """
-Whether `access` of `method` writes array of scratch field (`lifecycle.md`, Field arrays): place is argument, then
+Whether `place` of `method` names array of scratch field (`lifecycle.md`, Field arrays): argument, then
 field steps through declared concrete field types. Write to array object writes its elements. Each package reader
 refills that array first.
 """
-function scratch_write(method::MethodEffects, access::Access, scratch::AbstractSet{FieldKey})::Bool
-    return @match access.place begin
-        Place.At(_, steps) => !isempty(steps) && scratch_path(method, access, steps, scratch)
-        Place.Deep(_) => false
+function scratch_write(method::Method, place::Place.Type, scratch::AbstractSet{FieldKey})::Bool
+    (; position, steps) = @match place begin
+        Place.At(Root.Parameter(position), steps) => (; position, steps)
+        _ => return false
     end
-end
-
-"""Whether field `steps` of `access` place go from argument of `method` to scratch field (`scratch_write`)."""
-function scratch_path(method::MethodEffects, access::Access, steps::AbstractVector{Step.Type}, scratch::AbstractSet{FieldKey})::Bool
-    # Argument at `position` is parameter `position + 1`: parameter 1 is called function.
-    arguments = length(tuple_parameters(method.site.method.sig)) - 1
-    position = findfirst(position -> place_root(access.place) == Root.Parameter(position + 1), 1:arguments)
-    isnothing(position) && return false
-    type = argument_type(method.site.method, something(position))
+    (position > 1 && !isempty(steps)) || return false
+    type = argument_type(method, position - 1)
+    isnothing(type) && return false
     key = nothing
     for step in steps
         # Parameter field (`inner::T` with `T <: Inner`) holds subtype of its bound.
@@ -170,7 +164,7 @@ state, not scratch field write.
 function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}, scratch::AbstractSet{FieldKey})::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
-    return !private_write(method, access, returned) && !scratch_write(method, access, scratch)
+    return !private_write(method, access, returned) && !scratch_write(method.site.method, access.place, scratch)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""
