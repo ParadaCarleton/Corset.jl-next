@@ -215,6 +215,7 @@ end
 """Findings for containers that package methods build with element type that is not concrete."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
+    isnothing(package) && return Finding[]
     scopes, found = definition_scopes(package), Finding[]
     bind_locals!(scopes, facts.files)
     for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
