@@ -2416,7 +2416,7 @@ end
     @test isempty(Corset.Facts.type_naming(tree, SyntaxOnly, Set{Base.PkgId}()).imports)
     # Package binds direct dependencies; its extension also binds triggers and package itself.
     dependency, trigger = Base.PkgId(Base.UUID(2), "Dependency"), Base.PkgId(Base.UUID(3), "Trigger")
-    project = Facts.ProjectFacts("Host", Base.UUID(1), "", "", [dependency], [Facts.Extension("HostExtension", "", [trigger])], Facts.TestDeps.none, Base.PkgId[], nothing)
+    project = Facts.ProjectFacts("Host", Base.UUID(1), "", "", [dependency], [Facts.Extension("HostExtension", "", [trigger])], Facts.TestDeps.none, Base.PkgId[], Facts.TestLoads.Unresolved())
     @test Corset.Facts.loadable_packages(project, Module(:Host)) == Set([dependency])
     @test Corset.Facts.loadable_packages(project, Module(:HostExtension)) == Set([dependency, trigger, Base.PkgId(Base.UUID(1), "Host")])
     @test isempty(Corset.Facts.loadable_packages(nothing, Module(:Host)))
