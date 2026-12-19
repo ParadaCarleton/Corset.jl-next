@@ -1213,6 +1213,7 @@ end
     @test keywords_hold_no_callable(NamedTuple{(:a,), <:Tuple{Tuple{Any}}})
     @test keywords_hold_no_callable(@NamedTuple{a::Int})
     @test !keywords_hold_no_callable(@NamedTuple{by::typeof(sin)})
+    @test !keywords_hold_no_callable(@NamedTuple{by::Union{Int, typeof(sin)}})
     # Open fields can hold callable.
     @test !keywords_hold_no_callable(Int)
     @test !keywords_hold_no_callable(NamedTuple)

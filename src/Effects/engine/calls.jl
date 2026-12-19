@@ -452,8 +452,8 @@ function contract_call(ir::CC.IRCode, callee::Union{Nothing, Some{Any}}, operand
 end
 
 """
-Whether keyword tuple, last of `arguments`, falls in rest role of `effects` that reads only, and holds no callable:
-keyword callable (`by`) runs as callback.
+Whether keyword tuple, last of `arguments`, falls in rest role of `effects` that reads only, and holds no callable.
+Keyword callable (`by`) runs as callback.
 """
 function keyword_role(ir::CC.IRCode, effects::CallEffects, arguments::AbstractVector{Operand.Type})::Bool
     rest = effects.rest
@@ -464,8 +464,8 @@ function keyword_role(ir::CC.IRCode, effects::CallEffects, arguments::AbstractVe
 end
 
 """
-Whether values of keyword tuple of `type` cannot be callable: upper bound of its value tuple has fixed fields
-(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`), and no field type meets `Base.Callable`. Open fields can hold callable.
+Whether values of keyword tuple of `type` cannot be callable. Upper bound of value tuple needs fixed fields
+(`NamedTuple{(:a,), <:Tuple{Tuple{Any}}}`); no field type can meet `Base.Callable`. Open fields can hold callable.
 """
 function keywords_hold_no_callable(@nospecialize(type::Any))::Bool
     body = Base.unwrap_unionall(type)

@@ -228,7 +228,7 @@ end
     @test found == Set{Any}([source])
     @test seen == Set(1:depth)
 
-    # Discard roots collected before an unsupported operand.
+    # Operand outside broadcast discards roots found before it.
     statements.stmt[1] = Expr(:call, Broadcast.broadcasted, +, source, QuoteNode(:unknown))
     @test isnothing(Effects.shared_root(proof, Broadcast.materialize, Any[broadcast]))
 end
