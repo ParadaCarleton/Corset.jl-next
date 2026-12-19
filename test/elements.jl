@@ -96,6 +96,19 @@ module ElementCases
         table = Dict{Int, Holder}()
         return haskey(table, MutationKey())
     end
+    function curried_membership()
+        out = Holder[Holder(1)]
+        return in(out)
+    end
+    function Base.:(==)(::MutationKey, items::AbstractVector{Holder})
+        push!(items, Holder(0.5))
+        return false
+    end
+    function compared_membership(keys)
+        out = Holder[Holder(1)]
+        in(out, keys)
+        return length(out)
+    end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
@@ -186,6 +199,11 @@ end
 
 @testset "reader overload may write into its argument" begin
     @test only(built(ElementCases.overloaded_read, Tuple{})).escapes
+end
+
+@testset "membership can capture or pass container to equality" begin
+    @test only(built(ElementCases.curried_membership, Tuple{})).escapes
+    @test only(built(ElementCases.compared_membership, Tuple{Vector{ElementCases.MutationKey}})).escapes
 end
 
 @testset "settled element types and bare constructors give no construction" begin
