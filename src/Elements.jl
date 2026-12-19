@@ -129,19 +129,23 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
         # Unoptimized code loads slot into SSA value before each use.
         append!(held, Core.SSAValue(position) for (position, other) in enumerate(code.code) if other == slot)
     end
+    escapes = false
     for (position, other) in enumerate(code.code)
         (position == index || other in held || !mentions(other, held)) && continue
         call = statement_call(other)
-        isnothing(call) && return (written = written, escapes = true)
+        if isnothing(call)
+            escapes = true
+            continue
+        end
         callee = constant(call.args[1], code, parameters)
         operands = [operand for operand in 2:length(call.args) if call.args[operand] in held]
         if callee in WRITERS && operands == [2]
             append!(written, written_types!(edges, callee, call, code, parameters))
         elseif !(callee in READERS)
-            return (written = written, escapes = true)
+            escapes = true
         end
     end
-    return (written = written, escapes = false)
+    return (; written, escapes)
 end
 
 end

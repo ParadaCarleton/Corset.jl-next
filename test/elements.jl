@@ -67,6 +67,14 @@ module ElementCases
         return length(out)
     end
     captured(xs) = (out = Holder[]; foreach(x -> push!(out, Holder(x)), xs); length(out))
+    const RETAINED = Ref{Any}()
+    retain(items) = (RETAINED[] = items; nothing)
+    function written_after_escape()
+        out = Holder[Holder(1)]
+        retain(out)
+        push!(out, Holder(0.5))
+        return length(out)
+    end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
@@ -120,6 +128,9 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
+    escaped = only(built(ElementCases.written_after_escape, Tuple{}))
+    @test escaped.escapes
+    @test escaped.written == [ElementCases.Holder{Float64}]
 end
 
 @testset "write scan infers iterable element types without calling user methods" begin
