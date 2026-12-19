@@ -138,6 +138,13 @@ module ElementCases
         append!(out, Int[], Int[])
         return length(out)
     end
+    struct Paired <: Marker end
+    Base.push!(items::Vector{Paired}, ::Paired, ::Paired) = items
+    function pushed_three()
+        out = Marker[Paired()]
+        push!(out, Paired(), Paired(), Paired())
+        return length(out)
+    end
     struct Converted <: Marker end
     Base.convert(::Type{AbstractVector}, ::Vector{Converted}) = Converted[]
     converted_markers() = convert(AbstractVector, Marker[Converted()])
@@ -340,6 +347,7 @@ end
 
 @testset "variadic writer checks each delegated write after narrowing" begin
     @test isa_variant(only(built(ElementCases.appended, Tuple{})).contents, Contents.Overloaded)
+    @test isa_variant(only(built(ElementCases.pushed_three, Tuple{})).contents, Contents.Overloaded)
 end
 
 @testset "literal of several values in chosen unit can promote" begin

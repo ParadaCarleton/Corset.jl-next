@@ -200,17 +200,20 @@ function narrowed_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeI
 end
 
 """
-Whether each one-value write that variadic writer `call` delegates to reaches Base or Core methods, at container type
-before and after fix (`narrowed`): `append!(out, xs, ys)` calls `append!(out, xs)`, then `append!(out, ys)`. Add
-lookups to `edges`.
+Whether each write that variadic writer `call` can delegate to reaches Base or Core methods, at container type before
+and after fix (`narrowed`). Each contiguous run of its values counts: `append!(out, xs, ys)` calls `append!(out, xs)`;
+`push!(out, a, b, c)` calls `push!(out, a, b)`. Add lookups to `edges`.
 """
 function delegated_base!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, @nospecialize(narrowed::Union{Nothing, Type}))::Bool
-    length(call.args) <= 3 && return true
+    last_value = length(call.args)
+    last_value <= 3 && return true
     callee = argument_type(code, call.args[1], parameters)
+    values = Type[argument_type(code, call.args[position], parameters) for position in 3:last_value]
     containers = Type[argument_type(code, call.args[2], parameters)]
     isnothing(narrowed) || push!(containers, narrowed)
-    for container in containers, position in 3:length(call.args)
-        base_methods!(edges, Tuple{callee, container, argument_type(code, call.args[position], parameters)}) || return false
+    runs = ((first_run, last_run) for first_run in eachindex(values) for last_run in first_run:lastindex(values) if last_run - first_run + 1 < length(values))
+    for container in containers, (first_run, last_run) in runs
+        base_methods!(edges, Tuple{callee, container, values[first_run:last_run]...}) || return false
     end
     return true
 end
