@@ -262,6 +262,10 @@ Core.eval(
             write_files(developed, "src/Developed.jl" => "module Developed f() = 1 end\n")
             edited = contents()
             @test edited[1] == original[1] && edited[2] != original[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"1.0.0\"\n")
+            julia_project = contents()[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"2.0.0\"\n")
+            @test contents()[2] != julia_project
             # Preferences of package count too.
             write_files(environment, "Project.toml" => "[deps]\nDeveloped = \"$(ids[2].uuid)\"\n\n[preferences.Developed]\nmode = \"fast\"\n")
             push!(LOAD_PATH, environment)

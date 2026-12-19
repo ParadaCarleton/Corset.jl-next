@@ -307,7 +307,12 @@ function package_content(id::Base.PkgId, root::String, depots::AbstractVector{St
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
     store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
     # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
-    content = isnothing(store) ? digest(String[], found_files([joinpath(root, "Project.toml")], joinpath.(root, ["src", "ext", "deps"]), "")) : first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    content = if isnothing(store)
+        projects = String[joinpath(root, name) for name in Base.project_names]
+        digest(String[], found_files(projects, joinpath.(root, ["src", "ext", "deps"]), ""))
+    else
+        first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    end
     preferences = Base.get_preferences(id.uuid)
     return "$(id.name) $(id.uuid) $content" * (isempty(preferences) ? "" : "\n" * sprint(io -> TOML.print(io, preferences; sorted = true)))
 end
