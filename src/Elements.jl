@@ -9,8 +9,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ..Facts: Facts, Contents
-using ..Interpreters: Interpreter
-using ..Widening: statement_call, code_argextype
+using ..Widening: statement_call, code_argextype, call_result!, reads!, MATCHES
 
 const CC = Core.Compiler
 
@@ -18,7 +17,7 @@ const CC = Core.Compiler
 const WRITERS = Base.IdSet{Any}([push!, pushfirst!, append!, prepend!, insert!, setindex!])
 
 """Calls that only read container at their arguments: container stays tracked."""
-const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, get, in, keys, values, pairs, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
+const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
 
 """
 Construction at statement `index`: container type it declares, values when built, types that later writes store, and
@@ -30,17 +29,19 @@ const Built = @NamedTuple{index::Int, declared::Type, contents::Contents.Type, w
 const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
-Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order. `interpreter` infers
-constructions without element type.
+Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
+Add dependencies of untyped constructions to `edges`.
 """
-function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Vector{Built}
+function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Built}
     found = Built[]
+    uses = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        construction = contents(call, code, parameters, interpreter)
+        construction = contents!(edges, call, code, parameters)
         isnothing(construction) && continue
-        (; written, escapes) = writes(code, parameters, index)
+        isnothing(uses) && (uses = use_index(code))
+        (; written, escapes) = writes!(edges, code, parameters, index, uses)
         push!(found, (index = index, declared = construction.declared, contents = construction.contents, written = written, escapes = escapes))
     end
     return found
@@ -52,9 +53,7 @@ function constant(@nospecialize(argument::Any), code::Core.CodeInfo, parameters:
     return found isa Core.Const ? found.val : nothing
 end
 
-"""
-Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`.
-"""
+"""Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`."""
 function vague_type(@nospecialize(argument::Any), code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Union{Nothing, Type}
     type = constant(argument, code, parameters)
     return type isa Type && !Facts.settled(type) ? type : nothing
@@ -66,87 +65,154 @@ function untyped_constructor(callee::DataType, held::Int)::Type
     return foldr(UnionAll, variables; init = callee.name.wrapper{variables..., callee.parameters[(held + 1):end]...})
 end
 
-"""Type that `interpreter` infers for call of `callee` with argument types `arguments`."""
-function returned(interpreter::Interpreter, @nospecialize(callee::Any), arguments::AbstractVector{Type})::Type
-    # Barrier: inferred call of compiler entry joins invalidation edges of every package that extends compiler.
-    return Base.inferencebarrier(CC._return_type)(interpreter, Tuple{Core.Typeof(callee), arguments...})::Type
+"""Inferred result of `callee` on argument types `arguments`. Add lookup and method dependencies to `edges`."""
+function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), arguments::AbstractVector{Type})::Type
+    types = Any[Core.Typeof(callee); arguments]
+    push!(edges, Tuple{types...})
+    return call_result!(edges, types)
+end
+
+"""Whether all known dispatch of `call` uses Base methods. Open lookup gives no proof."""
+function base_dispatch(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Bool
+    types = Any[CC.widenconst(code_argextype(operand, code, parameters)) for operand in call.args]
+    matches = Base._methods_by_ftype(Tuple{types...}, MATCHES, Base.get_world_counter())
+    matches isa Vector && !isempty(matches) || return false
+    return all(match -> (match::Core.MethodMatch).method.module === Base, matches)
 end
 
 """
-Container type that `call` declares and values it puts in container (`Declared`); `nothing` when `call` builds no
-container with written element type that is not `settled`. `Untyped` type comes from inference by `interpreter` of
-construction without element type.
+Container type that `call` declares and values it puts in container (`Declared`).
+Return `nothing` for call that builds no container, or one with `settled` element type.
+Infer construction without element type for `Untyped`, and add its dependencies to `edges`.
 """
-function contents(call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, interpreter::Interpreter)::Union{Nothing, Declared}
+function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Union{Nothing, Declared}
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     values = Type[argument(position) for position in 3:length(call.args)]
     callee = constant(call.args[1], code, parameters)
     element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
     if callee === getindex && !isnothing(element)
+        base_dispatch(call, code, parameters) || return nothing
         isempty(values) && return (declared = Vector{element}, contents = Contents.Empty())
         # Literal without element type promotes values of different types (`[1, 2.0]`): values change.
         allequal(values) || return (declared = Vector{element}, contents = Contents.Promoting())
-        return (declared = Vector{element}, contents = Contents.Untyped(returned(interpreter, Base.vect, values)))
+        return (declared = Vector{element}, contents = Contents.Untyped(returned!(edges, Base.vect, values)))
     end
     if callee === collect && !isnothing(element) && length(values) == 1
-        return (declared = Vector{element}, contents = Contents.Untyped(returned(interpreter, collect, values)))
+        base_dispatch(call, code, parameters) || return nothing
+        return (declared = Vector{element}, contents = Contents.Untyped(returned!(edges, collect, values)))
     end
     callee isa DataType || return nothing
     held = get(Facts.HELD, callee.name, 0)
     (held == 0 || all(Facts.settled, callee.parameters[1:held])) && return nothing
+    base_dispatch(call, code, parameters) || return nothing
     (length(call.args) == 1 || argument(2) === UndefInitializer) && return (declared = callee, contents = Contents.Empty())
     pushfirst!(values, argument(2))
-    return (declared = callee, contents = Contents.Untyped(returned(interpreter, untyped_constructor(callee, held), values)))
+    return (declared = callee, contents = Contents.Untyped(returned!(edges, untyped_constructor(callee, held), values)))
 end
 
-"""
-Whether `statement` of unoptimized code reads one of `held` values: container or its slot. Unoptimized code has slots,
-no φ or π nodes; condition of branch is `Bool`.
-"""
-function mentions(@nospecialize(statement::Any), held::AbstractVector{Any})::Bool
-    statement isa Expr && return any(argument -> argument in held || mentions(argument, held), statement.args)
-    return statement isa Core.ReturnNode && isdefined(statement, :val) && statement.val in held
+"""Statements reading each SSA value or slot, and assignment count of each slot."""
+struct UseIndex
+    value_users::Vector{Vector{Int}}
+    slot_users::Vector{Vector{Int}}
+    assignments::Vector{Int}
 end
 
-"""Types that write `call` to `callee` (in `WRITERS`) stores into container at its first argument."""
-function written_types(callee::Any, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Type}
+"""Index reads and assignments in unoptimized `code` once per unit."""
+function use_index(code::Core.CodeInfo)::UseIndex
+    value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
+    assignments = zeros(Int, length(code.slotnames))
+    values, slots, lengths = Int[], Int[], BitSet()
+    for (position, statement) in enumerate(code.code)
+        empty!(values)
+        empty!(slots)
+        if statement isa Core.ReturnNode && isdefined(statement, :val)
+            reads!(values, slots, statement.val, lengths)
+        elseif statement isa Core.GotoIfNot
+            reads!(values, slots, statement.cond, lengths)
+        else
+            if statement isa Expr && statement.head === :(=)
+                target = statement.args[1]
+                target isa Core.SlotNumber && (assignments[target.id] += 1)
+            end
+            reads!(values, slots, statement, lengths)
+        end
+        for id in values
+            push!(value_users[id], position)
+        end
+        for id in slots
+            push!(slot_users[id], position)
+        end
+    end
+    return UseIndex(value_users, slot_users, assignments)
+end
+
+"""Element type inference proves for iterable `type`. Add lookup dependencies to `edges`."""
+function iterable_element!(edges::AbstractVector{Any}, @nospecialize(type::Type))::Type
+    type_argument = Type[Type{type}]
+    returned!(edges, Base.IteratorEltype, type_argument) === Base.HasEltype || return Any
+    result = returned!(edges, eltype, type_argument)
+    result isa DataType && Base.isType(result) || return Any
+    element = only(result.parameters)
+    return element isa Type ? element : Any
+end
+
+"""Types that write `call` to `callee` stores into its first argument. Add dependencies to `edges`."""
+function written_types!(edges::AbstractVector{Any}, @nospecialize(callee::Any), call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Vector{Type}
     argument(position::Int)::Type = CC.widenconst(code_argextype(call.args[position], code, parameters))
     callee in (push!, pushfirst!) && return Type[argument(position) for position in 3:length(call.args)]
-    callee in (append!, prepend!) && return Type[eltype(argument(position)) for position in 3:length(call.args)]
-    callee === insert! && return Type[argument(4)]
+    callee in (append!, prepend!) && return Type[iterable_element!(edges, argument(position)) for position in 3:length(call.args)]
+    callee === insert! && return Type[length(call.args) == 4 ? argument(4) : Any]
     # `setindex!(d, v, k)` stores pair into dict, value into array.
+    length(call.args) >= 3 || return Type[Any]
     argument(2) <: AbstractDict && return Type[length(call.args) == 4 ? Pair{argument(4), argument(3)} : Any]
     return Type[argument(3)]
 end
 
 """
-Types that later statements of `code` write into container that statement `index` builds, and whether it escapes:
-reaches statement other than read or write of `READERS` and `WRITERS` at first argument. Container in slot that
-code assigns twice escapes, since later reads can see other value.
+Types that statements of `code` write into container at statement `index`.
+Use `uses` to check whether container escapes beyond known reads and writes.
+Container in reassigned slot escapes because later reads can see another value.
 """
-function writes(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Int)::@NamedTuple{written::Vector{Type}, escapes::Bool}
-    written, held, statement = Type[], Any[Core.SSAValue(index)], code.code[index]
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::@NamedTuple{written::Vector{Type}, escapes::Bool}
+    written = Type[]
+    held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
+    users = Set{Int}(uses.value_users[index])
+    statement = code.code[index]
     if statement isa Expr && statement.head === :(=)
         slot = statement.args[1]
-        assignments = count(other -> other isa Expr && other.head === :(=) && other.args[1] == slot, code.code)
-        (slot isa Core.SlotNumber && assignments == 1) || return (written = written, escapes = true)
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = written, escapes = true)
         push!(held, slot)
-        # Unoptimized code loads slot into SSA value before each use.
-        append!(held, Core.SSAValue(position) for (position, other) in enumerate(code.code) if other == slot)
-    end
-    for (position, other) in enumerate(code.code)
-        (position == index || other in held || !mentions(other, held)) && continue
-        call = statement_call(other)
-        isnothing(call) && return (written = written, escapes = true)
-        callee = constant(call.args[1], code, parameters)
-        operands = [operand for operand in 2:length(call.args) if call.args[operand] in held]
-        if callee in WRITERS && operands == [2]
-            append!(written, written_types(callee, call, code, parameters))
-        elseif !(callee in READERS)
-            return (written = written, escapes = true)
+        for position in uses.slot_users[slot.id]
+            if code.code[position] === slot
+                push!(held, Core.SSAValue(position))
+                union!(users, uses.value_users[position])
+            else
+                push!(users, position)
+            end
         end
     end
-    return (written = written, escapes = false)
+    tracked(@nospecialize(operand::Any))::Bool = operand isa Union{Core.SlotNumber, Core.SSAValue} && operand in held
+    escapes = false
+    for position in sort!(collect(users))
+        position == index && continue
+        call = statement_call(code.code[position])
+        if isnothing(call)
+            escapes = true
+            continue
+        end
+        callee = constant(call.args[1], code, parameters)
+        if callee in WRITERS && length(call.args) >= 2 && tracked(call.args[2]) && !any(tracked, @view(call.args[3:end]))
+            if base_dispatch(call, code, parameters)
+                append!(written, written_types!(edges, callee, call, code, parameters))
+            else
+                push!(written, Any)
+                escapes = true
+            end
+        elseif !(callee in READERS && (callee isa Core.Builtin || base_dispatch(call, code, parameters)))
+            escapes = true
+        end
+    end
+    return (; written, escapes)
 end
 
 end

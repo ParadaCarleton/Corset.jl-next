@@ -153,7 +153,7 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 
 - Fact (`Elements` scan, `inference` stage): each construction with written element type that is not settled. Records values it holds when built (`Contents`), types later writes of unit store, and escape.
 - Constructions: typed literal (`getindex(T, …)`), typed comprehension (`collect(T, generator)`), constructor of array, set or dict type with written parameters (`Dict{K, V}(pairs)`, `Vector{T}()`, `Vector{T}(undef, n)`).
-- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type, so untyped literal converts them (`Real[1, 2.0]` gives `[1.0, 2.0]`). `Empty`: no values when built.
+- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built.
 - Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Other use escapes: call outside known reads, field store, return, alias slot, closure capture. Slot assigned twice escapes.
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
 - Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.

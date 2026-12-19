@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Contents
-using Corset.Elements: constructions
+using Corset.Elements: constructions!
 using Moshi.Data: isa_variant
 
 """Methods that `Elements` scans: containers built with written element type that is not concrete."""
@@ -37,6 +37,30 @@ module ElementCases
         end
         return length(table)
     end
+    struct ThrowingEltype end
+    Base.IteratorSize(::Type{ThrowingEltype}) = Base.SizeUnknown()
+    Base.iterate(::ThrowingEltype) = nothing
+    Base.eltype(::Type{ThrowingEltype}) = error("eltype is unavailable")
+    struct UnknownItems end
+    Base.IteratorSize(::Type{UnknownItems}) = Base.SizeUnknown()
+    Base.IteratorEltype(::Type{UnknownItems}) = Base.EltypeUnknown()
+    Base.eltype(::Type{UnknownItems}) = Int
+    Base.iterate(::UnknownItems) = (0.5, nothing)
+    Base.iterate(::UnknownItems, ::Nothing) = nothing
+    function opaque_items(items)
+        out = Holder[]
+        append!(out, items)
+        return length(out)
+    end
+    function incomplete_insert()
+        out = Holder[]
+        try
+            insert!(out, 1)
+        catch err
+            err isa MethodError || rethrow()
+        end
+        return length(out)
+    end
     function placed(xs)
         out = Vector{Holder}(undef, length(xs))
         for (index, x) in enumerate(xs)
@@ -51,27 +75,69 @@ module ElementCases
         return length(out)
     end
     captured(xs) = (out = Holder[]; foreach(x -> push!(out, Holder(x)), xs); length(out))
+    const RETAINED = Ref{Any}()
+    retain(items) = (RETAINED[] = items; nothing)
+    function written_after_escape()
+        out = Holder[Holder(1)]
+        retain(out)
+        push!(out, Holder(0.5))
+        return length(out)
+    end
+    function aliased_default(table)
+        out = Holder[Holder(1)]
+        selected = get(table, :missing, out)
+        push!(selected, Holder(0.5))
+        return length(out)
+    end
+    struct MutationKey end
+    function Base.haskey(table::Dict{Int, Holder}, ::MutationKey)
+        table[1] = Holder(0.5)
+        return true
+    end
+    function overloaded_read()
+        table = Dict{Int, Holder}()
+        return haskey(table, MutationKey())
+    end
+    function curried_membership()
+        out = Holder[Holder(1)]
+        return in(out)
+    end
+    function Base.:(==)(::MutationKey, items::AbstractVector{Holder})
+        push!(items, Holder(0.5))
+        return false
+    end
+    function compared_membership(keys)
+        out = Holder[Holder(1)]
+        in(out, keys)
+        return length(out)
+    end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
     owned(xs) = Any[x for x in xs]
     bare(xs) = Set(xs)
+    struct CustomIndex{T} end
+    Base.getindex(::Type{CustomIndex}, number::Int) = string(number)
+    indexed(number) = CustomIndex[number]
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
-function built(f::Function, types::Type)::Vector{Corset.Elements.Built}
+function built(f::Function, types::Type, edges::AbstractVector{Any} = Any[])::Vector{Corset.Elements.Built}
     code = first(only(code_typed(f, types; optimize = false)))
-    return constructions(code, Core.Compiler.VarState[], Corset.Interpreters.Interpreter(Base.get_world_counter()))
+    return constructions!(edges, code, Core.Compiler.VarState[])
 end
 
 @testset "constructions with values give untyped type" begin
     holder = ElementCases.Holder{Int}
-    literal = only(built(ElementCases.literal, Tuple{Int}))
+    edges = Any[]
+    literal = only(built(ElementCases.literal, Tuple{Int}, edges))
     @test isa_variant(literal.contents, Contents.Untyped)
     @test literal.contents.type == Vector{holder}
     @test literal.declared == Vector{ElementCases.Holder}
     @test literal.escapes
     @test isempty(literal.written)
+    @test Tuple{typeof(Base.vect), holder, holder} in edges
+    @test any(edge -> edge isa Core.MethodInstance && edge.def.name === :vect, edges)
     comprehension = only(built(ElementCases.comprehension, Tuple{Vector{Int}}))
     @test comprehension.contents.type == Vector{holder}
     table = only(built(ElementCases.pairs_table, Tuple{Vector{Int}}))
@@ -107,6 +173,45 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
+    escaped = only(built(ElementCases.written_after_escape, Tuple{}))
+    @test escaped.escapes
+    @test escaped.written == [ElementCases.Holder{Float64}]
+end
+
+@testset "write scan infers iterable element types without calling user methods" begin
+    edges = Any[]
+    opaque = only(built(ElementCases.opaque_items, Tuple{ElementCases.ThrowingEltype}, edges))
+    @test opaque.written == [Any]
+    @test Tuple{typeof(eltype), Type{ElementCases.ThrowingEltype}} in edges
+    @test only(built(ElementCases.opaque_items, Tuple{ElementCases.UnknownItems})).written == [Any]
+end
+
+@testset "write scan handles reached calls with missing operands" begin
+    incomplete = only(built(ElementCases.incomplete_insert, Tuple{}))
+    @test incomplete.written == [Any]
+end
+
+@testset "use index tracks local reads and assignments separately" begin
+    code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize = false)))
+    slot = something(findfirst(isequal(:out), code.slotnames))
+    uses = Corset.Elements.use_index(code)
+    @test uses.assignments[slot] == 1
+    @test !isempty(uses.slot_users[slot])
+    @test all(position -> !(code.code[position] isa Expr && code.code[position].head === :(=) && code.code[position].args[1] === Core.SlotNumber(slot)), uses.slot_users[slot])
+end
+
+@testset "using a container as lookup default can return it" begin
+    table = Dict{Symbol, Vector{ElementCases.Holder}}
+    @test only(built(ElementCases.aliased_default, Tuple{table})).escapes
+end
+
+@testset "reader overload may write into its argument" begin
+    @test only(built(ElementCases.overloaded_read, Tuple{})).escapes
+end
+
+@testset "membership can capture or pass container to equality" begin
+    @test only(built(ElementCases.curried_membership, Tuple{})).escapes
+    @test only(built(ElementCases.compared_membership, Tuple{Vector{ElementCases.MutationKey}})).escapes
 end
 
 @testset "untyped constructor frees held parameters only" begin
@@ -118,4 +223,5 @@ end
     @test isempty(built(ElementCases.concrete, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.owned, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.bare, Tuple{Vector{Int}}))
+    @test isempty(built(ElementCases.indexed, Tuple{Int}))
 end

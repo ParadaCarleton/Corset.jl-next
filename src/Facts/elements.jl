@@ -37,12 +37,11 @@ without element type converts them to common type.
 end
 
 """
-Construction in package unit of container whose element type is not `settled` (`inference` stage fact): `span` of
-construction, container type it declares (`Vector{Real}` for `Real[]`), values it holds when built (`Contents`), types
-that later writes of unit store (`written`), and whether container reaches use that can write into it unseen
-(`escapes`): call outside known reads and writes, field, return. One fact per unit: units of one method can disagree.
-Span is exact where syntax node spells construction; else `line` precision, kept only for construction alone on its
-line in unit.
+Construction in package unit of container whose element type is not `settled` (`inference` stage fact).
+`span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
+`declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
+`written` holds types that known writes of unit store. `escapes` marks uses beyond known reads and writes.
+Field stores and returns are such uses. Units of one method can disagree, so each unit keeps own fact.
 """
 struct ElementValues
     span::Span
