@@ -63,11 +63,9 @@ function names_package!(named::IdDict{Any, Bool}, @nospecialize(type::Any), modu
 end
 
 """
-Package methods in analyzed `files` that inference results behind compiler `edges` read, with instances of `@generated`
-ones apart; then package callees and types they read (`package_callee`, `package_types!`). Call signature edge (call
-with no method, `invoke`) gives callee and types too. Walk passes through package methods and through dependency
-specializations that name package type (`map(f, xs)` with package `f`). `nothing` when generated instance has signature
-store cannot read back (`holds_gensym`).
+Package methods, generator instances, callees and types that inference reads behind compiler `edges`.
+Walk package methods and dependency specializations that name package types. Read callees and types from call signatures too.
+Return `nothing` for an unindexed method in analyzed `files` or a generator signature that store cannot read (`holds_gensym`).
 """
 function dependency_methods!(memo::StoreMemo, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile})::Union{Nothing, Tuple{Vector{Method}, Vector{Core.MethodInstance}, Set{Pair{Symbol, Core.TypeName}}, Set{Core.TypeName}}}
     found, staged, visited, stack = Method[], Core.MethodInstance[], Base.IdSet{Core.MethodInstance}(), append!(Any[], edges)
@@ -86,6 +84,7 @@ function dependency_methods!(memo::StoreMemo, edges::AbstractVector{Any}, files:
         method = instance.def
         method isa Method || continue
         if haskey(files, string(method.file))
+            haskey(memo.ids, method) || return nothing
             if Base.hasgenerator(method)
                 holds_gensym(instance.specTypes) && return nothing
                 push!(staged, instance)
@@ -538,6 +537,7 @@ generator crashed earlier run (crash `journal`), or it reads method outside `met
 `hashes` give file digests by path.
 """
 function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
+    haskey(memo.ids, site.method) || return nothing
     result = framed_result(site, inferred, hashes, Cache.Owned(keys(files), memo.root))
     isnothing(result) && return nothing
     read = dependency_methods!(memo, edges, files)
@@ -551,7 +551,6 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
     end
     package_types!(types, memo.named, signature, memo.modules)
     # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
-    indexed(memo, found) || return nothing
     records = [staged_record(memo, specialized, journal) for specialized in generated]
     any(isnothing, records) && return nothing
     return Entry(first(result), method_digests!(memo, found), Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
@@ -619,12 +618,9 @@ function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDic
     end
 end
 
-"""Whether every method in `found` lies in `method_index` of `memo`: store input (`method_code`) reads only those."""
-indexed(memo::StoreMemo, found::AbstractVector{Method})::Bool = all(method -> haskey(memo.ids, method), found)
-
 """
-Digest of each method in `found` by id, once per id; `memo` caches digests. Every method lies in `method_index`
-(`indexed`): method outside throws `KeyError`.
+Digest of each method in `found` by id, once per id. `memo` caches digests.
+Methods must be indexed (`dependency_methods!` or `entry!`). Missing method throws `KeyError`.
 """
 function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Vector{Pair{String, String}}
     methods = Dict(memo.ids[method] => method for method in found)
@@ -694,7 +690,6 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
     found, generated, callees, types = read
-    indexed(memo, found) || return nothing
     records = [staged_record(memo, specialized, journal) for specialized in generated]
     any(isnothing, records) && return nothing
     digests = unique!(append!(copy(entry.methods), method_digests!(memo, found)))
