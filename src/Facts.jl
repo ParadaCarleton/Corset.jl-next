@@ -418,8 +418,6 @@ ExternalFacts()::ExternalFacts = ExternalFacts(Tuple{MethodSite, MethodSite}[], 
 
 include("Facts/fact_set.jl")
 
-include("Facts/pattern_roots.jl")
-
 """
 Base function name call `node` calls, read as written (operator for infix call): `"error"` for `error(…)` and `Base.error(…)`.
 `nothing` for other nodes, computed callee, and function of module outside `BASE_MODULES`.
@@ -535,6 +533,8 @@ leaves(file::SyntaxFile, name::String)::Vector{SyntaxNode} = get(file.leaves, Ki
 
 """Every node of `file`: forms, then leaves."""
 all_nodes(file::SyntaxFile)::Vector{SyntaxNode} = [node for index in (file.forms, file.leaves) for nodes in values(index) for node in nodes]
+
+include("Facts/pattern_roots.jl")
 
 """Syntax node bound to pattern variable `name` in `match`."""
 binding(match::Match, name::Symbol)::SyntaxNode = match.bindings[name].src
