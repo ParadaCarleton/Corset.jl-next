@@ -901,10 +901,12 @@ end
 const UnitIndexResult = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}, edges::OffsetEdges.Type}
 
 """
-Index facts of unit `typed` with `walk` (`index_facts`), blind spots and offset edges (`OffsetEdges`): method infers again with offset
-stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on that code. Method without indexing or package call
-with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
-drop its indexing branch.
+Index facts, blind spots and offset edges of unit `typed` with `walk`.
+Infer eligible methods on offset stand-ins (`offset_inference` with `journal` and `alone`).
+Run `index_facts` on resulting code.
+Skip methods without indexing or package calls with array stand-ins in typed or lowered code.
+Skip methods that reject offset stand-ins.
+Always infer generated methods again because one-based inference can drop indexing branch.
 """
 function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::UnitIndexResult
     method = typed.site.method

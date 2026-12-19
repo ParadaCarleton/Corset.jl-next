@@ -284,10 +284,11 @@ function method_facts(package::PackageFacts, incomplete::AbstractSet{Method}, re
 end
 
 """
-Records of one `effects` stage run (`effects_facts`): facts, blind spots, name tier record and engine verdict of each
-typed unit for method store (`nothing` for unit whose instance earlier unit holds), compiler edges of offset inference
-per typed unit (`unit_effects`), name tier records of all units in inference order with their methods
-(`ordered_records`), new library cache entries, and keys of library entries that hit.
+Facts and blind spots of one `effects` stage run (`effects_facts`).
+`fresh` and `verdicts` hold name tier records and engine verdicts in typed unit order.
+Duplicate instances have no new record. `edges` holds offset inference edges for each typed unit.
+`ordered` pairs name tier records of all units with their methods in inference order (`ordered_records`).
+`library` holds new library entries. `hits` holds keys of library entries that hit.
 """
 struct StageRun
     facts::EffectsFacts
