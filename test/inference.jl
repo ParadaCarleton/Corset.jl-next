@@ -617,6 +617,29 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[
         @test isnothing(framed_result(site, spanned(Corset.Facts.Span("/elsewhere.jl", 1, 1, Precision.exact)), hashes, owned))
         # Span in file outside run keeps region scope.
         @test first(something(framed_result(site, spanned(Corset.Facts.Span("/dependency.jl", 1, 1, Precision.exact)), hashes, owned))).scope == Scope.region
+
+        @testset "store digests stop at previously crashed generator" begin
+            failed_method = only(methods(MODULE.refused))
+            ready_method = only(methods(MODULE.doubled))
+            failed = something(instance(failed_method, Tuple{typeof(MODULE.refused), Int}))
+            ready = something(instance(ready_method, Tuple{typeof(MODULE.doubled), Int}))
+            failed_key = entry_key(failed_method, failed.specTypes)
+            ready_key = entry_key(ready_method, ready.specTypes)
+            staged_memo = Corset.Inference.StoreMemo(PACKAGE, context.index, realpath(CASE))
+            mktempdir() do directory
+                journal = open_journal(directory)
+                try
+                    push!(journal.crashed, "staged " * failed_key)
+                    @test isnothing(Corset.Inference.entry_digests!(staged_memo, Method[], [failed, ready], journal))
+                    @test isempty(records(directory))
+                    @test !haskey(staged_memo.codes, ready_key)
+                    available = something(Corset.Inference.entry_digests!(staged_memo, Method[], [ready], journal))
+                    @test only(available.staged).key == ready_key
+                finally
+                    close(journal.io)
+                end
+            end
+        end
     end
     @testset "crash journal" begin
         mktempdir() do directory

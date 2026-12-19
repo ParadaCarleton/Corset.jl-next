@@ -551,9 +551,9 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
     end
     package_types!(types, memo.named, signature, memo.modules)
     # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
-    records = [staged_record(memo, specialized, journal) for specialized in generated]
-    any(isnothing, records) && return nothing
-    return Entry(first(result), method_digests!(memo, found), Staged[something(record) for record in records], read_names(memo, callees, types), last(result), UInt8[])
+    digests = entry_digests!(memo, found, generated, journal)
+    isnothing(digests) && return nothing
+    return Entry(first(result), digests.methods, digests.staged, read_names(memo, callees, types), last(result), UInt8[])
 end
 
 """
@@ -627,6 +627,20 @@ function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Vector
     return [id => get!(() -> code_digest(method, memo.modules), memo.codes, id) for (id, method) in methods]
 end
 
+"""Method and generator digests that a store entry reads."""
+const EntryDigests = @NamedTuple{methods::Vector{Pair{String, String}}, staged::Vector{Staged}}
+
+"""Read generator and method digests for an entry. Stop at first unavailable generator digest."""
+function entry_digests!(memo::StoreMemo, found::AbstractVector{Method}, generated::AbstractVector{Core.MethodInstance}, journal::Union{Nothing, Journal})::Union{Nothing, EntryDigests}
+    staged = Staged[]
+    for specialized in generated
+        record = staged_record(memo, specialized, journal)
+        isnothing(record) && return nothing
+        push!(staged, record)
+    end
+    return (methods = method_digests!(memo, found), staged = staged)
+end
+
 # corset: allow bang-convention -- memo of method ids and digests; crash journal records progress
 """
 Store record of generator instance `specialized`; `memo` caches digests. Generator runs under crash `journal`
@@ -690,11 +704,12 @@ function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, Abstra
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
     found, generated, callees, types = read
-    records = [staged_record(memo, specialized, journal) for specialized in generated]
-    any(isnothing, records) && return nothing
-    digests = unique!(append!(copy(entry.methods), method_digests!(memo, found)))
+    digests = entry_digests!(memo, found, generated, journal)
+    isnothing(digests) && return nothing
+    methods = unique!(append!(copy(entry.methods), digests.methods))
     names = sort!(unique!(append!(copy(entry.names), read_names(memo, callees, types))))
-    return Entry(entry.source, digests, unique!(staged -> staged.key, append!(copy(entry.staged), Staged[something(record) for record in records])), names, entry.inferred, entry.effects)
+    staged = unique!(record -> record.key, append!(copy(entry.staged), digests.staged))
+    return Entry(entry.source, methods, staged, names, entry.inferred, entry.effects)
 end
 
 """
