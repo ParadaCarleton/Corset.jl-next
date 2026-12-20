@@ -125,6 +125,13 @@ module ElementCases
         return length(out)
     end
     widened(x::Int)::AbstractVector = Integer[x]
+    # Annotation of other type converts: temporary takes result, which only returns.
+    narrowed(x::Float64)::Vector{Float64} = Real[x, 2x]
+    halved(keys::Vector{Int})::Dict{Int, Float64} = Dict{Int, Real}(key => key / 2 for key in keys)
+    function declared_local(x::Float64)
+        out::Vector{Float64} = Real[x]
+        return length(out)
+    end
     # Conversion result reaches return through type assertion only, or goes to other call.
     asserted(x::Int) = (out = Real[x]; convert(Vector{Int}, out)::Vector{Int})
     measured(x::Int) = (out = Real[x]; length(convert(Vector{Int}, out)))
@@ -133,6 +140,8 @@ module ElementCases
         other = out
         return length(other)
     end
+    # Value of `flag ? a : b` sits in lowering temporary that both branches assign.
+    either(flag::Bool, x::Int) = length(flag ? Real[x] : Real[2x])
     function guarded(flag::Bool)
         if flag
             out = Real[1]
@@ -295,6 +304,10 @@ end
     renamed = only(built(ElementCases.renamed, Tuple{Int}))
     @test renamed.escapes
     @test renamed.written == [Any]
+    # Temporary that two branches assign holds either container: each one escapes.
+    either = built(ElementCases.either, Tuple{Bool, Int})
+    @test length(either) == 2
+    @test all(found -> found.escapes && found.written == [Any], either)
     # Variable that code tests with `@isdefined` enters statement that is no plain read.
     guarded = only(built(ElementCases.guarded, Tuple{Bool}))
     @test guarded.escapes
@@ -383,6 +396,19 @@ end
     widened = only(built(ElementCases.widened, Tuple{Int}))
     @test widened.converted == [AbstractVector]
     @test widened.escapes
+    # Annotation that converts: result leaves through temporary and return only.
+    narrowed = only(built(ElementCases.narrowed, Tuple{Float64}))
+    @test narrowed.converted == [Vector{Float64}]
+    @test isempty(narrowed.written)
+    @test !narrowed.escapes
+    halved = only(built(ElementCases.halved, Tuple{Vector{Int}}))
+    @test halved.converted == [Dict{Int, Float64}]
+    @test !halved.escapes
+    # Declared variable keeps conversion result: fix could turn that copy into alias.
+    declared_local = only(built(ElementCases.declared_local, Tuple{Float64}))
+    @test declared_local.converted == [Vector{Float64}]
+    @test declared_local.written == [Any]
+    @test declared_local.escapes
     # Asserted conversion result only leaves through return; result that other call takes can alias container after fix.
     asserted = only(built(ElementCases.asserted, Tuple{Int}))
     @test asserted.converted == [Vector{Int}]
