@@ -756,6 +756,23 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Messages name container only (<code>Vector</code>): element type of stand-in would print as its model.</li>
 <li>Later: <code>constant-array</code> (FillArrays.jl) and <code>unwritten-element</code> may share fix text builder.</li>
 </ul>
+</div><div class="decision"><h3>Element types from values (<code>abstract-element</code> fix)</h3>
+<p><code>abstract-element</code> fix gives container element type that its values give, as two-way inference would (owner, 2026-12-18). Struct fix makes most such sites: grown struct name (<code>Finding[]</code>) stops naming concrete type.</p>
+<ul>
+<li>Fact (<code>Elements</code> scan, <code>inference</code> stage): each construction with written element type that is not settled. Records values it holds when built (<code>Contents</code>), types later writes of unit store, and escape.</li>
+<li>Constructions: typed literal (<code>getindex(T, …)</code>), typed comprehension (<code>collect(T, generator)</code>), constructor of array, set or dict type with written parameters (<code>Dict{K, V}(pairs)</code>, <code>Vector{T}()</code>, <code>Vector{T}(undef, n)</code>).</li>
+<li><code>Untyped</code>: native inference of construction without element type (<code>Base.vect</code>, <code>collect</code>, bare constructor) at operand types. <code>Promoting</code>: literal values differ in type. <code>Real[1, 2.0]</code> keeps <code>1</code> as <code>Int</code>; untyped <code>[1, 2.0]</code> converts it to <code>1.0</code>. <code>Empty</code>: no values when built. <code>Overloaded</code>: package method takes construction without element type, so Base inference does not apply.</li>
+<li>Writes: <code>push!</code>, <code>pushfirst!</code>, <code>append!</code>, <code>prepend!</code>, <code>insert!</code>, <code>setindex!</code> with container first. Fact records target types of <code>convert</code> calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives <code>Overloaded</code>: fix would change behavior.</li>
+<li>Fact marks unit whose signature is narrower than method signature (<code>chosen</code>): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as <code>Promoting</code>: <code>f(1, 2.0)</code> would promote <code>Real[x, y]</code> once type goes.</li>
+<li>Variadic writer (<code>push!(out, a, b)</code>, <code>append!(out, xs, ys)</code>) on narrowed container gives <code>Overloaded</code>: Base delegates it through other writers, which package can overload.</li>
+<li>Escape: return, array-valued read (<code>out[:]</code>), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds <code>Any</code> to written types. Slot assigned twice does too.</li>
+<li>One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.</li>
+<li>Span: exact where TypedSyntax.jl maps construction to its node (typed literal, <code>undef</code> constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.</li>
+<li>Rule keeps <code>package</code> stage; <code>fix_stage = inference</code>.</li>
+<li>Fix, values present: drop element type when <code>Untyped</code> type is concrete, holds written parameters as subtypes, and each write stores its element type. Tier <code>safe</code> without escape; <code>likely</code> with escape, since callers can write other types.</li>
+<li>Fix, empty with writes in unit (planned): comprehension when loop fits; else <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
+<li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes.</li>
+</ul>
 </div><div class="decision"><h3>Index proof (<code>one-based-range</code>)</h3>
 <p>Each index into array needs proof unless inferred <code>axes</code> type of array is <code>OneTo</code>. Rule asks code for proof; it never assumes one.</p>
 <ul>

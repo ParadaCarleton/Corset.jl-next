@@ -31,12 +31,6 @@ using ...Facts
 
 const NAME = Symbol("abstract-element")
 
-"""Container type names, each with count of leading parameters that name what it holds: element, or key and value."""
-const HELD = Dict{Core.TypeName, Int}(
-    Base.unwrap_unionall(Array).name => 1, Base.unwrap_unionall(Set).name => 1, Base.unwrap_unionall(Base.IdSet).name => 1,
-    Base.unwrap_unionall(Dict).name => 2, Base.unwrap_unionall(IdDict).name => 2,
-)
-
 """Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
@@ -100,7 +94,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         if head === Union
             members = @view parts[2:end]
             type = resolved_union(scope, file, members)
-            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !settled(type)
+            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !Facts.settled(type)
         end
         head <: Type && return false
         head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
@@ -108,24 +102,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
     end
     type = scoped_type(scope, file, node)
-    return !isnothing(type) && !settled(type)
-end
-
-"""
-Abstract element types that pass: `Any`, and types whose values each have own type (`Type`, `Function`, `Exception`).
-Container of such values has no concrete element type to name.
-"""
-const OWN_TYPED = (Any, Type, Function, Exception)
-
-"""
-Whether container of `type` needs no other element type.
-Empty union, concrete types, `OWN_TYPED` types and unions of such types qualify.
-Tuple qualifies when all its parameters qualify.
-"""
-function settled(type::Type)::Bool
-    (type === Union{} || isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
-    type isa Union && return all(settled, Base.uniontypes(type))
-    return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
+    return !isnothing(type) && !Facts.settled(type)
 end
 
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
@@ -180,7 +157,7 @@ function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world:
     callee = parts[1]
     kind_name(callee) == "curly" || return SyntaxNode[]
     head = scoped_type(scope, file, children_of(callee)[1])
-    held = isnothing(head) ? 0 : get(HELD, Base.unwrap_unionall(head).name, 0)
+    held = isnothing(head) ? 0 : get(Facts.HELD, Base.unwrap_unionall(head).name, 0)
     return SyntaxNode[part for part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)]
 end
 
