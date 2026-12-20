@@ -14,13 +14,14 @@ using JuliaSyntax: JuliaSyntax as JS
 using SHA: sha256
 using EnumX: @enumx
 using TypedSyntax: TypedSyntax
-using ..Facts: Facts, PackageFacts, InferenceFacts, FailingCall, EndlessCycle, Label, Disruption, HardArray, NarrowingLoss, StatefulIterate, MethodSite, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Confidence, Weak, Exit
+using ..Facts: Facts, PackageFacts, InferenceFacts, FailingCall, EndlessCycle, Label, Disruption, HardArray, NarrowingLoss, StatefulIterate, ElementValues, MethodSite, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot, Confidence, Weak, Exit
 using ..Facts: children_of, kind_name, identifier_name, source, signature, callee_node, call_arguments, name_span, parent_of, ancestors, base_macro, resolve_type
 using ..Package: Package
 using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
+using ..Elements: Elements
 using ..Guesses: annotation_guesses
 using ..Interpreters: Interpreter, cached_code
 using ..Signatures: LIMIT, Provenance, method_signatures, struct_stand_ins, argument_provenance
@@ -77,11 +78,12 @@ struct SingleCall
 end
 
 """
-Result of inferring one method on one signature, as method store keeps it: call signatures of package methods its calls
-reach, call statements that never return by statement index (`call_failures`), confidence that unit never returns nor
-throws (`endless_verdict`) with its package calls that never return (call span => signature), whether inference gave code and whether
-code tests type, weak values that change input type (`disruptions`), type tests whose narrowing guard drops
-(`narrowings`), and `iterate` calls on `Iterators.Stateful` (`stateful_iterates`).
+Result of inferring one method on one signature, as method store keeps it.
+`calls` and `reached` hold package call information. `failures` lists calls that never return by statement index.
+`endless` rates confidence that unit neither returns nor throws. `endless_calls` holds spans and signatures of its nonreturning package calls.
+`coded` marks whether inference gave code. `tests_type` marks type tests.
+Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterators.Stateful` calls.
+`element_values` holds facts about containers built with unsettled element type.
 """
 struct Inferred
     returned::Type
@@ -96,6 +98,7 @@ struct Inferred
     hard_arrays::Vector{HardArray}
     narrowings::Vector{NarrowingLoss}
     stateful_iterates::Vector{StatefulIterate}
+    element_values::Vector{ElementValues}
 end
 
 """
@@ -567,6 +570,41 @@ function stateful_iterates(typed::TypedCode, instance::Core.MethodInstance, node
 end
 
 """
+Element facts of `typed` code of `instance` (`Elements.constructions!`), at statement spans of `typed`. Add
+dependencies of untyped constructions to `edges`. Construction with `line` span that shares line with other
+construction of unit gets none: rule could not tell them apart.
+"""
+function element_values!(edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance)::Vector{ElementValues}
+    # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
+    chosen = !(typed.site.method.sig <: typed.signature)
+    built = Elements.constructions!(edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen)
+    return placed_elements(built, typed.site, typed.spans, chosen)
+end
+
+"""
+Keep exact construction spans and line spans on lines with one construction. Skip whole definition span. `chosen`:
+unit signature is narrower than method signature.
+"""
+function placed_elements(built::AbstractVector{Elements.Built}, site::MethodSite, spans::AbstractVector{Span}, chosen::Bool)::Vector{ElementValues}
+    starts = site.file.starts
+    lines = Dict{Int, Int}()
+    if any(construction -> spans[construction.index].precision == Precision.line, built)
+        for construction in built
+            line = searchsortedlast(starts, spans[construction.index].first_byte)
+            lines[line] = get(lines, line, 0) + 1
+        end
+    end
+    found = ElementValues[]
+    for construction in built
+        span = spans[construction.index]
+        span.precision == Precision.exact && span == site.span && continue
+        span.precision == Precision.line && lines[searchsortedlast(starts, span.first_byte)] != 1 && continue
+        push!(found, ElementValues(span, construction.declared, construction.contents, construction.written, construction.converted, construction.escapes, chosen))
+    end
+    return found
+end
+
+"""
 Disruption facts of `typed` code of `instance` from weak value `changes` (`Widening.changes!`); `nodes` are its
 statement nodes. Finding is `possible` when method tests type (`branch`) or node cannot narrow to weak value.
 """
@@ -837,7 +875,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
     saved = isnothing(tally) ? Dict{String, Tuple{Source, Vector{UInt8}}}() : saved_summaries(something(runtime))
     typed, stored, seen, counts, coded = TypedCode[], StoredUnit[], Set{Tuple{Method, Type}}(), Dict{Method, Int}(), Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[], BlindSpot[], Set{Tuple{Method, Int}}(), Disruption[], NarrowingLoss[]
-    hard, iterates, observed, declared = HardArray[], StatefulIterate[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
+    hard, iterates, elements, observed, declared = HardArray[], StatefulIterate[], ElementValues[], IdDict{Method, Vector{Tuple{Type, Type}}}(), IdDict{Method, Union{Nothing, Core.CodeInfo}}()
     looping = EndlessUnits()
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
@@ -859,7 +897,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                 edges = Any[]
                 result = outputs[position].output
                 inferred = if isnothing(result)
-                    Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[])
+                    Inferred(Union{}, Tuple{Type, Type}[], Type[], Pair{Int, Union{FailingCall, BlindSpot}}[], nothing, Pair{Span, Type}[], false, false, Disruption[], HardArray[], NarrowingLoss[], StatefulIterate[], ElementValues[])
                 else
                     (; output, verdicts, verdict_edges, endless, endless_edges) = result
                     (; instance, code, returned, frame) = output
@@ -882,6 +920,7 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
                         returned, Tuple{Type, Type}[(signature, result) for (_, signature, result) in called], reached(calls), failures, endless, stuck, true,
                         Widening.type_branch(code, instance), disruptions(last(typed), instance, nodes, changes, branch),
                         hard_arrays(last(typed), instance, nodes, constructions, array_branch), lost, stateful_iterates(last(typed), instance, nodes),
+                        element_values!(edges, last(typed), instance),
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
@@ -927,13 +966,14 @@ function infer_package(package::PackageFacts, files::AbstractVector{SyntaxFile},
             append!(hard, inferred.hard_arrays)
             append!(narrowing, inferred.narrowings)
             append!(iterates, inferred.stateful_iterates)
+            append!(elements, inferred.element_values)
         end
     end
     append!(spots, BlindSpot("untyped method no call reaches", site.span) for site in skipped if !(site.method in coded))
     # One finding per weak value: escape before intermediate, definite before possible.
     sort!(disrupting; by = disruption -> (disruption.exit == Exit.intermediate, disruption.confidence == Confidence.possible))
     sort!(hard; by = array -> (array.exit == Exit.intermediate, array.confidence == Confidence.possible))
-    facts = InferenceFacts(failing, endless_cycles(looping), unique!(disruption -> disruption.span, disrupting), unique!(array -> array.span, hard), unique!(lost -> lost.test, narrowing), annotation_guesses(package, observed, incomplete), unique!(call -> call.span, iterates))
+    facts = InferenceFacts(failing, endless_cycles(looping), unique!(disruption -> disruption.span, disrupting), unique!(array -> array.span, hard), unique!(lost -> lost.test, narrowing), annotation_guesses(package, observed, incomplete), unique!(call -> call.span, iterates), elements)
     return facts, unique!(append!(spots, gaps)), Units(typed, incomplete, stored), runtime
 end
 

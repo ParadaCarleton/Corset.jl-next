@@ -214,6 +214,64 @@ end
     @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
 end
 
+module ElementFixCases
+    abstract type Item end
+    struct Sample <: Item end
+    const IntegralDict = Dict{K, V} where {K <: Integer, V}
+    Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
+end
+
+@testset "abstract-element uses container parameters for write checks" begin
+    (; AbstractElement) = Corset.Rules
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Item, Sample) = ElementFixCases
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    vector = ElementValues(span, Vector{Item}, Contents.Untyped(Vector{Sample}), Type[Sample], Type[], false, false)
+    table = ElementValues(span, Dict{Int, Item}, Contents.Untyped(Dict{Int, Sample}), Type[Pair{Int, Sample}], Type[], false, false)
+    @test AbstractElement.typed_by_values(vector)
+    @test AbstractElement.typed_by_values(table)
+end
+
+@testset "abstract-element indexes constructions by file and line" begin
+    rule = Corset.Rules.AbstractElement
+    (; Precision, Span, children_of) = Corset.Facts
+    file = Corset.Syntax.parse_file("element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package)
+    other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
+    scope = rule.Scope(Base, Set{Symbol}())
+    line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
+    next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
+    elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
+    constructions = rule.Construction[]
+    for (source, location) in ((file, line), (file, line), (file, next), (other, elsewhere))
+        push!(constructions, (file = source, node = source.tree, line = location, scope = scope, elements = children_of(source.tree)))
+    end
+    @test rule.line_counts(constructions) == Dict(line => 2, next => 1, elsewhere => 1)
+end
+
+@testset "abstract-element span lookup accepts dictionary interfaces" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    exact = Span("elements.jl", 3, 9, Precision.exact)
+    line = Span(exact.file, 1, 1, Precision.line)
+    known = ElementValues(exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], Type[], false, false)
+    ambiguous = ElementValues(line, Vector{Real}, Contents.Promoting(), Type[], Type[], false, false)
+    by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
+    head = Base.unwrap_unionall(Array).name
+    @test rule.construction_facts(exact, line, head, by_span, true) == [known, ambiguous]
+    @test isempty(rule.construction_facts(exact, line, head, by_span, false))
+end
+
+@testset "abstract-element edits preserve constructor identity" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    file = Corset.Syntax.parse_file("elements.jl", "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)", Role.package)
+    alias, table, vector = Corset.Facts.children_of(file.tree)
+    @test ElementFixCases.IntegralDict{Int, Real} === Dict{Int, Real}
+    @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int, Real}))
+    @test rule.drop_edit(scope, file, table, Dict{Int, Real}).replacement == "Dict"
+    @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
@@ -223,6 +281,75 @@ end
     @test rule.subsets(()) === ((),)
     @test rule.edited(method.sig, ()) === method.sig
     @test rule.dispatch_safe(method, edit, edits, package.world) === true
+end
+
+"""Findings from optional-collection on a package built from test source."""
+function optional_collection_findings(source::AbstractString)::Vector{Corset.Facts.Finding}
+    return mktempdir() do directory
+        name = "OptionalCollectionCases"
+        # No `rand`: testset reseeds task RNG, so each testset would draw same uuid. Second load of same id
+        # loads copy, which holds copy semaphore until `retire!`; next load would wait forever.
+        uuid = Base.UUID(UInt128(hash(source)))
+        mkpath(joinpath(directory, "src"))
+        write(joinpath(directory, "Project.toml"), "name = \"$name\"\nuuid = \"$uuid\"\n")
+        write(joinpath(directory, "src", "$name.jl"), "module $name\n$source\nend\n")
+        facts = package_facts(directory, Stage.package)
+        return Corset.Rules.OptionalCollection.findings(facts)
+    end
+end
+
+@testset "optional-collection flattens union members" begin
+    found = optional_collection_findings("""
+        const Payload = Union{Vector{Int}, Set{Int}}
+        explicit(items::Union{Nothing, Union{Vector{Int}, Set{Int}}}) = items
+        aliased(items::Union{Nothing, Payload}) = items
+        mixed(items::Union{Nothing, Union{Vector{Int}, Int}}) = items
+        """)
+    @test length(found) == 2
+    @test any(finding -> occursin("Payload", finding.message), found)
+    @test any(finding -> occursin("Nothing, Union{Vector{Int}, Set{Int}", finding.message), found)
+end
+
+@testset "optional-collection reports distinct aliases of equal types" begin
+    found = optional_collection_findings("""
+        const Primary = Union{Nothing, Vector{Int}}
+        const Backup = Union{Nothing, Vector{Int}}
+        primary(items::Primary) = items
+        repeated(items::Primary) = items
+        backup(items::Backup) = items
+        """)
+    @test length(found) == 2
+    @test count(finding -> occursin("`Primary`", finding.message), found) == 1
+    @test count(finding -> occursin("`Backup`", finding.message), found) == 1
+end
+
+@testset "optional-collection checks constant fields" begin
+    found = optional_collection_findings("""
+        mutable struct Tagged
+            const tags::Union{Nothing, Vector{String}}
+        end
+        """)
+    @test occursin("Union{Nothing, Vector{String}}", only(found).message)
+end
+
+@testset "optional-collection reports alias named through module" begin
+    found = optional_collection_findings("""
+        module Inner
+        const Payload = Union{Nothing, Vector{Int}}
+        end
+        qualified(items::Inner.Payload) = items
+        again(items::Inner.Payload) = items
+        """)
+    @test occursin("`Inner.Payload`", only(found).message)
+end
+
+@testset "optional-collection annotation sites retain source context" begin
+    rule = Corset.Rules.OptionalCollection
+    facts = package_facts(joinpath(UI, "optional-collection", "positive"), Stage.package)
+    sites = rule.annotation_sites(facts.package)
+    field = only(site for site in sites if Corset.Facts.source(site.file, site.node) == "Union{Dict{Symbol, String}, Nothing}")
+    @test nameof(field.mod) === :OptionalCollectionPositive
+    @test endswith(field.file.path, "OptionalCollectionPositive.jl")
 end
 
 @testset "every rule has UI tests" begin

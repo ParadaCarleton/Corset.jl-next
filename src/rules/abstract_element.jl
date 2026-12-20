@@ -23,19 +23,22 @@ scores(results, ::Type{T}) where {T} = T[result.score for result in results]
 ## Limitations
 `Any`, `Type`, `Function` and `Exception` pass, alone or in unions: their values each have own type. Write `Any[]`
 where elements share no type. Type parameter of method passes. Union of concrete types (`Union{Nothing, Int}[]`) and
-tuple of such types pass. Code outside method bodies passes. Fix is `manual`.
+tuple of such types pass. Code outside method bodies passes.
+
+## Fix
+Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
+`Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
+`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `breaking`
+for returned one: callers see narrowed element type. Container that result annotation converts to other type stays
+`manual`: fix would add copy. Unknown call or alias can write unseen, so it keeps fix `manual` too.
+Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
+Empty container, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
 
 using ...Facts
 
 const NAME = Symbol("abstract-element")
-
-"""Container type names, each with count of leading parameters that name what it holds: element, or key and value."""
-const HELD = Dict{Core.TypeName, Int}(
-    Base.unwrap_unionall(Array).name => 1, Base.unwrap_unionall(Set).name => 1, Base.unwrap_unionall(Base.IdSet).name => 1,
-    Base.unwrap_unionall(Dict).name => 2, Base.unwrap_unionall(IdDict).name => 2,
-)
 
 """Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
@@ -100,7 +103,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         if head === Union
             members = @view parts[2:end]
             type = resolved_union(scope, file, members)
-            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !settled(type)
+            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !Facts.settled(type)
         end
         head <: Type && return false
         head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
@@ -108,24 +111,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
     end
     type = scoped_type(scope, file, node)
-    return !isnothing(type) && !settled(type)
-end
-
-"""
-Abstract element types that pass: `Any`, and types whose values each have own type (`Type`, `Function`, `Exception`).
-Container of such values has no concrete element type to name.
-"""
-const OWN_TYPED = (Any, Type, Function, Exception)
-
-"""
-Whether container of `type` needs no other element type.
-Empty union, concrete types, `OWN_TYPED` types and unions of such types qualify.
-Tuple qualifies when all its parameters qualify.
-"""
-function settled(type::Type)::Bool
-    (type === Union{} || isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
-    type isa Union && return all(settled, Base.uniontypes(type))
-    return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
+    return !isnothing(type) && !Facts.settled(type)
 end
 
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
@@ -180,19 +166,114 @@ function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world:
     callee = parts[1]
     kind_name(callee) == "curly" || return SyntaxNode[]
     head = scoped_type(scope, file, children_of(callee)[1])
-    held = isnothing(head) ? 0 : get(HELD, Base.unwrap_unionall(head).name, 0)
+    held = isnothing(head) ? 0 : get(Facts.HELD, Base.unwrap_unionall(head).name, 0)
     return SyntaxNode[part for part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)]
 end
 
-"""Finding for element type `node` of construction in `file`."""
-function element_finding(file::SyntaxFile, node::SyntaxNode)::Finding
+"""Manual fix text of construction that values cannot type."""
+const MANUAL = "name concrete element type, or type parameter of method; write `Any` where elements share no type"
+
+"""Finding for element type `node` of construction in `file`, with `fix` of construction."""
+function element_finding(file::SyntaxFile, node::SyntaxNode, fix::Fix)::Finding
     text = source(file, node)
     return finding(
         NAME, file, node; kind = :abstract_element, confidence = Confidence.definite,
         message = "container holds `$text`, which is not concrete", label = "abstract element type",
-        why = "abstract storage can box elements and leave concrete types unknown on read",
-        fix = manual_fix("name concrete element type, or type parameter of method; write `Any` where elements share no type"),
+        why = "abstract storage can box elements and leave concrete types unknown on read", fix,
     )
+end
+
+"""
+Element facts of each construction span (`ElementValues`): exact span of construction node, or line span of
+construction alone on its line. Units of one method each add fact.
+"""
+function facts_by_span(inference::InferenceFacts)::Dict{Span, Vector{ElementValues}}
+    found = Dict{Span, Vector{ElementValues}}()
+    for fact in inference.element_values
+        push!(get!(() -> ElementValues[], found, fact.span), fact)
+    end
+    return found
+end
+
+"""Whether `fact` lets construction drop element type: values give type that `fits`; other contents do not."""
+typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
+    Contents.Untyped(untyped) => fits(untyped, fact)
+    Contents.Empty() => false
+    Contents.Promoting() => false
+    Contents.Overloaded() => false
+end
+
+"""
+Whether `untyped` type of values can replace declared container type of `fact`.
+Container name and parameters outside held types must match. Each held type must be `settled` and subtype its declared type.
+Each later write must store its element type. Each `convert` of container must keep it: conversion to declared type
+would copy it back.
+"""
+function fits(untyped::Type, fact::ElementValues)::Bool
+    declared = fact.declared
+    untyped isa DataType || return false
+    declared isa DataType || return false
+    untyped.name === declared.name || return false
+    held = Facts.HELD[declared.name]
+    all(position -> Facts.settled(untyped.parameters[position]) && untyped.parameters[position] <: declared.parameters[position], 1:held) || return false
+    untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] || return false
+    element = held == 1 ? untyped.parameters[1] : Pair{untyped.parameters[1], untyped.parameters[2]}
+    all(written -> written <: element, fact.written) || return false
+    return all(target -> untyped <: target, fact.converted)
+end
+
+"""
+Edit that drops written element type of construction `node` in `scope`.
+Constructor head must name same untyped constructor inference used, with parameters for held types only.
+Return `nothing` for other syntax.
+"""
+function drop_edit(scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::DataType)::Union{Nothing, Edit}
+    kind, parts = kind_name(node), children_of(node)
+    kind in ("ref", "typed_comprehension") && return Edit(span(file, parts[1]), "")
+    kind == "call" || return nothing
+    callee = callee_node(node)
+    kind_name(callee) == "curly" || return nothing
+    pieces = children_of(callee)
+    length(pieces) - 1 == Facts.HELD[declared.name] || return nothing
+    head = first(pieces)
+    constructor = scoped_type(scope, file, head)
+    (constructor === declared.name.wrapper || (constructor === Vector && declared <: Vector) || (constructor === Matrix && declared <: Matrix)) || return nothing
+    return Edit(span(file, callee), source(file, head))
+end
+
+"""
+Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
+unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
+other callers can write values that narrowed type rejects. `safe` when container stays in method; `breaking` when it
+escapes (return), since callers see narrowed element type and can no longer store other types.
+"""
+function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
+    (isempty(facts) || !all(typed_by_values, facts) || !allequal(fact.declared for fact in facts)) && return manual_fix(MANUAL)
+    any(fact -> fact.chosen && !isempty(fact.written), facts) && return manual_fix(MANUAL)
+    edit = drop_edit(scope, file, node, first(facts).declared::DataType)
+    isnothing(edit) && return manual_fix(MANUAL)
+    tier = any(fact -> fact.escapes, facts) ? Tier.breaking : Tier.safe
+    return Fix("drop element type: values give concrete one", [edit], tier)
+end
+
+"""
+Element facts at exact and line spans of construction. Units of one method can place one construction both ways.
+Line facts require one vague construction on that line (`alone`) and matching container type name (`head`).
+Return no facts for ambiguous or mismatched line facts, so fix stays `manual`.
+"""
+function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::AbstractDict{Span, <:AbstractVector{ElementValues}}, alone::Bool)::AbstractVector{ElementValues}
+    on_line = get(by_span, line, ElementValues[])
+    isempty(on_line) && return get(by_span, exact, ElementValues[])
+    (alone && !isnothing(head) && all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)) || return ElementValues[]
+    return [get(by_span, exact, ElementValues[]); on_line]
+end
+
+"""Container type name that construction `node` declares in `scope`: `Array` for literal and comprehension, callee head for constructor."""
+function declared_head(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Core.TypeName}
+    kind_name(node) in ("ref", "typed_comprehension") && return Base.unwrap_unionall(Array).name
+    kind_name(node) == "call" && kind_name(callee_node(node)) == "curly" || return nothing
+    head = scoped_type(scope, file, children_of(callee_node(node))[1])
+    return isnothing(head) ? nothing : Base.unwrap_unionall(head).name
 end
 
 """Scope of each method definition node of `package`: module of method and its type parameter names."""
@@ -229,21 +310,48 @@ function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{S
     return nothing
 end
 
-"""Findings for containers that package methods build with element type that is not concrete."""
+"""Construction node in method body, its source line, scope, and unsettled element type nodes."""
+const Construction = @NamedTuple{file::SyntaxFile, node::SyntaxNode, line::Span, scope::Scope, elements::Vector{SyntaxNode}}
+
+"""Count vague constructions at each source line once."""
+function line_counts(constructions::AbstractVector{Construction})::Dict{Span, Int}
+    counts = Dict{Span, Int}()
+    for construction in constructions
+        line = construction.line
+        counts[line] = get(counts, line, 0) + 1
+    end
+    return counts
+end
+
+"""
+Findings for containers that package methods build with element type that is not concrete. Fix reads element facts
+of `inference` stage.
+"""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    scopes, found = definition_scopes(package), Finding[]
+    scopes, constructions = definition_scopes(package), Construction[]
     bind_locals!(scopes, facts.files)
     for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
         owner = enclosing_definition(scopes, node)
         isnothing(owner) && continue
         owner.child === first(children_of(owner.definition)) && continue
         scope = scopes[owner.definition]
-        append!(found, [element_finding(file, element) for element in vague_elements(scope, file, node, package.world)])
+        elements = vague_elements(scope, file, node, package.world)
+        isempty(elements) && continue
+        start = line_start(file, span(file, node).first_byte)
+        line = Span(file.path, start, start, Precision.line)
+        push!(constructions, (file = file, node = node, line = line, scope = scope, elements = elements))
+    end
+    lines = line_counts(constructions)
+    by_span, found = facts_by_span(facts.inference), Finding[]
+    for (; file, node, line, scope, elements) in constructions
+        matched = construction_facts(span(file, node), line, declared_head(scope, file, node), by_span, lines[line] == 1)
+        fix = construction_fix(scope, file, node, matched)
+        append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found
 end
 
-const ENTRY = RuleEntry(NAME, Group.performance, [122], Stage.package, findings)
+const ENTRY = RuleEntry(NAME, Group.performance, [122], Stage.package, Stage.inference, findings)
 
 end
