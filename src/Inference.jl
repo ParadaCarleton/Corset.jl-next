@@ -1,4 +1,3 @@
-# corset: allow-file file-length -- whole inference stage is one file; wrapping at margin 92 takes it past limit
 """
 `inference` stage: infer package methods on stand-in signatures (`Signatures`); map typed statements to source spans.
 
