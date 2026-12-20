@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function keep_positive!(positive, xs)
     for x in xs
         if x > 0

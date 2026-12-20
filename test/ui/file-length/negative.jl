@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 x0 = 0
 x1 = 1
 x2 = 2

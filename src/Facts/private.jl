@@ -4,8 +4,8 @@
 const PRIVATE = r"^#\s*corset:\s*private\s*$"
 
 """Comment of `file` that holds byte `index`, or `nothing`."""
-function comment_at(file::SyntaxFile, index::Integer)::Union{Nothing, UnitRange{Int}}
-    slot = searchsortedlast(file.comments, index:index; by = first)
+function comment_at(file::SyntaxFile, index::Integer)::Union{Nothing,UnitRange{Int}}
+    slot = searchsortedlast(file.comments, index:index; by=first)
     return slot > 0 && index in file.comments[slot] ? file.comments[slot] : nothing
 end
 
@@ -27,7 +27,9 @@ end
 
 """Whether no code comes before `comment` of `file` on its line."""
 function own_line(file::SyntaxFile, comment::UnitRange{<:Integer})::Bool
-    line = something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) + 1
+    line =
+        something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) +
+        1
     return next_code(file, line, first(comment) - 1) == first(comment)
 end
 
@@ -35,7 +37,8 @@ end
 function private_starts(file::SyntaxFile)::Set{Int}
     marked, stop, code = Set{Int}(), ncodeunits(file.text), 0
     for comment in file.comments
-        occursin(PRIVATE, String(codeunits(file.text)[comment])) && own_line(file, comment) || continue
+        occursin(PRIVATE, String(codeunits(file.text)[comment])) &&
+        own_line(file, comment) || continue
         # Marker before code that earlier scan found marks same statement: each byte scans once.
         first(comment) < code && continue
         code = next_code(file, last(comment) + 1, stop)
@@ -45,12 +48,16 @@ function private_starts(file::SyntaxFile)::Set{Int}
 end
 
 """Whether `node`, or node around it in `file` (`@kwdef`, docstring, block, module), starts at byte in `marked`."""
-function marked_private(file::SyntaxFile, node::SyntaxNode, marked::AbstractSet{<:Integer})::Bool
+function marked_private(
+    file::SyntaxFile, node::SyntaxNode, marked::AbstractSet{<:Integer}
+)::Bool
     isempty(marked) && return false
     current = node
     while !isnothing(current)
         # `a; b` parses as `toplevel` around both: marker above it covers `a` alone.
-        kind_name(current) != "toplevel" && first(trimmed_bytes(file.text, current)) in marked && return true
+        kind_name(current) != "toplevel" &&
+            first(trimmed_bytes(file.text, current)) in marked &&
+            return true
         current = parent_of(current)
     end
     return false

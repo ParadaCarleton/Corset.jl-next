@@ -36,11 +36,18 @@ const NAME = Symbol("method-ambiguity")
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     return map(external.ambiguities) do (earlier, later)
-        call = call_text(later.method.name, typeintersect(earlier.method.sig, later.method.sig))
+        call = call_text(
+            later.method.name, typeintersect(earlier.method.sig, later.method.sig)
+        )
         return Finding(
-            NAME, :method_ambiguity, Confidence.definite, "`$call` matches two methods; neither is more specific",
-            Label(name_span(later), "ambiguous with earlier method"), [Label(name_span(earlier), "also matches `$call`")],
-            "call that matches both methods throws `MethodError`", manual_fix("define `$call`, or narrow one signature"),
+            NAME,
+            :method_ambiguity,
+            Confidence.definite,
+            "`$call` matches two methods; neither is more specific",
+            Label(name_span(later), "ambiguous with earlier method"),
+            [Label(name_span(earlier), "also matches `$call`")],
+            "call that matches both methods throws `MethodError`",
+            manual_fix("define `$call`, or narrow one signature"),
         )
     end
 end

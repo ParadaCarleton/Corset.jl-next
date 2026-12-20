@@ -28,8 +28,14 @@ using ...Facts
 const NAME = Symbol("approx-zero")
 const PATTERN = IndexedPattern(
     @pattern ~or(
-        {x} ≈ 0, 0 ≈ {x}, {x} ≈ 0.0, 0.0 ≈ {x},
-        isapprox({x}, 0), isapprox(0, {x}), isapprox({x}, 0.0), isapprox(0.0, {x}),
+        {x} ≈ 0,
+        0 ≈ {x},
+        {x} ≈ 0.0,
+        0.0 ≈ {x},
+        isapprox({x}, 0),
+        isapprox(0, {x}),
+        isapprox({x}, 0.0),
+        isapprox(0.0, {x}),
     )
 )
 
@@ -39,20 +45,32 @@ const TEST_MACROS = ("@test", "@test_broken", "@test_skip")
 """Whether `node` is expression of test macro call that passes `atol`, as in `@test x ≈ 0 atol = 1e-8`."""
 function test_atol(node::SyntaxNode)::Bool
     call = parent_of(node)
-    (isnothing(call) || base_macro(call) ∉ TEST_MACROS || children_of(call)[2] !== node) && return false
-    return any(argument -> kind_name(argument) == "=" && leaf_value(children_of(argument)[1]) == "atol", @view(children_of(call)[3:end]))
+    (isnothing(call) || base_macro(call) ∉ TEST_MACROS || children_of(call)[2] !== node) &&
+        return false
+    return any(
+        argument ->
+            kind_name(argument) == "=" && leaf_value(children_of(argument)[1]) == "atol",
+        @view(children_of(call)[3:end]),
+    )
 end
 
 """Findings for approximate comparisons against literal zero without absolute tolerance."""
 function findings(facts::FactSet)::Vector{Finding}
     return [
         finding(
-            NAME, file, match.node; kind = :literal_zero, confidence = Confidence.definite,
-            message = "`$(source(file, match.node))` is true only when `$(source(file, binding(match, :x))) == 0`",
-            label = "relative tolerance scales with zero",
-            why = "`isapprox` defaults to relative tolerance; relative to zero, no nonzero value is close",
-            fix = manual_fix("pass absolute tolerance: `isapprox($(source(file, binding(match, :x))), 0; atol = tol)`"),
-        ) for file in facts.files for match in matches(file, PATTERN) if !test_atol(match.node)
+            NAME,
+            file,
+            match.node;
+            kind=:literal_zero,
+            confidence=Confidence.definite,
+            message="`$(source(file, match.node))` is true only when `$(source(file, binding(match, :x))) == 0`",
+            label="relative tolerance scales with zero",
+            why="`isapprox` defaults to relative tolerance; relative to zero, no nonzero value is close",
+            fix=manual_fix(
+                "pass absolute tolerance: `isapprox($(source(file, binding(match, :x))), 0; atol = tol)`",
+            ),
+        ) for file in facts.files for
+        match in matches(file, PATTERN) if !test_atol(match.node)
     ]
 end
 

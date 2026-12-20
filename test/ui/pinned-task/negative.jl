@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 task = Threads.@spawn fetch_data(url)
 
 Threads.@threads for i in 1:10

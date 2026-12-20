@@ -10,16 +10,22 @@ using Serialization: Serialization
 function boxes(statement::Any)::Bool
     statement isa Expr || return false
     statement.head === :(=) && return boxes(statement.args[2])
-    return statement.head in (:new, :call) && any(argument -> argument == GlobalRef(Core, :Box) || argument === Core.Box, statement.args)
+    return statement.head in (:new, :call) && any(
+        argument -> argument == GlobalRef(Core, :Box) || argument === Core.Box,
+        statement.args,
+    )
 end
 
 """`root` and every submodule it defines, depth first."""
 function modules_of(root::Module)::Vector{Module}
     found = Module[root]
-    for name in names(root; all = true)
+    for name in names(root; all=true)
         isdefined(root, name) || continue
         child = getfield(root, name)
-        child isa Module && child !== root && parentmodule(child) === root && append!(found, modules_of(child))
+        child isa Module &&
+            child !== root &&
+            parentmodule(child) === root &&
+            append!(found, modules_of(child))
     end
     return found
 end
@@ -27,13 +33,14 @@ end
 """File and line of each Corset method whose lowered code boxes captured variable."""
 function boxed_methods()::Vector{String}
     found = String[]
-    for holder in modules_of(Corset), name in names(holder; all = true)
+    for holder in modules_of(Corset), name in names(holder; all=true)
         isdefined(holder, name) || continue
         callable = getfield(holder, name)
         callable isa Function || continue
         for method in methods(callable)
             parentmodule(method) === holder || continue
-            any(boxes, Base.uncompressed_ast(method).code) && push!(found, "$(method.file):$(method.line)")
+            any(boxes, Base.uncompressed_ast(method).code) &&
+                push!(found, "$(method.file):$(method.line)")
         end
     end
     return unique!(found)
@@ -45,7 +52,7 @@ of first file reads table of second.
 """
 function redefined_constants()::Vector{String}
     found = String[]
-    for holder in modules_of(Corset), name in names(holder; all = true)
+    for holder in modules_of(Corset), name in names(holder; all=true)
         partition = convert(Core.Binding, GlobalRef(holder, name)).partitions
         count = 0
         while !isnothing(partition)
@@ -69,9 +76,13 @@ const NATIVE_INFERENCE = (Core.Compiler.NativeInterpreter,)
 """Whether lowered `statement` names one of `targets`, as global or as module property, at any depth."""
 function names_target(statement::Any, targets::Tuple)::Bool
     # Identity, since `in` calls `==`: global `missing` (`@auto_hash_equals` output) gives `missing`.
-    statement isa GlobalRef && return isdefined(statement.mod, statement.name) && any(target -> getglobal(statement.mod, statement.name) === target, targets)
+    statement isa GlobalRef && return isdefined(statement.mod, statement.name) &&
+           any(target -> getglobal(statement.mod, statement.name) === target, targets)
     statement isa Expr || return false
-    statement.head === :call && statement.args[1] == GlobalRef(Base, :getproperty) && last(statement.args) in map(QuoteNode ∘ nameof, targets) && return true
+    statement.head === :call &&
+        statement.args[1] == GlobalRef(Base, :getproperty) &&
+        last(statement.args) in map(QuoteNode ∘ nameof, targets) &&
+        return true
     return any(argument -> names_target(argument, targets), statement.args)
 end
 
@@ -83,9 +94,12 @@ symbols, so it stays unscanned.
 function target_methods(holders::AbstractVector{Module}, targets::Tuple)::Vector{String}
     found = String[]
     Base.visit(Core.methodtable) do method
-        method isa Method && method.module in holders || return
-        !isdefined(method, :source) && isdefined(method, :generator) && return
-        any(statement -> names_target(statement, targets), Base.uncompressed_ast(method).code) && push!(found, "$(method.file):$(method.line)")
+        method isa Method && method.module in holders || return nothing
+        !isdefined(method, :source) && isdefined(method, :generator) && return nothing
+        any(
+            statement -> names_target(statement, targets),
+            Base.uncompressed_ast(method).code,
+        ) && push!(found, "$(method.file):$(method.line)")
     end
     return found
 end
@@ -95,22 +109,45 @@ end
 end
 
 @testset "boxed captures" begin
-    @test boxes(Expr(:(=), Core.SlotNumber(2), Expr(:new, GlobalRef(Core, :Box)))) && !boxes(Expr(:call, GlobalRef(Base, :sum)))
+    @test boxes(Expr(:(=), Core.SlotNumber(2), Expr(:new, GlobalRef(Core, :Box)))) &&
+        !boxes(Expr(:call, GlobalRef(Base, :sum)))
     @test isempty(boxed_methods())
 end
 
 @testset "stock serializer" begin
-    @test names_target(Expr(:call, GlobalRef(Serialization, :serialize), :x), STOCK_SERIALIZERS)
-    @test names_target(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Main, :Serialization), QuoteNode(:deserialize)), STOCK_SERIALIZERS)
-    @test !names_target(Expr(:call, GlobalRef(Corset.Cache, :serialized), :x), STOCK_SERIALIZERS)
+    @test names_target(
+        Expr(:call, GlobalRef(Serialization, :serialize), :x), STOCK_SERIALIZERS
+    )
+    @test names_target(
+        Expr(
+            :call,
+            GlobalRef(Base, :getproperty),
+            GlobalRef(Main, :Serialization),
+            QuoteNode(:deserialize),
+        ),
+        STOCK_SERIALIZERS,
+    )
+    @test !names_target(
+        Expr(:call, GlobalRef(Corset.Cache, :serialized), :x), STOCK_SERIALIZERS
+    )
     @test !names_target(GlobalRef(Base, :missing), STOCK_SERIALIZERS)
     # `Cache` wraps stock serializer; every other module goes through it.
     @test !isempty(target_methods([Corset.Cache], STOCK_SERIALIZERS))
-    @test isempty(target_methods(setdiff(modules_of(Corset), [Corset.Cache]), STOCK_SERIALIZERS))
+    @test isempty(
+        target_methods(setdiff(modules_of(Corset), [Corset.Cache]), STOCK_SERIALIZERS)
+    )
 end
 
 @testset "native inference" begin
-    @test names_target(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Corset.Inference, :CC), QuoteNode(:NativeInterpreter)), NATIVE_INFERENCE)
+    @test names_target(
+        Expr(
+            :call,
+            GlobalRef(Base, :getproperty),
+            GlobalRef(Corset.Inference, :CC),
+            QuoteNode(:NativeInterpreter),
+        ),
+        NATIVE_INFERENCE,
+    )
     @test isempty(target_methods(modules_of(Corset), NATIVE_INFERENCE))
 end
 
@@ -118,6 +155,14 @@ end
     # `Timings.spawn` starts every Corset task, so timed stage counts running time of each one.
     @test !isempty(target_methods([Corset.Timings], TASK_STARTS))
     # Effects engine compares callee with `threading_run` to model `@threads`; it starts no task.
-    modeled = ["$(method.file):$(method.line)" for method in methods(Corset.Effects.Summaries.resolve)]
-    @test isempty(setdiff(target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS), modeled))
+    modeled = [
+        "$(method.file):$(method.line)" for
+        method in methods(Corset.Effects.Summaries.resolve)
+    ]
+    @test isempty(
+        setdiff(
+            target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS),
+            modeled,
+        ),
+    )
 end

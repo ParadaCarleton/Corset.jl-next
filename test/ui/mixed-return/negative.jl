@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function sign_of(x)
     if x < 0
         return -1

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module HiddenInputLibrary
 
 using DrawCases: DrawCases

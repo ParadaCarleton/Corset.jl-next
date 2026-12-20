@@ -38,10 +38,13 @@ const NAME = Symbol("broad-catch")
 const PASSING = Set(["rethrow", "throw", "error"])
 
 """Whether handler `block` passes error on, or tests type of caught variable `variable` (`nothing`: no variable)."""
-function narrows(block::SyntaxNode, variable::Union{Nothing, String})::Bool
+function narrows(block::SyntaxNode, variable::Union{Nothing,String})::Bool
     return any(descendants(block)) do node
-        call_head(node) in PASSING ||
-            (call_head(node) == "isa" && !isnothing(variable) && identifier_name(children_of(node)[1]) == variable)
+        call_head(node) in PASSING || (
+            call_head(node) == "isa" &&
+            !isnothing(variable) &&
+            identifier_name(children_of(node)[1]) == variable
+        )
     end
 end
 
@@ -52,12 +55,18 @@ function findings(facts::FactSet)::Vector{Finding}
         parts = children_of(clause)
         narrows(parts[end], identifier_name(parts[1])) && continue
         push!(
-            found, finding(
-                NAME, file, clause; kind = :untyped_catch, confidence = Confidence.definite,
-                message = "`catch` handles every error", label = "no type test, no rethrow",
-                why = "typos, `MethodError` and `InterruptException` vanish with intended errors",
-                fix = manual_fix("handle expected type only: `e isa MyError || rethrow()`"),
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                clause;
+                kind=:untyped_catch,
+                confidence=Confidence.definite,
+                message="`catch` handles every error",
+                label="no type test, no rethrow",
+                why="typos, `MethodError` and `InterruptException` vanish with intended errors",
+                fix=manual_fix("handle expected type only: `e isa MyError || rethrow()`"),
+            ),
         )
     end
     return found

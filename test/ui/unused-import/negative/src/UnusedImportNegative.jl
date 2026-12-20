@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Imports module uses: call, method extension, `export`, `public`, `@eval`, qualified module name."""
 module UnusedImportNegative
 

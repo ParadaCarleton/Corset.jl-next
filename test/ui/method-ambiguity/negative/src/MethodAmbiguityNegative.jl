@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Method sets without ambiguity."""
 module MethodAmbiguityNegative
 

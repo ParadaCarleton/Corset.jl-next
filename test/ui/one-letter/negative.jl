@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function scale(values, factor)
     scaled = factor .* values
     for i in eachindex(scaled)

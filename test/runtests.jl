@@ -4,9 +4,32 @@ using ParallelTestRunner: ParallelTestRunner
 using Supposition: Supposition
 
 const FILES = [
-    "units.jl", "standins.jl", "signatures.jl", "inference.jl", "widening.jl", "hard_arrays.jl", "guesses.jl", "narrowing.jl",
-    "own_code.jl", "specialize.jl", "elements.jl", "effects.jl", "summary_cache.jl", "names.jl", "indices.jl", "lifecycle.jl", "registry.jl", "ui.jl", "properties.jl", "cli.jl", "session.jl", "file_lock.jl", "skill.jl",
-    "cache.jl", "invalidation.jl", "perf.jl",
+    "units.jl",
+    "standins.jl",
+    "signatures.jl",
+    "inference.jl",
+    "widening.jl",
+    "hard_arrays.jl",
+    "guesses.jl",
+    "narrowing.jl",
+    "own_code.jl",
+    "specialize.jl",
+    "elements.jl",
+    "effects.jl",
+    "summary_cache.jl",
+    "names.jl",
+    "indices.jl",
+    "lifecycle.jl",
+    "registry.jl",
+    "ui.jl",
+    "properties.jl",
+    "cli.jl",
+    "session.jl",
+    "file_lock.jl",
+    "skill.jl",
+    "cache.jl",
+    "invalidation.jl",
+    "perf.jl",
 ]
 
 """Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` and `src` trees."""
@@ -18,7 +41,20 @@ const PERF = quote
     if Base.JLOptions().code_coverage == 0
         include(file)
     else
-        @test success(pipeline(Cmd([Base.julia_cmd().exec; "--code-coverage=none"; "--project=$(Base.active_project())"; file]); stdout, stderr))
+        @test success(
+            pipeline(
+                Cmd(
+                    [
+                        Base.julia_cmd().exec;
+                        "--code-coverage=none";
+                        "--project=$(Base.active_project())";
+                        file
+                    ],
+                );
+                stdout,
+                stderr,
+            ),
+        )
     end
 end
 
@@ -40,12 +76,18 @@ const SUITE = Dict(
 const INIT = :(include($(joinpath(@__DIR__, "plain_reports.jl"))))
 
 # Temp directory in `test` enters cache keys of concurrent files, unless dot prefix keeps it out of `tree_files`.
-const BARE = filter(file -> occursin("mktempdir(@__DIR__)", read(joinpath(@__DIR__, file), String)), [FILES; "helpers.jl"])
-isempty(BARE) || error("temp directory without dot prefix in $(BARE): use `mktempdir(@__DIR__; prefix = \".jl_\")`")
+const BARE = filter(
+    file -> occursin("mktempdir(@__DIR__)", read(joinpath(@__DIR__, file), String)),
+    [FILES; "helpers.jl"],
+)
+isempty(BARE) || error(
+    "temp directory without dot prefix in $(BARE): use `mktempdir(@__DIR__; prefix = \".jl_\")`",
+)
 
 # Arguments pick files (`julia --project=test test/runtests.jl names.jl lifecycle.jl`); flags such as `--jobs=N` go to runner.
 const PICKED = filter(!startswith("-"), ARGS)
-isempty(setdiff(PICKED, FILES)) || error("unknown test files $(setdiff(PICKED, FILES)); choose from $(FILES)")
+isempty(setdiff(PICKED, FILES)) ||
+    error("unknown test files $(setdiff(PICKED, FILES)); choose from $(FILES)")
 
 """
 Files that get own worker with several threads: `ui.jl` runs cases as tasks; `cli.jl` relaunches Corset, whose child
@@ -60,8 +102,17 @@ const FILE_THREADS = max(2, Threads.nthreads(:default) ÷ length(THREADED))
 Worker for test `name`: own worker with `FILE_THREADS` for `THREADED` file, which runner stops once file ends. `nothing`
 sends other files to pool workers, which run one thread each: thread per worker in pool would oversubscribe cores.
 """
-file_worker(name::String)::Union{Nothing, ParallelTestRunner.PTRWorker} =
-    name in THREADED ? ParallelTestRunner.addworker(; exeflags = ["--threads=$FILE_THREADS"]) : nothing
+file_worker(name::String)::Union{Nothing,ParallelTestRunner.PTRWorker} =
+    name in THREADED ?
+    ParallelTestRunner.addworker(; exeflags=["--threads=$FILE_THREADS"]) : nothing
 
 println("test threads of $(join(THREADED, " and ")) workers: $FILE_THREADS each")
-ParallelTestRunner.runtests(Corset, ARGS; testsuite = SUITE, serial = SERIAL, serial_position = :after, test_worker = file_worker, init_code = INIT)
+ParallelTestRunner.runtests(
+    Corset,
+    ARGS;
+    testsuite=SUITE,
+    serial=SERIAL,
+    serial_position=:after,
+    test_worker=file_worker,
+    init_code=INIT,
+)

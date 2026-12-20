@@ -1,5 +1,5 @@
 # ==> src/ImplicitImportPositive.jl
-# runic: off
+#! format: off
 """Names reached through bare `using`."""
 module ImplicitImportPositive
 

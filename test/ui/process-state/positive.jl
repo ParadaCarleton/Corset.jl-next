@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 ENV["JULIA_DEBUG"] = "Corset"
 Base.ENV["PATH"] *= ":/opt/bin"
 setindex!(ENV, "1", "FLAG")

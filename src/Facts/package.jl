@@ -7,7 +7,7 @@ name starts on method line; `nothing` otherwise (`@eval` loops, macro output), a
 struct MethodSite
     method::Method
     file::SyntaxFile
-    node::Union{Nothing, SyntaxNode}
+    node::Union{Nothing,SyntaxNode}
     span::Span
 end
 
@@ -35,8 +35,28 @@ end
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
 const RESIZE_FUNCTIONS = Base.IdSet{Any}(
     Any[
-        push!, pushfirst!, pop!, popfirst!, popat!, insert!, deleteat!, delete!, empty!, append!, prepend!, resize!,
-        splice!, filter!, keepat!, unique!, merge!, mergewith!, union!, intersect!, setdiff!, symdiff!,
+        push!,
+        pushfirst!,
+        pop!,
+        popfirst!,
+        popat!,
+        insert!,
+        deleteat!,
+        delete!,
+        empty!,
+        append!,
+        prepend!,
+        resize!,
+        splice!,
+        filter!,
+        keepat!,
+        unique!,
+        merge!,
+        mergewith!,
+        union!,
+        intersect!,
+        setdiff!,
+        symdiff!,
     ],
 )
 
@@ -57,10 +77,10 @@ struct PackageFacts
     public::Base.IdSet{Any}
     methods::Vector{MethodSite}
     keyword_bodies::Vector{MethodSite}
-    overwrites::Vector{Tuple{MethodSite, MethodSite}}
+    overwrites::Vector{Tuple{MethodSite,MethodSite}}
     structs::Vector{StructSite}
     probed::Base.IdSet{Any}
-    uses::IdDict{Method, Dict{Int, ArgumentUse}}
+    uses::IdDict{Method,Dict{Int,ArgumentUse}}
 end
 
 """
@@ -68,8 +88,15 @@ Package facts of run without loaded package: no modules, methods or structs. Wor
 up Base methods before they walk package code still find them.
 """
 PackageFacts()::PackageFacts = PackageFacts(
-    Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[],
-    Base.IdSet{Any}(), IdDict{Method, Dict{Int, ArgumentUse}}(),
+    Base.get_world_counter(),
+    Module[],
+    Base.IdSet{Any}(),
+    MethodSite[],
+    MethodSite[],
+    Tuple{MethodSite,MethodSite}[],
+    StructSite[],
+    Base.IdSet{Any}(),
+    IdDict{Method,Dict{Int,ArgumentUse}}(),
 )
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
@@ -80,10 +107,12 @@ function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{M
 end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
-invoked_method(@nospecialize(signature::Type), world::UInt)::Method = Base._which(signature; world).method
+invoked_method(@nospecialize(signature::Type), world::UInt)::Method =
+    Base._which(signature; world).method
 
 """
 Module that creates binding `name` of `mod`, as `which(mod, name)` gives; `nothing` when `name` is undefined. Reads latest
 world: Julia backdates constants, so package world shows later constants too.
 """
-binding_owner(mod::Module, name::Symbol)::Union{Nothing, Module} = isdefined(mod, name) ? Base.binding_module(mod, name) : nothing
+binding_owner(mod::Module, name::Symbol)::Union{Nothing,Module} =
+    isdefined(mod, name) ? Base.binding_module(mod, name) : nothing

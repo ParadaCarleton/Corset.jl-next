@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose equality, hash and comparison methods keep Base contracts, and whose comparisons define source operators only."""
 module OperatorConsistencyNegative
 

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose argument types accept containers of subtypes."""
 module InvariantParameterNegative
 

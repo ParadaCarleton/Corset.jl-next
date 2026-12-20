@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function classify(x)
     if x > 0
         return :positive

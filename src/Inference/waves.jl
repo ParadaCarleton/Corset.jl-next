@@ -16,7 +16,15 @@ Step for method of `site` on `call_signature`, with store key and unit store `ru
 without record that run needs `effects` infers again. Marks signature seen and counts it. Calls can reach one method with ever new types
 (`f(x) = f((x,))`), so reached signatures stop at limit.
 """
-function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict{Method, <:Integer}, site::MethodSite, call_signature::Type, runtime::Union{Nothing, StoreRuntime}, effects::Bool, journal::Union{Nothing, Journal})::Tuple{Step.T, String, Union{Nothing, Kept}}
+function next_step!(
+    seen::AbstractSet{Tuple{Method,Type}},
+    counts::AbstractDict{Method,<:Integer},
+    site::MethodSite,
+    call_signature::Type,
+    runtime::Union{Nothing,StoreRuntime},
+    effects::Bool,
+    journal::Union{Nothing,Journal},
+)::Tuple{Step.T,String,Union{Nothing,Kept}}
     method = site.method
     (method, call_signature) in seen && return Step.seen, "", nothing
     push!(seen, (method, call_signature))
@@ -26,7 +34,8 @@ function next_step!(seen::AbstractSet{Tuple{Method, Type}}, counts::AbstractDict
     isnothing(journal) || !(key in journal.crashed) || return Step.crashed, key, nothing
     kept = isnothing(runtime) ? nothing : kept_unit!(something(runtime), key)
     isnothing(kept) && return Step.inferred, key, nothing
-    return effects && isempty(last(kept)) ? (Step.unrecorded, key, nothing) : (Step.stored, key, kept)
+    return effects && isempty(last(kept)) ? (Step.unrecorded, key, nothing) :
+           (Step.stored, key, kept)
 end
 
 """
@@ -37,13 +46,13 @@ struct JobOutput
     output::Output
     verdicts::Vector{CallVerdict}
     verdict_edges::Vector{Any}
-    endless::Union{Nothing, Confidence.T}
+    endless::Union{Nothing,Confidence.T}
     endless_edges::Vector{Any}
 end
 
 """Output of one wave job (`nothing` when inference gives no code) and seconds job took on its thread."""
 struct TimedJob
-    output::Union{Nothing, JobOutput}
+    output::Union{Nothing,JobOutput}
     seconds::Float64
 end
 
@@ -52,12 +61,29 @@ end
 (`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
 Others run on all threads at once; `helpers` caches throw-helper verdicts across them (`HelperVerdicts`), and package `files` decide own calls.
 """
-function infer_wave!(journal::Union{Nothing, Journal}, jobs::AbstractVector{<:Tuple{Method, Type, String}}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile})::Vector{TimedJob}
+function infer_wave!(
+    journal::Union{Nothing,Journal},
+    jobs::AbstractVector{<:Tuple{Method,Type,String}},
+    helpers::HelperVerdicts,
+    files::AbstractDict{String,SyntaxFile},
+)::Vector{TimedJob}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
-    alone = [solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs]
-    single = Dict{Int, TimedJob}(position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for position in findall(alone))
-    shared = Dict(position => spawn(() -> journaled_infer!(journal, helpers, files, jobs[position]..., false)) for position in findall(!, alone))
-    return TimedJob[alone[position] ? single[position] : fetch(shared[position]) for position in eachindex(jobs)]
+    alone = [
+        solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs
+    ]
+    single = Dict{Int,TimedJob}(
+        position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for
+        position in findall(alone)
+    )
+    shared = Dict(
+        position => spawn(
+            () -> journaled_infer!(journal, helpers, files, jobs[position]..., false)
+        ) for position in findall(!, alone)
+    )
+    return TimedJob[
+        alone[position] ? single[position] : fetch(shared[position]) for
+        position in eachindex(jobs)
+    ]
 end
 
 """
@@ -65,11 +91,25 @@ end
 (`endless_verdict`), between start and finish records of store `key` in crash `journal`, with seconds it took;
 `alone` when no other inference runs beside it.
 """
-function journaled_infer!(journal::Union{Nothing, Journal}, helpers::HelperVerdicts, files::AbstractDict{String, SyntaxFile}, method::Method, signature::Type, key::String, alone::Bool)::TimedJob
+function journaled_infer!(
+    journal::Union{Nothing,Journal},
+    helpers::HelperVerdicts,
+    files::AbstractDict{String,SyntaxFile},
+    method::Method,
+    signature::Type,
+    key::String,
+    alone::Bool,
+)::TimedJob
     start = time_ns()
     isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
     result = infer(method, signature)
-    verdicts = isnothing(result) ? nothing : JobOutput(result, call_verdicts!(helpers, method, signature, result, files)..., endless_verdict(method, signature, result)...)
+    verdicts =
+        isnothing(result) ? nothing :
+        JobOutput(
+            result,
+            call_verdicts!(helpers, method, signature, result, files)...,
+            endless_verdict(method, signature, result)...,
+        )
     isnothing(journal) || record!(journal, finish_record(key))
     return TimedJob(verdicts, (time_ns() - start) / 1.0e9)
 end

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module ImpureLambdaNegative
 
 # Read-only capture: predicate reads set it does not change.

@@ -20,7 +20,14 @@ function plain_report!(report::Supposition.SuppositionReport)::Nothing
     return nothing
 end
 
-plain_result(result::Supposition.Pass)::Supposition.Pass = Supposition.Pass(nothing, Pair{AbstractString, Any}[], result.score)
-plain_result(result::Supposition.Fail)::Supposition.Fail = Supposition.Fail((; example = repr(result.example)), Pair{AbstractString, Any}[], result.score)
-plain_result(result::Supposition.Error)::Supposition.Error =
-    Supposition.Error((; example = repr(result.example)), Pair{AbstractString, Any}[], ErrorException(sprint(showerror, result.exception)), nothing)
+plain_result(result::Supposition.Pass)::Supposition.Pass =
+    Supposition.Pass(nothing, Pair{AbstractString,Any}[], result.score)
+plain_result(result::Supposition.Fail)::Supposition.Fail = Supposition.Fail(
+    (; example=repr(result.example)), Pair{AbstractString,Any}[], result.score
+)
+plain_result(result::Supposition.Error)::Supposition.Error = Supposition.Error(
+    (; example=repr(result.example)),
+    Pair{AbstractString,Any}[],
+    ErrorException(sprint(showerror, result.exception)),
+    nothing,
+)

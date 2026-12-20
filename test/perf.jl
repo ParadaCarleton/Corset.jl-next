@@ -49,20 +49,46 @@ end
 @testset "speed" begin
     @testset "syntax run inside budget" begin
         # Budget: 2 s per 10,000 lines (plan.md). Measured 0.04 s.
-        sources = Corset.Discovery.discover(joinpath(dirname(@__DIR__), "src"); environment = nothing)
+        sources = Corset.Discovery.discover(
+            joinpath(dirname(@__DIR__), "src"); environment=nothing
+        )
         texts = [(file.path, file.text, file.role) for file in sources.files]
         lines = sum(((_, text, _),) -> count(==('\n'), text), texts)
         seconds = fastest(3) do
-            Corset.Engine.run_rules(FactSet([Corset.Syntax.parse_file(path, text, role) for (path, text, role) in texts], sources.entries, Corset.Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing))
+            Corset.Engine.run_rules(
+                FactSet(
+                    [
+                        Corset.Syntax.parse_file(path, text, role) for
+                        (path, text, role) in texts
+                    ],
+                    sources.entries,
+                    Corset.Facts.Ban[],
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                ),
+            )
         end
         @test seconds * 10_000 / lines < 2.0
     end
     @testset "method sites sort without printing signatures" begin
         # Sort once printed signatures in every comparison; printing type searches loaded modules for alias.
         # Measured 7977 bytes per method; printing sort took 2.6 MB per method.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             path = joinpath(directory, "Sites.jl")
-            write(path, join(("f$index(x::Vector{Int}, y::Dict{String, Float64}) = x" for index in 1:300), "\n"))
+            write(
+                path,
+                join(
+                    (
+                        "f$index(x::Vector{Int}, y::Dict{String, Float64}) = x" for
+                        index in 1:300
+                    ),
+                    "\n",
+                ),
+            )
             mod = Module(:Sites)
             Base.include(mod, path)
             files = [Corset.Syntax.parse_file(path, read(path, String), Role.package)]
@@ -74,9 +100,18 @@ end
     @testset "argument uses linear in chain of locals" begin
         # Each local reads local before it twice: constant lookup without index doubles per local, 256× from 8 to 16.
         uses = map((8, 16)) do count
-            chain = join(("layer$index = Union{layer$(index - 1), layer$(index - 1)}" for index in 1:count), "\n")
+            chain = join(
+                (
+                    "layer$index = Union{layer$(index - 1), layer$(index - 1)}" for
+                    index in 1:count
+                ),
+                "\n",
+            )
             mod = Module(:Chain)
-            Base.include_string(mod, "function chained(items::Vector{Int})\nlayer0 = Int\n$chain\nreturn Vector{layer$count}(items)\nend\n")
+            Base.include_string(
+                mod,
+                "function chained(items::Vector{Int})\nlayer0 = Int\n$chain\nreturn Vector{layer$count}(items)\nend\n",
+            )
             bodies = Corset.Package.lowered_bodies(Corset.Package.module_methods([mod]))
             return () -> Corset.Package.argument_uses(bodies, Set([mod]))
         end
@@ -86,7 +121,12 @@ end
     @testset "argument uses test callee type once" begin
         # Subtype tests against every inexact key once ran for each call; calls repeat callee types.
         method = only(methods(sin, (Float64,)))
-        targets = Corset.Package.Targets(IdDict{Type, Vector{Method}}(), Type[Function], Method[method], IdDict{Type, Vector{Method}}())
+        targets = Corset.Package.Targets(
+            IdDict{Type,Vector{Method}}(),
+            Type[Function],
+            Method[method],
+            IdDict{Type,Vector{Method}}(),
+        )
         found = Corset.Package.targets!(targets, sin)
         @test found == [method]
         @test Corset.Package.targets!(targets, sin) === found
@@ -96,7 +136,7 @@ end
     @testset "package facts compile independent of package" begin
         # Closure over type value, `Ref(type)`, `Some(value)` and hash set of types compiled again for each type.
         # Measured `package_facts` on Distributions: 116 s cold, 1.8 s warm.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             facts = map(1:2) do batch
                 source = """
                 struct Point$batch
@@ -126,7 +166,7 @@ end
     @testset "inference and effects compile independent of package" begin
         # Closures over unit signature (`offset_signature`) and callee (`call_verdicts!`) compiled again for each value.
         # Measured on Distributions after PDMats: 337 signature closures, 63 callee closures.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             stages = map(1:2) do batch
                 source = """
                 first_item(items::AbstractVector{Int}) = items[1]
@@ -141,7 +181,12 @@ end
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 return () -> Base.invokelatest() do
                     package = Corset.Package.package_facts([mod], files)
-                    return Corset.Effects.effects_facts(package, Corset.Inference.infer_package(package, files, nothing, nothing)[3], nothing, Corset.Effects.Summaries.Library())
+                    return Corset.Effects.effects_facts(
+                        package,
+                        Corset.Inference.infer_package(package, files, nothing, nothing)[3],
+                        nothing,
+                        Corset.Effects.Summaries.Library(),
+                    )
                 end
             end
             first(stages)()
@@ -153,7 +198,7 @@ end
     @testset "effects compile once for any constant type" begin
         # Closures and hash tables over IR operands compiled again for each constant type: Distributions closures,
         # stand-ins and types cost seconds on each warm run. Loop over constant tuple folds `(TOKEN, 2)` state.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             stages = map(1:2) do batch
                 source = """
                 struct Token$batch
@@ -179,22 +224,31 @@ end
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 package, units = Base.invokelatest() do
                     package = Corset.Package.package_facts([mod], files)
-                    return package, Corset.Inference.infer_package(package, files, nothing, nothing)[3]
+                    return package,
+                    Corset.Inference.infer_package(package, files, nothing, nothing)[3]
                 end
-                return () -> Base.invokelatest(Corset.Effects.effects_facts, package, units, nothing, Corset.Effects.Summaries.Library())
+                return () -> Base.invokelatest(
+                    Corset.Effects.effects_facts,
+                    package,
+                    units,
+                    nothing,
+                    Corset.Effects.Summaries.Library(),
+                )
             end
             # Unpack first: count keeps only machine code, and `last` would compile at its first call.
             warm, measured = stages
             warm()
             before = Base.IdSet{Core.MethodInstance}(compiled_specializations(Corset, Base))
             measured()
-            @test filter(instance -> !(instance in before), compiled_specializations(Corset, Base)) == Core.MethodInstance[]
+            @test filter(
+                instance -> !(instance in before), compiled_specializations(Corset, Base)
+            ) == Core.MethodInstance[]
         end
     end
     @testset "package rules compile independent of struct count" begin
         RULES = [Symbol("missing-interface"), Symbol("shadowed-base")]
         # Closure over type value compiles once per value: missing-interface and shadowed-base compiled again for each type.
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             facts = map(1:2) do batch
                 path = joinpath(directory, "Structs$batch.jl")
                 write(path, structs_source(batch))
@@ -203,9 +257,23 @@ end
                 files = [Corset.Syntax.parse_file(path, read(path, String), Role.package)]
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 package = Base.invokelatest(Corset.Package.package_facts, [mod], files)
-                return FactSet(files, String[], Corset.Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing)
+                return FactSet(
+                    files,
+                    String[],
+                    Corset.Facts.Ban[],
+                    nothing,
+                    package,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                )
             end
-            rules(facts::FactSet)::Vector{Symbol} = sort!([finding.rule for finding in Base.invokelatest(Corset.Engine.run_rules, facts) if finding.rule in RULES])
+            rules(facts::FactSet)::Vector{Symbol} = sort!([
+                finding.rule for
+                finding in Base.invokelatest(Corset.Engine.run_rules, facts) if
+                finding.rule in RULES
+            ])
             @test rules(first(facts)) == RULES
             before = specializations(Corset)
             @test rules(last(facts)) == RULES
@@ -215,8 +283,11 @@ end
     @testset "effects rules compile independent of package" begin
         # `bang-convention` closure over function value and `one-based-range` table keyed by `Type` compiled per value.
         # Cold self-lint on main: 81 s and 29 s of 189 s.
-        entries = filter(entry -> entry.name in (Symbol("bang-convention"), Symbol("one-based-range")), Corset.Rules.REGISTRY)
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        entries = filter(
+            entry -> entry.name in (Symbol("bang-convention"), Symbol("one-based-range")),
+            Corset.Rules.REGISTRY,
+        )
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             facts = map(1:2) do batch
                 source = """
                 first_item(items::AbstractVector{Int}) = items[1]
@@ -232,13 +303,30 @@ end
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 return Base.invokelatest() do
                     package = Corset.Package.package_facts([mod], files)
-                    inference, _, units, _ = Corset.Inference.infer_package(package, files, nothing, nothing)
-                    stage = Corset.Effects.effects_facts(package, units, nothing, Corset.Effects.Summaries.Library())
+                    inference, _, units, _ = Corset.Inference.infer_package(
+                        package, files, nothing, nothing
+                    )
+                    stage = Corset.Effects.effects_facts(
+                        package, units, nothing, Corset.Effects.Summaries.Library()
+                    )
                     # `bang-convention` reads scratch fields of `lifecycle` stage.
-                    return FactSet(files, String[], Corset.Facts.Ban[], nothing, package, inference, stage.facts, Corset.Lifecycle.lifecycle_facts(package, stage.ordered), nothing)
+                    return FactSet(
+                        files,
+                        String[],
+                        Corset.Facts.Ban[],
+                        nothing,
+                        package,
+                        inference,
+                        stage.facts,
+                        Corset.Lifecycle.lifecycle_facts(package, stage.ordered),
+                        nothing,
+                    )
                 end
             end
-            rules(facts::FactSet)::Vector{Symbol} = sort!([finding.rule for finding in Base.invokelatest(Corset.Engine.run_rules, facts, entries)])
+            rules(facts::FactSet)::Vector{Symbol} = sort!([
+                finding.rule for
+                finding in Base.invokelatest(Corset.Engine.run_rules, facts, entries)
+            ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
             before = specializations(Corset, Base)
@@ -249,32 +337,85 @@ end
     @testset "cost linear in function size" begin
         # Every UI and opt-out case inside one function, 16 and 128 copies: linear cost grows 8×, quadratic 64×.
         # Both sizes exceed processor cache: smaller trees fit in it, and cache step looks like superlinear time.
-        ui = [case for rule in readdir(joinpath(@__DIR__, "ui"); join = true) for case in readdir(rule; join = true) if endswith(case, ".jl")]
-        cases = join((read(case, String) for case in [ui; joinpath(@__DIR__, "optout", "cases.jl")]), "\n")
-        mktempdir(@__DIR__; prefix = ".jl_") do directory
+        ui = [
+            case for rule in readdir(joinpath(@__DIR__, "ui"); join=true) for
+            case in readdir(rule; join=true) if endswith(case, ".jl")
+        ]
+        cases = join(
+            (read(case, String) for case in [ui; joinpath(@__DIR__, "optout", "cases.jl")]),
+            "\n",
+        )
+        mktempdir(@__DIR__; prefix=".jl_") do directory
             small, large = map((16, 128)) do copies
                 path = joinpath(directory, "copies_$copies.jl")
                 write(path, "function wrapped()\n$(repeat(cases, copies))end\n")
                 return path
             end
-            bans = Corset.Config.bans(Corset.Config.read_table(joinpath(@__DIR__, "ui", "banned", "config.toml"), ("Corset",)))
-            facts = Dict(path => FactSet([Corset.Syntax.parse_file(path, read(path, String), Role.package)], [path], bans, nothing, nothing, nothing, nothing, nothing, nothing) for path in (small, large))
-            findings = Dict(path => Corset.Engine.run_rules(facts[path]) for path in (small, large))
+            bans = Corset.Config.bans(
+                Corset.Config.read_table(
+                    joinpath(@__DIR__, "ui", "banned", "config.toml"), ("Corset",)
+                ),
+            )
+            facts = Dict(
+                path => FactSet(
+                    [Corset.Syntax.parse_file(path, read(path, String), Role.package)],
+                    [path],
+                    bans,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                    nothing,
+                ) for path in (small, large)
+            )
+            findings = Dict(
+                path => Corset.Engine.run_rules(facts[path]) for path in (small, large)
+            )
             known = Set(entry.name for entry in Corset.Rules.REGISTRY)
-            stages = Dict{String, Function}(
-                "parse" => path -> Corset.Syntax.parse_file(path, read(path, String), Role.package),
+            stages = Dict{String,Function}(
+                "parse" =>
+                    path ->
+                        Corset.Syntax.parse_file(path, read(path, String), Role.package),
                 "rules" => path -> Corset.Engine.run_rules(facts[path]),
-                "opt-outs" => path -> Corset.OptOuts.apply(facts[path], findings[path], known, known),
-                "baseline" => path -> Corset.Baseline.finding_keys(facts[path], directory, findings[path]),
+                "opt-outs" =>
+                    path -> Corset.OptOuts.apply(facts[path], findings[path], known, known),
+                "baseline" =>
+                    path -> Corset.Baseline.finding_keys(
+                        facts[path], directory, findings[path]
+                    ),
             )
             # Allocation growth is deterministic: every rule, stage and whole run gets 2× headroom over linear.
-            growth(f::Function)::Float64 = (f(small); @allocated(f(large)) / @allocated(f(small)))
-            growths = Dict(string(entry.name) => growth(path -> entry.run(facts[path])) for entry in Corset.Rules.REGISTRY)
-            merge!(growths, Dict(name => growth(stage) for (name, stage) in stages), Dict("analyze" => growth(path -> Corset.Engine.analysis(path, Corset.Config.Flags(), nothing, nothing, nothing))))
+            growth(f::Function)::Float64 =
+                (f(small); @allocated(f(large)) / @allocated(f(small)))
+            growths = Dict(
+                string(entry.name) => growth(path -> entry.run(facts[path])) for
+                entry in Corset.Rules.REGISTRY
+            )
+            merge!(
+                growths,
+                Dict(name => growth(stage) for (name, stage) in stages),
+                Dict(
+                    "analyze" => growth(
+                        path -> Corset.Engine.analysis(
+                            path, Corset.Config.Flags(), nothing, nothing, nothing
+                        ),
+                    ),
+                ),
+            )
             @test isempty(filter(entry -> last(entry) >= 16, growths))
             # Time catches loops that do not allocate. Load swings ratio of same input from 4 to 9, so time gets 5× headroom.
             # Single rules visit few nodes: cache misses swing their time.
-            @test isempty(filter(entry -> last(entry) >= 40, Dict(name => fastest(() -> stage(large), 3) / fastest(() -> stage(small), 3) for (name, stage) in stages)))
+            @test isempty(
+                filter(
+                    entry -> last(entry) >= 40,
+                    Dict(
+                        name =>
+                            fastest(() -> stage(large), 3) / fastest(() -> stage(small), 3)
+                        for (name, stage) in stages
+                    ),
+                ),
+            )
         end
     end
 end

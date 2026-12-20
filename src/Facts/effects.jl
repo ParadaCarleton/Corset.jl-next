@@ -30,14 +30,18 @@ struct PlaceSteps <: AbstractVector{Step.Type}
     end
     """Path of `steps` then `step`: one allocation; hash extends hash of `steps`."""
     function PlaceSteps(steps::PlaceSteps, step::Step.Type)::PlaceSteps
-        return new([getfield(steps, :steps); step], hash(step, getfield(steps, :fingerprint)))
+        return new(
+            [getfield(steps, :steps); step], hash(step, getfield(steps, :fingerprint))
+        )
     end
 end
 
 """Copy `steps` into a read-only path."""
-Base.convert(::Type{PlaceSteps}, steps::AbstractVector{Step.Type})::PlaceSteps = PlaceSteps(steps)
+Base.convert(::Type{PlaceSteps}, steps::AbstractVector{Step.Type})::PlaceSteps =
+    PlaceSteps(steps)
 """Fields are private: steps behind cached hash must not change. Code inside `Facts` reads them with `getfield`."""
-Base.getproperty(::PlaceSteps, name::Symbol)::Union{} = throw(ArgumentError("PlaceSteps field `$name` is private"))
+Base.getproperty(::PlaceSteps, name::Symbol)::Union{} =
+    throw(ArgumentError("PlaceSteps field `$name` is private"))
 """Size of `steps`."""
 Base.size(steps::PlaceSteps)::Tuple{Int} = (length(getfield(steps, :steps)),)
 """Step at `index` in `steps`."""
@@ -80,7 +84,11 @@ Base.:(==)(first::Place.Type, second::Place.Type)::Bool = @match (first, second)
 end
 
 """Equality of steps, roots and places: their fields hold no floating-point or `missing` value."""
-(Base.isequal(first::T, second::T)::Bool) where {T <: Union{Step.Type, Root.Type, Place.Type}} = first == second
+function (
+    Base.isequal(first::T, second::T)::Bool
+) where {T<:Union{Step.Type,Root.Type,Place.Type}}
+    first == second
+end
 
 # Derived `Hash` hashes steps through generic array hash and module by object id; tags and loops are faster.
 
@@ -94,13 +102,15 @@ end
 """Hash of `root`: variant tag, then its field; global by module name and binding name."""
 Base.hash(root::Root.Type, seed::UInt)::UInt = @match root begin
     Root.Parameter(position) => hash(position, hash(0x11, seed))
-    Root.Global(binding) => hash(binding.name, hash(nameof(binding.mod), hash(0x12, seed)))
+    Root.Global(binding) =>
+        hash(binding.name, hash(nameof(binding.mod), hash(0x12, seed)))
     Root.Elsewhere() => hash(0x13, seed)
 end
 
 """Hash of `place`: variant tag, root, then precomputed steps hash."""
 Base.hash(place::Place.Type, seed::UInt)::UInt = @match place begin
-    Place.At(root, steps) => hash(getfield(steps, :fingerprint), hash(root, hash(0x21, seed)))
+    Place.At(root, steps) =>
+        hash(getfield(steps, :fingerprint), hash(root, hash(0x21, seed)))
     Place.Deep(root) => hash(root, hash(0x22, seed))
 end
 
@@ -130,7 +140,10 @@ Source text of `root` in `method`: argument name (closure itself for argument 1 
 global name, or global state.
 """
 root_text(method::Method, root::Root.Type)::String = @match root begin
-    Root.Parameter(position) => (name = Base.method_argnames(method)[position]; name === Symbol("#self#") ? "closure" : string(name))
+    Root.Parameter(position) => (
+        name=Base.method_argnames(method)[position];
+        name === Symbol("#self#") ? "closure" : string(name)
+    )
     Root.Global(binding) => string(binding.mod, ".", binding.name)
     Root.Elsewhere() => "global state"
 end
@@ -148,19 +161,28 @@ place_root(place::Place.Type)::Root.Type = @match place begin
 end
 
 """Object `step` names in `holder`; `nothing` for field `holder` lacks, or element step of other holder than `Ref`."""
-step_child(@nospecialize(holder::Any), step::Step.Type)::Union{Nothing, Some{Any}} = @match step begin
-    Step.Field(name) => hasfield(typeof(holder), name) && isdefined(holder, name) ? Some{Any}(getfield(holder, name)) : nothing
-    Step.Position(position) => 1 <= position <= nfields(holder) && isdefined(holder, position) ? Some{Any}(getfield(holder, position)) : nothing
-    # `Ref` holds one element: `r[]` loads it.
-    Step.Element() => holder isa Base.RefValue && isdefined(holder, :x) ? Some{Any}(holder.x) : nothing
-end
+step_child(@nospecialize(holder::Any), step::Step.Type)::Union{Nothing,Some{Any}} =
+    @match step begin
+        Step.Field(name) =>
+            hasfield(typeof(holder), name) && isdefined(holder, name) ?
+            Some{Any}(getfield(holder, name)) : nothing
+        Step.Position(position) =>
+            1 <= position <= nfields(holder) && isdefined(holder, position) ?
+            Some{Any}(getfield(holder, position)) : nothing
+        # `Ref` holds one element: `r[]` loads it.
+        Step.Element() =>
+            holder isa Base.RefValue && isdefined(holder, :x) ? Some{Any}(holder.x) :
+            nothing
+    end
 
 """
 Objects `place` passes now in value of global, root value first and object at place last, and whether values settle
 path: constant root, no mutable holder on it. Code can rebind other root or repoint holder. `nothing` for unknown value,
 and for `written` place that is non-constant global itself: write there can rebind global, so it names no object.
 """
-function current_objects(place::Place.Type, written::Bool)::Union{Nothing, @NamedTuple{path::Vector{Any}, settled::Bool}}
+function current_objects(
+    place::Place.Type, written::Bool
+)::Union{Nothing,@NamedTuple{path::Vector{Any},settled::Bool}}
     (; ref, steps) = @match place begin
         Place.At(Root.Global(ref), steps) => (; ref, steps)
         _ => return nothing
@@ -175,11 +197,12 @@ function current_objects(place::Place.Type, written::Bool)::Union{Nothing, @Name
         isnothing(next) && return nothing
         push!(found, something(next))
     end
-    return (path = found, settled = settled)
+    return (path=found, settled=settled)
 end
 
 """Whether argument of declared `type` can hold random number generator; `Any` counts for none."""
-takes_rng(@nospecialize(type::Any))::Bool = type !== Any && typeintersect(type, AbstractRNG) !== Union{}
+takes_rng(@nospecialize(type::Any))::Bool =
+    type !== Any && typeintersect(type, AbstractRNG) !== Union{}
 
 """
 Whether `method` declares type at argument `position` (1 is first after callee) that takes every random number generator;
@@ -191,7 +214,8 @@ function takes_every_rng(method::Method, position::Integer)::Bool
 end
 
 """Type of RNG that call of `callee` without arguments returns, when `callee` is `Random.default_rng`; else `nothing`."""
-default_rng_type(@nospecialize(callee::Any))::Union{Nothing, Type} = callee === Random.default_rng ? Random.TaskLocalRNG : nothing
+default_rng_type(@nospecialize(callee::Any))::Union{Nothing,Type} =
+    callee === Random.default_rng ? Random.TaskLocalRNG : nothing
 
 """Positions of arguments of `method` (1 is first after callee) whose declared type can hold `AbstractRNG`; `Any` counts for none."""
 function rng_positions(method::Method)::Vector{Int}
@@ -227,13 +251,19 @@ function rng_keyword(method::Method, every::Bool, world::UInt)::Bool
     isnothing(body) && return false
     for other in matching_methods(Base.signature_type(body, Tuple), world)
         # Keyword body takes keywords first, before callee and positional arguments.
-        any(position -> position <= keywords && (!every || takes_every_rng(other, position)) && reads_argument(other, position), rng_positions(other)) && return true
+        any(
+            position ->
+                position <= keywords &&
+                (!every || takes_every_rng(other, position)) &&
+                reads_argument(other, position),
+            rng_positions(other),
+        ) && return true
     end
     return false
 end
 
 """Global binding `place` starts at; `nothing` for place at argument or elsewhere."""
-root_global(place::Place.Type)::Union{Nothing, GlobalRef} = @match place begin
+root_global(place::Place.Type)::Union{Nothing,GlobalRef} = @match place begin
     Place.At(Root.Global(ref), _) => ref
     Place.Deep(Root.Global(ref)) => ref
     _ => nothing
@@ -262,7 +292,7 @@ struct Access
     confidence::Confidence.T
     callback::Bool
     cause::Span
-    site::Union{Nothing, DrawSite}
+    site::Union{Nothing,DrawSite}
     through::Vector{Type}
 end
 
@@ -310,7 +340,7 @@ struct StatefulReuse
     earlier_escapes::Bool
     later_escapes::Bool
     repeats::Bool
-    iterator::Union{Nothing, String}
+    iterator::Union{Nothing,String}
     confidence::Confidence.T
 end
 
@@ -321,8 +351,8 @@ array (`nothing`: no name), and confidence: absolute index or index of other arr
 """
 struct UnprovenIndex
     site::Span
-    source::Union{Nothing, Span}
-    array::Union{Nothing, String}
+    source::Union{Nothing,Span}
+    array::Union{Nothing,String}
     confidence::Confidence.T
 end
 
@@ -360,7 +390,7 @@ end
 """Array operand of package call whose axes can start anywhere: position, dimension count (`nothing`: open), and caller parameter it is (0: other value)."""
 struct ArrayOperand
     operand::Int
-    dimensions::Union{Nothing, Int}
+    dimensions::Union{Nothing,Int}
     parameter::Int
 end
 
@@ -401,20 +431,26 @@ end
 Source order key of `method`: module, file, line, name, argument count. Default arguments and keywords give methods on one
 line; name and argument count tell them apart without printed signature.
 """
-callee_key(method::Method)::Tuple{String, Symbol, Int32, Symbol, Int32} = (string(method.module), method.file, method.line, method.name, method.nargs)
+callee_key(method::Method)::Tuple{String,Symbol,Int32,Symbol,Int32} =
+    (string(method.module), method.file, method.line, method.name, method.nargs)
 
 """
 Callee `Methods` of `methods`, each once, in source order (`callee_key`, then signature). Dispatch and unit merge give
 methods in varying order, so facts and their equality depend on none.
 """
-methods_callee(methods::AbstractVector{Method})::Callee.Type = Callee.Methods(ordered_methods(methods))
+methods_callee(methods::AbstractVector{Method})::Callee.Type =
+    Callee.Methods(ordered_methods(methods))
 
 """`methods` each once, in source order (`callee_key`, then signature), as `methods_callee` keeps them."""
-ordered_methods(methods::AbstractVector{Method})::Vector{Method} = tie_order(unique(methods), callee_key, signature_text)
+ordered_methods(methods::AbstractVector{Method})::Vector{Method} =
+    tie_order(unique(methods), callee_key, signature_text)
 
 """Name of function `callee` calls: method name shared by every method, or builtin name; else `nothing`."""
-callee_name(callee::Callee.Type)::Union{Nothing, String} = @match callee begin
-    Callee.Methods(methods) => (names = unique(method.name for method in methods); length(names) == 1 ? string(only(names)) : nothing)
+callee_name(callee::Callee.Type)::Union{Nothing,String} = @match callee begin
+    Callee.Methods(methods) => (
+        names=unique(method.name for method in methods);
+        length(names) == 1 ? string(only(names)) : nothing
+    )
     Callee.Builtin(builtin) => string(nameof(builtin))::String
     _ => nothing
 end
@@ -424,7 +460,7 @@ Methods of `callee` that dispatch reaches.
 Builtin, foreign and open callees give empty tuple.
 Match `Callee` directly when absence of methods needs explanation.
 """
-known_methods(callee::Callee.Type)::Union{Tuple{}, Vector{Method}} = @match callee begin
+known_methods(callee::Callee.Type)::Union{Tuple{},Vector{Method}} = @match callee begin
     Callee.Methods(methods) => methods
     _ => ()
 end
@@ -458,7 +494,12 @@ Whether `call` has no effect: code drops its result, and compiler proves it writ
 Name trust must see no write either. `Core.donotdelete` is exempt.
 """
 no_effect(call::CallFact)::Bool =
-    !call.used && call.effect_free && isempty(call.kinds) && !call.throws && call.terminates && call.callee != Callee.Builtin(Core.donotdelete)
+    !call.used &&
+    call.effect_free &&
+    isempty(call.kinds) &&
+    !call.throws &&
+    call.terminates &&
+    call.callee != Callee.Builtin(Core.donotdelete)
 
 """
 Effects of package method over its units (`effects.md`, Name trust): writes, reads, places its result can lie beneath

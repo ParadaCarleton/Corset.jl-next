@@ -5,7 +5,7 @@
 Type parameter `F` makes Julia specialize on `key`, so key vector is concrete: abstract one leaves `sortperm` open
 to invalidation.
 """
-function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T, F <: Function}
+function text_order(items::AbstractVector{T}, key::F)::Vector{T} where {T,F<:Function}
     return items[sortperm(map(key, items))]
 end
 
@@ -14,9 +14,11 @@ end
 shares its key. Shared keys take key and tie order first, so ties of different keys never compare; stable sort by key
 keeps it. Key and tie vectors stay concrete, as in `text_order`.
 """
-function tie_order(items::AbstractVector{T}, key::F, tie::G)::Vector{T} where {T, F <: Function, G <: Function}
+function tie_order(
+    items::AbstractVector{T}, key::F, tie::G
+)::Vector{T} where {T,F<:Function,G<:Function}
     keys = [key(item) for item in items]
-    counts = Dict{eltype(keys), Int}()
+    counts = Dict{eltype(keys),Int}()
     for item_key in keys
         counts[item_key] = get(counts, item_key, 0) + 1
     end
@@ -30,4 +32,5 @@ end
 Signature text of `method`, as sort tie: type aliases stay expanded, and type names carry module path from `Core`.
 Loaded modules and `Main` imports change none of it. `string` searches every loaded module for alias, 60 times slower.
 """
-signature_text(method::Method)::String = sprint(show, method.sig; context = (:compact => false, :module => Core))
+signature_text(method::Method)::String =
+    sprint(show, method.sig; context=(:compact => false, :module => Core))

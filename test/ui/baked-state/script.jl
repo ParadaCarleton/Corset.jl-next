@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 const NTHREADS = Threads.nthreads()
 const WORKERS = nthreads()
 const QUALIFIED_WORKERS = Base.Threads.nthreads()

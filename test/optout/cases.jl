@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 # corset: allow-file untyped-empty -- fixture builds untyped containers on purpose
 items = []
 lookup = Dict()

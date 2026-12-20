@@ -35,10 +35,16 @@ function findings(facts::FactSet)::Vector{Finding}
     return map(package.overwrites) do (earlier, later)
         signature = call_text(later.method.name, later.method.sig)
         return Finding(
-            NAME, :method_overwrite, Confidence.definite, "`$signature` defined twice; later definition replaces earlier one",
-            Label(name_span(later), "replaces earlier method"), [Label(name_span(earlier), "positional calls never reach this body")],
+            NAME,
+            :method_overwrite,
+            Confidence.definite,
+            "`$signature` defined twice; later definition replaces earlier one",
+            Label(name_span(later), "replaces earlier method"),
+            [Label(name_span(earlier), "positional calls never reach this body")],
             "keywords take no part in dispatch, and package with overwrite cannot precompile",
-            manual_fix("merge bodies into one method, or give methods different argument types"),
+            manual_fix(
+                "merge bodies into one method, or give methods different argument types"
+            ),
         )
     end
 end

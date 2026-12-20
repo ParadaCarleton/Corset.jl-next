@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `slice-copy`: slices that change or leave method, loops that reuse slice, and views."""
 module SliceCopyNegative
 

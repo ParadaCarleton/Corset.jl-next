@@ -7,9 +7,11 @@ function target_name(@nospecialize(target::Any))::Symbol
 end
 
 """Insert into `found` each foreign call of `code`: C function name with its count of C arguments."""
-function foreign_calls!(found::Set{Tuple{Symbol, Int}}, @nospecialize(code::Any))::Nothing
+function foreign_calls!(found::Set{Tuple{Symbol,Int}}, @nospecialize(code::Any))::Nothing
     if code isa Expr
-        code.head === :foreigncall && push!(found, (target_name(code.args[1]), length(code.args[3]::Core.SimpleVector)))
+        code.head === :foreigncall && push!(
+            found, (target_name(code.args[1]), length(code.args[3]::Core.SimpleVector))
+        )
         foreach(argument -> foreign_calls!(found, argument), code.args)
     elseif code isa Core.CodeInfo
         foreach(statement -> foreign_calls!(found, statement), code.code)
@@ -18,8 +20,8 @@ function foreign_calls!(found::Set{Tuple{Symbol, Int}}, @nospecialize(code::Any)
 end
 
 """Foreign calls of every method of `modules`: C function name with its count of C arguments."""
-function module_calls(modules::Tuple{Vararg{Module}})::Set{Tuple{Symbol, Int}}
-    found = Set{Tuple{Symbol, Int}}()
+function module_calls(modules::Tuple{Vararg{Module}})::Set{Tuple{Symbol,Int}}
+    found = Set{Tuple{Symbol,Int}}()
     Base.visit(Core.methodtable) do method
         method.module in modules && foreign_calls!(found, Base.uncompressed_ast(method))
         return nothing

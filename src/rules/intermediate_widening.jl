@@ -38,11 +38,17 @@ function findings(facts::FactSet)::Vector{Finding}
         disruption.exit == Exit.intermediate || continue
         exit_text = "computes `$(disruption.found)` instead of `$(disruption.expected)`"
         push!(
-            found, Finding(
-                NAME, :intermediate_widening, disruption.confidence, "$(weak_words(disruption)) makes `$(disruption.input)` input compute in `$(disruption.found)`",
-                Label(disruption.span, weak_label(disruption)), weak_causes(disruption, exit_text),
-                "intermediate runs in wider type, though result keeps input type", weak_fix(disruption),
-            )
+            found,
+            Finding(
+                NAME,
+                :intermediate_widening,
+                disruption.confidence,
+                "$(weak_words(disruption)) makes `$(disruption.input)` input compute in `$(disruption.found)`",
+                Label(disruption.span, weak_label(disruption)),
+                weak_causes(disruption, exit_text),
+                "intermediate runs in wider type, though result keeps input type",
+                weak_fix(disruption),
+            ),
         )
     end
     return found

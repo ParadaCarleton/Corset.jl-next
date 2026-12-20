@@ -16,16 +16,18 @@ Writes to collection inside each loop of `walk`, with `spans` of its IR statemen
 unknown place. Loop step `iterate(x, state)` closes loop over `x`; loop starts at `iterate(x)` on same operand, or at
 its step when none exists.
 """
-function loop_writes(walk::Walk, spans::AbstractVector{Span})::Tuple{Vector{LoopWrite}, Vector{BlindSpot}}
+function loop_writes(
+    walk::Walk, spans::AbstractVector{Span}
+)::Tuple{Vector{LoopWrite},Vector{BlindSpot}}
     Base.require_one_based_indexing(spans)
     found, spots = LoopWrite[], BlindSpot[]
-    starts, steps = IdDict{Any, Int}(), NamedTuple{(:index, :collection), Tuple{Int, Any}}[]
+    starts, steps = IdDict{Any,Int}(), NamedTuple{(:index, :collection),Tuple{Int,Any}}[]
     for index in 1:length(walk.ir.stmts)
         operands = iterate_operands(walk, index)
         if length(operands) == 1
             get!(starts, first(operands), index)
         elseif length(operands) == 2
-            push!(steps, (index = index, collection = first(operands)))
+            push!(steps, (index=index, collection=first(operands)))
         end
     end
     isempty(steps) && return (found, spots)
@@ -51,7 +53,7 @@ end
 Operands of `iterate` call at statement `index` of `walk`. Other statement and splatted call give none: `iterate` takes
 at least one operand.
 """
-function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{}, Vector{Any}}
+function iterate_operands(walk::Walk, index::Integer)::Union{Tuple{},Vector{Any}}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return ()
     statement.head === :call || return ()
@@ -71,24 +73,31 @@ function loop_statements(ir::CC.IRCode, index::Integer, domtree::CC.DomTree)::Ve
     header, edges = found
     latches = filter(edge -> CC.dominates(domtree, header, edge), edges)
     isempty(latches) && return Int[]
-    body = push!(reached(latches, other -> other == header ? Int[] : blocks[other].preds), header)
-    return Int[statement for other in sort!(collect(body)) for statement in blocks[other].stmts]
+    body = push!(
+        reached(latches, other -> other == header ? Int[] : blocks[other].preds), header
+    )
+    return Int[
+        statement for other in sort!(collect(body)) for statement in blocks[other].stmts
+    ]
 end
 
 """Block of `φ` node in `ir` that takes value of statement `index`, and predecessor blocks that carry it; `nothing` when none does."""
-function step_edges(ir::CC.IRCode, index::Integer)::Union{Nothing, Tuple{Int, Vector{Int}}}
+function step_edges(ir::CC.IRCode, index::Integer)::Union{Nothing,Tuple{Int,Vector{Int}}}
     step = Core.SSAValue(index)
     for other in 1:length(ir.stmts)
         node = ir.stmts[other][:stmt]
         node isa Core.PhiNode || continue
-        edges = Int[node.edges[position] for position in eachindex(node.values) if isassigned(node.values, position) && node.values[position] === step]
+        edges = Int[
+            node.edges[position] for position in eachindex(node.values) if
+            isassigned(node.values, position) && node.values[position] === step
+        ]
         isempty(edges) || return (CC.block_for_inst(ir.cfg, other), edges)
     end
     return nothing
 end
 
 """Blocks that `starts` reach along `next` edges, `starts` included. Entry block has predecessor 0: function entry."""
-function reached(starts::AbstractVector{<:Integer}, next::F)::Set{Int} where {F <: Function}
+function reached(starts::AbstractVector{<:Integer}, next::F)::Set{Int} where {F<:Function}
     found, pending = Set{Int}(starts), append!(Int[], starts)
     while !isempty(pending)
         for other in next(pop!(pending))
@@ -105,7 +114,9 @@ Writing function name and confidence of write at statement `index` to loop `coll
 `nothing` confidence for write through unknown place (blind spot). `nothing` when statement writes no collection place,
 replaces array element, or deletes from `DELETION_SAFE` collection.
 """
-function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), sources::Base.IdSet{Any})::Union{Nothing, Tuple{String, Union{Nothing, Confidence.T}}}
+function loop_write(
+    walk::Walk, index::Integer, @nospecialize(collection::Any), sources::Base.IdSet{Any}
+)::Union{Nothing,Tuple{String,Union{Nothing,Confidence.T}}}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
@@ -113,18 +124,31 @@ function loop_write(walk::Walk, index::Integer, @nospecialize(collection::Any), 
     isnothing(parts) && return nothing
     (; callee, operands) = parts
     store = callee in STORE_BUILTINS
-    position = store ? 1 : bang_function(callee) ? written_position(walk, callee, operands) : nothing
+    position = if store
+        1
+    elseif bang_function(callee)
+        written_position(walk, callee, operands)
+    else
+        nothing
+    end
     isnothing(position) && return nothing
     written = operands[position]
-    same = any(@nospecialize(origin) -> origin in sources, origins(walk, written)) || same_place(walk, written, collection)
+    same =
+        any(@nospecialize(origin) -> origin in sources, origins(walk, written)) ||
+        same_place(walk, written, collection)
     # Size change and field store change their operand only; other `!` call can change objects below it.
-    relation = same ? Overlap.exact : overlap(walk, written, collection, !store && !(callee in RESIZE_FUNCTIONS))
+    relation =
+        same ? Overlap.exact :
+        overlap(walk, written, collection, !store && !(callee in RESIZE_FUNCTIONS))
     relation == Overlap.none && return nothing
     type = operand_type(walk, written)
     callee === setindex! && type <: AbstractArray && return nothing
     callee in DELETE_FUNCTIONS && any(safe -> type <: safe, DELETION_SAFE) && return nothing
     relation == Overlap.unknown && return (string(nameof(callee))::String, nothing)
-    return (string(nameof(callee))::String, (same && callee in RESIZE_FUNCTIONS) ? Confidence.definite : Confidence.possible)
+    return (
+        string(nameof(callee))::String,
+        (same && callee in RESIZE_FUNCTIONS) ? Confidence.definite : Confidence.possible,
+    )
 end
 
 """
@@ -157,7 +181,8 @@ past `Element` step, `Deep` place, or global state no binding names can be other
 """
 function same_place(walk::Walk, @nospecialize(first::Any), @nospecialize(second::Any))::Bool
     one, other = operand_value(walk, first), operand_value(walk, second)
-    (one.fresh || other.fresh || length(one.places) != 1 || one.places != other.places) && return false
+    (one.fresh || other.fresh || length(one.places) != 1 || one.places != other.places) &&
+        return false
     return object_place(only(one.places))
 end
 
@@ -169,7 +194,9 @@ object_place(place::Place.Type)::Bool = @match place begin
 end
 
 """Closest overlap of places of `written` operand with places of `collection` operand (`place_overlap`)."""
-function overlap(walk::Walk, @nospecialize(written::Any), @nospecialize(collection::Any), below::Bool)::Overlap.T
+function overlap(
+    walk::Walk, @nospecialize(written::Any), @nospecialize(collection::Any), below::Bool
+)::Overlap.T
     found, places = Overlap.none, operand_value(walk, collection).places
     for target in operand_value(walk, written).places, place in places
         relation = place_overlap(target, place, below)
@@ -184,9 +211,17 @@ Overlap of write to `target` with object at `place`, write covering places below
 binding names overlaps none.
 """
 function place_overlap(target::Place.Type, place::Place.Type, below::Bool)::Overlap.T
-    (place_root(target) == place_root(place) && place_root(place) != Root.Elsewhere()) || return Overlap.none
+    (place_root(target) == place_root(place) && place_root(place) != Root.Elsewhere()) ||
+        return Overlap.none
     return @match (target, place) begin
-        (Place.At(_, steps), Place.At(_, others)) => (steps == others || (below && length(steps) < length(others) && steps == @view(others[1:length(steps)]))) ? Overlap.exact : Overlap.none
+        (Place.At(_, steps), Place.At(_, others)) =>
+            (
+                steps == others || (
+                    below &&
+                    length(steps) < length(others) &&
+                    steps == @view(others[1:length(steps)])
+                )
+            ) ? Overlap.exact : Overlap.none
         _ => Overlap.unknown
     end
 end

@@ -34,9 +34,17 @@ function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     return map(external.internal_accesses) do access
         return Finding(
-            NAME, :internal_access, Confidence.definite, "`$(access.owner).$(access.name)` is internal to `$(access.owner)`",
-            Label(access.span, access.imported ? "imports internal name" : "reaches internal name"), Label[],
-            "owner may rename or remove internal name in any release", manual_fix("use public API, or ask `$(access.owner)` to declare name `public`"),
+            NAME,
+            :internal_access,
+            Confidence.definite,
+            "`$(access.owner).$(access.name)` is internal to `$(access.owner)`",
+            Label(
+                access.span,
+                access.imported ? "imports internal name" : "reaches internal name",
+            ),
+            Label[],
+            "owner may rename or remove internal name in any release",
+            manual_fix("use public API, or ask `$(access.owner)` to declare name `public`"),
         )
     end
 end

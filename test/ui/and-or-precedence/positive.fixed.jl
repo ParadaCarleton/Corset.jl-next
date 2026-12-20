@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function first_value(state, values)
     state === nothing || (values === nothing && return nothing)
     return first(values)

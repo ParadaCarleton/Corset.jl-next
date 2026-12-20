@@ -12,7 +12,8 @@ struct Record
 end
 
 """Start record of store `key`; `alone` when no other inference runs beside it."""
-start_record(key::String, label::String, alone::Bool)::Record = Record(key, label, false, alone)
+start_record(key::String, label::String, alone::Bool)::Record =
+    Record(key, label, false, alone)
 
 """Finish record of store `key`."""
 finish_record(key::String)::Record = Record(key, "", true, true)
@@ -27,7 +28,7 @@ log_file(directory::String)::String = joinpath(directory, "crash.log")
 Records of journal file `path`, oldest first, and byte length of whole records. Kill during write can tear last record
 (length, then bytes, `record!`); reading drops it, as start of inference that never began.
 """
-function whole_records(path::String)::Tuple{Vector{Record}, Int}
+function whole_records(path::String)::Tuple{Vector{Record},Int}
     isfile(path) || return Record[], 0
     size = filesize(path)
     return open(path) do io
@@ -35,7 +36,10 @@ function whole_records(path::String)::Tuple{Vector{Record}, Int}
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
-            push!(found, deserialized(Record, IOBuffer(read(io, width)), nothing, Cache.Roots()))
+            push!(
+                found,
+                deserialized(Record, IOBuffer(read(io, width)), nothing, Cache.Roots()),
+            )
             ending = position(io)
         end
         found, ending
@@ -52,7 +56,7 @@ inference in flight; crash alone gives its start, after starts of inferences it 
 """
 function unfinished(records::AbstractVector{Record})::AbstractVector{Record}
     # Positions: equal start records of one key are `===`, so identity cannot tell last one.
-    running = Dict{String, Int}()
+    running = Dict{String,Int}()
     for (position, record) in pairs(records)
         if record.finished
             delete!(running, record.key)
@@ -64,10 +68,12 @@ function unfinished(records::AbstractVector{Record})::AbstractVector{Record}
 end
 
 """Keys of inferences that crashed: unfinished start of `records` that ran alone."""
-crashed(records::AbstractVector{Record})::Set{String} = Set(record.key for record in unfinished(records) if record.alone)
+crashed(records::AbstractVector{Record})::Set{String} =
+    Set(record.key for record in unfinished(records) if record.alone)
 
 """Keys of inferences that ran beside crashed one: unfinished start of `records` beside other inference."""
-suspects(records::AbstractVector{Record})::Set{String} = Set(record.key for record in unfinished(records) if !record.alone)
+suspects(records::AbstractVector{Record})::Set{String} =
+    Set(record.key for record in unfinished(records) if !record.alone)
 
 """
 Crash journal open for one run: stream that appends records, keys whose inference crashed earlier runs, and keys that

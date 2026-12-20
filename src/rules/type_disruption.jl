@@ -61,9 +61,15 @@ using ...Facts
 const NAME = Symbol("type-disruption")
 
 """Labels of `array`: construction builds it, then exit returns, stores or mixes it; one label when spans coincide."""
-function array_labels(array::HardArray)::Tuple{Label, Vector{Label}}
+function array_labels(array::HardArray)::Tuple{Label,Vector{Label}}
     built = "builds `$(array.array)` for every input array type"
-    exit = array.exit == Exit.returned ? "returns it" : array.exit == Exit.stored ? "stores it" : "mixes it with `$(array.template)`"
+    exit = if array.exit == Exit.returned
+        "returns it"
+    elseif array.exit == Exit.stored
+        "stores it"
+    else
+        "mixes it with `$(array.template)`"
+    end
     array.exit_span == array.span && return Label(array.span, "$built and $exit"), Label[]
     return Label(array.span, built), [Label(array.exit_span, "$exit here")]
 end
@@ -71,8 +77,14 @@ end
 """Fix of `array`: build it from template (`likely`: callers see template's array type), else `manual`."""
 function array_fix(array::HardArray)::Fix
     rebuilt = array.rebuilt
-    isnothing(rebuilt) && return manual_fix("build it with `similar($(array.template), T, dims)`, so it keeps caller's array type")
-    return Fix("build from `$(array.template)`: `$rebuilt`", [Edit(array.span, rebuilt)], Tier.likely)
+    isnothing(rebuilt) && return manual_fix(
+        "build it with `similar($(array.template), T, dims)`, so it keeps caller's array type",
+    )
+    return Fix(
+        "build from `$(array.template)`: `$rebuilt`",
+        [Edit(array.span, rebuilt)],
+        Tier.likely,
+    )
 end
 
 """Findings for each weak value that changes type of returned or stored value, and each hard-coded array."""
@@ -82,10 +94,17 @@ function findings(facts::FactSet)::Vector{Finding}
     for array in inference.hard_arrays
         primary, causes = array_labels(array)
         push!(
-            found, Finding(
-                NAME, :hard_array, array.confidence, "hard-coded `$(array.array)` drops array type of `$(array.template)`", primary, causes,
-                "GPU, static and offset arrays turn into CPU `Array`, or fail when mixed with it", array_fix(array),
-            )
+            found,
+            Finding(
+                NAME,
+                :hard_array,
+                array.confidence,
+                "hard-coded `$(array.array)` drops array type of `$(array.template)`",
+                primary,
+                causes,
+                "GPU, static and offset arrays turn into CPU `Array`, or fail when mixed with it",
+                array_fix(array),
+            ),
         )
     end
     for disruption in inference.disruptions
@@ -93,11 +112,17 @@ function findings(facts::FactSet)::Vector{Finding}
         verb = disruption.exit == Exit.returned ? "returns" : "stores"
         exit_text = "$verb `$(disruption.found)` instead of `$(disruption.expected)`"
         push!(
-            found, Finding(
-                NAME, :type_disruption, disruption.confidence, "$(weak_words(disruption)) turns `$(disruption.input)` input into `$(disruption.found)`",
-                Label(disruption.span, weak_label(disruption)), weak_causes(disruption, exit_text),
-                "result takes weak value's type, so callers lose their number type", weak_fix(disruption),
-            )
+            found,
+            Finding(
+                NAME,
+                :type_disruption,
+                disruption.confidence,
+                "$(weak_words(disruption)) turns `$(disruption.input)` input into `$(disruption.found)`",
+                Label(disruption.span, weak_label(disruption)),
+                weak_causes(disruption, exit_text),
+                "result takes weak value's type, so callers lose their number type",
+                weak_fix(disruption),
+            ),
         )
     end
     return found

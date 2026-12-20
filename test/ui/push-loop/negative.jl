@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function counted(counter::Base.RefValue{Vector{Int}}, xs::Vector{Int})
     out = counter[]
     for x in xs

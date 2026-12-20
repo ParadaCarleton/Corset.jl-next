@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package that marks no elements with `nothing`."""
 module OptionalCollectionPositive
 

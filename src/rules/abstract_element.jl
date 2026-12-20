@@ -52,11 +52,11 @@ end
 """Whether leftmost name of `node` is bound inside method."""
 function locally_bound(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("Identifier", ".") || return false
-    return Symbol(first(split(source(file, node), '.'; limit = 2))) in scope.variables
+    return Symbol(first(split(source(file, node), '.'; limit=2))) in scope.variables
 end
 
 """Type of name `node` when method has no local binding of its leftmost name."""
-scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Type} =
+scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Type} =
     locally_bound(scope, file, node) ? nothing : resolve_type(scope.mod, file, node)
 
 """Add type parameter names of `method` to `names`."""
@@ -79,7 +79,9 @@ function free_parameters(type::Type)::Int
 end
 
 """Union of resolved member types, or `nothing` when any member is unresolved."""
-function resolved_union(scope::Scope, file::SyntaxFile, members::AbstractVector{SyntaxNode})::Union{Nothing, Type}
+function resolved_union(
+    scope::Scope, file::SyntaxFile, members::AbstractVector{SyntaxNode}
+)::Union{Nothing,Type}
     types = Type[]
     for member in members
         type = scoped_type(scope, file, member)
@@ -103,19 +105,27 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         if head === Union
             members = @view parts[2:end]
             type = resolved_union(scope, file, members)
-            return isnothing(type) ? any(part -> vague(scope, file, part), members) : !Facts.settled(type)
+            return isnothing(type) ? any(part -> vague(scope, file, part), members) :
+                   !Facts.settled(type)
         end
         head <: Type && return false
         head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
         any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
-        return isabstracttype(Base.unwrap_unionall(head)) || free_parameters(head) > length(parts) - 1
+        return isabstracttype(Base.unwrap_unionall(head)) ||
+               free_parameters(head) > length(parts) - 1
     end
     type = scoped_type(scope, file, node)
     return !isnothing(type) && !Facts.settled(type)
 end
 
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
-function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::AbstractVector{SyntaxNode}, world::UInt)::Bool
+function literal_type(
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    items::AbstractVector{SyntaxNode},
+    world::UInt,
+)::Bool
     head = kind_name(node) == "curly" ? children_of(node)[1] : node
     type = scoped_type(scope, file, head)
     isnothing(type) && return false
@@ -130,8 +140,13 @@ function literal_type(scope::Scope, file::SyntaxFile, node::SyntaxNode, items::A
             selector = Type{<:type}
         end
     end
-    indices = any(item -> kind_name(item) == "...", items) ? Vararg{Any} : Vararg{Any, length(items)}
-    return all(method -> method.module === Base, matching_methods(Tuple{typeof(getindex), selector, indices}, world))
+    indices =
+        any(item -> kind_name(item) == "...", items) ? Vararg{Any} :
+        Vararg{Any,length(items)}
+    return all(
+        method -> method.module === Base,
+        matching_methods(Tuple{typeof(getindex),selector,indices}, world),
+    )
 end
 
 """Whether call head resolves to Base `similar` in method scope."""
@@ -150,10 +165,14 @@ function calls_similar(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
 end
 
 """Element type nodes of construction `node` that are not concrete in `scope`."""
-function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt)::Vector{SyntaxNode}
+function vague_elements(
+    scope::Scope, file::SyntaxFile, node::SyntaxNode, world::UInt
+)::Vector{SyntaxNode}
     kind, parts = kind_name(node), children_of(node)
     if kind == "ref"
-        return vague(scope, file, parts[1]) && literal_type(scope, file, parts[1], @view(parts[2:end]), world) ? [parts[1]] : SyntaxNode[]
+        return vague(scope, file, parts[1]) &&
+               literal_type(scope, file, parts[1], @view(parts[2:end]), world) ?
+               [parts[1]] : SyntaxNode[]
     end
     if kind in TYPED_LITERALS
         return vague(scope, file, parts[1]) ? [parts[1]] : SyntaxNode[]
@@ -161,13 +180,17 @@ function vague_elements(scope::Scope, file::SyntaxFile, node::SyntaxNode, world:
     kind == "call" || return SyntaxNode[]
     if calls_similar(scope, file, node)
         arguments = filter(part -> kind_name(part) != "parameters", parts[2:end])
-        return length(arguments) >= 2 && vague(scope, file, arguments[2]) ? [arguments[2]] : SyntaxNode[]
+        return length(arguments) >= 2 && vague(scope, file, arguments[2]) ? [arguments[2]] :
+               SyntaxNode[]
     end
     callee = parts[1]
     kind_name(callee) == "curly" || return SyntaxNode[]
     head = scoped_type(scope, file, children_of(callee)[1])
     held = isnothing(head) ? 0 : get(Facts.HELD, Base.unwrap_unionall(head).name, 0)
-    return SyntaxNode[part for part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)]
+    return SyntaxNode[
+        part for
+        part in children_of(callee)[2:min(end, 1 + held)] if vague(scope, file, part)
+    ]
 end
 
 """Manual fix text of construction that values cannot type."""
@@ -177,9 +200,15 @@ const MANUAL = "name concrete element type, or type parameter of method; write `
 function element_finding(file::SyntaxFile, node::SyntaxNode, fix::Fix)::Finding
     text = source(file, node)
     return finding(
-        NAME, file, node; kind = :abstract_element, confidence = Confidence.definite,
-        message = "container holds `$text`, which is not concrete", label = "abstract element type",
-        why = "abstract storage can box elements and leave concrete types unknown on read", fix,
+        NAME,
+        file,
+        node;
+        kind=:abstract_element,
+        confidence=Confidence.definite,
+        message="container holds `$text`, which is not concrete",
+        label="abstract element type",
+        why="abstract storage can box elements and leave concrete types unknown on read",
+        fix,
     )
 end
 
@@ -187,8 +216,8 @@ end
 Element facts of each construction span (`ElementValues`): exact span of construction node, or line span of
 construction alone on its line. Units of one method each add fact.
 """
-function facts_by_span(inference::InferenceFacts)::Dict{Span, Vector{ElementValues}}
-    found = Dict{Span, Vector{ElementValues}}()
+function facts_by_span(inference::InferenceFacts)::Dict{Span,Vector{ElementValues}}
+    found = Dict{Span,Vector{ElementValues}}()
     for fact in inference.element_values
         push!(get!(() -> ElementValues[], found, fact.span), fact)
     end
@@ -215,9 +244,17 @@ function fits(untyped::Type, fact::ElementValues)::Bool
     declared isa DataType || return false
     untyped.name === declared.name || return false
     held = Facts.HELD[declared.name]
-    all(position -> Facts.settled(untyped.parameters[position]) && untyped.parameters[position] <: declared.parameters[position], 1:held) || return false
-    untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] || return false
-    element = held == 1 ? untyped.parameters[1] : Pair{untyped.parameters[1], untyped.parameters[2]}
+    all(
+        position ->
+            Facts.settled(untyped.parameters[position]) &&
+            untyped.parameters[position] <: declared.parameters[position],
+        1:held,
+    ) || return false
+    untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] ||
+        return false
+    element =
+        held == 1 ? untyped.parameters[1] :
+        Pair{untyped.parameters[1],untyped.parameters[2]}
     all(written -> written <: element, fact.written) || return false
     return all(target -> untyped <: target, fact.converted)
 end
@@ -227,7 +264,9 @@ Edit that drops written element type of construction `node` in `scope`.
 Constructor head must name same untyped constructor inference used, with parameters for held types only.
 Return `nothing` for other syntax.
 """
-function drop_edit(scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::DataType)::Union{Nothing, Edit}
+function drop_edit(
+    scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::DataType
+)::Union{Nothing,Edit}
     kind, parts = kind_name(node), children_of(node)
     kind in ("ref", "typed_comprehension") && return Edit(span(file, parts[1]), "")
     kind == "call" || return nothing
@@ -237,7 +276,11 @@ function drop_edit(scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::D
     length(pieces) - 1 == Facts.HELD[declared.name] || return nothing
     head = first(pieces)
     constructor = scoped_type(scope, file, head)
-    (constructor === declared.name.wrapper || (constructor === Vector && declared <: Vector) || (constructor === Matrix && declared <: Matrix)) || return nothing
+    (
+        constructor === declared.name.wrapper ||
+        (constructor === Vector && declared <: Vector) ||
+        (constructor === Matrix && declared <: Matrix)
+    ) || return nothing
     return Edit(span(file, callee), source(file, head))
 end
 
@@ -247,8 +290,14 @@ unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that write
 other callers can write values that narrowed type rejects. `safe` when container stays in method; `breaking` when it
 escapes (return), since callers see narrowed element type and can no longer store other types.
 """
-function construction_fix(scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues})::Fix
-    (isempty(facts) || !all(typed_by_values, facts) || !allequal(fact.declared for fact in facts)) && return manual_fix(MANUAL)
+function construction_fix(
+    scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{ElementValues}
+)::Fix
+    (
+        isempty(facts) ||
+        !all(typed_by_values, facts) ||
+        !allequal(fact.declared for fact in facts)
+    ) && return manual_fix(MANUAL)
     any(fact -> fact.chosen && !isempty(fact.written), facts) && return manual_fix(MANUAL)
     edit = drop_edit(scope, file, node, first(facts).declared::DataType)
     isnothing(edit) && return manual_fix(MANUAL)
@@ -261,24 +310,37 @@ Element facts at exact and line spans of construction. Units of one method can p
 Line facts require one vague construction on that line (`alone`) and matching container type name (`head`).
 Return no facts for ambiguous or mismatched line facts, so fix stays `manual`.
 """
-function construction_facts(exact::Span, line::Span, head::Union{Nothing, Core.TypeName}, by_span::AbstractDict{Span, <:AbstractVector{ElementValues}}, alone::Bool)::AbstractVector{ElementValues}
+function construction_facts(
+    exact::Span,
+    line::Span,
+    head::Union{Nothing,Core.TypeName},
+    by_span::AbstractDict{Span,<:AbstractVector{ElementValues}},
+    alone::Bool,
+)::AbstractVector{ElementValues}
     on_line = get(by_span, line, ElementValues[])
     isempty(on_line) && return get(by_span, exact, ElementValues[])
-    (alone && !isnothing(head) && all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)) || return ElementValues[]
+    (
+        alone &&
+        !isnothing(head) &&
+        all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)
+    ) || return ElementValues[]
     return [get(by_span, exact, ElementValues[]); on_line]
 end
 
 """Container type name that construction `node` declares in `scope`: `Array` for literal and comprehension, callee head for constructor."""
-function declared_head(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing, Core.TypeName}
-    kind_name(node) in ("ref", "typed_comprehension") && return Base.unwrap_unionall(Array).name
+function declared_head(
+    scope::Scope, file::SyntaxFile, node::SyntaxNode
+)::Union{Nothing,Core.TypeName}
+    kind_name(node) in ("ref", "typed_comprehension") &&
+        return Base.unwrap_unionall(Array).name
     kind_name(node) == "call" && kind_name(callee_node(node)) == "curly" || return nothing
     head = scoped_type(scope, file, children_of(callee_node(node))[1])
     return isnothing(head) ? nothing : Base.unwrap_unionall(head).name
 end
 
 """Scope of each method definition node of `package`: module of method and its type parameter names."""
-function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode, Scope}
-    scopes = IdDict{SyntaxNode, Scope}()
+function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode,Scope}
+    scopes = IdDict{SyntaxNode,Scope}()
     for site in package.methods
         definition = site.node
         isnothing(definition) && continue
@@ -289,17 +351,21 @@ function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode, Scope}
 end
 
 """Innermost loaded method definition around `node` and its child on path to `node`."""
-function enclosing_definition(scopes::IdDict{SyntaxNode, Scope}, node::SyntaxNode)::Union{Nothing, @NamedTuple{definition::SyntaxNode, child::SyntaxNode}}
+function enclosing_definition(
+    scopes::IdDict{SyntaxNode,Scope}, node::SyntaxNode
+)::Union{Nothing,@NamedTuple{definition::SyntaxNode,child::SyntaxNode}}
     child, around = node, parent_of(node)
     while !isnothing(around)
-        haskey(scopes, around) && return (definition = around, child = child)
+        haskey(scopes, around) && return (definition=around, child=child)
         child, around = around, parent_of(around)
     end
     return nothing
 end
 
 """Add names of local bindings to method scopes."""
-function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{SyntaxFile})::Nothing
+function bind_locals!(
+    scopes::IdDict{SyntaxNode,Scope}, files::AbstractVector{SyntaxFile}
+)::Nothing
     for file in files, binding in file.bindings
         binding.kind == BindingKind.field && continue
         owner = enclosing_definition(scopes, binding.name)
@@ -311,11 +377,17 @@ function bind_locals!(scopes::IdDict{SyntaxNode, Scope}, files::AbstractVector{S
 end
 
 """Construction node in method body, its source line, scope, and unsettled element type nodes."""
-const Construction = @NamedTuple{file::SyntaxFile, node::SyntaxNode, line::Span, scope::Scope, elements::Vector{SyntaxNode}}
+const Construction = @NamedTuple{
+    file::SyntaxFile,
+    node::SyntaxNode,
+    line::Span,
+    scope::Scope,
+    elements::Vector{SyntaxNode},
+}
 
 """Count vague constructions at each source line once."""
-function line_counts(constructions::AbstractVector{Construction})::Dict{Span, Int}
-    counts = Dict{Span, Int}()
+function line_counts(constructions::AbstractVector{Construction})::Dict{Span,Int}
+    counts = Dict{Span,Int}()
     for construction in constructions
         line = construction.line
         counts[line] = get(counts, line, 0) + 1
@@ -331,7 +403,10 @@ function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     scopes, constructions = definition_scopes(package), Construction[]
     bind_locals!(scopes, facts.files)
-    for file in facts.files, kind in ("ref", "call", TYPED_LITERALS...), node in forms(file, kind)
+    for file in facts.files,
+        kind in ("ref", "call", TYPED_LITERALS...),
+        node in forms(file, kind)
+
         owner = enclosing_definition(scopes, node)
         isnothing(owner) && continue
         owner.child === first(children_of(owner.definition)) && continue
@@ -340,18 +415,28 @@ function findings(facts::FactSet)::Vector{Finding}
         isempty(elements) && continue
         start = line_start(file, span(file, node).first_byte)
         line = Span(file.path, start, start, Precision.line)
-        push!(constructions, (file = file, node = node, line = line, scope = scope, elements = elements))
+        push!(
+            constructions, (file=file, node=node, line=line, scope=scope, elements=elements)
+        )
     end
     lines = line_counts(constructions)
     by_span, found = facts_by_span(facts.inference), Finding[]
     for (; file, node, line, scope, elements) in constructions
-        matched = construction_facts(span(file, node), line, declared_head(scope, file, node), by_span, lines[line] == 1)
+        matched = construction_facts(
+            span(file, node),
+            line,
+            declared_head(scope, file, node),
+            by_span,
+            lines[line] == 1,
+        )
         fix = construction_fix(scope, file, node, matched)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found
 end
 
-const ENTRY = RuleEntry(NAME, Group.performance, [122], Stage.package, Stage.inference, findings)
+const ENTRY = RuleEntry(
+    NAME, Group.performance, [122], Stage.package, Stage.inference, findings
+)
 
 end

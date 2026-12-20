@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Imports placed apart from only file that uses them."""
 module MisplacedImportPositive
 

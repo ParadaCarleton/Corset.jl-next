@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module SelfAliasNegative
 
 # Base docstring calls `map!(f, A, A)` equivalent of `map!(f, A)`.

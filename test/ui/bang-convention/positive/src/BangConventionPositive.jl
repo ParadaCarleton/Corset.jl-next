@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module BangConventionPositive
 
 using Random: AbstractRNG

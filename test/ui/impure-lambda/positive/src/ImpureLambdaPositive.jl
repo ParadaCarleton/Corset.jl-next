@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module ImpureLambdaPositive
 
 const CALLS = Ref(0)

@@ -1,5 +1,5 @@
 # ==> src/SliceCopyPositive.jl
-# runic: off
+#! format: off
 """Fixture of `slice-copy`: slices that method only reads."""
 module SliceCopyPositive
 

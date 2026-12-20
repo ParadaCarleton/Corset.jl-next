@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function scale(v, s; f = identity)
     w = s .* v
     for x in w

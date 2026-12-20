@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function define_and_call()
     @eval helper() = 1
     return Base.invokelatest(helper)

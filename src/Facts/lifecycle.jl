@@ -32,9 +32,9 @@ struct ArrayEvent
     coverage::Coverage.T
     indices::Vector{Int}
     path::ArrayPath.T
-    callee::Union{Nothing, Symbol}
-    position::Union{Nothing, Int}
-    operator::Union{Nothing, Symbol}
+    callee::Union{Nothing,Symbol}
+    position::Union{Nothing,Int}
+    operator::Union{Nothing,Symbol}
     view::Bool
     order::Int
 end
@@ -57,7 +57,7 @@ field name that is no constant has name `nothing`: it can load any field.
 """
 @auto_hash_equals struct FieldKey
     type::String
-    name::Union{Nothing, Symbol}
+    name::Union{Nothing,Symbol}
 end
 
 """
@@ -66,7 +66,7 @@ any field), and `custom` receiver types that package `getproperty` methods serve
 """
 @auto_hash_equals struct OpenLoad
     receiver::Type
-    name::Union{Nothing, Symbol}
+    name::Union{Nothing,Symbol}
     custom::Type
 end
 
@@ -92,10 +92,10 @@ struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
-    field::Union{Nothing, FieldKey, OpenLoad}
+    field::Union{Nothing,FieldKey,OpenLoad}
     dimensions::Dimensions.Type
     events::Vector{ArrayEvent}
-    rebind::Union{Nothing, Rebind}
+    rebind::Union{Nothing,Rebind}
 end
 
 """Arrays that one package method allocates, over its units."""
