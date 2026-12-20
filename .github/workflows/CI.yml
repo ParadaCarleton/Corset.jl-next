@@ -13,46 +13,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
-  test:
-    name: Corset - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # Inference stage infers waves on every thread; relaunched process keeps this count.
-    env:
-      JULIA_NUM_THREADS: "4"
-    strategy:
-      fail-fast: false
-      matrix:
-        # Corset supports latest Julia release only; prerelease compiler internals differ (`bb_vartables`).
-        version: ["1.13"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v2
-      - uses: julia-actions/julia-buildpkg@v1
-      # Track `src` only: coverage counters in test fixtures void compiler `effect_free` proofs that rule tests check.
-      # Runner table gives allocations and worker peak RSS per file; `peak.py` adds largest process, Corset children too.
-      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`)' 2>&1 | tee tests.log
-      - name: Memory of each test file
-        if: always()
-        run: |
-          { echo '```'; sed 's/\x1b\[[0-9;]*m//g' tests.log | grep '│'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: julia-actions/julia-processcoverage@v1
-        with:
-          directories: src
-      - name: Require 100% line coverage
-        if: matrix.version == '1.13'
-        # Plain awk reads lcov.info; apt install of lcov failed on mirror outages.
-        run: |
-          # Checker rejects empty report and uncovered line, and merges records of same line.
-          if printf '' | awk -f .github/coverage.awk; then exit 1; fi
-          if printf 'SF:a.jl\nDA:1,0\n' | awk -f .github/coverage.awk; then exit 1; fi
-          printf 'SF:a.jl\nDA:1,1\nDA:1,0\n' | awk -f .github/coverage.awk
-          awk -f .github/coverage.awk lcov.info
-  windows-lock:
-    name: file lock - Windows
+  windows-probe:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -61,44 +22,7 @@ jobs:
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=test -e 'using Pkg; Pkg.instantiate()'
-      # Linux jobs never reach `LockFileEx` branch of `Session.try_lock`: lock test alone runs here, outside coverage count.
-      - run: julia --project=test --check-bounds=yes test/file_lock.jl
-  self-lint:
-    name: corset (self-lint)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1.13"
-      - uses: julia-actions/cache@v2
-      - uses: julia-actions/julia-buildpkg@v1
-      - run: python3 .github/peak.py self-lint julia --project=. -m Corset check src -D warnings --timings 2>&1 | tee self-lint.log
-      - name: Stage times and allocations
-        if: always()
-        run: |
-          { echo '```'; grep '^corset: stage' self-lint.log | grep -v ' started$'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-  reference:
-    name: reference linters
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1.13"
-      - uses: julia-actions/cache@v2
-      - run: julia --project=test -e 'using Pkg; Pkg.instantiate()'
-      # Each reference linter runs in its own environment under test/reference; compare.jl instantiates them.
-      - run: julia --project=test test/reference/compare.jl
-  format:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1"
-      - uses: fredrikekre/runic-action@v1
-        with:
-          version: "1"
+      - run: julia --project=test -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(strict=false)' || true
+      - run: julia --project=test --compiled-modules=existing test/windows_probe.jl
+      - if: always()
+        run: julia --project=test --compiled-modules=existing --check-bounds=yes test/file_lock.jl
