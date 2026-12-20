@@ -886,7 +886,7 @@ bracket, colon or end. Sibling `root2` and path `/x/root` stay.
 function root_pattern(root::String)::Regex
     # Backslash before character other than ASCII letter or digit makes it literal in PCRE.
     literal = replace(root, r"[^A-Za-z0-9]" => s"\\\0")
-    return Regex("(?<![^\\s\"'`(\\[{<])" * literal * "(?=\$|[/\\s\"'`)\\]}>:,;])")
+    return Regex("(?<![^\\s\"'`(\\[{<])" * literal * "(?=\$|[/\\\\\\s\"'`)\\]}>:,;])")
 end
 
 """
