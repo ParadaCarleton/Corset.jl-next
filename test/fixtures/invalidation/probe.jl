@@ -1,5 +1,6 @@
-# Print each Corset method instance that loading file ARGS[1] invalidates, then count of all invalidated instances.
-# Instance whose invalidated callee lies outside Corset names it after `<-`: barrier on that call cuts chain.
+# Print each Corset method instance that loading file ARGS[1] invalidates (`corset`), count of other instances for Corset
+# interpreter (`native`), and count of all invalidated instances (`total`). Instance whose invalidated callee lies outside
+# Corset names it after `<-`: barrier on that call cuts chain.
 using Corset: Corset
 using SnoopCompileCore: @snoop_invalidations
 
@@ -18,6 +19,8 @@ instances = unique(entry for entry in [log; invalidations.logmeths] if entry isa
 for instance in instances
     corset(instance) || continue
     callee = get(callees, instance, nothing)
-    println(instance, isnothing(callee) || corset(callee) ? "" : "  <- $callee")
+    println("corset ", instance, isnothing(callee) || corset(callee) ? "" : "  <- $callee")
 end
-println(length(instances))
+for_interpreter(instance::Core.MethodInstance)::Bool = occursin("Corset.Interpreters.Interpreter", string(instance.specTypes))
+println("native ", count(instance -> !corset(instance) && for_interpreter(instance), instances))
+println("total ", length(instances))

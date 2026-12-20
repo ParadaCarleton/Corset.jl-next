@@ -412,7 +412,12 @@ aliased(values::Vector{ComplexF64})::Int = length(values)
     @test reaches_untrusted!(run, Any[uncached])
     @test reaches_untrusted!(run, [uncached])
     plus = Base.method_instance(+, (Int, Int))
-    @test !reaches_untrusted!(run, Any[1, Int, plus]) && plus in run.trusted && !reaches_untrusted!(run, Core.svec(plus))
+    plus_code = Core.Compiler.typeinf_ext(run.interpreter, plus, Core.Compiler.SOURCE_MODE_NOT_REQUIRED)
+    @test !reaches_untrusted!(run, Any[1, Int, plus_code])
+    @test plus in run.trusted
+    @test !reaches_untrusted!(run, Core.svec(plus_code))
+    # Method instance edge names callee without inference of its own: untrusted, though cache holds code of it.
+    @test reaches_untrusted!(run, Any[plus])
 end
 
 """Library helper outside Base whose type test stand-in decides."""
