@@ -283,6 +283,75 @@ end
     @test rule.dispatch_safe(method, edit, edits, package.world) === true
 end
 
+"""Findings from optional-collection on a package built from test source."""
+function optional_collection_findings(source::AbstractString)::Vector{Corset.Facts.Finding}
+    return mktempdir() do directory
+        name = "OptionalCollectionCases"
+        # No `rand`: testset reseeds task RNG, so each testset would draw same uuid. Second load of same id
+        # loads copy, which holds copy semaphore until `retire!`; next load would wait forever.
+        uuid = Base.UUID(UInt128(hash(source)))
+        mkpath(joinpath(directory, "src"))
+        write(joinpath(directory, "Project.toml"), "name = \"$name\"\nuuid = \"$uuid\"\n")
+        write(joinpath(directory, "src", "$name.jl"), "module $name\n$source\nend\n")
+        facts = package_facts(directory, Stage.package)
+        return Corset.Rules.OptionalCollection.findings(facts)
+    end
+end
+
+@testset "optional-collection flattens union members" begin
+    found = optional_collection_findings("""
+        const Payload = Union{Vector{Int}, Set{Int}}
+        explicit(items::Union{Nothing, Union{Vector{Int}, Set{Int}}}) = items
+        aliased(items::Union{Nothing, Payload}) = items
+        mixed(items::Union{Nothing, Union{Vector{Int}, Int}}) = items
+        """)
+    @test length(found) == 2
+    @test any(finding -> occursin("Payload", finding.message), found)
+    @test any(finding -> occursin("Nothing, Union{Vector{Int}, Set{Int}", finding.message), found)
+end
+
+@testset "optional-collection reports distinct aliases of equal types" begin
+    found = optional_collection_findings("""
+        const Primary = Union{Nothing, Vector{Int}}
+        const Backup = Union{Nothing, Vector{Int}}
+        primary(items::Primary) = items
+        repeated(items::Primary) = items
+        backup(items::Backup) = items
+        """)
+    @test length(found) == 2
+    @test count(finding -> occursin("`Primary`", finding.message), found) == 1
+    @test count(finding -> occursin("`Backup`", finding.message), found) == 1
+end
+
+@testset "optional-collection checks constant fields" begin
+    found = optional_collection_findings("""
+        mutable struct Tagged
+            const tags::Union{Nothing, Vector{String}}
+        end
+        """)
+    @test occursin("Union{Nothing, Vector{String}}", only(found).message)
+end
+
+@testset "optional-collection reports alias named through module" begin
+    found = optional_collection_findings("""
+        module Inner
+        const Payload = Union{Nothing, Vector{Int}}
+        end
+        qualified(items::Inner.Payload) = items
+        again(items::Inner.Payload) = items
+        """)
+    @test occursin("`Inner.Payload`", only(found).message)
+end
+
+@testset "optional-collection annotation sites retain source context" begin
+    rule = Corset.Rules.OptionalCollection
+    facts = package_facts(joinpath(UI, "optional-collection", "positive"), Stage.package)
+    sites = rule.annotation_sites(facts.package)
+    field = only(site for site in sites if Corset.Facts.source(site.file, site.node) == "Union{Dict{Symbol, String}, Nothing}")
+    @test nameof(field.mod) === :OptionalCollectionPositive
+    @test endswith(field.file.path, "OptionalCollectionPositive.jl")
+end
+
 @testset "every rule has UI tests" begin
     @test sort!([string(entry.name) for entry in Corset.Rules.REGISTRY]) == sort!(readdir(UI))
 end
