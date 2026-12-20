@@ -178,15 +178,12 @@ function summary_changes!(
     apply_changes!(normal, site_changes!(flow, site, summary.balance.held))
     thrown = site_changes!(flow, site, summary.balance.thrown)
     for callback in summary.callbacks
-        record = (
-            callback.variant,
-            Targets[map_nodes!(flow, nodes, site) for nodes in callback.parameters],
-        )
-        defers && deferred(last(record)) ||
+        record = callback_record!(flow, site, callback)
+        defers && deferred(record.arguments) ||
             record in seen ||
             begin
                 push!(seen, record)
-                variant, arguments = record
+                (; variant, arguments) = record
                 inner = summary!(callees, variant)
                 inner_site = CallSite(
                     arguments, zeros(Sources, length(arguments)), site.index, inner

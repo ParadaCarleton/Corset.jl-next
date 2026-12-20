@@ -365,6 +365,7 @@ end))
         @test "Inference" in producers &&
             "Effects" in producers &&
             isdisjoint(producers, ("Rules", "Engine", "CLI", "Launch"))
+        @test joinpath(source, "Elements.jl") in files
         @test joinpath(source, "Inference", "failures.jl") in files &&
             Cache.producer_digest() == Cache.producer_digest()
         # Warm call parses no file: it allocates 2.6 MiB; parse of every file allocates 30 MiB.
@@ -1107,6 +1108,7 @@ end))
                             Corset.Facts.HardArray[],
                             Corset.Facts.NarrowingLoss[],
                             Corset.Facts.StatefulIterate[],
+                            Corset.Facts.ElementValues[],
                         ),
                     )
                     held.value = (

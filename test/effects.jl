@@ -704,6 +704,25 @@ end
     # Record waits for caller only when callable holds object below caller parameter, beside no fresh object.
     held, fresh = Targets(Origin.Caller(parameter(2)) => NO_DOUBT),
     Targets(Origin.Allocation(1) => NO_DOUBT)
+    flow = start_flow(
+        Summaries.CC.IRCode(),
+        Union{Nothing,Outcome.Type}[nothing],
+        Bool[false],
+        false,
+        false,
+        Sources[],
+        false,
+        false,
+        100,
+    )
+    callback = only(raw.callbacks)
+    site = CallSite(Targets[Targets(), held, Targets()], zeros(Sources, 3), 1, raw)
+    record = Summaries.callback_record!(flow, site, callback)
+    Summaries.defer!(flow, site.index, record)
+    waiting = only(flow.callbacks[site.index])
+    @test waiting.variant == callback.variant
+    @test first(waiting.arguments) == held
+    @test first(waiting.arguments) !== first(record.arguments)
     @test deferred([held, Targets()]) && !deferred([held, fresh]) && !deferred([fresh])
     @test !deferred([Targets(Origin.Caller(Place.Deep(Root.Parameter(2))) => BLIND_DOUBT)])
     @test !deferred([Targets(Origin.Caller(global_place(CASES, :COUNTER)) => NO_DOUBT)]) &&

@@ -5,7 +5,7 @@ const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}
 const OriginHolds = Dict{Origin.Type,Targets}
 
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
-const Deferred = Tuple{Variant,Vector{Targets}}
+const Deferred = @NamedTuple{variant::Variant, arguments::Vector{Targets}}
 
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
 const TraceDependency = Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}

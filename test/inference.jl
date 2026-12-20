@@ -362,6 +362,16 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
 ),]
 
 @testset "inference stage" begin
+    @testset "call-reached element facts exclude other callers" begin
+        unit = typed("partial_elements", Float64)
+        definition = unit.site.span
+        fact = only(
+            fact for fact in FACTS.element_values if fact.span.file == definition.file &&
+                definition.first_byte <= fact.span.first_byte <= definition.last_byte
+        )
+        @test fact.chosen
+        @test fact.written == [Float64]
+    end
     @testset "native code cache leaves results alone" begin
         # Fixture still shows native dependence: cached `g` of `Primed` gives other result.
         @test twin_cdf(Primed, Core.Compiler.NativeInterpreter()) !=
@@ -1043,7 +1053,19 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         @test length(method_digests!(memo, [live])) == 1
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(
-            Any, [], [], [], nothing, [span => Tuple{}], false, false, [], [], [], []
+            Any,
+            [],
+            [],
+            [],
+            nothing,
+            [span => Tuple{}],
+            false,
+            false,
+            [],
+            [],
+            [],
+            [],
+            [],
         )
         site = first(
             site for site in PACKAGE.methods if
@@ -1244,6 +1266,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
                     Corset.Facts.NarrowingLoss[],
                     Corset.Facts.AnnotationGuess[],
                     Corset.Facts.StatefulIterate[],
+                    Corset.Facts.ElementValues[],
                 ),
                 Corset.Facts.BlindSpot[],
                 Corset.Inference.Units(

@@ -935,18 +935,17 @@ function journaled_entry!(
 end
 
 """
-`entry` that also reads package methods, generator instances and package names of inference behind compiler `edges`;
-`nothing` when edges are unknown, walk gives none (`dependency_methods!`), or generator crashed (`staged_record`).
+`entry` with package methods, generator instances and package names behind compiler `edges`.
+Return `nothing` when walk gives none (`dependency_methods!`) or generator crashed (`staged_record`).
 Offset inference of effects stage can read methods unit inference never reached. `memo` caches digests.
 """
 function with_edges!(
     memo::StoreMemo,
     entry::Entry,
-    edges::Union{Nothing,AbstractVector{Any}},
+    edges::AbstractVector{Any},
     files::AbstractDict{String,SyntaxFile},
     journal::Union{Nothing,Journal},
 )::Union{Nothing,Entry}
-    isnothing(edges) && return nothing
     isempty(edges) && return entry
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing

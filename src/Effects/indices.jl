@@ -263,8 +263,9 @@ function computed_claims!(
     statement isa Core.PiNode && return operand_claims(proof, statement.val)
     statement isa Expr || return Claims()
     statement.head === :call || return Claims()
-    callee, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return Claims()
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return Claims()
+    (; callee, operands) = parts
     shared = shared_root(proof, callee, operands)
     isnothing(shared) || (proof.roots[Core.SSAValue(index)] = something(shared))
     return call_claims(proof, callee, operands)
@@ -310,8 +311,10 @@ function broadcast_arrays!(
     statement = proof.walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return false
     statement.head === :call || return false
-    callee, operands = call_parts(proof.walk, statement)
-    (callee === Broadcast.broadcasted && !isnothing(operands)) || return false
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return false
+    (; callee, operands) = parts
+    callee === Broadcast.broadcasted || return false
     for part in @view(operands[2:end])
         broadcast_arrays!(found, seen, proof, part) || return false
     end
@@ -556,6 +559,9 @@ function settle_claims!(proof::Proof)::Bool
     return false
 end
 
+"""Index facts and blind spots of one scan."""
+const IndexScan = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}}
+
 """
 Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof). Facts: unproven
 indices into arrays with offset axes, contracts of index arguments, and package calls that pass offset arrays. `lines`
@@ -568,7 +574,7 @@ function index_facts(
     method_site::MethodSite,
     lines::AbstractVector{<:Integer},
     spans::AbstractVector{Span},
-)::Tuple{IndexFacts,Vector{BlindSpot}}
+)::IndexScan
     Base.require_one_based_indexing(lines, spans)
     method, file = method_site.method, method_site.file
     span_of(index::Integer)::Union{Nothing,Span} =
@@ -578,8 +584,9 @@ function index_facts(
         walk, fill(ClaimState.Pending(), count), Dict{Any,Any}(), IdDict{Any,Bool}()
     )
     # A later back edge can still invalidate an apparent proof.
-    settle_claims!(proof) ||
-        return IndexFacts(), [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
+    settle_claims!(proof) || return (;
+        facts=IndexFacts(), spots=[BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
+    )
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks),
     one_based_guards(proof),
     axes_agreements(proof)
@@ -622,8 +629,10 @@ function index_facts(
             ),
         )
     end
-    return IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls),
-    unique!(spots)
+    return (;
+        facts=IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls),
+        spots=unique!(spots),
+    )
 end
 
 """
@@ -692,7 +701,7 @@ function one_based_guards(proof::Proof)::Vector{Tuple{Int,Any}}
     for index in 1:length(proof.walk.ir.stmts)
         parts = call_of(proof.walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         callee === Base.require_one_based_indexing || continue
         append!(
             found, ((index, root(proof, operand)) for operand in arrays(proof, operands))
@@ -726,29 +735,26 @@ function compared_axes(
 )::Union{Nothing,Tuple{Bool,Any,Any}}
     parts = call_of(proof.walk, condition)
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     (callee in (==, isequal, !=) && length(operands) == 2) || return nothing
     roots = Any[]
     for operand in operands
         inner = call_of(proof.walk, operand)
         isnothing(inner) && return nothing
-        (first(inner) === axes && length(last(inner)) == 1) || return nothing
-        push!(roots, root(proof, only(last(inner))))
+        (inner.callee === axes && length(inner.operands) == 1) || return nothing
+        push!(roots, root(proof, only(inner.operands)))
     end
     return (callee !== (!=), roots[1], roots[2])
 end
 
 """Callee and operands of call that IR `operand` of `walk` is, after `π` nodes; `nothing` for other value."""
-function call_of(
-    walk::Walk, @nospecialize(operand::Any)
-)::Union{Nothing,Tuple{Any,Vector{Any}}}
+function call_of(walk::Walk, @nospecialize(operand::Any))::Union{Nothing,CallParts}
     value = underlying(walk, operand)
     value isa Core.SSAValue || return nothing
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    return isnothing(operands) ? nothing : (callee, operands)
+    return call_parts(walk, statement)
 end
 
 """Whether `block` of `ir` ends in `unreachable`: code there throws."""
@@ -769,7 +775,7 @@ function offset_indexing(
 )::Union{Nothing,Tuple{Any,Any,Int,Vector{Any},Union{Nothing,Int}}}
     parts = call_of(proof.walk, Core.SSAValue(index))
     isnothing(parts) && return nothing
-    callee, operands = parts
+    (; callee, operands) = parts
     start = get(INDEXING, callee, 0)
     (start > 0 && length(operands) >= start - 1) || return nothing
     array = operands[1]
@@ -921,8 +927,9 @@ function index_call(
     statement isa Expr || return nothing
     statement.head === :call || return nothing
     constant_value(proof.walk, statement.args[1]) === Core.kwcall && return nothing
-    _, operands = call_parts(proof.walk, statement)
-    isnothing(operands) && return nothing
+    parts = call_parts(proof.walk, statement)
+    isnothing(parts) && return nothing
+    operands = parts.operands
     matches = known_candidates(call_matches(proof.walk, statement))
     isempty(matches) && return nothing
     callees = Type[
@@ -1166,7 +1173,7 @@ function indexes_stand_in(walk::Walk)::Bool
     for index in 1:length(walk.ir.stmts)
         parts = call_of(walk, Core.SSAValue(index))
         isnothing(parts) && continue
-        callee, operands = parts
+        (; callee, operands) = parts
         haskey(INDEXING, callee) &&
             !isempty(operands) &&
             holds_stand_in(operand_type(walk, operands[1])) &&
@@ -1184,8 +1191,9 @@ function passes_stand_in(walk::Walk)::Bool
         statement = walk.ir.stmts[index][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
-        _, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        operands = parts.operands
         any(
             @nospecialize(operand) -> (
                 type=operand_type(walk, operand);
@@ -1258,10 +1266,29 @@ function same_lowered(
 end
 
 """
-Index facts of unit `typed` with `walk` (`index_facts`), and blind spots: method infers again with offset
-stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on that code. Method without indexing or package call
-with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
-drop its indexing branch.
+Compiler edges of offset inference of unit (`unit_indices`). `Known` holds edges from completed inference.
+`Skipped` means offset inference did not run. `Failed` leaves callees unknown and prevents storing record.
+"""
+@data OffsetEdges begin
+    struct Known
+        edges::Vector{Any}
+    end
+    Skipped()
+    Failed()
+end
+
+"""Index proof results and offset edges of one unit."""
+const UnitIndexResult = @NamedTuple{
+    facts::IndexFacts, spots::Vector{BlindSpot}, edges::OffsetEdges.Type
+}
+
+"""
+Index facts, blind spots and offset edges of unit `typed` with `walk`.
+Infer eligible methods on offset stand-ins (`offset_inference` with `journal` and `alone`).
+Run `index_facts` on resulting code.
+Skip methods without indexing or package calls with array stand-ins in typed or lowered code.
+Skip methods that reject offset stand-ins.
+Always infer generated methods again because one-based inference can drop indexing branch.
 """
 function unit_indices(
     typed::TypedCode,
@@ -1269,24 +1296,32 @@ function unit_indices(
     interpreter::Interpreter,
     journal::Union{Nothing,Inference.Journal},
     alone::Bool,
-)::Tuple{IndexFacts,Vector{BlindSpot},Union{Nothing,Vector{Any}}}
+)::UnitIndexResult
     method = typed.site.method
     reaches =
         indexes_stand_in(walk) ||
         passes_stand_in(walk) ||
         lowered_reaches(method, typed.signature, walk.modules)
-    (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
+    (Base.hasgenerator(method) || reaches) ||
+        return (; facts=IndexFacts(), spots=BlindSpot[], edges=OffsetEdges.Skipped())
     signature = offset_signature(method, typed.signature)
-    isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]
-    signature isa String &&
-        return IndexFacts(), [BlindSpot(signature, typed.site.span)], Any[]
+    isnothing(signature) &&
+        return (; facts=IndexFacts(), spots=BlindSpot[], edges=OffsetEdges.Skipped())
+    signature isa String && return (;
+        facts=IndexFacts(),
+        spots=[BlindSpot(signature, typed.site.span)],
+        edges=OffsetEdges.Skipped(),
+    )
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
-    # Failed offset inference leaves its callees unknown, so store cannot check record: no edges.
-    inferred isa String &&
-        return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
+    inferred isa String && return (;
+        facts=IndexFacts(),
+        spots=[BlindSpot(inferred, typed.site.span)],
+        edges=OffsetEdges.Failed(),
+    )
     offset_walk, lines = frame_walk(
         inferred.frame, method, walk.modules, interpreter, walk.world
     )
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, typed.site, lines, typed.spans)..., inferred.edges
+    (; facts, spots) = index_facts(offset_walk, typed.site, lines, typed.spans)
+    return (; facts, spots, edges=OffsetEdges.Known(inferred.edges))
 end

@@ -99,9 +99,10 @@ function hold_change(walk::Walk, index::Integer)::Union{Nothing,HoldChange}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands) || callable(walk, operands[1])) &&
-        return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
+    (isempty(operands) || callable(walk, operands[1])) && return nothing
     callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ?
            HoldChange((index, EffectKind.io), 1) : nothing
     entry = get(PRIMITIVES, callee, nothing)
@@ -131,9 +132,10 @@ function only_operand(
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    called, operands = call_parts(walk, statement)
-    return called === callee && !isnothing(operands) && length(operands) == 1 ?
-           Some{Any}(operands[1]) : nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    called, operands = parts.callee, parts.operands
+    return called === callee && length(operands) == 1 ? Some{Any}(operands[1]) : nothing
 end
 
 """Whether `place` can name several objects: summary of elements (`Element` step) or whole subtree (`Deep`)."""
@@ -271,8 +273,10 @@ function holder_roots(walk::Walk, index::Integer, holders::AbstractSet)::Vector{
     statement isa Expr || return Any[]
     any(holds, held_operands(walk, statement)) && return Any[Core.SSAValue(index)]
     statement.head === :call || return Any[]
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || !any(holds, operands)) && return Any[]
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return Any[]
+    (; callee, operands) = parts
+    any(holds, operands) || return Any[]
     (callee in IO_FUNCTIONS || callee in SYNC_FUNCTIONS) && return Any[]
     roots = Any[
         resource_root(walk, operand) for
@@ -354,14 +358,12 @@ function handed(
     statement.head in (:call, :new) || return Resource[]
     operands, runs = statement.head === :new ? statement.args[2:end] : statement.args,
     statement.head === :call
-    if statement.head === :call
-        callee, arguments = call_parts(walk, statement)
-        if !isnothing(callee) &&
-            !isnothing(arguments) &&
-            get!(() -> trusted_call(walk, callee, arguments), trusted, index)
-            operands = Any[operand for operand in arguments if runs_code(walk, operand)]
-            runs = !isempty(operands)
-        end
+    parts = statement.head === :call ? call_parts(walk, statement) : nothing
+    if !isnothing(parts) &&
+        !isnothing(parts.callee) &&
+        get!(() -> trusted_call(walk, parts.callee, parts.operands), trusted, index)
+        operands = Any[operand for operand in parts.operands if runs_code(walk, operand)]
+        runs = !isempty(operands)
     end
     function escaped(resource::Resource)::Bool
         identity = first(resource)

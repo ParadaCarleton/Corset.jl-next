@@ -152,8 +152,8 @@ function summarize!(
     )
     # Records hold no fresh object (`deferred`), so they add no escaping object.
     callbacks = Set{Callback}(
-        (variant=variant, parameters=map(nodes_of, arguments)) for
-        records in values(flow.callbacks) for (variant, arguments) in records
+        (variant=record.variant, parameters=map(nodes_of, record.arguments)) for
+        records in values(flow.callbacks) for record in records
     )
     unguarded_nodes = Dict{Tuple{Node.Type,Resource.T},Unguarded}(
         (node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded

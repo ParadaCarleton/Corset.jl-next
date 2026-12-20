@@ -7,6 +7,7 @@ using ..Facts:
     ArrayEvent,
     ArrayEventKind,
     ArrayLife,
+    Dimensions,
     ArrayPath,
     BlindSpot,
     Coverage,
@@ -136,7 +137,8 @@ function merged_array(units::AbstractVector{ArrayLife})::ArrayLife
             (event.order, event.span.first_byte, event.span.last_byte, Int(event.kind)),
     )
     dimensions =
-        allequal(unit.dimensions for unit in units) ? first(units).dimensions : nothing
+        allequal(unit.dimensions for unit in units) ? first(units).dimensions :
+        Dimensions.Unknown()
     return ArrayLife(
         first(units).site,
         first(units).statement,

@@ -5,12 +5,16 @@ module LifecycleCases
 # Allocation kinds.
 undef_read(n::Int) = (v = Vector{String}(undef, n); v[1] = "a"; length(v[2]))
 similar_sum(x::Vector{Float64}) = (a = similar(x); sum(a))
+similar_scalar(x::Vector{Float64}) = (a = similar(x, ()); a[] = first(x); sum(a))
 filled_constant() = (z = zeros(3); z[1] = 1.0; sum(z))
 broadcast_sum(x::Vector{Float64}) = sum(abs.(x))
 collected_sum(xs::Vector{Int}) = sum([x^2 for x in xs])
 slice_sum(A::Matrix{Float64}, j::Int) = sum(A[:, j])
 copied_head(x::Vector{Float64}) = (c = copy(x); c[1] = 0.0; c)
 tuple_size() = (t = zeros((2, 3)); sum(t))
+mixed_integer_size(x::Float64) = (a = fill(0.0, (Int32(2), UInt8(3))); a[1, 1] = x; sum(a))
+filled_matrix(x::Float64) = (a = zeros(2, 2); a[1, 1] = x; a[2] = x; a[1, 2] = x; a[4] = x; sum(a))
+written_scalar(x::Float64) = (a = Array{Float64, 0}(undef); a[] = x; sum(a))
 
 # Package call result is no allocation; package method allocates its own.
 helper(x::Vector{Float64}) = x .+ 1.0
