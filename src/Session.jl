@@ -49,7 +49,8 @@ start record of inference in flight reads as crash.
 journal_lock(path::String)::String = joinpath(get_scratch!(Base.moduleroot(@__MODULE__), "session-locks"), "$(path_key(path)).lock")
 
 @static if Sys.iswindows()
-    # Tests run on Linux only, so no run reaches this branch: markers keep it out of line coverage count.
+    # Coverage run is Linux only and never reaches this branch: markers keep it out of line count.
+    # `file lock - Windows` CI job runs lock test (test/file_lock.jl) on this branch.
     # COV_EXCL_START
     """Whether this process now holds exclusive lock on file of `io`; false when other handle holds it (`LockFileEx`)."""
     function try_lock(io::IOStream)::Bool
