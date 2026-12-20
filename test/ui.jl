@@ -229,7 +229,9 @@ end
 function optional_collection_findings(source::AbstractString)::Vector{Corset.Facts.Finding}
     return mktempdir() do directory
         name = "OptionalCollectionCases"
-        uuid = Base.UUID(rand(UInt128))
+        # No `rand`: testset reseeds task RNG, so each testset would draw same uuid. Second load of same id
+        # loads copy, which holds copy semaphore until `retire!`; next load would wait forever.
+        uuid = Base.UUID(UInt128(hash(source)))
         mkpath(joinpath(directory, "src"))
         write(joinpath(directory, "Project.toml"), "name = \"$name\"\nuuid = \"$uuid\"\n")
         write(joinpath(directory, "src", "$name.jl"), "module $name\n$source\nend\n")
@@ -270,6 +272,17 @@ end
         end
         """)
     @test occursin("Union{Nothing, Vector{String}}", only(found).message)
+end
+
+@testset "optional-collection reports alias named through module" begin
+    found = optional_collection_findings("""
+        module Inner
+        const Payload = Union{Nothing, Vector{Int}}
+        end
+        qualified(items::Inner.Payload) = items
+        again(items::Inner.Payload) = items
+        """)
+    @test occursin("`Inner.Payload`", only(found).message)
 end
 
 @testset "optional-collection annotation sites retain source context" begin
