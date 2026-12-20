@@ -55,15 +55,20 @@ jobs:
     name: file lock - Windows
     runs-on: windows-latest
     timeout-minutes: 30
+    # Corset does not precompile on Windows yet: its precompile workload fails in cache code. Job precompiles
+    # dependencies only and loads Corset from source (`--compiled-modules=existing`), which skips workload.
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=test -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(collect(keys(Pkg.project().dependencies)))'
+      - run: julia --project=test -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(filter(!=("Corset"), collect(keys(Pkg.project().dependencies))))'
       # Linux jobs never reach `LockFileEx` branch of `Session.try_lock`: lock test alone runs here, outside coverage count.
-      - run: julia --project=test --check-bounds=yes test/file_lock.jl
+      - run: julia --project=test --compiled-modules=existing --check-bounds=yes test/file_lock.jl
   self-lint:
     name: corset (self-lint)
     runs-on: ubuntu-latest
