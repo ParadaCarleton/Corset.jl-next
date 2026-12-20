@@ -24,5 +24,6 @@ jobs:
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=test -e 'using Pkg; Pkg.instantiate(); Pkg.precompile([package.name for package in values(Pkg.dependencies()) if package.name != "Corset"])'
+      - run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(collect(keys(Pkg.project().dependencies)))'
+      - run: julia --project=test -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(filter(!=("Corset"), collect(keys(Pkg.project().dependencies))))'
       - run: julia --project=test --compiled-modules=existing --check-bounds=yes test/file_lock.jl
