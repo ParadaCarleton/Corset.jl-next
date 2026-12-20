@@ -70,7 +70,6 @@ end
 """Findings for package structs with `iterate` method whose `IteratorEltype` is `HasEltype` and `eltype` is Base default."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     modules = Set(package.modules)
     iterators = Dict{Core.TypeName, Tuple{Type, MethodSite}}()
     for site in package.methods

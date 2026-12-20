@@ -16,3 +16,8 @@ count_three = 3  # corset: allow no-such-rule -- typo
 count_four = 4  # lint: approx-zero  old form
 # lint: approx-zero-file  old file form
 # lint: approx-zero-begin  old block form
+count_five = 5  # corset: private
+# corset: private
+count_six = 6
+#= note =# # corset: private
+count_seven = 7

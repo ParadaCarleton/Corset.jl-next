@@ -62,7 +62,6 @@ end
 """Findings for each call inference stage proves never returns, and for each cycle of methods that never end."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     calls = map(inference.failing) do failing
         definite = failing.confidence == Confidence.definite
         # Line span cannot show which call of line fails.

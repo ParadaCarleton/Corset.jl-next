@@ -5,6 +5,10 @@ on:
     tags: ["*"]
   pull_request:
   workflow_dispatch:
+# Explicit bash adds `pipefail`: test and self-lint pipe into `tee`, which must not hide their exit status.
+defaults:
+  run:
+    shell: bash
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
@@ -29,7 +33,12 @@ jobs:
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
       # Track `src` only: coverage counters in test fixtures void compiler `effect_free` proofs that rule tests check.
-      - run: julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`)'
+      # Runner table gives allocations and worker peak RSS per file; `peak.py` adds largest process, Corset children too.
+      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`)' 2>&1 | tee tests.log
+      - name: Memory of each test file
+        if: always()
+        run: |
+          { echo '```'; sed 's/\x1b\[[0-9;]*m//g' tests.log | grep '│'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: src
@@ -52,7 +61,11 @@ jobs:
           version: "1.13"
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
-      - run: julia --project=. -m Corset check src -D warnings
+      - run: python3 .github/peak.py self-lint julia --project=. -m Corset check src -D warnings --timings 2>&1 | tee self-lint.log
+      - name: Stage times and allocations
+        if: always()
+        run: |
+          { echo '```'; grep '^corset: stage' self-lint.log | grep -v ' started$'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   reference:
     name: reference linters
     runs-on: ubuntu-latest

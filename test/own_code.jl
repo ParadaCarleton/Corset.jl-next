@@ -60,26 +60,32 @@ end
 """Stock serializer functions: they write no intrinsic function, so Corset code calls `Cache.serialized`."""
 const STOCK_SERIALIZERS = (Serialization.serialize, Serialization.deserialize)
 
-"""Whether lowered `statement` names stock serializer function, as global or as module property, at any depth."""
-function names_stock_serializer(statement::Any)::Bool
+"""Task starts: `@spawn`, `@async` and `Task` start by `schedule`; `@threads` runs `threading_run`."""
+const TASK_STARTS = (Base.schedule, Threads.threading_run)
+
+"""Native interpreter infers over native code cache, which package images and session calls fill (`Interpreters`)."""
+const NATIVE_INFERENCE = (Core.Compiler.NativeInterpreter,)
+
+"""Whether lowered `statement` names one of `targets`, as global or as module property, at any depth."""
+function names_target(statement::Any, targets::Tuple)::Bool
     # Identity, since `in` calls `==`: global `missing` (`@auto_hash_equals` output) gives `missing`.
-    statement isa GlobalRef && return isdefined(statement.mod, statement.name) && any(serializer -> getglobal(statement.mod, statement.name) === serializer, STOCK_SERIALIZERS)
+    statement isa GlobalRef && return isdefined(statement.mod, statement.name) && any(target -> getglobal(statement.mod, statement.name) === target, targets)
     statement isa Expr || return false
-    statement.head === :call && statement.args[1] == GlobalRef(Base, :getproperty) && last(statement.args) in (QuoteNode(:serialize), QuoteNode(:deserialize)) && return true
-    return any(names_stock_serializer, statement.args)
+    statement.head === :call && statement.args[1] == GlobalRef(Base, :getproperty) && last(statement.args) in map(QuoteNode ∘ nameof, targets) && return true
+    return any(argument -> names_target(argument, targets), statement.args)
 end
 
 """
-File and line of each method of `holders` that names stock serializer, closures included. `@generated` method without
+File and line of each method of `holders` that names one of `targets`, closures included. `@generated` method without
 fallback has no source: visit reaches its generator body as method of own. Code that generator returns holds names as
 symbols, so it stays unscanned.
 """
-function stock_serializer_methods(holders::AbstractVector{Module})::Vector{String}
+function target_methods(holders::AbstractVector{Module}, targets::Tuple)::Vector{String}
     found = String[]
     Base.visit(Core.methodtable) do method
         method isa Method && method.module in holders || return
         !isdefined(method, :source) && isdefined(method, :generator) && return
-        any(names_stock_serializer, Base.uncompressed_ast(method).code) && push!(found, "$(method.file):$(method.line)")
+        any(statement -> names_target(statement, targets), Base.uncompressed_ast(method).code) && push!(found, "$(method.file):$(method.line)")
     end
     return found
 end
@@ -94,11 +100,24 @@ end
 end
 
 @testset "stock serializer" begin
-    @test names_stock_serializer(Expr(:call, GlobalRef(Serialization, :serialize), :x))
-    @test names_stock_serializer(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Main, :Serialization), QuoteNode(:deserialize)))
-    @test !names_stock_serializer(Expr(:call, GlobalRef(Corset.Cache, :serialized), :x))
-    @test !names_stock_serializer(GlobalRef(Base, :missing))
+    @test names_target(Expr(:call, GlobalRef(Serialization, :serialize), :x), STOCK_SERIALIZERS)
+    @test names_target(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Main, :Serialization), QuoteNode(:deserialize)), STOCK_SERIALIZERS)
+    @test !names_target(Expr(:call, GlobalRef(Corset.Cache, :serialized), :x), STOCK_SERIALIZERS)
+    @test !names_target(GlobalRef(Base, :missing), STOCK_SERIALIZERS)
     # `Cache` wraps stock serializer; every other module goes through it.
-    @test !isempty(stock_serializer_methods([Corset.Cache]))
-    @test isempty(stock_serializer_methods(setdiff(modules_of(Corset), [Corset.Cache])))
+    @test !isempty(target_methods([Corset.Cache], STOCK_SERIALIZERS))
+    @test isempty(target_methods(setdiff(modules_of(Corset), [Corset.Cache]), STOCK_SERIALIZERS))
+end
+
+@testset "native inference" begin
+    @test names_target(Expr(:call, GlobalRef(Base, :getproperty), GlobalRef(Corset.Inference, :CC), QuoteNode(:NativeInterpreter)), NATIVE_INFERENCE)
+    @test isempty(target_methods(modules_of(Corset), NATIVE_INFERENCE))
+end
+
+@testset "task starts" begin
+    # `Timings.spawn` starts every Corset task, so timed stage counts running time of each one.
+    @test !isempty(target_methods([Corset.Timings], TASK_STARTS))
+    # Effects engine compares callee with `threading_run` to model `@threads`; it starts no task.
+    modeled = ["$(method.file):$(method.line)" for method in methods(Corset.Effects.Summaries.resolve)]
+    @test isempty(setdiff(target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS), modeled))
 end

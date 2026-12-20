@@ -48,3 +48,14 @@ error[hidden-input]: method draws from default RNG
    = fix: dependency draws without RNG; report upstream or allow with reason   [manual]
    = docs: corset explain hidden-input
 
+error[hidden-input]: method draws from default RNG
+  --> src/HiddenInputLibrary.jl:32:38
+   |
+32 | noisy(count::Int) = points(count) .+ rand()
+   | ------------------------------------------- takes no RNG argument
+   |                                      ^^^^^^ reads default RNG
+   |
+   = why: caller cannot seed draws or pass own RNG
+   = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+   = docs: corset explain hidden-input
+

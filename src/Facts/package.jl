@@ -11,11 +11,15 @@ struct MethodSite
     span::Span
 end
 
-"""Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`."""
+"""
+Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`.
+`private` holds when `# corset: private` marks struct, or block or module around it (`private_starts`).
+"""
 struct StructSite
     type::Type
     file::SyntaxFile
     node::SyntaxNode
+    private::Bool
 end
 
 """
@@ -58,6 +62,15 @@ struct PackageFacts
     probed::Base.IdSet{Any}
     uses::IdDict{Method, Dict{Int, ArgumentUse}}
 end
+
+"""
+Package facts of run without loaded package: no modules, methods or structs. World is current world, so rules that look
+up Base methods before they walk package code still find them.
+"""
+PackageFacts()::PackageFacts = PackageFacts(
+    Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[],
+    Base.IdSet{Any}(), IdDict{Method, Dict{Int, ArgumentUse}}(),
+)
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
 function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{Method}

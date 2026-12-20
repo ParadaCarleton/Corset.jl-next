@@ -6,17 +6,24 @@ its kind: lock or `Semaphore` slot (`synchronization`), or file (`io`).
 """
 const Resource = Tuple{Union{Place.Type, Int}, EffectKind.T}
 
-"""Hold count of resource on one path: `count`, `nothing` when unknown; IR statement of acquire that started hold."""
+"""
+Hold count of resource on one path: `count`, `nothing` when unknown; upper bound `most` (`count` when exact, `nothing`
+when unbounded); IR statement of acquire that started hold.
+"""
 struct Hold
     count::Union{Nothing, Int}
+    most::Union{Nothing, Int}
     acquire::Int
 end
 
 """Hold counts by resource on one path; absent resource holds exact 0."""
 const Counts = Dict{Resource, Hold}
 
-"""Change of call to hold of resource: step of count, or `nothing` when count becomes unknown."""
-const Change = Pair{Resource, Union{Nothing, Int}}
+"""Change of call to hold of `resource`: `step` of count, or `nothing` when count becomes unknown."""
+struct HoldChange
+    resource::Resource
+    step::Union{Nothing, Int}
+end
 
 """Acquire and release functions of one operand, by function: kind of resource, then step of count."""
 const PRIMITIVES = IdDict{Any, Tuple{EffectKind.T, Int}}(
@@ -79,20 +86,22 @@ end
 Hold change of statement `index` of `walk`: acquire or release of one operand (`PRIMITIVES`), or `open` that gives file.
 Function form (`lock(f, l)`, `open(f, path)`) releases inside callee. `trylock` forks path (`unguarded_holds`).
 """
-function hold_change(walk::Walk, index::Integer)::Union{Nothing, Change}
+function hold_change(walk::Walk, index::Integer)::Union{Nothing, HoldChange}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands) || callable(walk, operands[1])) && return nothing
-    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ? (index, EffectKind.io) => 1 : nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
+    (isempty(operands) || callable(walk, operands[1])) && return nothing
+    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ? HoldChange((index, EffectKind.io), 1) : nothing
     entry = get(PRIMITIVES, callee, nothing)
     (isnothing(entry) || length(operands) != 1) && return nothing
     kind, step = entry
     kind === EffectKind.io && !(operand_type(walk, operands[1]) <: IOStream) && return nothing
     identity = resource_identity(walk, operands[1])
     # Acquire of literal object starts hold of unknown count; its release ends hold of no tracked resource.
-    return isnothing(identity) ? (index, kind) => (step > 0 ? nothing : step) : (identity, kind) => step
+    return isnothing(identity) ? HoldChange((index, kind), step > 0 ? nothing : step) : HoldChange((identity, kind), step)
 end
 
 """Resource that `trylock` statement `index` of `walk` tries; `nothing` for other statement or literal lock."""
@@ -108,8 +117,10 @@ function only_operand(walk::Walk, index::Integer, @nospecialize(callee::Any))::U
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    called, operands = call_parts(walk, statement)
-    return called === callee && !isnothing(operands) && length(operands) == 1 ? Some{Any}(operands[1]) : nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    called, operands = parts.callee, parts.operands
+    return called === callee && length(operands) == 1 ? Some{Any}(operands[1]) : nothing
 end
 
 """Whether `place` can name several objects: summary of elements (`Element` step) or whole subtree (`Deep`)."""
@@ -134,20 +145,34 @@ struct ValueReach
     escapes::BitSet
 end
 
-"""Reach of fresh resource values of one walk, kept per value; `users` of each root, built on first use, serve all."""
+"""Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
+@data RootUsers begin
+    Unbuilt()
+    Built(Dict{Any, Vector{Int}})
+end
+
+"""Reach of fresh resource values of `walk`, kept per value; `users` of each root serve all."""
 mutable struct Reaches
-    users::Union{Nothing, Dict{Any, Vector{Int}}}
+    const walk::Walk
+    users::RootUsers.Type
     values::Dict{Int, ValueReach}
 end
 
-"""Reaches of walk before any value asks."""
-Reaches()::Reaches = Reaches(nothing, Dict{Int, ValueReach}())
+"""Reaches of `walk` before any value asks."""
+Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int, ValueReach}())
 
-"""Reach of resource value `identity` of `walk` that `reaches` keeps; computes and keeps it first time."""
-function value_reach!(reaches::Reaches, walk::Walk, identity::Integer)::ValueReach
+"""Reach of resource value `identity` of walk of `reaches`; computes and keeps it first time."""
+function value_reach!(reaches::Reaches, identity::Integer)::ValueReach
     haskey(reaches.values, identity) && return reaches.values[identity]
-    isnothing(reaches.users) && (reaches.users = root_users(walk))
-    return reaches.values[identity] = value_reach(walk, identity, something(reaches.users))
+    return reaches.values[identity] = value_reach(reaches.walk, identity, built_users!(reaches))
+end
+
+"""Statement users of each root of walk of `reaches`; builds them on first call."""
+function built_users!(reaches::Reaches)::Dict{Any, Vector{Int}}
+    return @match reaches.users begin
+        RootUsers.Built(users) => users
+        RootUsers.Unbuilt() => (built = root_users(reaches.walk); reaches.users = RootUsers.Built(built); built)
+    end
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
@@ -195,12 +220,13 @@ end
 
 # corset: allow bang-convention -- memo of reach answers; result never changes
 """
-Whether IR `operand` of `walk` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
+Whether IR `operand` of walk of `reach` can reach `resource`: root that can hold resource value (`value_reach`, kept per value in
 `reach`), or caller place at or above resource place, or above place of resource value (`locks` reaches `locks[1]`).
 """
-function reaches(walk::Walk, @nospecialize(operand::Any), resource::Resource, reach::Reaches)::Bool
+function reaches(reach::Reaches, @nospecialize(operand::Any), resource::Resource)::Bool
+    walk = reach.walk
     identity = first(resource)
-    identity isa Int && resource_root(walk, operand) in value_reach!(reach, walk, identity).holders && return true
+    identity isa Int && resource_root(walk, operand) in value_reach!(reach, identity).holders && return true
     targets = identity isa Int ? walk.values[identity].places : Set{Place.Type}([identity])
     value = operand_value(walk, operand)
     return any(place -> any(target -> covers(place, target), targets), Iterators.flatten((value.places, value.inner)))
@@ -216,8 +242,10 @@ function holder_roots(walk::Walk, index::Integer, holders::AbstractSet)::Vector{
     statement isa Expr || return Any[]
     any(holds, held_operands(walk, statement)) && return Any[Core.SSAValue(index)]
     statement.head === :call || return Any[]
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || !any(holds, operands)) && return Any[]
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return Any[]
+    (; callee, operands) = parts
+    any(holds, operands) || return Any[]
     (callee in IO_FUNCTIONS || callee in SYNC_FUNCTIONS) && return Any[]
     roots = Any[resource_root(walk, operand) for operand in operands if may_hold(operand_type(walk, operand))]
     may_hold(operand_type(walk, Core.SSAValue(index))) && push!(roots, Core.SSAValue(index))
@@ -247,67 +275,95 @@ function trusted_call(walk::Walk, @nospecialize(callee::Any), operands::Abstract
 end
 
 """
-Resources of `counts` that call or allocation statement `index` of `walk` hands on: callee can release them. Trusted
-call (`trusted_call`) hands on only what its function operands reach; `trusted` keeps answer per statement, `reach`
-holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`).
+Whether trusted call can run package code through `operand`: function, or type whose constructor package can define.
+Concrete `Base` or `Core` type runs none (`Int` in `parse(Int, text)`), unless package adds constructor method to it.
 """
-function handed(walk::Walk, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool}, reach::Reaches)::Vector{Resource}
+function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
+    type = present_type(walk, operand)
+    type <: Function && return true
+    type <: Type || return false
+    built = type isa DataType && type.name.wrapper === Type ? only(type.parameters) : nothing
+    built isa DataType || return true
+    Base.moduleroot(parentmodule(built)) in (Base, Core) || return true
+    constructors = Base._methods_by_ftype(Tuple{Type{built}, Vararg{Any}}, -1, walk.world)
+    return !(constructors isa Vector) || any(found -> found.method.module in walk.modules, constructors)
+end
+
+"""
+Resources of `counts` that call or allocation statement `index` of walk of `reach` hands on: callee can release them. Trusted
+call (`trusted_call`) hands on only what operands that run code reach (`runs_code`); `trusted` keeps answer per statement, `reach`
+holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
+and global resource: package code reaches global without operand.
+"""
+function handed(reach::Reaches, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool})::Vector{Resource}
+    walk = reach.walk
     isempty(counts) && return Resource[]
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return Resource[]
     statement.head in (:call, :new) || return Resource[]
     operands, runs = statement.head === :new ? statement.args[2:end] : statement.args, statement.head === :call
-    if statement.head === :call
-        callee, arguments = call_parts(walk, statement)
-        if !isnothing(callee) && !isnothing(arguments) && get!(() -> trusted_call(walk, callee, arguments), trusted, index)
-            operands = Any[operand for operand in arguments if callable(walk, operand)]
-            runs = !isempty(operands)
-        end
+    parts = statement.head === :call ? call_parts(walk, statement) : nothing
+    if !isnothing(parts) && !isnothing(parts.callee) && get!(() -> trusted_call(walk, parts.callee, parts.operands), trusted, index)
+        operands = Any[operand for operand in parts.operands if runs_code(walk, operand)]
+        runs = !isempty(operands)
     end
-    escaped(resource::Resource)::Bool = first(resource) isa Int && any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, walk, first(resource)).escapes)
+    function escaped(resource::Resource)::Bool
+        identity = first(resource)
+        identity isa Int || return !isnothing(root_global(identity))
+        return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, identity).escapes)
+    end
     # Loop, not comprehension: comprehension would capture `operands` and `runs`, which code above assigns twice.
     found = Resource[]
     for resource in keys(counts)
-        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(walk, operand, resource, reach), operands)) && push!(found, resource)
+        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(reach, operand, resource), operands)) && push!(found, resource)
     end
     return found
 end
 
-"""Make count of `resource` in `counts` unknown, if path holds it."""
+"""Make count of `resource` in `counts` unknown, if path holds it. Code it calls can only release, so bound stays."""
 function forget!(counts::Counts, resource::Resource)::Nothing
     hold = get(counts, resource, nothing)
-    isnothing(hold) || (counts[resource] = Hold(nothing, hold.acquire))
+    isnothing(hold) || (counts[resource] = Hold(nothing, hold.most, hold.acquire))
     return nothing
 end
 
 """
-Apply `change` of statement `index` to `counts`: exact sum, unknown step gives unknown count. Release of resource
-path does not hold may release any hold of its kind, so those counts become unknown.
+Apply `change` of statement `index` to `counts`: exact sum, unknown step gives unknown count. Release lowers bound:
+release of free resource throws and leaves it free, so bound 0 frees resource. Release of resource path does not
+hold may release any hold of its kind, so those counts become unknown.
 """
-function apply_change!(counts::Counts, change::Pair{<:Resource, <:Union{Nothing, Integer}}, index::Integer)::Nothing
-    resource, step = change
+function apply_change!(counts::Counts, change::HoldChange, index::Integer)::Nothing
+    (; resource, step) = change
     old = get(counts, resource, nothing)
     if isnothing(old) && something(step, 0) < 0
         foreach(key -> last(key) == last(resource) && forget!(counts, key), collect(keys(counts)))
         return nothing
     end
-    old = something(old, Hold(0, index))
+    old = something(old, Hold(0, 0, index))
     count = isnothing(old.count) || isnothing(step) ? nothing : old.count + something(step)
-    if count == 0
+    most = isnothing(old.most) || isnothing(step) ? nothing : max(something(old.most) + something(step), 0)
+    if count == 0 || most == 0
         delete!(counts, resource)
     else
-        counts[resource] = Hold(count, old.count == 0 ? index : old.acquire)
+        counts[resource] = Hold(count, most, old.count == 0 ? index : old.acquire)
     end
     return nothing
 end
 
-"""Join of hold counts `first` and `second`: equal exact counts stay, else unknown; earlier acquire stays."""
+"""
+Join of hold counts `first` and `second`: equal exact counts stay, else unknown; earlier acquire stays. Bound is
+larger bound of both, unless it passes bound of unknown side: count that grows round loop gets none.
+"""
 function join_counts(first::Counts, second::Counts)::Counts
     found = Counts()
     for resource in union(keys(first), keys(second))
         left, right = get(first, resource, nothing), get(second, resource, nothing)
         acquire = minimum(hold.acquire for hold in (left, right) if !isnothing(hold))
-        found[resource] = Hold(!isnothing(left) && !isnothing(right) && left.count == right.count ? left.count : nothing, acquire)
+        count = !isnothing(left) && !isnothing(right) && left.count == right.count ? left.count : nothing
+        bounds = Union{Nothing, Int}[isnothing(hold) ? 0 : hold.most for hold in (left, right)]
+        most = any(isnothing, bounds) ? nothing : maximum(something, bounds)
+        grown = any(hold -> !isnothing(hold) && isnothing(hold.count) && hold.most != most, (left, right))
+        found[resource] = Hold(count, grown ? nothing : most, acquire)
     end
     return found
 end
@@ -427,7 +483,7 @@ per resource, `definite` first, stays.
 function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{UnguardedHold}
     ir = walk.ir
     blocks, handlers = ir.cfg.blocks, CC.compute_trycatch(ir)
-    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int, Bool}(), Reaches()
+    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int, Bool}(), Reaches(walk)
     push!(entries[1], Path(Counts(), Dict{Any, Bool}(), Set{Any}(), false))
     pending, found = BitSet(1), Dict{Resource, Tuple{Confidence.T, Int, Int}}()
     while !isempty(pending)
@@ -442,9 +498,9 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                     delete!(known, Core.SSAValue(index))
                     delete!(path.dropped, Core.SSAValue(index))
                     change = hold_change(walk, index)
-                    target = isnothing(change) ? nothing : first(change)
-                    untracked = !isnothing(change) && something(last(change), 0) < 0 && !haskey(state, target)
-                    foreach(resource -> resource == target || forget!(state, resource), handed(walk, index, state, trusted, reach))
+                    target = isnothing(change) ? nothing : change.resource
+                    untracked = !isnothing(change) && something(change.step, 0) < 0 && !haskey(state, target)
+                    foreach(resource -> resource == target || forget!(state, resource), handed(reach, index, state, trusted))
                     if may_throw(ir, index) && !isempty(state)
                         destination = catch_block(ir, handlers, index)
                         if destination == 0
@@ -456,10 +512,16 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                                 (isnothing(old) || fact[1:2] < old[1:2]) && (found[resource] = fact)
                             end
                         else
-                            add_path!(entries[destination], path) && push!(pending, destination)
+                            # Release that throws leaves its resource free: catch block sees it released.
+                            thrown = path
+                            if change isa HoldChange && something(change.step, 0) < 0
+                                thrown = copy_path(path)
+                                apply_change!(thrown.counts, change, index)
+                            end
+                            add_path!(entries[destination], thrown) && push!(pending, destination)
                         end
                     end
-                    isnothing(change) || apply_change!(state, something(change), index)
+                    isnothing(change) || apply_change!(state, change, index)
                     negated = only_operand(walk, index, !)
                     if !isnothing(negated) && haskey(known, something(negated))
                         known[Core.SSAValue(index)] = !known[something(negated)]
@@ -469,10 +531,10 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                         forked += 1
                         push!(forks, (Path(copy(state), merge(known, Dict{Any, Bool}(Core.SSAValue(index) => false)), copy(path.dropped), path.blurred), index + 1))
                         known[Core.SSAValue(index)] = true
-                        apply_change!(state, something(tried) => 1, index)
+                        apply_change!(state, HoldChange(something(tried), 1), index)
                     elseif !isnothing(tried)
                         # Forks past limit: success and failure share path, so count is unknown.
-                        apply_change!(state, something(tried) => nothing, index)
+                        apply_change!(state, HoldChange(something(tried), nothing), index)
                     end
                 end
                 for (successor, taken) in path_successors(ir, block, path)

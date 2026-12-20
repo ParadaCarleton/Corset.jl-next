@@ -51,7 +51,6 @@ const TEXTS = Dict(
 """Findings for each statement that may throw while package method holds resource outside every `try`."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, hold in method.unguarded
         text = TEXTS[hold.kind]

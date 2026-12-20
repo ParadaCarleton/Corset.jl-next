@@ -5,7 +5,7 @@ const OriginAccesses = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}
 const OriginHolds = Dict{Origin.Type, Targets}
 
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
-const Deferred = Tuple{Variant, Vector{Targets}}
+const Deferred = @NamedTuple{variant::Variant, arguments::Vector{Targets}}
 
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
 const TraceDependency = Tuple{Origin.Type, Union{Nothing, Step.Type}, Bool}
@@ -30,8 +30,10 @@ below; callback records by call statement. `changed` records growth of targets i
 join over methods loaded now, and `cut` path stand-ins cut (`Summary`). `flush` resolves every callback record here:
 root unit has no caller to resolve them. `record` keeps kinds of writes each call statement makes (`call_kinds`).
 `scheduler`: instance whose access to scheduler fields of `Task` is audited state (`scheduler_method`). `draws` holds
-statements that read default RNG, callee reads before reseed included (`draw!`).
+statements that read default RNG, callee reads before reseed included (`draw!`). `resolved` holds drawing callback
+variants each call statement resolves in settled round (`resolve!`).
 `follows` keeps slot targets by origin and step (`load!`); `dependents` indexes traces by origins they read.
+`below` keeps caller place one step below caller place (`caller_below!`).
 `coarse` holds traces beyond `TRACE_MEMBERSHIP_LIMIT`; any heap growth invalidates them.
 `stale` and `generation` preserve work accounting after heap growth.
 `traces` counts trace executions.
@@ -60,9 +62,12 @@ mutable struct Flow
     const scheduler::Bool
     const call_kinds::Dict{Int, Set{EffectKind.T}}
     const draws::BitSet
+    const resolved::Dict{Int, Vector{Variant}}
     const follows::Dict{Tuple{Origin.Type, Step.Type}, Follow}
+    const below::Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}
     const dependents::Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}
     const coarse::Set{Tuple{Origin.Type, Step.Type}}
+    const caught::BitSet
     memberships::Int
     generation::Int
     changed::Bool
@@ -80,6 +85,7 @@ Flow of `ir` with call `outcomes` and `message` statements before first round: e
 parameter. Flow keeps own `referent!` answers. `flush` resolves callback records in this instance; `cut` marks instance
 whose own code stand-ins cut; `statics` holds sources of each static parameter (`static_sources`); `record` keeps write
 kinds of each call; `scheduler` marks scheduler instance (`Flow`). Rounds stop once `work` passes `limit` (`over_budget`).
+`caught`: statements inside `try` that catches, so callee throw there need not end instance.
 """
 function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outcome.Type}}, message::AbstractVector{Bool}, flush::Bool, cut::Bool, statics::AbstractVector{Sources}, record::Bool, scheduler::Bool, limit::Integer)::Flow
     Base.require_one_based_indexing(outcomes)
@@ -91,7 +97,9 @@ function start_flow(ir::CC.IRCode, outcomes::AbstractVector{Union{Nothing, Outco
     heap = Dict{Origin.Type, Dict{Step.Type, Targets}}()
     callbacks = Dict{Int, Vector{Deferred}}()
     primitives = Union{Nothing, Primitive}[statement_primitive(ir, index, outcomes[index]) for index in 1:length(ir.stmts)]
-    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), 0, 0, false, false, false, false, cut, limit, 0, 0)
+    handlers = CC.compute_trycatch(ir)
+    caught = BitSet(index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0)
+    return Flow(ir, outcomes, message, primitives, [Targets() for _ in 1:length(ir.stmts)], zeros(Sources, length(ir.stmts)), statics, arguments, heap, OriginHolds(), OriginHolds(), Dict{GlobalRef, Targets}(), Targets(), OriginAccesses(), OriginAccesses(), callbacks, referent, flush, record, scheduler, Dict{Int, Set{EffectKind.T}}(), BitSet(), Dict{Int, Vector{Variant}}(), Dict{Tuple{Origin.Type, Step.Type}, Follow}(), Dict{Tuple{Place.Type, Step.Type}, Union{Nothing, Place.Type}}(), Dict{TraceDependency, Set{Tuple{Origin.Type, Step.Type}}}(), Set{Tuple{Origin.Type, Step.Type}}(), caught, 0, 0, false, false, false, false, cut, limit, 0, 0)
 end
 
 """Release balance primitive of statement `index` of `ir` with call `outcome`: dispatched call only (`primitive`)."""
@@ -104,19 +112,25 @@ function statement_primitive(ir::CC.IRCode, index::Integer, outcome::Union{Nothi
 end
 
 """
-Solve state of one variant: its summary once library cache or solve gives one, and whether its flow passed work limit
-(`BUDGET`). Reach gives each variant its slot, so solve threads write slots and never table that holds them.
+Solve state of one variant: its summary once library cache or solve gives one, whether its flow passed work limit
+(`BUDGET`), and whether summary is final (`solved`). Reach gives each variant its slot, so solve threads write slots and
+never table that holds them.
 """
 mutable struct Slot
     summary::Union{Nothing, Summary}
     over_budget::Bool
+    solved::Bool
 end
 
 """Slot of variant before any summary."""
-Slot()::Slot = Slot(nothing, false)
+Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-held_summary(slots::AbstractDict{Variant, Slot}, variant::Variant)::Summary = something(slots[variant].summary)
+function held_summary(slots::AbstractDict{Variant, Slot}, variant::Variant)::Summary
+    summary = slots[variant].summary
+    isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
+    return something(summary)
+end
 
 """
 Callee summaries for one instance solve: variants each call statement reaches, one per matching method; solve slot by
@@ -187,18 +201,18 @@ function slot!(table::AbstractDict{K, Targets}, key::K)::Targets where {K}
     return get!(Targets, table, key)
 end
 
-"""Targets stored in `step` slot of `origin`; `nothing` for slot without store."""
-function slot(flow::Flow, origin::Origin.Type, step::Step.Type)::Union{Nothing, Targets}
-    slots = get(flow.heap, origin, nothing)
-    return isnothing(slots) ? nothing : get(slots, step, nothing)
-end
-
-"""Add each origin of `source` with its doubt raised to at least `doubt` to `found`; `nothing` adds none."""
-function add_all!(found::Targets, source::Union{Nothing, Targets}, doubt::Doubt)::Nothing
-    isnothing(source) && return nothing
+"""Add each origin of `source` with its doubt raised to at least `doubt` to `found`."""
+function add_all!(found::Targets, source::Targets, doubt::Doubt)::Nothing
     for (origin, flag) in source
         add!(found, origin, most(flag, doubt))
     end
+    return nothing
+end
+
+"""Add targets stored under `key` of `table`, as `add_all!` adds `source`; absent key adds none."""
+function add_all!(found::Targets, table::AbstractDict{K, Targets}, key::K, doubt::Doubt)::Nothing where {K}
+    source = get(table, key, nothing)
+    isnothing(source) || add_all!(found, source, doubt)
     return nothing
 end
 
@@ -242,7 +256,7 @@ null_pointer(binding::GlobalRef)::Bool = isconst(binding) && (pointer = getgloba
 function global_targets(flow::Flow, binding::GlobalRef)::Targets
     null_pointer(binding) && return Targets()
     found = Targets(Origin.Caller(Place.At(Root.Global(binding), NO_STEPS)) => NO_DOUBT)
-    add_all!(found, get(flow.bound, binding, nothing), NO_DOUBT)
+    add_all!(found, flow.bound, binding, NO_DOUBT)
     return found
 end
 
@@ -300,6 +314,12 @@ function slot_holds_objects!(flow::Flow, place::Place.Type, step::Step.Type)::Bo
     end
 end
 
+"""
+Caller place one `step` below caller `place` (`extend`), or `nothing` when that slot holds no object
+(`slot_holds_objects!`). Both read declared types only, so flow keeps each answer.
+"""
+caller_below!(flow::Flow, place::Place.Type, step::Step.Type)::Union{Nothing, Place.Type} = get!(() -> slot_holds_objects!(flow, place, step) ? extend(flow.ir, place, step) : nothing, flow.below, (place, step))
+
 """Abstract steps in a row that path keeps: next one collapses it."""
 const ABSTRACT_STEPS = 2
 
@@ -334,12 +354,13 @@ function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
         add!(reached, current, chain) || continue
         doubt = reached[current]
         @match current begin
-            Origin.Caller(place) => slot_holds_objects!(flow, place, step) && add!(found, Origin.Caller(extend(flow.ir, place, step)), doubt)
+            Origin.Caller(place) => (below = caller_below!(flow, place, step); isnothing(below) || add!(found, Origin.Caller(below), doubt))
             Origin.Unknown() => add!(found, current, doubt)
             Origin.Allocation(_) => nothing
         end
-        add_all!(found, slot(flow, current, step), doubt)
-        add_all!(found, get(flow.spread, current, nothing), doubt)
+        slots = get(flow.heap, current, nothing)
+        isnothing(slots) || add_all!(found, slots, step, doubt)
+        add_all!(found, flow.spread, current, doubt)
         backing = get(flow.backing, current, nothing)
         (step == Step.Element() && !isnothing(backing)) || continue
         for (memory, flag) in backing
@@ -429,7 +450,7 @@ function load_any(flow::Flow, objects::Targets)::Targets
                 add_all!(found, targets, doubt)
             end
         end
-        add_all!(found, get(flow.spread, origin, nothing), doubt)
+        add_all!(found, flow.spread, origin, doubt)
         backing = get(flow.backing, origin, nothing)
         if !isnothing(backing)
             for (memory, flag) in backing
@@ -555,6 +576,7 @@ function round!(flow::Flow, callees::Callees)::Nothing
     empty!(flow.reads)
     empty!(flow.call_kinds)
     empty!(flow.draws)
+    empty!(flow.resolved)
     for index in 1:length(flow.ir.stmts)
         statement!(flow, index, flow.ir.stmts[index][:stmt], callees)
         over_budget(flow) && return nothing

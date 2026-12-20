@@ -3,6 +3,7 @@ module Rules
 
 using ..Facts: RuleEntry
 
+include("rules/abstract_element.jl")
 include("rules/addlogprob.jl")
 include("rules/ambiguous_concat.jl")
 include("rules/and_or_precedence.jl")
@@ -77,6 +78,7 @@ include("rules/world_age.jl")
 
 """Every rule, in name order (test enforces order)."""
 const REGISTRY = RuleEntry[
+    AbstractElement.ENTRY,
     Addlogprob.ENTRY,
     AmbiguousConcat.ENTRY,
     AndOrPrecedence.ENTRY,

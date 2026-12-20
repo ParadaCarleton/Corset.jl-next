@@ -55,7 +55,11 @@ Clippy model: each group and each rule has level `allow`, `warn` or `deny`; rule
 
 Modeled on Rust lint attributes. `# corset: allow <rule>, <rule> -- <reason>`; reason is required. After code, comment covers that line. On own line, it covers next statement: function, struct, block or expression. `# corset: allow-file <rule> -- <reason>` before first code covers file, like Rust inner attribute `#![allow]`.
 
-Malformed comment, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses nothing are errors; they always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
+These comments are errors: malformed comment, unknown rule, late `allow-file`, `private` after code, old `# lint:` form, and opt-out that suppresses nothing. Errors always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
+
+### Private marker
+
+`# corset: private` on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above `module` covers every definition inside, in files module includes too. Fact: `StructSite.private`.
 
 ### Parse errors
 
@@ -131,7 +135,7 @@ Rules read code as written, macro arguments included. Code that package macro wr
 - Corset supports only latest Julia release, for running and for fixes.
 - Public API: exported or declared `public`. Everything else is internal.
 - `test/`, `docs/`, `benchmark/` are scripts: loading them runs them.
-- Baseline lives in `corset-baseline.toml` at project root; `corset baseline` writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until `corset baseline` rewrites file, like ESLint bulk suppressions.
+- Baseline lives in `corset-baseline.toml` at project root; `corset baseline` writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until `corset baseline` rewrites file, like ESLint bulk suppressions. Entry of rule at `allow` in run is not stale: run did not check it.
 - `corset explain` and docs page per rule follow Clippy sections under plain headings: Description, Rationale, Example, Alternative, Limitations. Text lives in rule module docstring; registry test enforces sections.
 - Fixes keep surrounding style; formatting stays formatter's job (Runic, JuliaFormatter).
 - Additive replacement for literal uses `oneunit(x)`, never `one(x)`: `one` drops units (Unitful.jl).

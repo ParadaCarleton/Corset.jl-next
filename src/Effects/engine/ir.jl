@@ -4,7 +4,7 @@ whether value of each source statement has use (`engine.md`, IR). Passes run on 
 stage left it. Line of each statement carries its index through passes. Compaction keeps statements `kept` marks,
 though compiler effects let it delete them.
 """
-function frame_ir(frame::CC.InferenceState, interpreter::CC.NativeInterpreter, kept::AbstractVector{Bool})::Tuple{CC.IRCode, Vector{Int}, Vector{Bool}}
+function frame_ir(frame::CC.InferenceState, interpreter::Interpreter, kept::AbstractVector{Bool})::Tuple{CC.IRCode, Vector{Int}, Vector{Bool}}
     Base.require_one_based_indexing(kept)
     source = copy(frame.src)
     count = length(source.code)
