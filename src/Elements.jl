@@ -260,11 +260,19 @@ variadic(@nospecialize(callee::Any), call::Expr)::Bool = length(call.args) > 3 &
 
 """
 Whether value of statement `position` only reaches `return`, directly or through `typeassert`, as result annotation
-lowers: `convert(T, x)`, then `typeassert`, then `return`. Value that statement assigns to slot does not qualify.
+lowers: `convert(T, x)`, then `typeassert` into lowering temporary, then `return` of that temporary.
+Value that statement assigns to variable does not qualify.
 """
 function returned_only(code::Core.CodeInfo, uses::UseIndex, position::Integer)::Bool
-    # Slot assignment (`copied = convert(T, x)`) keeps value where SSA users miss it.
-    Meta.isexpr(code.code[position], :(=)) && return false
+    statement = code.code[position]
+    if Meta.isexpr(statement, :(=))
+        slot = statement.args[1]
+        # Variable (`copied = convert(T, x)`) keeps value where SSA users miss it.
+        slot isa Core.SlotNumber || return false
+        temporary(code, slot) || return false
+        later = filter(>(position), uses.slot_users[slot.id])
+        return all(read -> code.code[read] == slot && all(user -> code.code[user] isa Core.ReturnNode, uses.value_users[read]), later)
+    end
     for user in uses.value_users[position]
         statement = code.code[user]
         statement isa Core.ReturnNode && continue
@@ -273,6 +281,22 @@ function returned_only(code::Core.CodeInfo, uses::UseIndex, position::Integer)::
         returned_only(code, uses, user) || return false
     end
     return true
+end
+
+"""
+Statement where lowering temporary `slot` takes declared conversion of its own value:
+`slot = Core.typeassert(convert(T, slot), T)`, as result annotation lowers when value is no `T`.
+`slot` has two assignments: `bound` and one other. `nothing` when that other one is no such conversion, as for value
+of `flag ? a : b`.
+"""
+function reconverted(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, slot::Core.SlotNumber, bound::Integer)::Union{Nothing, Int}
+    position = something(findfirst(index -> index != bound && Meta.isexpr(code.code[index], :(=)) && code.code[index].args[1] == slot, eachindex(code.code)))
+    assert = statement_call(code.code[position])
+    (!isnothing(assert) && length(assert.args) == 3 && constant(assert.args[1], code, parameters) === Core.typeassert && assert.args[2] isa Core.SSAValue) || return nothing
+    conversion = statement_call(code.code[assert.args[2].id])
+    (!isnothing(conversion) && length(conversion.args) == 3 && constant(conversion.args[1], code, parameters) === convert) || return nothing
+    source = conversion.args[3]
+    return source isa Core.SSAValue && code.code[source.id] == slot ? position : nothing
 end
 
 """
@@ -290,7 +314,8 @@ Variable that statement of its own binds to construction once (`out = T[f(x) for
 variable of `out = T[]` does. Result annotation `f(x)::T` keeps container in lowering temporary, tests
 `temporary isa T`, and converts only when test
 fails. Inference removes conversion that never runs, so test counts as conversion to `T`. Return of that temporary
-then escapes as conversion does: only when `T` is not concrete.
+then escapes as conversion does: only when `T` is not concrete. When test fails, temporary takes conversion result
+(`reconverted`): its reads before that statement are container, and reads after it are result.
 """
 function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type}, own::AbstractVector{<:Integer} = Int[])::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
     written, converted = Type[], Type[]
@@ -298,9 +323,10 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
     users = Set{Int}(uses.value_users[index])
     # Reads of lowering temporary that holds container before its declared conversion.
     kept = Set{Core.SSAValue}()
-    function follow!(slot::Core.SlotNumber, reads::AbstractSet)::Nothing
+    function follow!(slot::Core.SlotNumber, reads::AbstractSet, last::Integer = length(code.code))::Nothing
         push!(held, slot)
         for position in uses.slot_users[slot.id]
+            position > last && continue
             if code.code[position] === slot
                 push!(held, Core.SSAValue(position))
                 push!(reads, Core.SSAValue(position))
@@ -321,9 +347,17 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
     # Lowering can bind value of construction in statement of its own: variable of comprehension, annotation temporary.
     for position in sort!(collect(users))
         alias = code.code[position]
-        (Meta.isexpr(alias, :(=)) && alias.args[2] == Core.SSAValue(index) && alias.args[1] isa Core.SlotNumber && uses.assignments[alias.args[1].id] == 1) || continue
-        delete!(users, position)
-        follow!(alias.args[1], temporary(code, alias.args[1]) ? kept : Set{Core.SSAValue}())
+        (Meta.isexpr(alias, :(=)) && alias.args[2] == Core.SSAValue(index) && alias.args[1] isa Core.SlotNumber) || continue
+        slot = alias.args[1]
+        if uses.assignments[slot.id] == 1
+            delete!(users, position)
+            follow!(slot, temporary(code, slot) ? kept : Set{Core.SSAValue}())
+        elseif uses.assignments[slot.id] == 2 && temporary(code, slot)
+            last = reconverted(code, parameters, slot, position)
+            isnothing(last) && continue
+            delete!(users, position)
+            follow!(slot, kept, last)
+        end
     end
     escapes, overloaded, annotated = false, false, false
     for position in sort!(collect(users))
@@ -339,7 +373,7 @@ function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::Ab
             continue
         end
         callee = constant(call.args[1], code, parameters)
-        if callee === isa && length(call.args) == 3 && call.args[2] in kept
+        if callee === isa && length(call.args) == 3 && call.args[2] in kept && code.ssavaluetypes[position] == Core.Const(true)
             target = constant(call.args[3], code, parameters)
             push!(converted, target isa Type ? target : Any)
             (target isa Type && isconcretetype(target)) || (escapes = true)
