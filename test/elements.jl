@@ -115,6 +115,31 @@ module ElementCases
         return length(out)
     end
     handed(xs) = sum(holder -> holder.value, Holder[Holder(x) for x in xs])
+    # Comprehension without filter lowers to `Base._array_for` and loop that stores each value.
+    streamed(items) = Holder[Holder(item) for item in items]
+    mixed(xs) = Real[x > 0 ? x : 0.5 for x in xs]
+    function topped(xs)
+        out = Holder[Holder(x) for x in xs]
+        push!(out, Holder(0.5))
+        out[1] = Holder(0x01)
+        return length(out)
+    end
+    widened(x::Int)::AbstractVector = Integer[x]
+    # Conversion result reaches return through type assertion only, or goes to other call.
+    asserted(x::Int) = (out = Real[x]; convert(Vector{Int}, out)::Vector{Int})
+    measured(x::Int) = (out = Real[x]; length(convert(Vector{Int}, out)))
+    function renamed(x::Int)
+        out = Real[x]
+        other = out
+        return length(other)
+    end
+    function guarded(flag::Bool)
+        if flag
+            out = Real[1]
+        end
+        return @isdefined(out) ? length(out) : 0
+    end
+    checked(x::Int) = (out = Integer[x]; out isa Vector{Integer} ? length(out) : 0)
     # No construction: element type settled, or bare constructor names none.
     concrete(xs) = Int[x for x in xs]
     owned(xs) = Any[x for x in xs]
@@ -239,9 +264,41 @@ end
     @test only(Corset.Inference.placed_elements(constructions, site, spans, true)).chosen
 end
 
+@testset "comprehension without filter builds through loop stores" begin
+    holder = ElementCases.Holder
+    # Iterator of unknown size: loop pushes each value.
+    streamed = only(built(ElementCases.streamed, Tuple{ElementCases.UnknownItems}))
+    @test streamed.declared == Vector{holder}
+    @test streamed.contents.type == Vector{holder{Float64}}
+    @test isempty(streamed.written)
+    # Values of two types: array without element type takes type that values at run time join to.
+    mixed = only(built(ElementCases.mixed, Tuple{Vector{Int}}))
+    @test mixed.declared == Vector{Real}
+    @test isa_variant(mixed.contents, Contents.Promoting)
+    # Stores of loop belong to construction; writes after it are writes of unit.
+    topped = only(built(ElementCases.topped, Tuple{Vector{Int}}))
+    @test topped.contents.type == Vector{holder{Int}}
+    @test topped.written == [holder{Float64}, holder{UInt8}]
+    @test !topped.escapes
+    code = first(only(code_typed(ElementCases.topped, Tuple{Vector{Int}}; optimize = false)))
+    uses = Corset.Elements.use_index(code)
+    built_at = only(built(ElementCases.topped, Tuple{Vector{Int}})).index
+    own = Corset.Elements.fills(code, Core.Compiler.VarState[], built_at, uses)
+    @test length(own) == 1
+    @test isempty(Corset.Elements.fills(code, Core.Compiler.VarState[], only(own), uses))
+end
+
 @testset "aliased or captured containers escape" begin
     @test all(found -> found.escapes, built(ElementCases.reassigned, Tuple{Bool}))
     @test only(built(ElementCases.captured, Tuple{Vector{Int}})).escapes
+    # Second variable for same container: its uses stay unseen.
+    renamed = only(built(ElementCases.renamed, Tuple{Int}))
+    @test renamed.escapes
+    @test renamed.written == [Any]
+    # Variable that code tests with `@isdefined` enters statement that is no plain read.
+    guarded = only(built(ElementCases.guarded, Tuple{Bool}))
+    @test guarded.escapes
+    @test guarded.written == [Any]
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
@@ -322,6 +379,22 @@ end
     @test kept.written == [Any]
     @test kept.escapes
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
+    # Abstract target passes narrowed type on to caller.
+    widened = only(built(ElementCases.widened, Tuple{Int}))
+    @test widened.converted == [AbstractVector]
+    @test widened.escapes
+    # Asserted conversion result only leaves through return; result that other call takes can alias container after fix.
+    asserted = only(built(ElementCases.asserted, Tuple{Int}))
+    @test asserted.converted == [Vector{Int}]
+    @test isempty(asserted.written)
+    @test !asserted.escapes
+    measured = only(built(ElementCases.measured, Tuple{Int}))
+    @test measured.written == [Any]
+    @test measured.escapes
+    # Test that code writes is read, not conversion.
+    checked = only(built(ElementCases.checked, Tuple{Int}))
+    @test isempty(checked.converted)
+    @test !checked.escapes
 end
 
 @testset "conversion that package overloads on narrowed type gives overloaded contents" begin
