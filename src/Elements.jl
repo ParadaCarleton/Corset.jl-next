@@ -2,15 +2,17 @@
 `inference` stage scan for containers built with element type that is not concrete (`types.md`, Element types from
 values; `abstract-element` fix).
 
-Construction: typed literal (`T[a, b]`, `getindex(T, a, b)`), typed comprehension (`collect(T, generator)`), and
-constructor of `HELD` container type with written element type (`Dict{K, V}(pairs)`, `Vector{T}()`). Scan records
+Construction: typed literal (`T[a, b]`, `getindex(T, a, b)`), typed comprehension, and constructor of `HELD` container
+type with written element type (`Dict{K, V}(pairs)`, `Vector{T}()`). Comprehension with filter lowers to
+`collect(T, generator)`; comprehension without one lowers to `Base._array_for(T, itr, size)` and loop that stores each
+value (`fills`). Scan records
 values each one holds when built (`Contents`), types that later writes of unit store into it, and whether it escapes.
 """
 module Elements
 
 using ..Facts: Facts, Contents
 using Moshi.Data: isa_variant
-using ..Widening: statement_call, code_argextype, argument_type, statement_type, call_result!, reads!, MATCHES
+using ..Widening: statement_call, code_argextype, argument_type, statement_type, call_result!, reads!, temporary, MATCHES
 
 const CC = Core.Compiler
 
@@ -18,7 +20,7 @@ const CC = Core.Compiler
 const WRITERS = Base.IdSet{Any}([push!, pushfirst!, append!, prepend!, insert!, setindex!])
 
 """Calls that only read container at their arguments: container stays tracked."""
-const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing])
+const READERS = Base.IdSet{Any}([iterate, length, isempty, getindex, haskey, first, last, size, axes, eachindex, firstindex, lastindex, isassigned, ===, !==, isnothing, isa, LinearIndices])
 
 """
 Construction at statement `index`: container type it declares, values when built, types that later writes store, and
@@ -39,11 +41,13 @@ function constructions!(edges::AbstractVector{Any}, code::Core.CodeInfo, paramet
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
-        construction = contents!(edges, call, code, parameters, index, chosen)
+        isnothing(uses) && constant(call.args[1], code, parameters) === Base._array_for && (uses = use_index(code))
+        own = isnothing(uses) ? Int[] : fills(code, parameters, index, uses)
+        construction = contents!(edges, call, code, parameters, index, chosen, own)
         isnothing(construction) && continue
         isnothing(uses) && (uses = use_index(code))
         narrowed = isa_variant(construction.contents, Contents.Untyped) ? construction.contents.type : nothing
-        (; written, converted, escapes, overloaded) = writes!(edges, code, parameters, index, uses, narrowed)
+        (; written, converted, escapes, overloaded) = writes!(edges, code, parameters, index, uses, narrowed, own)
         # Use that reaches package method at narrowed type would change behavior after fix.
         contents = overloaded ? Contents.Overloaded() : construction.contents
         push!(found, (index = index, declared = construction.declared, contents = contents, written = written, converted = converted, escapes = escapes))
@@ -70,7 +74,7 @@ function untyped_constructor(callee::DataType, held::Integer)::Type
 end
 
 """Inferred result of `callee` on argument types `arguments`. Add lookup and method dependencies to `edges`."""
-function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), arguments::AbstractVector{Type})::Type
+function returned!(edges::AbstractVector{Any}, @nospecialize(callee::Any), arguments::AbstractVector{<:Type})::Type
     types = Any[Core.Typeof(callee); arguments]
     push!(edges, Tuple{types...})
     return call_result!(edges, types)
@@ -85,7 +89,8 @@ function base_methods!(edges::AbstractVector{Any}, @nospecialize(signature::Type
     # Method added later for these types changes answer: lookup edge invalidates cached facts.
     push!(edges, signature)
     matches = Base._methods_by_ftype(signature, MATCHES, Base.get_world_counter())
-    matches isa Vector && !isempty(matches) || return false
+    matches isa Vector || return false
+    isempty(matches) && return false
     return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
 end
 
@@ -93,7 +98,7 @@ end
 Values of construction without element type: call of `callee` on argument `types`. `Overloaded` when package method
 can take call, since its result need not match inferred container. Add dependencies to `edges`.
 """
-function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{Type})::Contents.Type
+function untyped!(edges::AbstractVector{Any}, @nospecialize(callee::Any), types::AbstractVector{<:Type})::Contents.Type
     arguments = Any[Core.Typeof(callee); types]
     base_methods!(edges, Tuple{arguments...}) || return Contents.Overloaded()
     return Contents.Untyped(call_result!(edges, arguments))
@@ -105,10 +110,17 @@ Return `nothing` for call that builds no container, or one with `settled` elemen
 Infer construction without element type for `Untyped`, and add its dependencies to `edges`. In `chosen` unit, other
 callers can give literal values of other types, so literal of several values counts as `Promoting`.
 """
-function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, chosen::Bool)::Union{Nothing, Declared}
+function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, chosen::Bool, own::AbstractVector{<:Integer} = Int[])::Union{Nothing, Declared}
     argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee = constant(call.args[1], code, parameters)
-    element = length(call.args) >= 2 && callee in (getindex, collect) ? vague_type(call.args[2], code, parameters) : nothing
+    element = length(call.args) >= 2 && callee in (getindex, collect, Base._array_for) ? vague_type(call.args[2], code, parameters) : nothing
+    if callee === Base._array_for && !isnothing(element)
+        base_dispatch!(edges, call, code, parameters) || return nothing
+        declared = statement_type(code, index)
+        declared isa DataType || return nothing
+        declared <: Array{element} || return nothing
+        return (declared = declared, contents = filled(code, parameters, declared, own))
+    end
     if callee === getindex && !isnothing(element)
         base_dispatch!(edges, call, code, parameters) || return nothing
         values = Type[argument(position) for position in 3:length(call.args)]
@@ -120,7 +132,8 @@ function contents!(edges::AbstractVector{Any}, call::Expr, code::Core.CodeInfo, 
     if callee === collect && !isnothing(element) && length(call.args) == 3
         base_dispatch!(edges, call, code, parameters) || return nothing
         declared = statement_type(code, index)
-        declared isa DataType && declared <: Array{element} || return nothing
+        declared isa DataType || return nothing
+        declared <: Array{element} || return nothing
         return (declared = declared, contents = untyped!(edges, collect, Type[argument(3)]))
     end
     callee isa DataType || return nothing
@@ -168,12 +181,51 @@ function use_index(code::Core.CodeInfo)::UseIndex
     return UseIndex(value_users, slot_users, assignments)
 end
 
+"""
+Statements that store values of comprehension without filter into its array, built at statement `index` by
+`Base._array_for(T, itr, size)`. Lowering writes two stores after test `size isa Base.SizeUnknown`: `push!(array, value)`
+for iterator of unknown size, else `setindex!(array, value, counter)`. Inference marks one of them unreachable.
+Store counts when conditional jump on that test sits right before `push!`, or jumps to read of counter that
+`setindex!` takes next. Other statement that writes into array is write of unit, as after `T[...]` bound to variable.
+"""
+function fills(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex)::Vector{Int}
+    call = statement_call(code.code[index])
+    (!isnothing(call) && length(call.args) == 4 && constant(call.args[1], code, parameters) === Base._array_for) || return Int[]
+    array, found = Core.SSAValue(index), Int[]
+    for position in uses.value_users[index]
+        store = statement_call(code.code[position])
+        (!isnothing(store) && length(store.args) >= 3 && store.args[2] == array) || continue
+        callee = constant(store.args[1], code, parameters)
+        # `setindex!` follows read of counter; jump to that read comes from test.
+        jump = callee === setindex! ? findfirst(statement -> statement isa Core.GotoIfNot && statement.dest == position - 1, code.code) : position - 1
+        (callee in (setindex!, push!) && !isnothing(jump)) || continue
+        guard = code.code[jump]
+        guard isa Core.GotoIfNot && guard.cond isa Core.SSAValue || continue
+        test = statement_call(code.code[guard.cond.id])
+        (!isnothing(test) && length(test.args) == 3 && constant(test.args[1], code, parameters) === isa && test.args[2] == call.args[4]) || continue
+        push!(found, position)
+    end
+    return found
+end
+
+"""
+Values of comprehension without filter, from stores `own` into its array of type `declared` (`fills`).
+`Untyped` when each store gives one concrete type: comprehension without element type collects array of that type.
+Else `Promoting`: without element type, array takes type that values at run time join to.
+"""
+function filled(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, declared::DataType, own::AbstractVector{<:Integer})::Contents.Type
+    values = Type[argument_type(code, statement_call(code.code[position]).args[3], parameters) for position in own]
+    (!isempty(values) && allequal(values) && isconcretetype(first(values))) || return Contents.Promoting()
+    return Contents.Untyped(Array{first(values), ndims(declared)})
+end
+
 """Element type inference proves for iterable `type`. Add lookup dependencies to `edges`."""
 function iterable_element!(edges::AbstractVector{Any}, @nospecialize(type::Type))::Type
     type_argument = Type[Type{type}]
     returned!(edges, Base.IteratorEltype, type_argument) === Base.HasEltype || return Any
     result = returned!(edges, eltype, type_argument)
-    result isa DataType && Base.isType(result) || return Any
+    result isa DataType || return Any
+    Base.isType(result) || return Any
     element = only(result.parameters)
     return element isa Type ? element : Any
 end
@@ -233,39 +285,66 @@ escapes: its result keeps narrowed type.
 Used result of writer can alias container. Record unknown write until scan can follow that result.
 Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
 Otherwise mark construction `overloaded`.
+Statements `own` store values of comprehension as it builds container (`fills`): they are no writes of unit.
+Variable that statement of its own binds to construction once (`out = T[f(x) for x in xs]`) holds container as
+variable of `out = T[]` does. Result annotation `f(x)::T` keeps container in lowering temporary, tests
+`temporary isa T`, and converts only when test
+fails. Inference removes conversion that never runs, so test counts as conversion to `T`. Return of that temporary
+then escapes as conversion does: only when `T` is not concrete.
 """
-function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type})::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
+function writes!(edges::AbstractVector{Any}, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, index::Integer, uses::UseIndex, narrowed::Union{Nothing, Type}, own::AbstractVector{<:Integer} = Int[])::@NamedTuple{written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool}
     written, converted = Type[], Type[]
     held = Set{Union{Core.SSAValue, Core.SlotNumber}}([Core.SSAValue(index)])
     users = Set{Int}(uses.value_users[index])
-    statement = code.code[index]
-    if statement isa Expr && statement.head === :(=)
-        slot = statement.args[1]
-        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = Type[Any], converted = converted, escapes = true, overloaded = false)
+    # Reads of lowering temporary that holds container before its declared conversion.
+    kept = Set{Core.SSAValue}()
+    function follow!(slot::Core.SlotNumber, reads::AbstractSet)::Nothing
         push!(held, slot)
         for position in uses.slot_users[slot.id]
             if code.code[position] === slot
                 push!(held, Core.SSAValue(position))
+                push!(reads, Core.SSAValue(position))
                 union!(users, uses.value_users[position])
             else
                 push!(users, position)
             end
         end
+        return nothing
+    end
+    statement = code.code[index]
+    if statement isa Expr && statement.head === :(=)
+        slot = statement.args[1]
+        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) || return (written = Type[Any], converted = converted, escapes = true, overloaded = false)
+        follow!(slot, Set{Core.SSAValue}())
     end
     tracked(@nospecialize(operand::Any))::Bool = operand isa Union{Core.SlotNumber, Core.SSAValue} && operand in held
-    escapes, overloaded = false, false
+    # Lowering can bind value of construction in statement of its own: variable of comprehension, annotation temporary.
     for position in sort!(collect(users))
-        position == index && continue
+        alias = code.code[position]
+        (Meta.isexpr(alias, :(=)) && alias.args[2] == Core.SSAValue(index) && alias.args[1] isa Core.SlotNumber && uses.assignments[alias.args[1].id] == 1) || continue
+        delete!(users, position)
+        follow!(alias.args[1], temporary(code, alias.args[1]) ? kept : Set{Core.SSAValue}())
+    end
+    escapes, overloaded, annotated = false, false, false
+    for position in sort!(collect(users))
+        (position == index || position in own) && continue
         statement = code.code[position]
         call = statement_call(statement)
         if isnothing(call)
+            # Annotation test already decided escape of value that leaves through declared conversion.
+            statement isa Core.ReturnNode && annotated && statement.val in kept && continue
             escapes = true
             # Alias slot or field store can take writes this scan does not see.
             statement isa Core.ReturnNode || push!(written, Any)
             continue
         end
         callee = constant(call.args[1], code, parameters)
-        if callee === convert && length(call.args) == 3 && tracked(call.args[3]) && !tracked(call.args[2])
+        if callee === isa && length(call.args) == 3 && call.args[2] in kept
+            target = constant(call.args[3], code, parameters)
+            push!(converted, target isa Type ? target : Any)
+            (target isa Type && isconcretetype(target)) || (escapes = true)
+            annotated = true
+        elseif callee === convert && length(call.args) == 3 && tracked(call.args[3]) && !tracked(call.args[2])
             target = constant(call.args[2], code, parameters)
             push!(converted, target isa Type ? target : Any)
             # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
