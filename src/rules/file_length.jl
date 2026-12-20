@@ -2,7 +2,7 @@
 `file-length` (F77): file too long.
 
 ## Description
-Reports file longer than 1200 lines, at first line past limit.
+Reports file longer than 1500 lines, at first line past limit.
 
 ## Rationale
 Long file holds several topics. Reader cannot find code by file name, and reviews touch unrelated code.
@@ -14,7 +14,7 @@ Long file holds several topics. Reader cannot find code by file name, and review
 Split file by topic: `setup.jl`, `iterate.jl`, `output.jl`.
 
 ## Limitations
-Limit is fixed at 1200 lines until rule options exist.
+Limit is fixed at 1500 lines until rule options exist.
 """
 module FileLength
 
@@ -22,7 +22,7 @@ using ...Facts
 
 const NAME = Symbol("file-length")
 """Most lines one file may have before `file-length` reports it."""
-const MAX_LINES = 1200
+const MAX_LINES = 1500
 
 """Byte offset where line `line` of `text` starts; `nothing` when file is shorter."""
 function line_start(text::String, line::Integer)::Union{Nothing, Int}
