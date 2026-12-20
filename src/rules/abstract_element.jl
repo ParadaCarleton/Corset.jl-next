@@ -211,7 +211,9 @@ would copy it back.
 """
 function fits(untyped::Type, fact::ElementValues)::Bool
     declared = fact.declared
-    (untyped isa DataType && declared isa DataType && untyped.name === declared.name) || return false
+    untyped isa DataType || return false
+    declared isa DataType || return false
+    untyped.name === declared.name || return false
     held = Facts.HELD[declared.name]
     all(position -> Facts.settled(untyped.parameters[position]) && untyped.parameters[position] <: declared.parameters[position], 1:held) || return false
     untyped.parameters[(held + 1):end] == declared.parameters[(held + 1):end] || return false
