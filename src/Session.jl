@@ -49,6 +49,8 @@ start record of inference in flight reads as crash.
 journal_lock(path::String)::String = joinpath(get_scratch!(Base.moduleroot(@__MODULE__), "session-locks"), "$(path_key(path)).lock")
 
 @static if Sys.iswindows()
+    # Tests run on Linux only, so no run reaches this branch: markers keep it out of line coverage count.
+    # COV_EXCL_START
     """Whether this process now holds exclusive lock on file of `io`; false when other handle holds it (`LockFileEx`)."""
     function try_lock(io::IOStream)::Bool
         # OVERLAPPED of 64-bit Windows: 32 bytes; zero offset locks from file start.
@@ -60,6 +62,7 @@ journal_lock(path::String)::String = joinpath(get_scratch!(Base.moduleroot(@__MO
         Libc.GetLastError() == 33 || Base.windowserror(:LockFileEx, true)
         return false
     end
+    # COV_EXCL_STOP
 else
     """Whether this process now holds exclusive lock on file of `io`; false when other open file holds it (`flock`)."""
     function try_lock(io::IOStream)::Bool
