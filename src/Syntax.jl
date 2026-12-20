@@ -118,13 +118,15 @@ end
 
 """Bytes of only code inside `parens` node `green` at byte `offset`, through nested parentheses; `nothing` for other contents."""
 function content(text::String, green::JS.GreenNode, offset::Integer)::Union{Nothing, UnitRange{Int}}
-    parts = Tuple{JS.GreenNode, Int}[]
-    for part in JS.children(green)
-        JS.is_trivia(part) || push!(parts, (part, offset))
-        offset += JS.span(part)
+    part, start = nothing, offset
+    for child in JS.children(green)
+        if !JS.is_trivia(child)
+            isnothing(part) || return nothing
+            part, start = child, offset
+        end
+        offset += JS.span(child)
     end
-    length(parts) == 1 || return nothing
-    part, start = only(parts)
+    isnothing(part) && return nothing
     return JS.kind(part) == JS.K"parens" ? content(text, part, start) : trimmed(text, start:(start + JS.span(part) - 1))
 end
 

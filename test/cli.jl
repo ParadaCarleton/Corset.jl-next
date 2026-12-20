@@ -25,6 +25,8 @@ const SARIF_SCHEMA = JSONSchema.Schema(JSON.parsefile(joinpath(@__DIR__, "fixtur
     # `--kind` gives kind that config lacks, and beats config: script preset turns performance group off.
     @test occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"))[3]) && !occursin("needs kind", corset("check", joinpath(@__DIR__, "config", "missing-kind"), "--kind", "library")[3])
     @test occursin("corset: 2 errors, 0 warnings", corset("check", LIBRARY, "--kind", "script")[2]) && first(corset("check", LIBRARY, "--kind", "binary")) == 2
+    # Fixture findings read syntax alone, so `--syntax-only` keeps them; only `check` takes it.
+    @test corset("check", LIBRARY, "--syntax-only")[1:2] == corset("check", LIBRARY)[1:2] && first(corset("fix", LIBRARY, "--syntax-only")) == 2
     @test first(redirect_stdout(() -> corset("--help"), devnull)) == 0
     @test redirect_stdout(() -> Corset.main(["explain", "baseline"]), devnull) == 0
 end
@@ -120,6 +122,11 @@ end
         @test occursin("applied 1 edits", err) && code == 1
         @test startswith(read(joinpath(directory, "a.jl"), String), "(f(x::T)::T) where T = x\n")
         @test occursin("wrote 1 findings", corset("baseline", directory, "-A", "one-letter")[3])
+        # Baseline keeps entries of rules run leaves unchecked: effects engine is off, so it retires no `hidden-input`.
+        open(io -> write(io, "\n[[finding]]\ncount = 1\ndefinition = \"\"\nfile = \"a.jl\"\nrule = \"hidden-input\"\nsnippet = \"kept\"\n"), joinpath(directory, "corset-baseline.toml"), "a")
+        kept = corset("baseline", directory, "-A", "one-letter", "-D", "hidden-input")[3]
+        @test occursin("effects engine is off, so `hidden-input` report nothing", kept) && occursin("wrote 2 findings", kept)
+        @test occursin("snippet = \"kept\"", read(joinpath(directory, "corset-baseline.toml"), String))
         @test first(corset("check", directory, "-A", "one-letter")) == 0
         write(joinpath(directory, "a.jl"), "x = 1\n")
         stale = corset("check", directory, "--format", "sarif", "-A", "one-letter")
@@ -309,11 +316,11 @@ end
 
 @testset "timings lines" begin
     # Sub-second stage keeps milliseconds, so fast lookups stay apart; allocation keeps tenths of mebibyte.
-    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 6.8, 21.84, 5 * 2^30)]
+    timings = [Corset.Timings.Timing("cache lookup", 0.0123, 0.0456, 0.0, 0.0004, 123_456), Corset.Timings.Timing("method store update", 275.81, 1200.5, 6.8, 21.84, 5 * 2^30)]
     printed = sprint(io -> foreach(timing -> Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing), timings))
     lines = [
-        "corset: stage cache lookup             0.012 s wall     0.000 s compile     0.000 s gc       0.1 MiB alloc",
-        "corset: stage method store update    275.810 s wall     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
+        "corset: stage cache lookup             0.012 s wall     0.046 s tasks     0.000 s compile     0.000 s gc       0.1 MiB alloc",
+        "corset: stage method store update    275.810 s wall  1200.500 s tasks     6.800 s compile    21.840 s gc    5120.0 MiB alloc",
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
@@ -327,6 +334,29 @@ end
     started = (Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum"); split(String(take!(io)), '\n'; keepempty = false))
     @test first(started) == "corset: stage sum started" && timing_rows(join(started, '\n')) == ["sum"]
     @test Corset.Timings.stage(() -> 7, nothing, "sum") == 7
+    # Stage counts running time of its task and of tasks it starts: stages run on task spawned with metrics on.
+    spin() = (start = time(); while time() - start < 0.2 end)
+    sink = Corset.Timings.Sink(io, true)
+    Base.Experimental.task_metrics(true)
+    measured = Threads.@spawn Corset.Timings.timed(() -> Corset.Timings.timed(() -> waitall([Corset.Timings.spawn(spin) for _ in 1:2]), sink, "inner"), sink, "outer")
+    Base.Experimental.task_metrics(false)
+    wait(measured)
+    rows = [match(r"stage (\w+) +[\d.]+ s wall +([\d.]+) s tasks", line) for line in split(String(take!(io)), '\n'; keepempty = false)]
+    held = Dict(row[1] => parse(Float64, row[2]) for row in rows)
+    @test held["inner"] >= 0.35
+    @test held["outer"] >= held["inner"]
+    # Task spawned while metrics are off has no running time, also in Julia started with `--task-metrics=yes`: metrics
+    # switch counts calls, so one `false` turns them off.
+    Base.Experimental.task_metrics(false)
+    unmeasured = Threads.@spawn (value = Corset.Timings.timed(() -> 7, sink, "unmeasured"), note = Corset.Timings.metrics_note(current_task()))
+    Base.Experimental.task_metrics(true)
+    spawned = fetch(unmeasured)
+    @test spawned.value == 7
+    @test occursin(r"stage unmeasured +[\d.]+ s wall +- s tasks", String(take!(io)))
+    @test occursin("--task-metrics=yes", something(spawned.note))
+    @test isnothing(Corset.Timings.metrics_note(measured))
+    # Stage exception reaches caller as is.
+    @test_throws ArgumentError Corset.Timings.timed(() -> throw(ArgumentError("stage failed")), sink, "failing")
 end
 
 @testset "external stage" begin
@@ -338,16 +368,21 @@ end
         # `--timings` adds stage times to stderr and keeps report.
         timed_code, timed_out, timed_err = corset("check", package, "--timings")
         @test (timed_code, timed_out) == (code, out)
-        @test timing_rows(timed_err) == ["discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules"]
+        @test timing_rows(timed_err) == ["discovery", "package load", "inference", "external", "rules"]
+        # `--effects` runs effects engine and lifecycle stage; it and `--no-effects` together are usage error.
+        @test timing_rows(corset("check", package, "--timings", "--effects")[3]) == ["discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules"]
+        @test first(corset("check", package, "--effects", "--no-effects")) == 2
         @test occursin("warning[internal-access]: `Base.unwrap_unionall` is internal to `Base`\n --> src/Ambiguous.jl:5:25", out)
         # Access in file outside checked path drops.
         @test !occursin("internal-access", corset("check", joinpath(package, "src", "side.jl"))[2])
         # External checks run only when some `external` rule is enabled.
-        external(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing)).external
-        @test length(external(Corset.Config.Flags()).ambiguities) == 1
+        analyzed(flags::Corset.Config.Flags) = first(Corset.Engine.analyze(Corset.Engine.inputs(package, flags)..., nothing, nothing, nothing))
+        external_ran(flags::Corset.Config.Flags)::Bool = Corset.Facts.built(analyzed(flags), Corset.Facts.Stage.external)
+        @test length(analyzed(Corset.Config.Flags()).external.ambiguities) == 1
         allowed = [string(entry.name) => Corset.Config.Level.allow for entry in Corset.Rules.REGISTRY if entry.stage == Corset.Facts.Stage.external]
-        @test length(allowed) > 1 && isnothing(external(Corset.Config.Flags(; levels = allowed)))
-        @test !isnothing(external(Corset.Config.Flags(; levels = allowed[2:end])))
+        @test length(allowed) > 1
+        @test !external_ran(Corset.Config.Flags(; levels = allowed))
+        @test external_ran(Corset.Config.Flags(; levels = allowed[2:end]))
         # Path through symlink finds same method sites.
         mktempdir(@__DIR__; prefix = ".jl_") do directory
             link = joinpath(directory, "link")
@@ -463,7 +498,7 @@ end
         environment = joinpath(root, "env", "Project.toml")
         mkpath(dirname(environment))
         write(environment, "")
-        @test isnothing(Discovery.test_loads(environment, uuid, Base.PkgId[]))
+        @test Discovery.test_loads(environment, uuid, Base.PkgId[]) == Corset.Facts.TestLoads.Unresolved()
         shared, other = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
         manifest = """
         manifest_format = "2.0"
@@ -492,9 +527,23 @@ end
         """
         write(joinpath(root, "env", "Manifest.toml"), manifest)
         loads = Discovery.test_loads(environment, uuid, [Base.PkgId(remote, "Remote"), Base.PkgId(Base.UUID(rand(UInt128)), "Ghost")])
-        @test [id.name for id in loads] == ["Helper", "Remote", "Shared", "Targets"] && Base.PkgId(shared, "Shared") in loads
-        @test isnothing(Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]))
-        @test [id.name for id in Discovery.project_facts(root; environment).test_loads] == ["Helper", "Mono", "Remote", "Shared", "Targets"]
+        resolved_loads(packages::Pair{<:AbstractString, Base.UUID}...)::Corset.Facts.TestLoads.Type =
+            Corset.Facts.TestLoads.Resolved([Base.PkgId(id, name) for (name, id) in packages])
+        expected_loads = resolved_loads("Helper" => helper, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        @test loads == expected_loads
+        @test hash(loads) == hash(expected_loads)
+        @test Discovery.test_loads(environment, Base.UUID(rand(UInt128)), Base.PkgId[]) == Corset.Facts.TestLoads.Unresolved()
+        @test Discovery.project_facts(root; environment).test_loads == resolved_loads("Helper" => helper, "Mono" => mono, "Remote" => remote, "Shared" => shared, "Targets" => uuid)
+        # Extension trigger arrives through a test dependency in the resolved environment.
+        write(joinpath(root, "Project.toml"), replace(project, "\n[extras]" => "\nShared = \"$shared\"\n\n[extensions]\nSharedExt = \"Shared\"\n\n[extras]"))
+        write(joinpath(mkpath(joinpath(root, "ext")), "SharedExt.jl"), "module SharedExt\nend\n")
+        function extension_findings(environment::Union{Nothing, String})::Vector{Corset.Facts.Finding}
+            sources = Discovery.discover(root; environment)
+            facts = Corset.Facts.FactSet(sources.files, sources.entries, Corset.Facts.Ban[], sources.project, nothing, nothing, nothing, nothing, nothing)
+            return Corset.Engine.run_rules(facts, [Corset.Rules.entry(Symbol("untested-extension"))])
+        end
+        @test only(extension_findings(nothing)).kind == :untested_extension
+        @test isempty(extension_findings(environment))
     end
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c 'exit 3'`))) == 3
     @test Corset.CLI.exit_code(run(ignorestatus(`sh -c "kill -KILL \$\$"`))) == 101
@@ -505,6 +554,19 @@ end
     options = "print(Base.JLOptions().code_coverage, Base.JLOptions().malloc_log)"
     @test read(`$tracked --startup-file=no -e $options`, String) == "11"
     @test read(`$(Corset.Launch.untracked(tracked)) --startup-file=no -e $options`, String) == "00"
+    # Relaunched process keeps heap size hint of running process; zero hint adds no flag.
+    hint = "print(Base.JLOptions().heap_size_hint)"
+    @test read(`$(Corset.Launch.hinted(Base.julia_cmd(), UInt64(6) << 30)) --startup-file=no -e $hint`, String) == string(UInt64(6) << 30)
+    @test Corset.Launch.hinted(Base.julia_cmd(), UInt64(0)) == Base.julia_cmd()
+    # Relaunched process caps malloc arenas, unless user set cap.
+    arenas = `$(Base.julia_cmd()) --startup-file=no -e 'print(ENV["MALLOC_ARENA_MAX"])'`
+    @test read(Corset.Launch.capped(arenas, Dict{String, String}()), String) == "2"
+    @test Corset.Launch.capped(arenas, Dict("MALLOC_ARENA_MAX" => "8")) == arenas
+    # Precompile workers get hint as worker flags; no hint gives default config.
+    ids = [Base.PkgId(Corset)]
+    @test occursin("configs = `--heap-size-hint=$(UInt64(6) << 30)` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(6) << 30))
+    @test occursin("configs = `` => Base.CacheFlags()", Corset.Launch.precompile_script(ids, UInt64(0)))
+    @test Meta.parse(Corset.Launch.precompile_script(ids, UInt64(6) << 30)) isa Expr
     # Relaunched process runs on thread counts user set, else on all cores.
     counts = "print(Threads.nthreads(:default), ',', Threads.nthreads(:interactive))"
     @test read(`$(Corset.Launch.threaded(Base.julia_cmd(), (3, 1))) --startup-file=no -e $counts`, String) == "3,1"
@@ -558,7 +620,7 @@ end
         version = "0.0.1"
         """
         write(joinpath(root, "Manifest.toml"), manifest)
-        project = Corset.Facts.ProjectFacts("Moved", nothing, root, "", Base.PkgId[], Corset.Facts.Extension[], Corset.Facts.TestDeps.none, Base.PkgId[], nothing)
+        project = Corset.Facts.ProjectFacts("Moved", nothing, root, "", Base.PkgId[], Corset.Facts.Extension[], Corset.Facts.TestDeps.none, Base.PkgId[], Corset.Facts.TestLoads.Unresolved())
         spots = Package.moved_versions(project)
         header = first(findfirst("[[deps.JSON]]", manifest))
         @test [(spot.cause, spot.span.first_byte, spot.span.last_byte) for spot in spots] == [("loaded version differs from Manifest", 1, 1), ("loaded version differs from Manifest", header, header + 12)]
@@ -612,7 +674,7 @@ end
                 fresh = launched("check", root, "-A", "annotation", "--timings", "--no-cache")
                 @test fresh[1:2] == (code, out)
                 # Crash journal of relaunched process serves as method store; run without cache fills none.
-                @test timing_rows(fresh[3]) == ["environment", "package images", "load Corset", "discovery", "package load", "inference", EFFECTS_ROWS..., "lifecycle", "external", "rules", "analysis process"]
+                @test timing_rows(fresh[3]) == ["environment", "package images", "load Corset", "discovery", "package load", "inference", "external", "rules", "analysis process"]
                 # Copy elsewhere reuses environment and analysis of `root`: key names root by anchor, and skips Corset
                 # root, which holds `root`.
                 mktempdir() do elsewhere
@@ -636,6 +698,56 @@ end
                 @test !built("Relaunched")
                 Corset.Launch.build_images(env, target, IOBuffer())
                 @test built("Relaunched")
+                # `Pkg.gc` keeps packages of logged Manifest only: build logs final path, and lost package rebuilds environment.
+                cached = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
+                manifest = joinpath(cached, "Manifest.toml")
+                @test occursin("\"$manifest\"", read(joinpath(first(DEPOT_PATH), "logs", "manifest_usage.toml"), String))
+                @test isnothing(Corset.Launch.missing_package(cached))
+                gone = "\n[[deps.Gone]]\ngit-tree-sha1 = \"$("0"^40)\"\nuuid = \"$(Base.UUID(rand(UInt128)))\"\nversion = \"1.0.0\"\n"
+                open(io -> write(io, gone), manifest, "a")
+                @test Corset.Launch.missing_package(cached) == "Gone"
+                # Older Pkg installed under four-character slug; Pkg still loads from there.
+                mktempdir() do depot
+                    entry = only(Corset.Launch.manifest_deps(joinpath(cached, "Project.toml"))["Gone"])
+                    mkpath(joinpath(depot, "packages", "Gone", Base.version_slug(Base.UUID(entry["uuid"]), Base.SHA1("0"^40), 4)))
+                    pushfirst!(DEPOT_PATH, depot)
+                    try
+                        @test isnothing(Corset.Launch.missing_package(cached))
+                    finally
+                        popfirst!(DEPOT_PATH)
+                    end
+                end
+                # Reader holds lock: rebuild in other run cannot remove files mid-copy.
+                held = Ref(false)
+                rebuilt = IOBuffer()
+                # Build evicts environment unused for `ENVIRONMENT_DAYS`, except one other run holds.
+                old, busy = (mkpath(joinpath(dirname(cached), name)) for name in ("0"^16, "1"^16))
+                aged = round(Int, time()) - (Corset.Launch.ENVIRONMENT_DAYS + 1) * 24 * 60 * 60
+                # `recent` has old directory but new stamp: recent use keeps it.
+                recent = mkpath(joinpath(dirname(cached), "2"^16))
+                touch(joinpath(recent, Corset.Launch.USED))
+                foreach(dir -> run(`touch -d @$aged $dir`), (old, busy, recent))
+                Corset.Launch.locked("$busy.pid") do
+                    @test Corset.Launch.environment(env -> (held[] = isfile("$env.pid")), target, rebuilt) == cached
+                end
+                @test held[]
+                @test !isdir(old)
+                @test isdir(busy)
+                @test isdir(recent)
+                @test isfile(joinpath(cached, Corset.Launch.USED))
+                rm(busy)
+                rm(recent; recursive = true)
+                @test isnothing(Corset.Launch.missing_package(cached))
+                @test occursin("corset: environment for Relaunched lost package Gone to `Pkg.gc`", String(take!(rebuilt)))
+                # Failed build process throws with exit code; error text holds no child environment.
+                mktempdir(@__DIR__; prefix = ".jl_") do broken
+                    write(joinpath(broken, "Project.toml"), "name = = broken\n")
+                    output = IOBuffer()
+                    failure = @test_throws ErrorException Corset.Launch.build_images(broken, target, output)
+                    @test occursin("exit code 1", sprint(showerror, failure.value))
+                    @test !occursin("JULIA_LOAD_PATH", sprint(showerror, failure.value))
+                    @test occursin("ERROR", String(take!(output)))
+                end
             end
             # Report file holds report alone: text that package prints as it loads goes to standard output.
             mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -683,18 +795,20 @@ end
                 # Stale lock of dead run clears at once, well before waiting attempt checks staleness.
                 # Age between stale age and 5 times it: dead pid alone makes lock stale.
                 target = something(Corset.Engine.load_target(root, Corset.Config.Flags()))
-                env = Corset.Launch.environment(target, IOBuffer())
+                # `--syntax-only` run loads no package, though `annotation` fixes read inference.
+                @test isnothing(Corset.Engine.load_target(root, Corset.Config.Flags(; syntax_only = true)))
+                env = Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 write("$env.pid", "$(typemax(Int32)) $(gethostname())")
                 run(`touch -d @$(round(Int, time()) - 2 * Corset.Launch.LOCK_STALE_SECONDS) $env.pid`)
                 @test_logs (:warn, r"stale pidfile") begin
-                    waiting = @async Corset.Launch.environment(target, IOBuffer())
+                    waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                     @test timedwait(() -> istaskdone(waiting), Corset.Launch.LOCK_STALE_SECONDS / 3) === :ok && fetch(waiting) == env && !isfile("$env.pid")
                 end
                 # Lock of live run holds until its holder releases it.
                 release = Channel{Nothing}(1)
                 holder = @async Corset.Launch.locked(() -> take!(release), "$env.pid")
                 @test timedwait(() -> isfile("$env.pid"), 10) === :ok
-                waiting = @async Corset.Launch.environment(target, IOBuffer())
+                waiting = @async Corset.Launch.environment(Returns(nothing), target, IOBuffer())
                 sleep(1)
                 @test !istaskdone(waiting)
                 put!(release, nothing)

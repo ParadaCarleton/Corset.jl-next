@@ -107,23 +107,29 @@ end
 """
 Summary of instance of `method` from `flow` at fixpoint, with callee summaries from `callees`: caller-visible accesses,
 stores of exported objects, result, release balance (`balance!`) and default RNG facts (`seed_facts!`, library draw
-`site` from `draw_site!`). `seed!` with seed it takes (`reseeds`) reseeds, and draws nothing first.
+`site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
+reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, site::Union{Nothing, LineNumberNode})::Summary
+function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
-    rng = DefaultRng(seeds, draws, site)
+    rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)
     exported = escaping(flow)
     shown(origin::Origin.Type)::Bool = !fresh_origin(origin) || origin in exported
-    edges = Dict((node_of(holder), step) => nodes_of(targets) for (holder, slots) in flow.heap if shown(holder) for (step, targets) in slots if !isempty(targets))
+    # Loop: nested generator infers `Dict{Any, Any}`, whose conversion to `Edges` stores through `convert(::Type{<:Tuple}, ::Any)`.
+    edges = Edges()
+    for (holder, slots) in flow.heap, (step, targets) in slots
+        shown(holder) && !isempty(targets) && (edges[(node_of(holder), step)] = nodes_of(targets))
+    end
     backing = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.backing if shown(holder) && !isempty(targets))
     spread = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.spread if shown(holder) && !isempty(targets))
     bound = Dict(binding => nodes_of(targets) for (binding, targets) in flow.bound if !isempty(targets))
     # Records hold no fresh object (`deferred`), so they add no escaping object.
-    callbacks = Set{Callback}((variant = variant, parameters = map(nodes_of, arguments)) for records in values(flow.callbacks) for (variant, arguments) in records)
+    callbacks = Set{Callback}((variant = record.variant, parameters = map(nodes_of, record.arguments)) for records in values(flow.callbacks) for record in records)
     unguarded_nodes = Dict{Tuple{Node.Type, Resource.T}, Unguarded}((node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded)
     return Summary(
         exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.closed_world, flow.cut,
-        exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes, rng,
+        returns,
+        Balance(exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes), rng,
     )
 end

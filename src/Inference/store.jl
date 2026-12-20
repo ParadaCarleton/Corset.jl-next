@@ -1,19 +1,25 @@
 # Method store: compiler edges, package methods and names they reach, method and generator digests, store entries.
 
+using Moshi.Match: @match
+
 """
-Package `modules`, meaning of each package name (`meanings`), and memos of method store work in one run: answers of
-`names_package!`, `method_id` of each method, and digests by method id or staged key.
+Package `modules`, real project `root` that store paths count from (`stored_path`), meaning of each package name
+(`meanings`), their roots for store reads (`Cache.Roots`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
+`method_index`, and digests by method id or staged key.
 """
 struct StoreMemo
     modules::Set{Module}
+    root::String
     meanings::Dict{String, String}
+    roots::Cache.Roots
     named::IdDict{Any, Bool}
     ids::IdDict{Method, String}
     codes::Dict{String, String}
 end
 
-"""Store memo of `package` that starts with method `ids` (`method_index`)."""
-StoreMemo(package::PackageFacts, ids::IdDict{Method, String})::StoreMemo = StoreMemo(Set(package.modules), meanings(package), IdDict{Any, Bool}(), ids, Dict{String, String}())
+"""Store memo of `package` at project `root` that starts with id of each method of `index` (`method_index`)."""
+StoreMemo(package::PackageFacts, index::AbstractDict{String, Method}, root::String)::StoreMemo =
+    StoreMemo(Set(package.modules), root, meanings(package), Cache.package_roots(package.modules), IdDict{Any, Bool}(), IdDict{Method, String}(method => id for (id, method) in index), Dict{String, String}())
 
 """Method instance compiler edge `edge` stands for; `nothing` for other edge (binding, method-table lookup)."""
 function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInstance}
@@ -22,11 +28,15 @@ function edge_instance(@nospecialize(edge::Any))::Union{Nothing, Core.MethodInst
     return edge isa Core.MethodInstance ? edge : nothing
 end
 
-"""Compiler edges of inference behind `edge`: those of code instance, or of first cached code instance of method instance."""
+"""
+Compiler edges of inference behind `edge`: those of code instance, or of Corset code instance of method instance; none
+when Corset cache holds none. Edge to limited frame has none, and new inference of it would grow its type without end.
+"""
 function edges_of(@nospecialize(edge::Any))::Core.SimpleVector
     edge isa Core.CodeInstance && return edge.edges
     instance = edge_instance(edge)
-    return isnothing(instance) || !isdefined(instance, :cache) ? Core.svec() : instance.cache.edges
+    code = isnothing(instance) ? nothing : cached_code(instance, Base.get_world_counter())
+    return isnothing(code) ? Core.svec() : code.edges
 end
 
 """
@@ -56,8 +66,9 @@ end
 Package methods in analyzed `files` that inference results behind compiler `edges` read, with instances of `@generated`
 ones apart; then package callees and types they read (`package_callee`, `package_types!`). Call signature edge (call
 with no method, `invoke`) gives callee and types too. Walk passes through package methods and through dependency
-specializations that name package type (`map(f, xs)` with package `f`). `nothing` when generated instance has signature
-store cannot read back (`holds_gensym`).
+specializations that name package type (`map(f, xs)` with package `f`). `nothing` when method in `files` lies outside
+`method_index` (store input `method_code` reads only those), or generated instance has signature store cannot read
+back (`holds_gensym`).
 """
 function dependency_methods!(memo::StoreMemo, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile})::Union{Nothing, Tuple{Vector{Method}, Vector{Core.MethodInstance}, Set{Pair{Symbol, Core.TypeName}}, Set{Core.TypeName}}}
     found, staged, visited, stack = Method[], Core.MethodInstance[], Base.IdSet{Core.MethodInstance}(), append!(Any[], edges)
@@ -76,6 +87,7 @@ function dependency_methods!(memo::StoreMemo, edges::AbstractVector{Any}, files:
         method = instance.def
         method isa Method || continue
         if haskey(files, string(method.file))
+            haskey(memo.ids, method) || return nothing
             if Base.hasgenerator(method)
                 holds_gensym(instance.specTypes) && return nothing
                 push!(staged, instance)
@@ -132,7 +144,7 @@ function package_callee(callee::Union{Nothing, Pair{Symbol, Core.TypeName}}, mod
     isnothing(callee) && return nothing
     kind, name = callee
     name.module in modules || return nothing
-    return "$kind $(name.module).$(name.singletonname)"
+    return "$kind $(name.module).$(stable_name(name.module, name.singletonname))"
 end
 
 """Whether `type` is type of function bound under its name (`typeof(f)`): it has no layout, and calls name it."""
@@ -176,7 +188,7 @@ end
 
 """Meaning of each package name of `callees` and `types` (`meanings`), by store name, in name order."""
 function read_names(memo::StoreMemo, callees::AbstractSet{Pair{Symbol, Core.TypeName}}, types::AbstractSet{Core.TypeName})::Vector{Pair{String, String}}
-    labels = ["type $(name.module).$(name.singletonname)" for name in types]
+    labels = ["type $(name.module).$(stable_name(name.module, name.singletonname))" for name in types]
     for callee in callees
         label = package_callee(callee, memo.modules)
         isnothing(label) || push!(labels, label)
@@ -234,7 +246,7 @@ end
 """Store key of `method` on `signature`: digest of both."""
 entry_key(method::Method, signature::Type)::String = memo_key!((method, signature))
 
-"""Store name of `method`: digest of its signature, which no other method shares."""
+"""Store name of `method`: digest of its signature. Replaced method (Revise edit, overwrite) shares it with its replacement."""
 method_id(method::Method)::String = memo_key!(method)
 
 """
@@ -244,8 +256,17 @@ name means. Lines stay out (`lineless`): edit above method moves them, and entry
 """
 code_digest(method::Method, modules::AbstractSet{Module})::String = (code = Base.uncompressed_ast(method); digest(Any[lineless(code), package_reads(code, modules)]))
 
-"""Copy of lowered `code` without line table, which maps statements to file lines."""
-lineless(code::Core.CodeInfo)::Core.CodeInfo = (copied = copy(code); copied.debuginfo = Core.DebugInfo(code.debuginfo.def); copied)
+"""
+Copy of lowered `code` without debug info and without lowering counter in slot names (`slot_name`): line table maps
+statements to file lines, and its `def` names file by path. Input `method_file` holds file of method below root, so
+copy of project keeps digest.
+"""
+function lineless(code::Core.CodeInfo)::Core.CodeInfo
+    copied = copy(code)
+    copied.debuginfo = Core.DebugInfo(:lineless)
+    copied.slotnames = map(slot_name, code.slotnames)
+    return copied
+end
 
 """
 Digest of code generator of `@generated` method gives for `instance`, with package bindings it reads (`package_reads`);
@@ -262,8 +283,12 @@ of package module (`Sub.C`, `getglobal(Sub, :C)`). Inference reads binding value
 flows elsewhere (slot, argument) counts whole (`module_text`): field read through it hides its name.
 """
 function package_reads(code::Core.CodeInfo, modules::AbstractSet{Module})::Vector{String}
+    # Slot scan only for code that stores package module in slot: most code has none.
+    logged = any(statement -> fills_module(code, statement, modules), code.code) ? log_module_slots(code, modules) : Set{Int}()
     found = Set{String}()
     for statement in code.code
+        # Module of log macro counts by name: log calls fold none of its bindings (`log_module_slots`).
+        statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber && statement.args[1].id in logged && continue
         # Statement defines SSA value; its uses decide whether module flows elsewhere.
         if statement isa GlobalRef
             add_binding!(found, statement, modules)
@@ -272,6 +297,88 @@ function package_reads(code::Core.CodeInfo, modules::AbstractSet{Module})::Vecto
         end
     end
     return sort!(collect(found))
+end
+
+"""
+Base calls that log macros (`@info`, `@warn`) pass module to. Inference folds none of its bindings there:
+`current_logger_for_env` is `@constprop :none`; `handle_message_nothrow` passes module to `invokelatest` only.
+"""
+const LOG_CALLS = (Base.CoreLogging.current_logger_for_env, Base.CoreLogging.handle_message_nothrow)
+
+"""Log functions that log macros call through `invokelatest`; other `invokelatest` target can read module bindings."""
+const LATEST_LOG_CALLS = (Base.CoreLogging.shouldlog, Base.CoreLogging.logging_error)
+
+"""
+Arguments of log call `value` of lowered `code`: call or keyword call of `LOG_CALLS`, or `invokelatest` of
+`LATEST_LOG_CALLS`, or assignment of either; else empty. Functions and keyword tuple stay out.
+"""
+function log_arguments(code::Core.CodeInfo, @nospecialize(value::Any))::Vector{Any}
+    value isa Expr || return Any[]
+    value.head === :(=) && return log_arguments(code, value.args[2])
+    (value.head === :call && !isempty(value.args)) || return Any[]
+    callee = called_value(code, value.args[1])
+    isnothing(callee) && return Any[]
+    keyword = something(callee) === Core.kwcall && length(value.args) >= 3
+    called = keyword ? called_value(code, value.args[3]) : callee
+    first_argument = keyword ? 4 : 2
+    isnothing(called) && return Any[]
+    any(call -> something(called) === call, LOG_CALLS) && return value.args[first_argument:end]
+    something(called) === Base.invokelatest || return Any[]
+    invoked = length(value.args) >= first_argument ? called_value(code, value.args[first_argument]) : nothing
+    (isnothing(invoked) || !any(call -> something(invoked) === call, LATEST_LOG_CALLS)) && return Any[]
+    return value.args[(first_argument + 1):end]
+end
+
+"""Function that operand `value` of lowered `code` names: constant global (`constant_value`) or literal, as macro interpolates it."""
+function called_value(code::Core.CodeInfo, @nospecialize(value::Any))::Union{Nothing, Some{Any}}
+    value isa Core.SSAValue && return called_value(code, code.code[value.id])
+    return value isa Function ? Some{Any}(value) : constant_value(code, value)
+end
+
+"""Whether `statement` of lowered `code` assigns package module to slot."""
+fills_module(code::Core.CodeInfo, @nospecialize(statement::Any), modules::AbstractSet{Module})::Bool =
+    statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber && !isnothing(module_value(code, statement.args[2], modules))
+
+"""
+Slots of lowered `code` that log macro fills with package module: one assignment of module, and each read of slot,
+direct or through SSA load, is argument of log call (`log_arguments`). Any other read makes module flow elsewhere.
+"""
+function log_module_slots(code::Core.CodeInfo, modules::AbstractSet{Module})::Set{Int}
+    filled, other, loads, escaped = Dict{Int, Int}(), Set{Int}(), Dict{Int, Int}(), Set{Int}()
+    for (position, statement) in enumerate(code.code)
+        statement isa Core.SlotNumber && (loads[position] = statement.id; continue)
+        statement isa Core.NewvarNode && continue
+        if statement isa Expr && statement.head === :(=) && statement.args[1] isa Core.SlotNumber
+            slot = statement.args[1].id
+            if fills_module(code, statement, modules)
+                filled[slot] = get(filled, slot, 0) + 1
+            else
+                push!(other, slot)
+            end
+        end
+        arguments = log_arguments(code, statement)
+        for read in slot_reads(statement, loads)
+            # Assignment target is no read; slot read stays inside log call only as its own argument.
+            any(argument -> argument == read.first, arguments) || push!(escaped, read.second)
+        end
+    end
+    return Set(slot for (slot, count) in filled if count == 1 && !(slot in other) && !(slot in escaped))
+end
+
+"""Slot reads in `value`, direct or through SSA `loads` of slot, as operand => slot; assignment target stays out."""
+function slot_reads(@nospecialize(value::Any), loads::AbstractDict{<:Integer, <:Integer})::Vector{Pair{Any, Int}}
+    value isa Core.SlotNumber && return Pair{Any, Int}[value => value.id]
+    value isa Core.SSAValue && return haskey(loads, value.id) ? Pair{Any, Int}[value => loads[value.id]] : Pair{Any, Int}[]
+    found = Pair{Any, Int}[]
+    if value isa Expr
+        operands = value.head === :(=) ? value.args[2:end] : value.args
+        foreach(operand -> append!(found, slot_reads(operand, loads)), operands)
+    elseif value isa OPERAND_NODES
+        foreach(index -> isdefined(value, index) && append!(found, slot_reads(getfield(value, index), loads)), 1:nfields(value))
+    elseif value isa Vector{Any}
+        foreach(operand -> append!(found, slot_reads(operand, loads)), value)
+    end
+    return found
 end
 
 """Add `binding_text` of global reference `ref` to `found` when package `modules` own it (`add_field!`)."""
@@ -409,56 +516,32 @@ end
 
 """Text of binding `name` of `mod` inference reads: shape text of constant (`constant_text`), type of global, or none."""
 function binding_text(mod::Module, name::Symbol)::String
-    isdefined(mod, name) || return "$mod.$name"
-    isconst(mod, name) && return "$mod.$name constant $(constant_text(getglobal(mod, name)))"
-    return "$mod.$name global $(digest(Core.get_binding_type(mod, name)))"
+    label = "$mod.$(stable_name(mod, name))"
+    isdefined(mod, name) || return label
+    isconst(mod, name) && return "$label constant $(constant_text(getglobal(mod, name)))"
+    return "$label global $(digest(Core.get_binding_type(mod, name)))"
 end
 
 """
-Methods package `modules` define in analyzed `files` by `method_id`, keyword bodies and closures included; `ids` keeps
-each one's id. Replaced module leaves its methods live under same ids, so methods of other modules stay out.
+Methods package `modules` define in analyzed `files` by `method_id`, keyword bodies and closures included. Replaced
+module leaves its methods live under same ids, so methods of other modules stay out. Index holds live methods only:
+method table keeps replaced and deleted methods (`dispatch_status` 0), which have old code.
 """
-function method_index(files::AbstractDict{String, SyntaxFile}, modules::AbstractSet{Module})::Tuple{Dict{String, Method}, IdDict{Method, String}}
-    ids = IdDict{Method, String}()
-    Base.visit(method -> method.module in modules && haskey(files, string(method.file)) && (ids[method] = method_id(method)), Core.methodtable)
-    return Dict(id => method for (method, id) in ids), ids
-end
-
-# corset: allow bang-convention -- memo of code digests; result never changes
-"""
-Entry `store` holds under `key` when its source holds for method `site` (`holds`; file `hashes` by path), each
-package name entry read keeps its meaning (`meanings`), each method it read keeps its code, and each generator it read
-gives same code. `index` finds methods by id; `memo` caches digests. Generator runs under crash `journal`
-(`journaled_digest`).
-"""
-function valid_entry(store::Store, key::String, site::MethodSite, hashes::AbstractDict{String, String}, index::AbstractDict{String, Method}, memo::StoreMemo, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
-    entry = get(store, key, nothing)
-    (isnothing(entry) || !holds(entry.source, site, hashes)) && return nothing
-    for (name, meaning) in entry.names
-        get(memo.meanings, name, "") == meaning || return nothing
-    end
-    for (id, code) in entry.methods
-        method = get(index, id, nothing)
-        (isnothing(method) || get!(() -> code_digest(method, memo.modules), memo.codes, id) != code) && return nothing
-    end
-    for staged in entry.staged
-        method = get(index, staged.method, nothing)
-        isnothing(method) && return nothing
-        specialized = instance(method, deserialized(Type, IOBuffer(staged.signature)))
-        isnothing(specialized) && return nothing
-        code = cached_digest(memo, journal, specialized, staged.key)
-        (isnothing(code) || code != staged.code) && return nothing
-    end
-    return entry
+function method_index(files::AbstractDict{String, SyntaxFile}, modules::AbstractSet{Module})::Dict{String, Method}
+    index = Dict{String, Method}()
+    Base.visit(method -> method.module in modules && method.dispatch_status != 0 && haskey(files, string(method.file)) && (index[method_id(method)] = method), Core.methodtable)
+    return index
 end
 
 """
 Store entry of `inferred` result of `site` on `signature`, whose inferences gave compiler `edges`, call signatures of
-typed code included (`call_signatures`); `nothing` when result holds span in other analyzed file (`framed_result`) or
-walk gives none (`dependency_methods!`). `memo` caches ids and digests; `hashes` give file digests by path.
+typed code included (`call_signatures`). `nothing` when `site` lies outside `method_index`, result holds span in other
+analyzed file (`framed_result`), walk gives none (`dependency_methods!`), or generator crashed earlier run (crash
+`journal`). `memo` caches digests; `hashes` give file digests by path.
 """
-function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
-    result = framed_result(site, inferred, hashes, keys(files))
+function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
+    haskey(memo.ids, site.method) || return nothing
+    result = framed_result(site, inferred, hashes, Cache.Owned(keys(files), memo.root))
     isnothing(result) && return nothing
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
@@ -470,9 +553,10 @@ function entry!(memo::StoreMemo, site::MethodSite, signature::Type, inferred::In
         push!(found, site.method)
     end
     package_types!(types, memo.named, signature, memo.modules)
-    # Unit start record of crash journal covers generators that run here.
-    digests, records = method_digests!(memo, found), Staged[something(staged_record(memo, specialized, nothing)) for specialized in generated]
-    return Entry(first(result), digests, records, read_names(memo, callees, types), last(result), UInt8[])
+    # Same journal as lazy input `generated_code`: crashed generator gives no digest to either.
+    digests = entry_digests!(memo, found, generated, journal)
+    isnothing(digests) && return nothing
+    return Entry(result.source, digests.methods, digests.staged, read_names(memo, callees, types), result.bytes, UInt8[])
 end
 
 """
@@ -500,51 +584,84 @@ function statement_at(file::SyntaxFile, start::Integer)::Union{Nothing, SyntaxNo
     return isnothing(position) ? nothing : children_of(body)[position]
 end
 
+"""
+Name of analyzed file `path` in method store: relative to project `root` (`Cache.ROOT_LABEL`), so copy of project
+reads entries of original. `run_path` inverts.
+"""
+stored_path(path::String, root::String)::String = Cache.anchored(path, [root => Cache.ROOT_LABEL])
+
+"""Path in this run of store path `stored` (`stored_path`) below project `root`."""
+run_path(stored::String, root::String)::String = Cache.unanchored(stored, [root => Cache.ROOT_LABEL])
+
 """Digest of `bytes` of `text`."""
 text_digest(text::String, bytes::UnitRange{<:Integer})::String = bytes2hex(sha256(view(codeunits(text), bytes)))
 
-"""Whether entry `source` holds for method `site`: same file, and text in scope keeps its digest (file `hashes` by path)."""
-function holds(source::Source, site::MethodSite, hashes::AbstractDict{String, String})::Bool
-    source.path == site.file.path || return false
-    source.scope == Scope.file && return get(hashes, source.path, "") == source.digest
-    lines = region(site)
-    return !isnothing(lines) && text_digest(site.file.text, lines) == source.digest
-end
-
-"""Frame that spans of entry with `source` count from in run where method has `site`; `holds` must hold."""
+"""Frame that spans of entry with `source` count from in run where method has `site`; source must hold (`read_inputs!`)."""
 function entry_frame(source::Source, site::MethodSite)::Frame
-    return Frame(source.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
+    return Frame(site.file.path, source.scope == Scope.file ? (1:ncodeunits(site.file.text)) : something(region(site)))
 end
 
+"""Source and serialized bytes of inferred result (`framed_result`)."""
+const FramedResult = @NamedTuple{source::Source, bytes::Vector{UInt8}}
+
 """
-`Source` and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), file
-scope when they lie in file of method, `nothing` when one lies in other file of `analyzed` files. Span in file outside
-`analyzed` keeps its bytes (`Cache.framed`). File `hashes` by path.
+Source and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), else file
+scope when they lie in file of method. `nothing` when span lies in other of `owned` files (`Cache.Owned`). Span in
+other file keeps its bytes (`Cache.framed`). `hashes` give file digests by path. Source names file by store path
+below owned root.
 """
-function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, analyzed::AbstractSet{String})::Union{Nothing, Tuple{Source, Vector{UInt8}}}
+function framed_result(site::MethodSite, inferred::Inferred, hashes::AbstractDict{String, String}, owned::Cache.Owned)::Union{Nothing, FramedResult}
     path, lines = site.file.path, region(site)
-    bytes = isnothing(lines) ? nothing : framed(inferred, Frame(path, lines), analyzed)
-    isnothing(bytes) || return Source(path, Scope.region, text_digest(site.file.text, something(lines))), bytes
-    bytes = framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), analyzed)
-    return isnothing(bytes) ? nothing : (Source(path, Scope.file, hashes[path]), bytes)
+    stored = stored_path(path, owned.root)
+    if !isnothing(lines)
+        @match framed(inferred, Frame(path, lines), owned) begin
+            Cache.Framed.Kept(; bytes) => return (source = Source(stored, Scope.region, text_digest(site.file.text, lines)), bytes = bytes)
+            Cache.Framed.Outside() => nothing
+        end
+    end
+    return @match framed(inferred, Frame(path, 1:ncodeunits(site.file.text)), owned) begin
+        Cache.Framed.Kept(; bytes) => (source = Source(stored, Scope.file, hashes[path]), bytes = bytes)
+        Cache.Framed.Outside() => nothing
+    end
 end
 
-"""Digest of each method in `found` by id, once per id; `memo` caches ids and digests."""
+"""
+Digest of each method in `found` by id, once per id; `memo` caches digests. Every method lies in `method_index`
+(`dependency_methods!` checks): method outside throws `KeyError`.
+"""
 function method_digests!(memo::StoreMemo, found::AbstractVector{Method})::Vector{Pair{String, String}}
-    methods = Dict(get!(() -> method_id(method), memo.ids, method) => method for method in found)
+    methods = Dict(memo.ids[method] => method for method in found)
     return [id => get!(() -> code_digest(method, memo.modules), memo.codes, id) for (id, method) in methods]
+end
+
+"""Method and generator digests that store entry reads (`entry_digests!`)."""
+const EntryDigests = @NamedTuple{methods::Vector{Pair{String, String}}, staged::Vector{Staged}}
+
+"""
+Digests of methods in `found` and records of `generated` instances (`staged_record`) for store entry. `nothing` at
+first generator without record: later generators stay unrun.
+"""
+function entry_digests!(memo::StoreMemo, found::AbstractVector{Method}, generated::AbstractVector{Core.MethodInstance}, journal::Union{Nothing, Journal})::Union{Nothing, EntryDigests}
+    staged = Staged[]
+    for specialized in generated
+        record = staged_record(memo, specialized, journal)
+        isnothing(record) && return nothing
+        push!(staged, record)
+    end
+    return (methods = method_digests!(memo, found), staged = staged)
 end
 
 # corset: allow bang-convention -- memo of method ids and digests; crash journal records progress
 """
-Store record of generator instance `specialized`; `memo` caches method ids and digests. Generator runs under crash
-`journal` (`journaled_digest`); `nothing` when earlier run crashed there.
+Store record of generator instance `specialized`; `memo` caches digests. Generator runs under crash `journal`
+(`journaled_digest`); `nothing` when earlier run crashed there, or generator lies outside `method_index`.
 """
 function staged_record(memo::StoreMemo, specialized::Core.MethodInstance, journal::Union{Nothing, Journal})::Union{Nothing, Staged}
     method, key = specialized.def::Method, entry_key(specialized.def::Method, specialized.specTypes)
+    haskey(memo.ids, method) || return nothing
     code = cached_digest(memo, journal, specialized, key)
     isnothing(code) && return nothing
-    return Staged(get!(() -> method_id(method), memo.ids, method), serialized(specialized.specTypes), key, code)
+    return Staged(memo.ids[method], serialized(specialized.specTypes), key, code)
 end
 
 # corset: allow bang-convention -- memo of code digests; crash journal records progress
@@ -566,33 +683,48 @@ function journaled_digest(journal::Union{Nothing, Journal}, specialized::Core.Me
     marked in journal.crashed && return nothing
     record!(journal, start_record(marked, method_label(specialized.def::Method) * " generator", true))
     code = staged_digest(specialized, modules)
-    record!(journal, finish_record(marked, nothing))
+    record!(journal, finish_record(marked))
     return code
 end
 
 """
-`entry` that also reads package methods, generator instances and package names of inference behind compiler `edges`;
-`nothing` when edges are unknown, walk gives none (`dependency_methods!`), or generator crashed (`staged_record`).
-Offset inference of effects stage can read methods unit inference never reached. `memo` caches ids and digests.
+`entry!` of unit `key` between start and finish records of `"entry "` plus `key` in crash `journal`: walk infers edges
+(`edges_of`), and generators run. Abort there costs entry only: unit keeps its findings. `nothing` when earlier run
+crashed there.
 """
-function with_edges!(memo::StoreMemo, entry::Entry, edges::Union{Nothing, AbstractVector{Any}}, files::AbstractDict{String, SyntaxFile}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
-    isnothing(edges) && return nothing
+function journaled_entry!(journal::Union{Nothing, Journal}, key::String, memo::StoreMemo, site::MethodSite, signature::Type, inferred::Inferred, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, hashes::AbstractDict{String, String})::Union{Nothing, Entry}
+    isnothing(journal) && return entry!(memo, site, signature, inferred, edges, files, hashes, journal)
+    marked = "entry " * key
+    marked in journal.crashed && return nothing
+    record!(journal, start_record(marked, method_label(site.method) * " store entry", true))
+    entry = entry!(memo, site, signature, inferred, edges, files, hashes, journal)
+    record!(journal, finish_record(marked))
+    return entry
+end
+
+"""
+`entry` with package methods, generator instances and package names behind compiler `edges`.
+Return `nothing` when walk gives none (`dependency_methods!`) or generator crashed (`staged_record`).
+Offset inference of effects stage can read methods unit inference never reached. `memo` caches digests.
+"""
+function with_edges!(memo::StoreMemo, entry::Entry, edges::AbstractVector{Any}, files::AbstractDict{String, SyntaxFile}, journal::Union{Nothing, Journal})::Union{Nothing, Entry}
     isempty(edges) && return entry
     read = dependency_methods!(memo, edges, files)
     isnothing(read) && return nothing
     found, generated, callees, types = read
-    records = [staged_record(memo, specialized, journal) for specialized in generated]
-    any(isnothing, records) && return nothing
-    digests = unique!(append!(copy(entry.methods), method_digests!(memo, found)))
+    digests = entry_digests!(memo, found, generated, journal)
+    isnothing(digests) && return nothing
+    methods = unique!(append!(copy(entry.methods), digests.methods))
     names = sort!(unique!(append!(copy(entry.names), read_names(memo, callees, types))))
-    return Entry(entry.source, digests, append!(copy(entry.staged), Staged[something(record) for record in records]), names, entry.inferred, entry.effects)
+    staged = unique!(record -> record.key, append!(copy(entry.staged), digests.staged))
+    return Entry(entry.source, methods, staged, names, entry.inferred, entry.effects)
 end
 
 """
-Digest of serialized `data`: printed types depend on `Main` imports. Vector of `Any` compiles serializer once; tuple of
-types would compile it once per tuple type.
+Digest of serialized `data`, names without lowering counter (`digest_bytes`): printed types depend on `Main` imports.
+Vector of `Any` compiles serializer once; tuple of types would compile it once per tuple type.
 """
-digest(@nospecialize(data::Any))::String = bytes2hex(sha256(serialized(Any[data])))
+digest(@nospecialize(data::Any))::String = bytes2hex(sha256(digest_bytes(Any[data])))
 
 """Leading 16 hex digits of `digest`: name meaning (`meanings`) only has to change when name changes."""
 short(digest::String)::String = first(digest, 16)

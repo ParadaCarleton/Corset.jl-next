@@ -33,7 +33,6 @@ const NAME = Symbol("intermediate-widening")
 """Findings for each weak value that widens intermediate only."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     found = Finding[]
     for disruption in inference.disruptions
         disruption.exit == Exit.intermediate || continue

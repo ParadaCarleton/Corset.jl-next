@@ -7,6 +7,8 @@ using Corset.Engine: Diagnostic, Report
 using Corset.Rules: REGISTRY, entry
 using EvilArrays: EvilArray
 using Logging: Logging, with_logger
+using Moshi.Data: isa_variant
+using Moshi.Match: @match
 using Test: @test, @testset, @test_throws, LogRecord, TestLogger
 
 include("helpers.jl")
@@ -162,25 +164,59 @@ end
     @test Corset.Widening.with_swaps([Int, Float64], Dict(1 => Float32), (1,)) == Any[Float32, Float64]
 end
 
+"""Match each call in `file` against `indexed` without collecting candidates."""
+function scan_call_matches(file::Facts.SyntaxFile, indexed::IndexedPattern)::Vector{Facts.Match}
+    found = Facts.Match[]
+    for node in Facts.forms(file, "call")
+        Facts.try_match!(found, indexed, node)
+    end
+    return found
+end
+
+"""Kinds of `indexed` roots that take any node, and head names of each other kind; throws for `Every`."""
+function root_kinds(indexed::IndexedPattern)::@NamedTuple{unfiltered::Set{Corset.Syntax.JS.Kind}, heads::Dict{Corset.Syntax.JS.Kind, Set{Symbol}}}
+    return @match indexed.roots begin
+        Facts.Roots.Kinds(; unfiltered, heads) => (; unfiltered, heads)
+    end
+end
+
 @testset "facts" begin
-    @test isnothing(IndexedPattern(@pattern {x}).roots)
-    @test isnothing(IndexedPattern(@pattern ~or(f({x}), {y})).roots)
-    mixed = IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x})))
-    @test mixed.roots[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
+    @test isa_variant(IndexedPattern(@pattern {x}).roots, Facts.Roots.Every)
+    @test isa_variant(IndexedPattern(@pattern ~or(f({x}), {y})).roots, Facts.Roots.Every)
+    mixed = root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x}), [], {a}.b({x}), h({x}))))
+    @test mixed.heads[Corset.Syntax.JS.K"call"] == Set([:f, :g, :b, :h])
     # Root keys on last written name, so module path keeps filter: `Dates.now()` alternative once tried every call.
     stamped = IndexedPattern(@pattern ~or(now(), Dates.now(), ENV[{_}], Sys.CPU_THREADS, Turing.@addlogprob!({_}...), raw"x"))
-    @test stamped.roots == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
-    @test IndexedPattern(@pattern {f}(1)).roots[Corset.Syntax.JS.K"call"] === nothing && IndexedPattern(@pattern {a}.{b}).roots[Corset.Syntax.JS.K"."] === nothing
+    @test isempty(stamped.roots.unfiltered)
+    @test stamped.roots.heads == Dict(Corset.Syntax.JS.K"call" => Set([:now]), Corset.Syntax.JS.K"ref" => Set([:ENV]), Corset.Syntax.JS.K"." => Set([:CPU_THREADS]), Corset.Syntax.JS.K"macrocall" => Set(Symbol.(["@addlogprob!", "@raw_str"])))
+    @test root_kinds(IndexedPattern(@pattern {f}(1))).unfiltered == Set([Corset.Syntax.JS.K"call"])
+    @test root_kinds(IndexedPattern(@pattern {a}.{b})).unfiltered == Set([Corset.Syntax.JS.K"."])
     # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
     code = Corset.Syntax.parse_file("t.jl", "using ..Facts: x\nimport .A\nDates.now()\nnow()\nMine.later()\nENV[\"a\"]\nx[1]\nSys.CPU_THREADS\nTuring.@addlogprob!(1)\nraw\"x\"\n" * "f(1)\n"^1000, Role.package)
     dated = IndexedPattern(@pattern Dates.now())
     @test length(Facts.matches(code, stamped)) == 6 && length(Facts.matches(code, dated)) == 1
     # Unrelated calls cost no match attempt: 1000 Argus matches allocate megabytes.
     @test @allocated(Facts.matches(code, dated)) < 10_000
-    @test mixed.roots[Corset.Syntax.JS.K"vect"] === nothing
-    @test IndexedPattern(@pattern ~or(f({x}), g({x}))).roots[Corset.Syntax.JS.K"call"] == Set([:f, :g])
+    # All calls reach matcher, but none match. Compare allocation with a direct scan of same calls.
+    many_calls = Corset.Syntax.parse_file("calls.jl", "g(2)\n"^4096, Role.package)
+    any_head = IndexedPattern(@pattern {f}(1))
+    @test isempty(scan_call_matches(many_calls, any_head))
+    @test isempty(Facts.matches(many_calls, any_head))
+    @test @allocated(Facts.matches(many_calls, any_head)) <= @allocated(scan_call_matches(many_calls, any_head)) + 4096
+    @test mixed.unfiltered == Set([Corset.Syntax.JS.K"vect"])
+    @test root_kinds(IndexedPattern(@pattern ~or(f({x}), g({x})))).heads[Corset.Syntax.JS.K"call"] == Set([:f, :g])
+    # Alternative with any head lifts head filter of its kind.
+    @test root_kinds(IndexedPattern(@pattern ~or(f({x}), {g}(1)))) == (unfiltered = Set([Corset.Syntax.JS.K"call"]), heads = Dict{Corset.Syntax.JS.Kind, Set{Symbol}}())
+    operator_pattern = @pattern {left} ≎ {right}
+    operator_code = Corset.Syntax.parse_file("operators.jl", "1 + 2\n3 * 4\n", Role.package)
+    @test [Facts.source(operator_code, match.node) for match in Facts.matches(operator_code, IndexedPattern(operator_pattern))] == ["1 + 2", "3 * 4"]
     file = Corset.Syntax.parse_file("f.jl", "g(1)\n", Role.package)
     @test length(Facts.matches(file, IndexedPattern(@pattern {x}))) > 1
+    exact = only(Facts.matches(file, IndexedPattern(@pattern g({x}))))
+    @test Facts.source(file, Facts.binding(exact, :x)) == "1"
+    call_kind = Corset.Syntax.JS.K"call"
+    overlapping = Facts.Roots.Kinds(; unfiltered = Set([call_kind]), heads = Dict(call_kind => Set([:g])))
+    @test length(Facts.matches(file, IndexedPattern(@pattern(g({x})), overlapping))) == 1
     # Parse keeps line starts, so line lookup scans no text: ExplicitImports.jl row once scanned whole file.
     long = Corset.Syntax.parse_file("long.jl", "x = 1\n"^1000, Role.package)
     rows = Corset.External.ImportFiles([long])
@@ -191,6 +227,9 @@ end
     @test Corset.External.location_span("marked.jl:2:1", "x", Corset.External.ImportFiles([marked])) == Span("marked.jl", 56, 56, Precision.exact)
     quoted = Corset.Syntax.parse_file("quoted.jl", "s = \"\"\"\n#! explicit-imports: off\nhidden\n#! explicit-imports: on\n\"\"\"\nx = 1\n", Role.package)
     @test Corset.External.location_span("quoted.jl:4:1", "x", Corset.External.ImportFiles([quoted])) == Span("quoted.jl", 69, 69, Precision.exact)
+    # Macro name written `var"@name"`: location points at `@` itself.
+    named = Corset.Syntax.parse_file("named.jl", "const var\"@meta\" = Base.var\"@inline\"\n", Role.package)
+    @test Corset.External.location_span("named.jl:1:11", "@meta", Corset.External.ImportFiles([named])) == Span("named.jl", 11, 15, Precision.exact)
     @test isempty(rows.lines)
     @test Facts.identifier_name(only(Facts.leaves(file, "Integer"))) === nothing
     @test isempty(Facts.children_of(only(Facts.leaves(file, "Integer"))))
@@ -203,6 +242,10 @@ end
     @test [Facts.source(grouped, node) for node in Facts.children_of(call)] == ["f", "(x)", "y", "(( a + b ))", "(c, d)", "(p)(q)"]
     @test [Facts.source(grouped, node) for node in Facts.children_of(Facts.children_of(call)[6])] == ["(p)", "q"]
     @test Facts.span(grouped, Facts.children_of(call)[2]).first_byte == 4
+    wrapped = "( #= é =# ((answer)) )"
+    parens = Corset.Syntax.JS.parsestmt(Corset.Syntax.JS.GreenNode, wrapped)
+    @test Corset.Syntax.content(wrapped, parens, 1) == findfirst("answer", wrapped)
+    @test @allocated(Corset.Syntax.content(wrapped, parens, 1)) < 64
     # Parse error leaves empty parentheses: they group nothing.
     @test isempty(Corset.Syntax.parse_file("e.jl", "x = (end)\n", Role.package).groups)
     # Children are shared with tree: mutation must fail loud.
@@ -218,6 +261,22 @@ end
     heads = Corset.Syntax.parse_file("h.jl", "error(1)\nBase.include(@__MODULE__, \"c.jl\")\nCore.Task(f)\nMine.error(1)\na == b\n", Role.package)
     @test [Facts.call_head(node) for node in Facts.forms(heads, "call")] == ["error", "include", "Task", nothing, "=="]
     @test length(Facts.include_calls(heads)) == 1
+    paths = Corset.Syntax.parse_file(
+        joinpath(@__DIR__, "paths.jl"),
+        """
+        include(joinpath(joinpath("sub", "nested"), "part.jl"))
+        include(joinpath())
+        include(joinpath("sub", name, "part.jl"))
+        """, Role.package,
+    )
+    @test [Facts.include_target(paths, call) for call in Facts.include_calls(paths)] ==
+        [joinpath(@__DIR__, "sub", "nested", "part.jl"), nothing, nothing]
+    if Sys.iswindows()
+        drive = Corset.Syntax.parse_file(
+            raw"C:\repo\src\entry.jl", raw"""include(joinpath(raw"D:\unused", raw"c:part.jl"))""", Role.package,
+        )
+        @test Facts.include_target(drive, only(Facts.include_calls(drive))) == raw"C:\repo\src\part.jl"
+    end
     # Version tests settle on running Julia and every later release; platform tests and future bounds stay open.
     conditions = [
         "isdefined(Base, :get_extension)" => true, "!isdefined(Core, :get_extension)" => nothing, "isdefined(Base, :no_such_name)" => nothing,
@@ -284,6 +343,32 @@ end
     @test [Facts.source(tail, node) => Facts.discarded(node) for node in Facts.forms(tail, "call")] == ["f()" => false, "g()" => true, "h()" => false]
 end
 
+@testset "canonical type text" begin
+    text(type::Any)::String = string(Facts.canonical_type(type))
+    variable(name::String, bound::Any = Any)::TypeVar = TypeVar(Symbol(name), bound)
+    A, B, M = variable("A"), variable("B"), variable("M")
+    # Lowering numbers anonymous variables per session (`#s812`): text of each session must agree.
+    first_real, second_real = variable("#s812", Real), variable("#s5", Real)
+    @test text(UnionAll(first_real, Tuple{Vector{first_real}, first_real})) == "Tuple{Vector{var\"#s2\"}, var\"#s2\"} where var\"#s2\"<:Real"
+    @test text(UnionAll(second_real, Tuple{Vector{second_real}, second_real})) == "Tuple{Vector{var\"#s2\"}, var\"#s2\"} where var\"#s2\"<:Real"
+    # Variable takes name of parameter it fills; number tells two apart.
+    @test text(UnionAll(A, UnionAll(B, Tuple{Vector{A}, Set{B}}))) == "Tuple{Vector{T}, Set{T2}} where {T, T2}"
+    # Variable comes after variables its bound names.
+    bounded = TypeVar(:B, AbstractVector{A})
+    @test text(UnionAll(A, UnionAll(bounded, Tuple{Vector{bounded}, A}))) == "Tuple{Vector{T2}, T} where {T, T2<:AbstractVector{T}}"
+    @test text(UnionAll(A, UnionAll(M, Tuple{Vararg{A, M}}))) == "NTuple{N, T} where {T, N}"
+    @test text(UnionAll(A, Tuple{Vararg{A}})) == "Tuple{Vararg{T}} where T"
+    @test text(UnionAll(A, Union{Vector{A}, Set{A}})) == "Union{Set{T}, Vector{T}} where T"
+    inner = TypeVar(:W, A)
+    @test text(UnionAll(A, Tuple{A, UnionAll(inner, Vector{inner})})) == "Tuple{T, Vector{T2} where T2<:T} where T"
+    # Copy of type name becomes type name itself.
+    @test Facts.canonical_type(UnionAll(A, UnionAll(B, Array{A, B}))) === Array
+    @test Facts.canonical_type(UnionAll(A, Vector{A})) === Vector
+    for type in (Tuple{Int, Vector}, AbstractVecOrMat, Vector{<:Real}, Tuple{Vararg})
+        @test Facts.canonical_type(type) == type
+    end
+end
+
 @testset "engine" begin
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         write(joinpath(directory, "a.jl"), "x ≈ 0\n")
@@ -310,11 +395,11 @@ const SYNTAX_ONLY = Corset.Config.Flags(;
     @test Facts.RuleEntry(:same, Group.readability, Int[], Facts.Stage.syntax, identity).fix_stage == Facts.Stage.syntax
     @test Facts.RuleEntry(:later, Group.readability, Int[], Facts.Stage.syntax, Facts.Stage.inference, identity).fix_stage == Facts.Stage.inference
     # `annotation` alone needs inference facts for its fix, though its findings read syntax only.
-    alone = Dict{String, Tuple{Level.T, String}}(string(rule.name) => (Level.allow, "test") for rule in REGISTRY if rule.name != :annotation)
-    settings = Settings(Kind.library, Confidence.definite, Tier.likely, alone, false, Facts.Ban[])
+    alone = Dict{String, Config.LevelSetting}(string(rule.name) => Config.LevelSetting(Level.allow, "test") for rule in REGISTRY if rule.name != :annotation)
+    settings = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = alone, deny_warnings = false, syntax_only = false, effects = false, bans = Facts.Ban[])
     @test Corset.Engine.wants(settings, Facts.Stage.inference)
     @test Corset.Engine.needs_package(settings)
-    none = Settings(Kind.library, Confidence.definite, Tier.likely, merge(alone, Dict("annotation" => (Level.allow, "test"))), false, Facts.Ban[])
+    none = Settings(; kind = Kind.library, confidence = Confidence.definite, tier = Tier.likely, levels = merge(alone, Dict("annotation" => Config.LevelSetting(Level.allow, "test"))), deny_warnings = false, syntax_only = false, effects = false, bans = Facts.Ban[])
     @test !Corset.Engine.wants(none, Facts.Stage.inference)
     @test !Corset.Engine.needs_package(none)
 end
@@ -423,7 +508,7 @@ end
             @test isempty(loaded.errors)
             # Package facts without project would throw in `external` stage; constructor rejects them first.
             projectless = Corset.Discovery.Sources(loaded.sources.files, loaded.sources.blind_spots, loaded.sources.entries, nothing)
-            @test_throws ArgumentError Corset.Package.Loaded(projectless, loaded.facts, loaded.errors, loaded.blind_spots)
+            @test_throws ArgumentError Corset.Package.Loaded(projectless, loaded.facts, loaded.errors, loaded.blind_spots, loaded.copies)
             @test sort!([relpath(file.path, package) for file in loaded.sources.files]) == ["ext/LoopsExt.jl", "ext/x.jl", "src/Loops.jl", "src/a.jl", "src/b.jl", "src/c.jl", "src/e.jl"]
             line(span::Span)::Int = count(==(UInt8('\n')), codeunits(read(span.file, String))[1:(span.first_byte - 1)]) + 1
             spots = [(relpath(spot.span.file, package), line(spot.span), spot.cause) for spot in loaded.sources.blind_spots]
@@ -444,14 +529,244 @@ end
     end
 end
 
+@testset "load lists submodules of package it loads" begin
+    # Load without precompile cache binds names after testset began; `names` in old world lists none of them.
+    mktempdir(@__DIR__; prefix = ".jl_") do parent
+        entry = "__precompile__(false)\nmodule Nested\nmodule Inner\nf(x) = 1\nend\ng(x) = 2\nend\n"
+        with_package(parent, "Nested", "src/Nested.jl" => entry) do package
+            loaded = Corset.Package.load(Corset.Discovery.discover(package; environment = nothing))
+            @test [nameof(mod) for mod in loaded.facts.modules] == [:Nested, :Inner]
+            @test sort!([site.method.name for site in loaded.facts.methods]) == [:f, :g]
+        end
+    end
+end
+
+"""Package copy of package `name` with fresh UUID, empty file list and current world."""
+fresh_copy(name::String)::Corset.Package.Copy = Corset.Package.Copy(Corset.Package.stand_in(Base.PkgId(Base.UUID(rand(UInt128)), name)), String[], Base.get_world_counter(), Ref(typemax(UInt)))
+
+@testset "copy load evaluates package entry as Julia loads it" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do directory
+        entry(name::String, text::String)::String = (path = joinpath(directory, "$name.jl"); write(path, text); path)
+        # `__precompile__()` runs outside module; docstring documents module; `baremodule` imports no Base.
+        copied = fresh_copy("Bare")
+        # Docstring expression runs inside module after its code, as `@doc` expands it.
+        Corset.Package.evaluate!(copied, entry("Bare", "__precompile__()\n\"\"\"Bare docs \$(X).\"\"\"\nbaremodule Bare\nconst X = 1\nend\n"))
+        root = copied.root
+        @test Base.invokelatest(() -> root.X == 1 && !isdefined(root, :include))
+        @test Base.invokelatest(() -> haskey(Base.Docs.meta(root), Base.Docs.Binding(root, :Bare)))
+        # `module` binds `eval` and `include` objects, as Julia binds them.
+        copied = fresh_copy("Plain")
+        path = entry("Plain", "Base.@doc \"Plain docs \$(Y).\"\nmodule Plain\nconst Y = eval(:(1 + 1))\nend\n")
+        Corset.Package.evaluate!(copied, path)
+        @test Base.invokelatest(() -> copied.root.Y == 2 && haskey(Base.Docs.meta(copied.root), Base.Docs.Binding(copied.root, :Plain)))
+        @test Base.invokelatest(() -> copied.root.eval === Core.EvalInto(copied.root) && copied.root.include === Base.IncludeInto(copied.root))
+        # Callback that entry code registers stays after load; copy files reach none.
+        paths = String[]
+        added = (_, file) -> push!(paths, file)
+        Core.eval(Main, :(corset_added_callback = $added))
+        Corset.Package.evaluate!(fresh_copy("Hooked"), entry("Hooked", "module Hooked\ninclude(\"Bare.jl\")\npush!(Base.include_callbacks, Main.corset_added_callback)\nend\n"))
+        @test last(Base.include_callbacks) === added && isempty(paths)
+        pop!(Base.include_callbacks)
+        # Callback from before load sees file that copy includes into other module.
+        other = entry("Other", "corset_other_included = true\n")
+        push!(Base.include_callbacks, added)
+        try
+            Corset.Package.evaluate!(fresh_copy("Includer"), entry("Includer", "module Includer\nBase.include(Main, $(repr(other)))\nend\n"))
+        finally
+            pop!(Base.include_callbacks)
+        end
+        @test paths == [other]
+        # Check that copy code starts would wait for own copies: it fails loud.
+        Core.eval(Main, :(corset_nested_check = $(Corset.Package.copies_gone)))
+        @test_throws "check would wait for own copies" Corset.Package.evaluate!(fresh_copy("Nested"), entry("Nested", "module Nested\nMain.corset_nested_check()\nend\n"))
+        # Method that copy file defines in other module (`@eval Base`) during copy load goes with copy.
+        Core.eval(Main, :(Base.repr(::Val{:corset_eval}) = "loaded"))
+        # `retire!` releases hold that copy load takes.
+        Base.acquire(Corset.Package.COPIES)
+        pirate = fresh_copy("Pirate")
+        Corset.Package.evaluate!(pirate, entry("Pirate", "module Pirate\n@eval Base repr(::Val{:corset_eval}) = \"copied\"\nend\n"))
+        @test Base.invokelatest(repr, Val(:corset_eval)) == "copied"
+        Corset.Package.retire!([pirate])
+        @test Base.invokelatest(repr, Val(:corset_eval)) == "loaded"
+        Corset.Package.retired()
+        # Entry without module of package name, with two modules, or with parse error fails as Julia load fails.
+        @test_throws "did not define the expected module `Right`" Corset.Package.evaluate!(fresh_copy("Right"), entry("Wrong", "module Wrong\nend\n"))
+        @test_throws "did not define the expected module `Right`" Corset.Package.evaluate!(fresh_copy("Right"), entry("Empty", "x = 1\n"))
+        @test_throws "more than one module" Corset.Package.evaluate!(fresh_copy("Right"), entry("Twice", "module Right\nend\nmodule Right\nend\n"))
+        # Parse error comes wrapped, as `include` of package entry wraps it.
+        @test_throws LoadError Corset.Package.evaluate!(fresh_copy("Right"), entry("Broken", "module Right\nf( = 1\nend\n"))
+    end
+end
+
+@testset "copy load names package values and REPL methods" begin
+    # Copy root is its own root module, as package module is.
+    holder = Corset.Package.stand_in(Base.PkgId(Base.UUID(rand(UInt128)), "Holder"))
+    Core.eval(
+        holder, :(
+            struct Thing
+                value::Int
+            end
+        )
+    )
+    roots = Base.IdSet{Module}([holder])
+    @test Corset.Package.mentions(Tuple{Type{holder.Thing}, String}, roots) && Corset.Package.mentions(Tuple{typeof(repr), Vector{<:holder.Thing}}, roots)
+    @test !Corset.Package.mentions(Tuple{typeof(repr), Val{:x}}, roots)
+    # `Vararg` element and value parameter name package type too.
+    @test Corset.Package.mentions(Tuple{typeof(repr), Vararg{holder.Thing}}, roots) && Corset.Package.mentions(Tuple{typeof(repr), Val{holder.Thing(1)}}, roots)
+    @test Corset.Package.mentions(Tuple{typeof(repr), Val{holder}}, roots)
+    # Call without package value can match union, type variable and `Vararg`; Julia expands fixed `Vararg` into parameters.
+    @test !Corset.Package.requires(Tuple{typeof(repr), Union{Int, holder.Thing}}, roots) && !Corset.Package.requires(Tuple{typeof(repr), T} where {T >: holder.Thing}, roots)
+    @test !Corset.Package.requires(Tuple{typeof(repr), Vararg{holder.Thing}}, roots) && Corset.Package.requires(Tuple{typeof(repr), Vararg{holder.Thing, 1}}, roots)
+    @test Corset.Package.requires(Tuple{typeof(repr), Vector{holder.Thing}}, roots) && Corset.Package.requires(Tuple{typeof(repr), Val{holder.Thing(1)}}, roots)
+    # REPL constructor names package type in `Type{T}`, not in function type.
+    swap(part) = part === :HOLDER ? holder : part isa Expr ? Expr(part.head, map(swap, part.args)...) : part
+    Core.eval(Main, swap(Base.parse_input_line("HOLDER.Thing(x::String) = HOLDER.Thing(length(x))"; filename = "REPL[1]")))
+    @test only(Corset.Package.repl_methods(roots)).sig == Tuple{Type{holder.Thing}, String}
+end
+
+@testset "load copies package edited after load" begin
+    mktempdir(@__DIR__; prefix = ".jl_") do parent
+        entry = """
+        module Edited
+        const STARTED = Ref(false)
+        __init__() = (STARTED[] = true)
+        include("part.jl")
+        module Inner
+        include("inner.jl")
+        end
+        struct Thing
+            value::Int
+        end
+        Thing(x::Float64) = Thing(round(Int, x))
+        Base.Int(thing::Thing) = thing.value
+        Base.repr(::Val{:corset_copy}) = "loaded"
+        end
+        """
+        extension = "ext/EditedExt.jl" => "module EditedExt\nusing Edited: Edited\nusing Random: AbstractRNG\nEdited.extended(::AbstractRNG) = Edited.part()\n_rand!(values) = values\nend\n"
+        files = ("src/Edited.jl" => entry, "src/part.jl" => "function extended end\npart() = 1\n", "src/inner.jl" => "using Edited: part\ninner() = part()\n", extension)
+        with_package(parent, "Edited", files...) do package
+            triggers = "\n[weakdeps]\nRandom = \"9a3f8284-a2c9-5f02-9a11-845980a1fd5c\"\n\n[extensions]\nEditedExt = \"Random\"\n"
+            write(joinpath(package, "Project.toml"), read(joinpath(package, "Project.toml"), String) * triggers)
+            sources() = Corset.Discovery.discover(package; environment = nothing)
+            first_load = Corset.Package.load(sources())
+            original = first(first_load.facts.modules)
+            @test isempty(first_load.copies) && nameof(original) === :Edited
+            @test isempty(first_load.blind_spots) && !isnothing(Base.get_extension(original, :EditedExt))
+            original_extension, id = Base.get_extension(original, :EditedExt), Base.PkgId(original)
+            # Unchanged package that session loaded before: facts of loaded module.
+            @test first(Corset.Package.load(sources()).facts.modules) === original
+            # Loaded package keeps path of image that cache cleanup can delete.
+            origin = Base.pkgorigins[id]
+            image = origin.cachepath
+            without_image = try
+                origin.cachepath = joinpath(package, "pruned.ji")
+                Corset.Package.load(sources())
+            finally
+                origin.cachepath = image
+            end
+            @test length(without_image.copies) == 2
+            Corset.Package.retire!(without_image.copies)
+            # Edit to extension alone: package image of root still matches, extension image does not.
+            ext_file = joinpath(package, "ext", "EditedExt.jl")
+            write(ext_file, replace(read(ext_file, String), "end\n" => "Edited.extended(::Int) = 0\nend\n"))
+            ext_edit = Corset.Package.load(sources())
+            @test length(ext_edit.copies) == 2 && count(site -> site.method.name === :extended, ext_edit.facts.methods) == 2
+            Corset.Package.retire!(ext_edit.copies)
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nadded() = 3\n")
+            write(joinpath(package, "src", "Edited.jl"), replace(entry, "\"loaded\"" => "\"copied\""))
+            # Revise would track files that copy includes as package files.
+            seen = String[]
+            push!(Base.include_callbacks, (_, path) -> push!(seen, path))
+            copied = try
+                Corset.Package.load(sources())
+            finally
+                pop!(Base.include_callbacks)
+            end
+            @test isempty(seen) && isempty(copied.errors) && isempty(copied.blind_spots)
+            root = first(copied.facts.modules)
+            @test root !== original && nameof(root) === :Edited && Base.PkgId(root) == Base.PkgId(original) && root.STARTED[]
+            @test [nameof(mod) for mod in copied.facts.modules] == [:Edited, :Inner, :EditedExt] && length(copied.copies) == 2
+            names = Set(site.method.name for site in copied.facts.methods)
+            @test issubset([:added, :inner, :extended], names)
+            # Extension copy extends copy of its parent.
+            @test all(method -> method.module === last(copied.facts.modules), methods(root.extended))
+            # Table of loaded packages holds copies only inside `with_copies`, as fresh process holds package and extension.
+            standing = Corset.Package.facts_copies(copied)
+            @test Corset.Package.with_copies(() -> Base.get_extension(root, :EditedExt), standing; hold = true) === last(copied.facts.modules)
+            # Copy of package session never loaded leaves table without it afterward.
+            unloaded = Corset.Package.fresh_copy(Base.PkgId(Base.UUID(0xc0de), "NeverLoaded"))
+            @test Corset.Package.with_copies(() -> haskey(Base.loaded_modules, Base.PkgId(unloaded.root)), [unloaded]; hold = false)
+            @test !haskey(Base.loaded_modules, Base.PkgId(unloaded.root))
+            # Submodule import of own package binds copy: Julia resolves own name by module root, as in fresh process.
+            @test Base.invokelatest(() -> root.Inner.part === root.part !== original.part)
+            @test Base.loaded_modules[id] === original && Base.get_extension(original, :EditedExt) === original_extension
+            # Extension reaching internal names of its parent copy is access to own package.
+            external = Corset.Package.with_copies(() -> Corset.External.external_facts(copied.facts, copied.sources.project.entry, copied.sources.files), standing; hold = true)
+            @test isempty(external.internal_accesses)
+            # Fill helper of extension copy belongs to package, as helper of loaded extension does.
+            @test Base.invokelatest(() -> Corset.Effects.fill_call(last(copied.facts.modules)._rand!, Set([id])))
+            # Method Revise defines in loaded package from copied file meanwhile stays after retire.
+            part_file = only(filter(file -> endswith(file, "part.jl"), first(copied.copies).files))
+            Core.eval(original, Expr(:toplevel, LineNumberNode(1, Symbol(part_file)), :(revised() = 4)))
+            # Revise `@eval Base` from copied file after copy load ended stays too.
+            Core.eval(Base, Expr(:toplevel, LineNumberNode(1, Symbol(part_file)), :(Base.repr(::Val{:corset_revised}) = "revised")))
+            @test Set(relpath(file.path, package) for file in copied.sources.files) ⊇ Set(["src/Edited.jl", "src/part.jl", "src/inner.jl", "ext/EditedExt.jl"])
+            # Copy methods replace methods of loaded package until retired; loaded package keeps old code.
+            @test Base.invokelatest(repr, Val(:corset_copy)) == "copied" && Base.invokelatest(original.part) == 1
+            # Method that can replace loaded one goes before `retire!` returns; other outside methods go in background.
+            Corset.Package.retire!(copied.copies)
+            @test Base.invokelatest(repr, Val(:corset_copy)) == "loaded" && Base.invokelatest(() -> original.revised()) == 4
+            @test Base.invokelatest(repr, Val(:corset_revised)) == "revised"
+            Corset.Package.retired()
+            @test !any(method -> method.module === root, methods(Int)) && any(method -> method.module === root, methods(root.Thing))
+            # Load of other check waits until copies of earlier check are gone, then loads its own copies.
+            live = Corset.Package.load(sources())
+            waiting = Threads.@spawn Corset.Package.load(sources())
+            @test timedwait(() -> !isempty(Corset.Package.COPIES.cond_wait.waitq), 600.0) === :ok && !istaskdone(waiting)
+            Corset.Package.retire!(live.copies)
+            later = fetch(waiting)
+            @test length(later.copies) == 2 && first(later.facts.modules) !== first(live.facts.modules)
+            Corset.Package.retire!(later.copies)
+            # Extension edit that throws: `load-error` finding; facts leave extension out, and its copy still goes.
+            write(ext_file, replace(read(ext_file, String), "end\n" => "error(\"broken extension\")\nend\n"))
+            partial = Corset.Package.load(sources())
+            @test [nameof(mod) for mod in partial.facts.modules] == [:Edited, :Inner] && length(partial.copies) == 2
+            @test only(partial.errors).message == "extension `EditedExt` does not load" && "extension did not load" in [spot.cause for spot in partial.blind_spots]
+            # Julia skips extension that throws: its copy stays out of table for facts.
+            @test Corset.Package.facts_copies(partial) == [first(partial.copies)]
+            Corset.Package.retire!(partial.copies)
+            # Edit that throws during load: `load-error` finding at line in included file.
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nerror(\"broken edit\")\n")
+            broken = Corset.Package.load(sources())
+            @test isnothing(broken.facts) && length(broken.copies) == 1
+            failed = only(broken.errors)
+            @test failed.message == "package does not load" && endswith(failed.primary.span.file, "part.jl") && occursin("broken edit", failed.primary.text)
+            Corset.Package.retire!(broken.copies)
+            # Interrupt in included file passes through `LoadError`; copy load retires copies before it unwinds.
+            write(joinpath(package, "src", "part.jl"), "function extended end\npart() = 2\nthrow(InterruptException())\n")
+            stopped = try
+                Corset.Package.load(sources())
+            catch error
+                error
+            end
+            # Entry and `part.jl` each wrap it in `LoadError`.
+            @test stopped isa LoadError && stopped.error isa LoadError && Corset.Package.interrupt(stopped)
+            Corset.Package.retired()
+            @test Corset.Package.COPIES.curr_cnt == 0 && Base.loaded_modules[id] === original
+        end
+    end
+end
+
 @testset "pipeline runs on Corset sources" begin
     # Real code finds crashes that fixtures miss.
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         cp(joinpath(dirname(@__DIR__), "src"), joinpath(directory, "src"))
         write(joinpath(directory, "Project.toml"), "name = \"Corset\"\n\n[preferences.Corset]\nkind = \"library\"\n")
-        # Corpus tests syntax stage only; copy has no dependencies, so it cannot load.
-        report = Corset.Engine.check(directory; flags = SYNTAX_ONLY)
-        @test !isempty(report.diagnostics)
+        # Corpus tests syntax stage only; copy has no dependencies, so it cannot load. Opt-in rule that Corset code
+        # breaks on purpose gives each output format real findings.
+        flags = Corset.Config.Flags(; levels = [SYNTAX_ONLY.levels; "short-circuit-statement" => Corset.Config.Level.warn])
+        report = Corset.Engine.check(directory; flags)
+        @test any(diagnostic -> diagnostic.finding.rule == Symbol("short-circuit-statement"), report.diagnostics)
         @test length(report.sources) == count(endswith(".jl"), [name for (_, _, names) in walkdir(joinpath(directory, "src")) for name in names])
         # `Package.load` loads target entry with `Base.include(container, entry)`: path is computed.
         @test [spot.cause for spot in report.blind_spots] == ["include with computed path"]
@@ -487,6 +802,26 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
     for broken in ("missing-kind", "bad-level", "unknown-rule", "unknown-key", "broken-toml", "not-table")
         @test_throws ConfigError fixture_settings(broken)
     end
+    # `--syntax-only` sets rules whose findings read later stage to `allow`; rules that read syntax keep levels.
+    quick = fixture_settings("library", Flags(; syntax_only = true))
+    @test quick.syntax_only && level(quick, "approx-zero") == Level.deny && level(quick, "annotation") == level(library, "annotation")
+    @test Config.level_of(quick, entry(Symbol("overspecified-type"))) == (Level.allow, "`overspecified-type` set in --syntax-only")
+    # Effects engine starts off: its rules report `allow` even when config names them, so run skips effects stage.
+    named = fixture_settings("library", Flags(; levels = ["hidden-input" => Level.deny]))
+    @test !named.effects && Config.level_of(named, entry(Symbol("hidden-input"))) == (Level.allow, "effects engine off")
+    @test Config.level_of(library, entry(Symbol("bang-convention"))) == (Level.allow, "effects engine off")
+    @test !Corset.Engine.needs_effects(named) && !Corset.Engine.needs_lifecycle(library)
+    @test Config.unrun_rules(named, REGISTRY) == [Symbol("hidden-input")] && isempty(Config.unrun_rules(library, REGISTRY))
+    @test Corset.CLI.off_warning(named) == "corset: warning: effects engine is off, so `hidden-input` report nothing; pass `--effects` to run it"
+    @test isnothing(Corset.CLI.off_warning(library))
+    # `--effects` turns engine on; config key `effects` too, and flag beats it.
+    running = fixture_settings("library", Flags(; levels = ["hidden-input" => Level.deny], effects = true))
+    @test level(running, "hidden-input") == Level.deny && Corset.Engine.needs_effects(running) && isempty(Config.unrun_rules(running, REGISTRY))
+    @test fixture_settings("effects").effects && !fixture_settings("effects", Flags(; effects = false)).effects
+    @test Corset.CLI.effects_option(Dict{String, Any}("effects" => true, "no-effects" => false)) === true
+    @test Corset.CLI.effects_option(Dict{String, Any}("effects" => false, "no-effects" => true)) === false
+    @test isnothing(Corset.CLI.effects_option(Dict{String, Any}("effects" => false, "no-effects" => false)))
+    @test_throws Corset.CLI.UsageError Corset.CLI.effects_option(Dict{String, Any}("effects" => true, "no-effects" => true))
     # Kind flag gives package its kind and beats config; preset and fix tier follow it.
     @test fixture_settings("missing-kind", Flags(; kind = Kind.library)).kind == Kind.library
     scripted = fixture_settings("library", Flags(; kind = Kind.script))
@@ -516,9 +851,25 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         )
         @test_throws ConfigError Config.ban(Config.BanTable(; pattern, name, reason))
     end
-    project, local_bans = Config.Table(; banned = [Config.BanTable(; name = "a", reason = "r")]), Config.Table(; banned = Config.BanTable[])
-    @test isempty(Config.overlay(project, local_bans).banned) && length(Config.overlay(project, Config.Table()).banned) == 1
+    @test_throws "banned name \"(\": PCRE compilation error" Config.ban(Config.BanTable(; name = "(", reason = "r"))
+    # Tables that omit `levels` and `banned` get own collections.
+    first_table, second_table = Config.parse_table(Dict{String, Any}(), "first.toml"), Config.parse_table(Dict{String, Any}(), "second.toml")
+    @test first_table.banned !== second_table.banned
+    @test first_table.levels !== second_table.levels
+    initial = Base.ImmutableDict{String, Any}("kind", "library")
+    overridden = Base.ImmutableDict(initial, "kind" => "script")
+    @test Config.parse_table(overridden, "settings.toml").kind == "script"
     mktempdir(@__DIR__; prefix = ".jl_") do directory
+        # LocalPreferences.toml merges as in Preferences.jl: `levels` name by name, `banned` list whole.
+        write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nbanned = [{ name = \"a\", reason = \"r\" }]\nlevels = { a = \"warn\" }\n")
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nlevels = { b = \"deny\" }\n")
+        @test length(Config.project_table(directory).banned) == 1
+        @test Config.project_table(directory).levels == Dict("a" => "warn", "b" => "deny")
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = []\n")
+        @test isempty(Config.project_table(directory).banned)
+        # Error in one file names that file.
+        write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nkind = 1\n")
+        @test_throws "LocalPreferences.toml: " Config.project_table(directory)
         write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\nbanned = [{ name = \"x\", reason = \"r\", group = \"correctness\" }]\n")
         @test_throws ConfigError Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",))
         # PrecompileTools switch shares table: config reads past it.
@@ -528,6 +879,11 @@ level(settings::Settings, name::String)::Level.T = first(Config.level_of(setting
         project_file = joinpath(directory, "Project.toml")
         write(project_file, "name = \"P\"\n")
         @test Config.read_table(project_file, ("preferences", "Corset")) == Config.Table()
+        # Field of wrong TOML type is config error: text field, level, ban text.
+        for text in ("kind = 1\n", "levels = 1\n", "levels = { readability = 1 }\n", "banned = [{ name = 1, reason = \"r\" }]\n", "precompile_workload = 1\n")
+            write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n" * text)
+            @test_throws "FieldTypeConversionError" Config.read_table(joinpath(directory, "LocalPreferences.toml"), ("Corset",))
+        end
         for text in ("preferences = 1\n", "[preferences]\nCorset = \"library\"\n")
             write(project_file, text)
             @test_throws ConfigError Config.read_table(project_file, ("preferences", "Corset"))
@@ -586,6 +942,7 @@ end
     @test located == [
         (Symbol("approx-zero"), :literal_zero, 10), (optout, :unused, 11), (optout, :no_reason, 12), (optout, :unknown_rule, 13),
         (optout, :malformed, 14), (optout, :late_file, 15), (optout, :legacy, 16), (optout, :legacy, 17), (optout, :legacy, 18),
+        (optout, :late_private, 19),
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [something(diagnostic.finding.fix).text for diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy]
@@ -593,8 +950,31 @@ end
     @test all(diagnostic.level == Level.deny for diagnostic in report.diagnostics)
     @test occursin("= note: deny from opt-out check, always on", sprint(io -> Corset.Render.render_all(io, report)))
     file = Corset.Syntax.parse_file("end.jl", "x = 1\n# corset: allow one-letter -- nothing follows\n", Role.package)
-    kept, problems = Corset.OptOuts.apply(Facts.FactSet([file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing), Finding[], Set([Symbol("one-letter")]))
+    bare = Facts.FactSet([file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
+    kept, problems = Corset.OptOuts.apply(bare, Finding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")]))
     @test isempty(kept) && [problem.kind for problem in problems] == [:unused]
+    # Opt-out of rule whose stage did not run suppresses nothing, but is not unused: run did not check it.
+    hidden = Corset.Syntax.parse_file("hidden.jl", "# corset: allow hidden-input -- reads global
+f() = 1
+", Role.package)
+    unbuilt = Facts.FactSet([hidden], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing)
+    @test Facts.built(unbuilt, Facts.Stage.syntax)
+    @test !Facts.built(unbuilt, Facts.Stage.effects)
+    # Rules also accept empty facts when called directly.
+    @test isempty(unbuilt.package.methods)
+    @test isempty(unbuilt.effects.methods)
+    @test isempty(unbuilt.external.blind_spots)
+    @test all(rule -> rule.stage == Facts.Stage.syntax || isempty(rule.run(unbuilt)), REGISTRY)
+    syntax_rule = Facts.RuleEntry(
+        :syntax_rule, Group.correctness, Int[], Facts.Stage.syntax, Facts.Stage.inference,
+        (::Facts.FactSet) -> [sample_finding(1:1)],
+    )
+    skipped_rule = Facts.RuleEntry(
+        :skipped_rule, Group.correctness, Int[], Facts.Stage.effects,
+        (::Facts.FactSet) -> error("rule with unbuilt stage ran"),
+    )
+    @test only(Corset.Engine.run_rules(unbuilt, [skipped_rule, syntax_rule])).rule == :sample
+    @test isempty(last(Corset.OptOuts.apply(unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}())))
 end
 
 @testset "baseline" begin
@@ -619,6 +999,9 @@ end
         fixed = Corset.Engine.check(directory)
         @test fixed.baselined == 1 && [key.definition for key in fixed.stale] == ["far"] && Corset.Engine.failed(fixed)
         @test occursin("error[baseline]: 1 baseline entry matches no finding", sprint(io -> Corset.Render.render_all(io, fixed)))
+        # Entry of rule that run leaves at `allow` is not stale: run did not check it.
+        allowed = Corset.Engine.check(directory; flags = Flags(; levels = ["approx-zero" => Level.allow]))
+        @test isempty(allowed.stale) && !Corset.Engine.failed(allowed)
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\n")
         @test_throws ConfigError Corset.Engine.check(directory)
         write(joinpath(directory, Corset.Baseline.FILE), "[[finding]]\nrule = 1\nfile = \"a.jl\"\ndefinition = \"\"\nsnippet = \"s\"\ncount = 1\n")
@@ -791,6 +1174,8 @@ module UseCases
     nested(rows::Vector{Set{Int}}) = Entry(rows[1])
     each_closure(rows::Vector{Set{Int}}) = foreach(row -> Entry(row), rows)
     converted(::Type{T}, values::Set{Int}) where {T} = T(values)
+    # Julia expands fixed-count `Vararg` into two signature parameters; site still ties to definition.
+    paired_counts(counts::Vararg{Int, 2}) = counts
     malformed(values::Set{Int}) = Vector{Int, Int}(values)
     self_assigned(values::Set{Int}) = (local callback; callback = callback; callback(values))
     self_applied(values::Set{Int}) = (local T; T = Vector{T}; T(values))
@@ -802,6 +1187,12 @@ module UseCases
 end
 
 @testset "argument uses" begin
+    modules = Set([UseCases])
+    fixed = Tuple{Corset.Package.Origin, Facts.ArgumentUse}[]
+    held = [Corset.Package.Origin[1]]
+    Corset.Package.push_field_uses!(fixed, Set, held, modules)
+    @test isempty(fixed)
+    @test @allocated(Corset.Package.push_field_uses!(fixed, Set, held, modules)) < 64
     uses = Corset.Package.argument_uses(Corset.Package.lowered_bodies(Corset.Package.module_methods([UseCases])), Set([UseCases]))
     use(f::Function, position::Integer) = get(get(uses, only(Base.methods(f)), Dict{Int, Facts.ArgumentUse}()), position, nothing)
     stored(found::Union{Nothing, Facts.ArgumentUse}) = isnothing(found) ? nothing : found.stored
@@ -818,6 +1209,82 @@ end
     # Package facts read closure bodies, which have no method site.
     facts = Corset.Package.package_facts([UseCases], [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)])
     @test facts.uses[only(Base.methods(UseCases.captured))][1].stored == entry
+    paired_site = only(site for site in facts.methods if site.method === only(Base.methods(UseCases.paired_counts)))
+    @test !isnothing(paired_site.node)
+    # Inference reads source arguments of site: one here, though signature has two parameters.
+    @test !Corset.Inference.untyped(paired_site, false)
+    @test !Corset.Inference.forwards(paired_site)
+end
+
+module VarargCases
+    # Julia expands fixed-count `Vararg` into two signature parameters; definition declares one argument.
+    paired_counts(counts::Vararg{Int, 2}) = counts
+end
+
+@testset "fixed-count Vararg through inference" begin
+    files = [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)]
+    facts = Corset.Package.package_facts([VarargCases], files)
+    @test !isnothing(only(site for site in facts.methods if site.method.name === :paired_counts).node)
+    # Inference reads source arguments of site: slice past one declared argument threw.
+    _, spots, _, _ = Corset.Inference.infer_package(facts, files, nothing, nothing)
+    @test isempty(spots)
+end
+
+@testset "private marker covers next statement" begin
+    text = """
+    # corset: private
+    struct A end
+    # corset: private
+    # Note between marker and code.
+    \"\"\"Documented.\"\"\"
+    Base.@kwdef struct B
+        x::Int = 1
+    end
+    struct C end
+    # corset: private
+    module Inner
+    struct D end
+    end
+    module Outer
+    # corset: private
+    struct E end
+    struct F end
+    end
+    struct G end  # corset: private
+    struct H end
+    #= note =# # corset: private
+    struct I end
+    # corset: private
+    struct J end; struct K end
+    # corset: private
+    # corset: private
+    struct L end
+    """
+    file = Corset.Syntax.parse_file("private.jl", text, Role.package)
+    marked = Facts.private_starts(file)
+    private = [Facts.source(file, Facts.definition_name(node)) => Facts.marked_private(file, node, marked) for node in Facts.forms(file, "struct")]
+    # Marker covers struct, `@kwdef` and docstring around it, or whole module; trailing marker covers nothing.
+    @test private[1:8] == ["A" => true, "B" => true, "C" => false, "D" => true, "E" => true, "F" => false, "G" => false, "H" => false]
+    # Block comment before marker counts as blank, as opt-out check reads it; `;` chain marks first statement only.
+    @test private[9:11] == ["I" => true, "J" => true, "K" => false]
+    # Second marker before same statement reuses first scan.
+    @test private[12:end] == ["L" => true]
+    @test length(marked) == 7
+end
+
+include(joinpath(@__DIR__, "private", "PrivateSites.jl"))
+
+@testset "private module covers files it includes" begin
+    paths = [joinpath(@__DIR__, "private", name) for name in ("PrivateSites.jl", "internal_part.jl", "open_part.jl")]
+    files = [Corset.Syntax.parse_file(path, read(path, String), Role.package) for path in paths]
+    package = Corset.Package.package_facts(Corset.Package.module_tree(PrivateSites), files)
+    private = Dict(nameof(site.type) => site.private for site in package.structs)
+    @test private == Dict(:Hidden => true, :Shown => false, :Semi => true, :After => false)
+    # `Generated` comes from `@eval` with `$name`: no form matches, so it stays public.
+    marked = Dict(file.path => Facts.private_starts(file) for file in files)
+    hidden = Corset.Package.private_modules(Corset.Package.module_tree(PrivateSites), files, marked)
+    @test hidden == Base.IdSet{Module}([PrivateSites.Internal])
+    @test isdefined(PrivateSites, :Generated)
 end
 
 module WorldCases

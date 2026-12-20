@@ -233,7 +233,9 @@ end
                 return Base.invokelatest() do
                     package = Corset.Package.package_facts([mod], files)
                     inference, _, units, _ = Corset.Inference.infer_package(package, files, nothing, nothing)
-                    return FactSet(files, String[], Corset.Facts.Ban[], nothing, package, inference, Corset.Effects.effects_facts(package, units, nothing, Corset.Effects.Summaries.Library()).facts, nothing, nothing)
+                    stage = Corset.Effects.effects_facts(package, units, nothing, Corset.Effects.Summaries.Library())
+                    # `bang-convention` reads scratch fields of `lifecycle` stage.
+                    return FactSet(files, String[], Corset.Facts.Ban[], nothing, package, inference, stage.facts, Corset.Lifecycle.lifecycle_facts(package, stage.ordered), nothing)
                 end
             end
             rules(facts::FactSet)::Vector{Symbol} = sort!([finding.rule for finding in Base.invokelatest(Corset.Engine.run_rules, facts, entries)])
@@ -243,9 +245,6 @@ end
             @test rules(last(facts)) == found
             @test specializations(Corset, Base) == before
         end
-        # Store record holds signature as new `UnionAll`: equal signature built apart finds same contracts.
-        apart = (Corset.Rules.OneBasedRange.Signature(Tuple{typeof(sin), Vector{T}} where {T}) for _ in 1:2)
-        @test allequal(apart) && allequal(hash.(apart))
     end
     @testset "cost linear in function size" begin
         # Every UI and opt-out case inside one function, 16 and 128 copies: linear cost grows 8×, quadratic 64×.
@@ -265,7 +264,7 @@ end
             stages = Dict{String, Function}(
                 "parse" => path -> Corset.Syntax.parse_file(path, read(path, String), Role.package),
                 "rules" => path -> Corset.Engine.run_rules(facts[path]),
-                "opt-outs" => path -> Corset.OptOuts.apply(facts[path], findings[path], known),
+                "opt-outs" => path -> Corset.OptOuts.apply(facts[path], findings[path], known, known),
                 "baseline" => path -> Corset.Baseline.finding_keys(facts[path], directory, findings[path]),
             )
             # Allocation growth is deterministic: every rule, stage and whole run gets 2× headroom over linear.

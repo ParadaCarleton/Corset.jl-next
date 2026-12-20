@@ -4,10 +4,11 @@
 Environment must load package from its root (`Base.locate_package`); other environment is config error.
 Load that throws becomes `load-error` finding, as `parse-error`.
 Each extension whose triggers environment can load gets them loaded; extension that throws gets `load-error` finding.
+Package that session loaded before run, then edited (or changed at REPL), loads as copy of its current text.
 """
 module Package
 
-using ..Facts: Facts, tie_order, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
+using ..Facts: Facts, tuple_parameters, tie_order, signature_text, lowered_value, ArgumentUse, PackageFacts, ProjectFacts, MethodSite, StructSite, SyntaxFile, SyntaxNode, Finding, Label, Span, Precision, Confidence, BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
 
@@ -99,7 +100,8 @@ end
 
 """Whether Julia generated `method`: closure, keyword body or keyword sorter. Signatures there repeat user methods."""
 function generated(method::Method)::Bool
-    startswith(string(method.name), '#') && return true
+    # Keyword body alone has keyword slots; inner constructor body has name `_`.
+    (startswith(string(method.name), '#') || method.nkw > 0) && return true
     signature = Base.unwrap_unionall(method.sig)
     return !isempty(signature.parameters) && signature.parameters[1] === typeof(Core.kwcall)
 end
@@ -144,7 +146,7 @@ function fits(node::SyntaxNode, method::Method)::Bool
         keywords = Facts.kind_name(part) == "parameters"
         declared += keywords ? (source_name(method) == string(method.name) ? 0 : length(Facts.children_of(part)) + 1) : 1
     end
-    return declared >= length(Facts.tuple_parameters(method.sig)) - 1
+    return declared >= Facts.source_arguments(method)
 end
 
 """
@@ -212,7 +214,7 @@ function method_sites(methods::AbstractVector{Method}, files::AbstractVector{Syn
         isnothing(file) || method.line > length(file.starts) || push!(sites, method_site(method, file, lines[file.path]))
     end
     # Printed signature orders methods of one definition.
-    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> string(site.method.sig))
+    return tie_order(sites, site -> (site.span.file, site.span.first_byte), site -> signature_text(site.method))
 end
 
 """Type name of struct that constructor `method` builds; `nothing` for other method."""
@@ -234,12 +236,47 @@ function named_structs(modules::AbstractVector{Module}, name::Symbol)::Vector{Ty
     return found
 end
 
+"""`module` form of `file` named `name` whose keyword stands on line `line`, or `nothing`."""
+function module_form(file::SyntaxFile, line::Integer, name::Symbol)::Union{Nothing, SyntaxNode}
+    for node in Facts.forms(file, "module")
+        searchsortedlast(file.starts, first(Facts.trimmed_bytes(file.text, node))) == line || continue
+        Facts.source(file, Facts.children_of(node)[1]) == string(name) && return node
+    end
+    return nothing
+end
+
+"""
+Package `modules` that `# corset: private` marks, by `marked` code starts of each file of `files`: marker covers own
+`module` form (`Base.moduleloc`) or form around it, or marks parent module. Files that private module includes stay
+private so.
+"""
+function private_modules(modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}, marked::AbstractDict{String, <:AbstractSet{<:Integer}})::Base.IdSet{Module}
+    by_path, direct = Dict(file.path => file for file in files), Base.IdSet{Module}()
+    for mod in modules
+        location = Base.moduleloc(mod)
+        file = get(by_path, string(location.file), nothing)
+        isnothing(file) && continue
+        form = module_form(file, location.line, nameof(mod))
+        isnothing(form) || !Facts.marked_private(file, form, get(marked, file.path, Set{Int}())) || push!(direct, mod)
+    end
+    package = Base.IdSet{Module}(modules)
+    private = Base.IdSet{Module}()
+    for mod in modules
+        current = mod
+        while current in package && !(current in direct) && parentmodule(current) !== current
+            current = parentmodule(current)
+        end
+        current in direct && push!(private, mod)
+    end
+    return private
+end
+
 """
 Sites of structs that constructor method `sites` tie to `struct` forms in `files`.
 Default constructors start on first field line, or on struct line for struct without fields; inner constructors start
 in body. So constructor of same name that starts between line start of form and its end builds its type.
 Macro that builds struct (`@concrete struct`) gives constructors its own file; then sole struct of that name in
-package `modules` ties.
+package `modules` ties. Struct is private when marker covers its form or its module is private (`private_modules`).
 """
 function struct_sites(sites::AbstractVector{MethodSite}, files::AbstractVector{SyntaxFile}, modules::AbstractVector{Module})::Vector{StructSite}
     built = Dict{String, Vector{Tuple{Int, Core.TypeName}}}()
@@ -247,23 +284,29 @@ function struct_sites(sites::AbstractVector{MethodSite}, files::AbstractVector{S
         name = constructed(site.method)
         isnothing(name) || push!(get!(built, site.span.file, Tuple{Int, Core.TypeName}[]), (site.span.first_byte, name))
     end
+    # Files without marker stay out, so package without marker skips module lookup.
+    marked = Dict(file.path => starts for file in files for starts in (Facts.private_starts(file),) if !isempty(starts))
+    hidden = isempty(marked) ? Base.IdSet{Module}() : private_modules(modules, files, marked)
+    unmarked = Set{Int}()
+    site_of(type::Type, file::SyntaxFile, node::SyntaxNode)::StructSite =
+        StructSite(type, file, node, Facts.marked_private(file, node, get(marked, file.path, unmarked)) || parentmodule(type) in hidden)
     # Untied form keeps its slot, so sites stay in file order: stand-in order decides which signatures fit `LIMIT`.
-    found, untied = Union{Nothing, StructSite}[], Tuple{Int, SyntaxFile, SyntaxNode, Symbol}[]
+    found, untied = Union{Nothing, StructSite}[], @NamedTuple{slot::Int, file::SyntaxFile, node::SyntaxNode, name::Symbol}[]
     for file in files
         starts, constructors = file.starts, get(built, file.path, Tuple{Int, Core.TypeName}[])
         for node in Facts.forms(file, "struct")
             bytes = Facts.trimmed_bytes(file.text, node)
             lines, name = starts[searchsortedlast(starts, first(bytes))]:last(bytes), Symbol(Facts.source(file, Facts.definition_name(node)))
             index = findfirst(((byte, type),) -> byte in lines && type.name === name, constructors)
-            push!(found, isnothing(index) ? nothing : StructSite(last(constructors[index]).wrapper, file, node))
-            isnothing(index) && push!(untied, (length(found), file, node, name))
+            push!(found, isnothing(index) ? nothing : site_of(last(constructors[index]).wrapper, file, node))
+            isnothing(index) && push!(untied, (; slot = length(found), file, node, name))
         end
     end
     # Identity set: hash `Set` compiles `hash` and `setindex!` once per struct type.
     tied = Base.IdSet{Any}(site.type for site in found if !isnothing(site))
-    for (slot, file, node, name) in untied
-        named = filter(type -> !(type in tied), named_structs(modules, name))
-        length(named) == 1 && (found[slot] = StructSite(only(named), file, node))
+    for form in untied
+        named = filter(type -> !(type in tied), named_structs(modules, form.name))
+        length(named) == 1 && (found[form.slot] = site_of(only(named), form.file, form.node))
     end
     return StructSite[site for site in found if !isnothing(site)]
 end
@@ -302,11 +345,19 @@ function reproduce(entry::String, id::Union{Nothing, Base.PkgId})::Union{Nothing
     container = Module()
     # Module form inherits container uuid, as package module inherits uuid Base sets on `__toplevel__`.
     isnothing(id) || ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), container, convert(NTuple{2, UInt64}, id.uuid))
+    return failure(() -> Base.include(container, entry))
+end
+
+"""Whether `error` is interrupt: `include` wraps it in `LoadError` once per file level."""
+interrupt(error::Any)::Bool = error isa InterruptException || (error isa LoadError && interrupt(error.error))
+
+"""Exception and backtrace that `work()` throws; `nothing` when it returns. Interrupt passes through."""
+function failure(work::Function)::Union{Nothing, Tuple{Any, Vector{Base.StackTraces.StackFrame}}}
     try
-        Base.include(container, entry)
+        work()
         return nothing
     catch error
-        error isa InterruptException && rethrow()
+        interrupt(error) && rethrow()
         return error, stacktrace(catch_backtrace())
     end
 end
@@ -328,21 +379,28 @@ function load_error(error::Any, frames::AbstractVector{Base.StackTraces.StackFra
     )
 end
 
+# Copies of edited package: `Copy`, `copy_load!`, `retire!`.
+include("Package/copies.jl")
+
 """
 Outcome of package load: sources with files load included (`Discovery.resolve`), facts when root module loads,
-`load-error` findings, and parts rules could not see.
+`load-error` findings, parts rules could not see, and package copies (`copy_load!`) that `retire!` takes after run.
 """
 struct Loaded
     sources::Sources
     facts::Union{Nothing, PackageFacts}
     errors::Vector{Finding}
     blind_spots::Vector{BlindSpot}
-    function Loaded(sources::Sources, facts::Union{Nothing, PackageFacts}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+    copies::Vector{Copy}
+    function Loaded(sources::Sources, facts::Union{Nothing, PackageFacts}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
         # `external` stage reads entry of project; script run has neither project nor package facts.
         isnothing(facts) || !isnothing(sources.project) || throw(ArgumentError("package facts need project of sources"))
-        return new(sources, facts, errors, blind_spots)
+        return new(sources, facts, errors, blind_spots, copies)
     end
 end
+
+"""Copies whose modules `loaded` took facts from: root, and extensions that loaded. Failed extension copy stays out."""
+facts_copies(loaded::Loaded)::Vector{Copy} = isnothing(loaded.facts) ? Copy[] : filter(copied -> copied.root in loaded.facts.modules, loaded.copies)
 
 """
 Whether every package of `triggers` loads. Julia logs error of extension they activate; failure here is trigger's own.
@@ -358,20 +416,24 @@ function loads_triggers(triggers::AbstractVector{Base.PkgId})::Bool
 end
 
 """
-Load triggers of each extension of `mod` in `project`; extension activates once all its triggers load.
-Extension with trigger environment cannot find or load becomes blind spot; extension that throws, `load-error` finding.
+Load triggers of `extension`; extension activates once all its triggers load. Blind spot when environment cannot find or
+load trigger; `nothing` once triggers load.
 """
-function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile})::Tuple{Vector{Finding}, Vector{BlindSpot}}
+function trigger_spot(extension::Facts.Extension)::Union{Nothing, BlindSpot}
+    span = Span(extension.file, 1, 1, Precision.line)
+    any(trigger -> isnothing(Base.locate_package(trigger)), extension.triggers) && return BlindSpot("extension trigger not installed", span)
+    return loads_triggers(extension.triggers) ? nothing : BlindSpot("extension trigger did not load", span)
+end
+
+"""
+Findings and blind spots of extensions of `mod` in `project`, whose triggers loaded where `spots` holds `nothing`
+(`trigger_spot`). Extension whose triggers did not load gives its spot; extension that throws, `load-error` finding.
+"""
+function load_extensions(mod::Module, project::ProjectFacts, files::AbstractVector{SyntaxFile}, spots::AbstractVector{Union{Nothing, BlindSpot}})::Tuple{Vector{Finding}, Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
-    for (; name, file, triggers) in project.extensions
-        if any(trigger -> isnothing(Base.locate_package(trigger)), triggers)
-            push!(blind_spots, BlindSpot("extension trigger not installed", Span(file, 1, 1, Precision.line)))
-            continue
-        end
-        if !loads_triggers(triggers)
-            push!(blind_spots, BlindSpot("extension trigger did not load", Span(file, 1, 1, Precision.line)))
-            continue
-        end
+    for (extension, spot) in zip(project.extensions, spots)
+        (; name, file) = extension
+        isnothing(spot) || (push!(blind_spots, something(spot)); continue)
         isnothing(Base.get_extension(mod, Symbol(name))) || continue
         # Precompile-only failure: Julia logged error, and load in anonymous module succeeds.
         error, frames = something(reproduce(file, nothing), (ErrorException("extension `$name` failed to precompile; Julia logged error"), Base.StackTraces.StackFrame[]))
@@ -407,26 +469,44 @@ end
 """
 Facts of package of `sources`, loaded in this process with extension triggers, with method sites in files of `sources`
 and files load included. Precompile failure carries no frame inside package, so error comes from second load in
-anonymous module (`reproduce`).
+anonymous module (`reproduce`). Package that session loaded before this call and that can differ from its files
+(`stale`) gives facts of copy of its current text (`copy_load!`); caller passes copies to `retire!` after run.
 """
 function load(sources::Sources)::Loaded
     project, files = sources.project::ProjectFacts, sources.files
-    entry = project.entry
+    entry, id = project.entry, package_id(project)
+    # Copy methods of earlier run would mix with this run.
+    copies_gone()
+    before = haskey(Base.loaded_modules, id)
     mod = try
-        load_module(package_id(project), entry)
+        load_module(id, entry)
     catch error
         error isa ConfigError && rethrow()
         frames = stacktrace(catch_backtrace())
         if error isa Base.Precompilation.PkgPrecompileError
-            again = reproduce(entry, package_id(project))
+            again = reproduce(entry, id)
             isnothing(again) || ((error, frames) = again)
         end
         finding = load_error(error, frames, entry, files, "package", "rules after `syntax` stage did not run")
-        return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)])
+        return Loaded(sources, nothing, [finding], [BlindSpot("package did not load", finding.primary.span); moved_versions(project)], Copy[])
     end
-    errors, blind_spots = load_extensions(mod, project, files)
-    resolved = Discovery.resolve(sources, included_files(entry_modules(mod, project, sources.entries)))
-    return Loaded(resolved, package_facts(package_modules(mod, project), resolved.files), errors, [blind_spots; moved_versions(project)])
+    spots = Union{Nothing, BlindSpot}[trigger_spot(extension) for extension in project.extensions]
+    before && Base.invokelatest(stale, project, mod, spots) && return copy_load!(sources, spots)
+    errors, blind_spots = load_extensions(mod, project, files, spots)
+    # Load binds package names after this call began: `names` lists them in latest world only.
+    return Base.invokelatest(module_loaded, mod, sources, errors, [blind_spots; moved_versions(project)])::Loaded
+end
+
+"""`Loaded` of package module `mod` of `sources`: facts of its modules, with method sites in files load included."""
+function module_loaded(mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot})::Loaded
+    project = sources.project::ProjectFacts
+    return loaded(sources, package_modules(mod, project), included_files(entry_modules(mod, project, sources.entries)), errors, blind_spots, Copy[])
+end
+
+"""`Loaded` of package `modules` of `sources`: their facts, with method sites in files of `sources` and `included` files."""
+function loaded(sources::Sources, modules::Vector{Module}, included::AbstractVector{String}, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}, copies::Vector{Copy})::Loaded
+    resolved = Discovery.resolve(sources, included)
+    return Loaded(resolved, package_facts(modules, resolved.files), errors, blind_spots, copies)
 end
 
 """Functions that answer whether function takes arguments."""
@@ -610,8 +690,13 @@ function package_facts(modules::AbstractVector{Module}, files::AbstractVector{Sy
     # Argument uses follow closures and keyword bodies, which have no site; `probed` reads site methods only.
     bodies = lowered_bodies(methods)
     sited = Base.IdSet{Method}(site.method for site in sites)
+    keyword_bodies = keyword_body_sites(sites)
+    # Method with two sites gives two store regions.
+    for site in keyword_bodies
+        site.method in sited && error("keyword body $(site.method) has site of its own")
+    end
     return PackageFacts(
-        Base.get_world_counter(), modules, public_values(modules), sites, keyword_body_sites(sites), overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
+        Base.get_world_counter(), modules, public_values(modules), sites, keyword_bodies, overwrites(sites), struct_sites(sites, files, modules), probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )
 end

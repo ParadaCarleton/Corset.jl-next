@@ -38,12 +38,16 @@ function helper!(run::Run, instance::Core.MethodInstance, @nospecialize(callee::
 end
 
 """
-Node of `instance` in native edge graph: its cached code instance, else `instance` when run inferred it (`inferred!`);
-else `nothing`, since edges are unknown.
+Node of `instance` in native edge graph: its code instance in Corset code cache, else in native cache (edge can name
+callee instance that package image inferred), else `instance` when run inferred it (`inferred!`); else `nothing`, since
+edges are unknown.
 """
 function instance_node(run::Run, instance::Core.MethodInstance)::Any
     code = CC.get(CC.code_cache(run.interpreter), instance, nothing)
     code isa Core.CodeInstance && return code
+    # Native cache has owner `nothing`; view reads it without native interpreter.
+    native = CC.get(CC.WorldView(CC.InternalCodeCache(nothing), run.world), instance, nothing)
+    native isa Core.CodeInstance && return native
     return haskey(run.cache.edges, instance) ? instance : nothing
 end
 
@@ -111,26 +115,30 @@ end
 
 """
 Digest of owner texts of root module `root` (`Cache.owner_texts!`), once per run; empty for module without texts, such
-as Base. `nothing` for package module or module without owner text.
+as Base. `nothing` for package module or untracked module.
 """
 function owner_digest!(run::Run, root::Module)::Union{Nothing, String}
     haskey(run.cache.owned, root) && return run.cache.owned[root]
-    texts = root in run.modules ? nothing : Cache.owner_texts!(run.cache.owners, root, DEPOT_PATH)
-    return run.cache.owned[root] = isnothing(texts) ? nothing : isempty(texts) ? "" : Cache.digest(texts, String[])
+    root in run.modules && return run.cache.owned[root] = nothing
+    digest = @match Cache.owner_texts!(run.cache.owners, root, DEPOT_PATH) begin
+        Cache.OwnerTexts.Known(; texts = found) => isempty(found) ? "" : Cache.digest(found, String[])
+        Cache.OwnerTexts.Untracked() => nothing
+    end
+    return run.cache.owned[root] = digest
 end
 
 """
-Owner digests of root `modules` (`owner_digest!`), sorted, empty ones left out; `nothing` when one has none. Library
-summary depends on code of each module its closure names.
+Owner digests of root `modules` (`owner_digest!`) as `Known` texts, sorted, empty ones left out; `Untracked` when one
+module has no digest. Library summary depends on code of each module its closure names.
 """
-function owners!(run::Run, modules::AbstractVector{Module})::Union{Nothing, Vector{String}}
+function owners!(run::Run, modules::AbstractVector{Module})::Cache.OwnerTexts.Type
     found = String[]
     for mod in unique!(modules)
         owned = owner_digest!(run, mod)
-        isnothing(owned) && return nothing
+        isnothing(owned) && return Cache.OwnerTexts.Untracked()
         isempty(owned) || push!(found, owned)
     end
-    return sort!(found)
+    return Cache.OwnerTexts.Known(sort!(found))
 end
 
 """
@@ -208,8 +216,10 @@ function node_text!(run::Run, @nospecialize(node::Any))::Union{Nothing, Tuple{St
         push!(records, first(found))
         position = last(found)
     end
-    owners = owners!(run, modules)
-    isnothing(owners) && return nothing
+    owners = @match owners!(run, modules) begin
+        Cache.OwnerTexts.Known(; texts = digests) => digests
+        Cache.OwnerTexts.Untracked() => return nothing
+    end
     return run.cache.texts[node] = (join([something(head); sort!(unique!(records)); owners], '\n'), successors)
 end
 
@@ -320,8 +330,10 @@ function variant_key!(run::Run, state::Closure, variant::Variant)::Union{Nothing
     for (position, constant) in last(variant)
         push!(constants, "$position " * structure_text!(run, constant::VariantConstant, TypeVar[], modules))
     end
-    owners = owners!(run, modules)
-    isnothing(owners) && return nothing
+    owners = @match owners!(run, modules) begin
+        Cache.OwnerTexts.Known(; texts = digests) => digests
+        Cache.OwnerTexts.Untracked() => return nothing
+    end
     # Count separates constants from owner texts.
     return Cache.digest(["summary", something(closure), string(length(constants)), constants..., owners...], String[])
 end
@@ -339,7 +351,7 @@ when throw helper verdict entry keeps no longer holds (`helper!`). Hit joins `ru
 function stored_value!(run::Run, ::Type{T}, key::Union{Nothing, String}, instance::Core.MethodInstance)::Union{Nothing, T} where {T}
     stamped = isnothing(key) ? nothing : get(run.cache.library.entries, key, nothing)
     isnothing(stamped) && return nothing
-    entry = deserialized(LibraryEntry, IOBuffer(stamped.bytes))
+    entry = deserialized(LibraryEntry, IOBuffer(stamped.bytes), nothing, run.cache.roots)
     for (callee, verdict) in entry.helpers
         helper!(run, instance, callee) == verdict || return nothing
     end
@@ -356,8 +368,11 @@ function with_site_file(value::Union{Summary, Set{Int}, Bool}, relocate::Functio
     value isa Summary || return value
     site = value.rng.site
     isnothing(site) && return value
-    rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))))
-    return Summary((name === :rng ? rng : getfield(value, name) for name in fieldnames(Summary))...)
+    rng = DefaultRng(value.rng.seeds, value.rng.draws, LineNumberNode(site.line, Symbol(relocate(string(site.file::Symbol), DEPOT_PATH))), value.rng.through, value.rng.direct)
+    return Summary(
+        value.writes, value.reads, value.edges, value.backing, value.spread, value.bound, value.callbacks, value.result, value.fresh,
+        value.closed_world, value.cut, value.returns, value.balance, rng,
+    )
 end
 
 """Whether library cache lists instance key of `instance` (`instance_key!`): only then can entry key of it match."""
@@ -366,8 +381,20 @@ listed!(run::Run, instance::Core.MethodInstance)::Bool = !isempty(run.cache.libr
 """Stored summary of library cache for `variant` (`stored_value!`)."""
 stored_summary!(run::Run, variant::Variant)::Union{Nothing, Summary} = listed!(run, first(variant)) ? stored_value!(run, Summary, variant_key!(run, run.cache.closure, variant), first(variant)) : nothing
 
-"""Variant parameters of library cache for `instance` (`stored_value!`)."""
-stored_parameters!(run::Run, instance::Core.MethodInstance)::Union{Nothing, Set{Int}} = listed!(run, instance) ? stored_value!(run, Set{Int}, instance_entry_key!(run, run.cache.closure, "parameters", instance), instance) : nothing
+"""Variant parameters that library cache holds for method instance: `Hit` parameters, none included, or `Miss`."""
+@data StoredParameters begin
+    struct Hit
+        parameters::Set{Int}
+    end
+    Miss()
+end
+
+"""Variant parameters of library cache for `instance` (`stored_value!`). Each hit deserializes its own set."""
+function stored_parameters!(run::Run, instance::Core.MethodInstance)::StoredParameters.Type
+    listed!(run, instance) || return StoredParameters.Miss()
+    stored = stored_value!(run, Set{Int}, instance_entry_key!(run, run.cache.closure, "parameters", instance), instance)
+    return isnothing(stored) ? StoredParameters.Miss() : StoredParameters.Hit(stored)
+end
 
 """Whether stand-ins cut `instance`, as library cache holds (`stored_value!`)."""
 stored_cut!(run::Run, instance::Core.MethodInstance)::Union{Nothing, Bool} = listed!(run, instance) ? stored_value!(run, Bool, instance_entry_key!(run, run.cache.closure, "cut", instance), instance) : nothing
@@ -478,7 +505,8 @@ end
 New library cache entries of solved `run` (`engine.md`, Solve and cache): summaries, variant parameters and cuts of
 library instances, under keys of store phase. Store phase `Closure` rejects instances whose cut check inferred model
 types (`stand_in_cut!`): that inference reads methods outside native edges. Summary of variant that cache cannot share
-(`unshared!`), or with callback record, stays out: caller of hit would need summaries of record variants too. Library
+(`unshared!`), or with callback record, stays out: caller of hit would need summaries of record variants too. Summary
+whose draws go through package method stays out: method of one run means nothing to other run. Library
 variant with code proves variant parameters of its instance with body, since its callees are callees of that body.
 """
 function library_entries!(run::Run)::Library
@@ -486,7 +514,7 @@ function library_entries!(run::Run)::Library
     inside, entries = unshared!(run, state), Library()
     for variant in keys(run.slots)
         summary = held_summary(run.slots, variant)
-        (variant in inside || !isempty(summary.callbacks)) && continue
+        (variant in inside || !isempty(summary.callbacks) || !isempty(summary.rng.through)) && continue
         add_entry!(entries, run, state, variant_key!(run, state, variant), first(variant), summary)
     end
     proven = Base.IdSet{Core.MethodInstance}(first(variant) for variant in keys(run.codes) if !(variant in inside))

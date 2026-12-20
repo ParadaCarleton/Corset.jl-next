@@ -41,7 +41,6 @@ const NAME = Symbol("iteration-mutation")
 """Findings for each write to collection inside loop that iterates it."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     return [
         Finding(
             NAME, :iteration_mutation, write.confidence, "`$(write.callee)` changes collection while loop iterates it",

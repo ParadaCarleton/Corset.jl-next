@@ -45,13 +45,12 @@ function callee_texts(method::Method)::Tuple{String, String}
     end
     built = callee.parameters[1]
     owner = Base.unwrap_unionall(built isa TypeVar ? built.ub : built)
-    return string(built isa TypeVar ? built.name : built), owner isa DataType ? "$(parentmodule(owner)).$(nameof(owner))" : string(owner)
+    return string(built isa TypeVar ? built.name : built)::String, owner isa DataType ? "$(parentmodule(owner)).$(nameof(owner))" : string(owner)::String
 end
 
 """Findings for each package method Aqua.jl calls type piracy."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     return map(external.piracies) do site
         callee, owner = callee_texts(site.method)
         return Finding(

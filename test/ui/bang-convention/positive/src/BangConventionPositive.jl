@@ -80,6 +80,12 @@ scale!(point::Point, factor::Float64) = Point(point.x * factor)
 # Method of Base `!` function returns new value and writes nothing.
 Base.empty!(point::Point) = Point(0.0)
 
+# Memo field: reader reads old contents before it writes, so caller sees state.
+struct Memo
+    seen::Vector{Float64}
+end
+remembered(memo::Memo, x::Float64) = (seen = memo.seen; previous = seen[1]; seen[1] = x; previous)
+
 # `!!` call on mutable operand writes it, so caller writes it too.
 mutable struct Tally
     count::Int

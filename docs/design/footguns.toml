@@ -547,7 +547,7 @@ area = "effects"
 text = "Function writes argument or global without `!`"
 example = "`normalize(v)` changes `v`"
 group = "correctness"
-stage = "effects"
+stage = "lifecycle"
 
 [[footgun]]
 id = 54
@@ -955,3 +955,21 @@ example = "`using BracketingNonlinearSolve: Brent`, then `using Optim: Brent`: `
 group = "correctness"
 stage = "package"
 note = "Julia ignores `using M: x` and `import M: x` when module already binds `x`, by other import or own global, and prints warning at load. Calls then reach other binding, often as `MethodError` at run time. Rust rejects same import (E0252). Loaded module proves it: binding of `x` in module is not `M.x`. Same object through two modules passes. Definite. Fix `manual`: qualify uses that mean `M.x`, or import under other name (`using M: x as y`). Bare `using` collision goes to F65."
+
+[[footgun]]
+id = 120
+area = "arrays"
+text = "Untyped comprehension takes element type from inference or values"
+example = "`[k for k in keys]` over empty `Vector{Key}` is `Vector{Any}` when `Key` has parameters"
+group = "correctness"
+stage = "inference"
+note = "Empty input takes element type from inference: abstract or `UnionAll` result gives `Vector{Any}`. Non-empty input takes typejoin of values, which can drop bounds: `[Dict(k => Effect(1)), Dict{K, Effect}()]` is `Vector{Dict{K}}`. Typed callee then throws `MethodError`, often on empty input only. Same for `map`, `collect` of generator, and array literal of mixed types. Rust takes element type from code alone. Inferred element type that is not concrete reports. Fix `likely`: prefix inferred element type (`Key[k for k in keys]`). Non-empty result then holds that type in place of typejoin of values. F21 covers empty literal."
+
+[[footgun]]
+id = 122
+area = "containers"
+text = "Container built with abstract element type loses element type"
+example = "`Real[]`, `Vector{Number}()`, `Dict{String, AbstractVector}()`: each read infers as abstract type"
+group = "performance"
+stage = "package"
+note = "Element, key or value type that is not concrete: abstract type, bare or partial parametric type (`Vector`, `Array{Int}`), bound (`Vector{<:Real}`), union with such member. Container stores most such elements boxed; union of few bits types stores inline. Read of element infers abstract type, so calls on it can dispatch at run time. `Any`, `Type`, `Function` and `Exception` pass, alone or in unions: their values each have own type, so no concrete element type exists (owner, 2026-12-18). Union of concrete types passes. Typed literal with own `getindex` (`SA[1, 2]` of StaticArrays) builds no container."

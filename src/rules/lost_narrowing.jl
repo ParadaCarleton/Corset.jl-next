@@ -43,7 +43,6 @@ const NAME = Symbol("lost-narrowing")
 """Findings for each type test whose narrowing guard chain drops."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     return map(inference.narrowings) do lost
         fix = isnothing(lost.split) ? manual_fix("move type test of `$(lost.variable)` to guard of its own, before chain") :
             Fix("split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe)

@@ -146,7 +146,7 @@ default RNG, since draw still touches `Task` state; `possible` when several argu
 function chosen_rng(accesses::AbstractVector{Access}, positions::AbstractVector{<:Integer})::Vector{Access}
     isempty(positions) && return accesses
     moved(access::Access, position::Integer)::Access =
-        Access(Place.At(Root.Parameter(position), NO_STEPS), false, EffectKind.default_rng, length(positions) == 1 ? access.confidence : Confidence.possible, access.callback, access.cause, access.site)
+        Access(Place.At(Root.Parameter(position), NO_STEPS), false, EffectKind.default_rng, length(positions) == 1 ? access.confidence : Confidence.possible, access.callback, access.cause, access.site, access.through)
     return [found for access in accesses for found in (access.kind == EffectKind.default_rng ? [moved(access, position) for position in positions] : [access])]
 end
 
@@ -203,11 +203,11 @@ function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
     span_of(cause::Integer)::Span = cause_span(typed, run.codes[root], cause)
     site_of(cause::Integer)::Union{Nothing, DrawSite} = draw_span(run, root, cause)
     kind_of(place::Place.Type)::EffectKind.T = path_kind(run.codes[root].ir, first(root).def::Method, place)
-    writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, typed.provenance)
+    writes, blind_writes = verdict_accesses(summary.writes, own.writes, span_of, site_of, summary.rng, typed.provenance)
     held_writes, held_blind = lock_writes(summary, span_of, kind_of)
     unguarded, spots = unguarded_holds(summary, span_of)
     append!(spots, blind_alias_spots(summary, first(root).def::Method, typed.site.span))
-    reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, typed.provenance)
+    reads, blind_reads = verdict_accesses(summary.reads, own.reads, span_of, site_of, summary.rng, typed.provenance)
     chosen = chosen_rng_arguments(run, root)
     cut = summary.cut ? cut_span(run, typed, root) : nothing
     return UnitVerdict(
@@ -237,11 +237,12 @@ once per signature type.
 """
 struct MethodLookup
     world::UInt
+    roots::Cache.Roots
     methods::IdDict{Type, Method}
 end
 
-"""Empty `MethodLookup` of `world`."""
-MethodLookup(world::UInt)::MethodLookup = MethodLookup(world, IdDict{Type, Method}())
+"""Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
+MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup = MethodLookup(world, roots, IdDict{Type, Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
 loaded_callee!(@nospecialize(stored::Any), lookup::MethodLookup)::Callee.Type = stored isa Vector{Type} ? methods_callee(Method[method_of!(signature, lookup) for signature in stored]) : stored::Callee.Type
@@ -265,14 +266,13 @@ const StoredCalls = Vector{Tuple{Tuple{Int, Span}, CallSummary, Any}}
 codeless_record()::Vector{UInt8} = serialized(nothing)
 
 """
-Bytes of unit `record` for method store entry (`Inference.Entry`), spans counted from `frame` (`Cache.framed`);
-`nothing` marks unit without code. Span outside frame in one of `analyzed` files gives `nothing`: entry cannot keep
-record. Dependency line (`DrawSite`) keeps its bytes.
+Method store bytes of unit `record`, spans counted from `frame` (`Cache.framed`). `nothing` record marks unit without
+code. Span outside frame in one of `owned` files gives `Outside`. Dependency line (`DrawSite`) keeps its bytes.
 """
-function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
-    isnothing(record) && return codeless_record()
+function record_bytes(record::Union{Nothing, UnitVerdict}, frame::Cache.Frame, owned::Cache.Owned)::Cache.Framed.Type
+    isnothing(record) && return Cache.Framed.Kept(codeless_record())
     calls = StoredCalls([(key, with_callee(fact, Callee.Open()), stored_callee(fact.callee)) for (key, fact) in record.calls])
-    return Cache.framed((with_calls(record, UnitCalls()), calls), frame, analyzed)
+    return Cache.framed((with_calls(record, UnitCalls()), calls), frame, owned)
 end
 
 """
@@ -281,7 +281,7 @@ callees. `nothing` for unit without code. Entry without record throws: `effects`
 """
 function unit_record!(bytes::AbstractVector{UInt8}, lookup::MethodLookup, frame::Cache.Frame)::Union{Nothing, UnitVerdict}
     isempty(bytes) && throw(ArgumentError("method store entry keeps no effects record; effects run must infer its unit"))
-    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame)
+    stored = deserialized(Union{Nothing, Tuple{UnitVerdict, StoredCalls}}, IOBuffer(bytes), frame, lookup.roots)
     isnothing(stored) && return nothing
     record, calls = stored
     return with_calls(record, UnitCalls([key => with_callee(fact, loaded_callee!(callee, lookup)) for (key, fact, callee) in calls]))

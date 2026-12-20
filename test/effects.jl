@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using Corset.Facts: Facts, text_order, tie_order, Callee, methods_callee, callee_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
+using Corset.Facts: Facts, text_order, tie_order, signature_text, Callee, methods_callee, known_methods, Access, DrawSite, Place, Root, Step, Confidence, BlindSpot, Span, Precision, EffectKind, PATH_DEPTH
 using Corset.Inference: infer_package, open_journal, records, explicit_any, cuts!, dead_calls
 using Corset.StandIns: FunctionStandIn, ArrayStandIn, DenseStandIn, FloatStandIn
 using Corset.Signatures: Provenance
@@ -10,10 +10,10 @@ using Corset.Effects.Summaries:
     element_type, constant, value_type, start_flow, statement!, map_node!, CallSite, cause_span, root_of, resolve, operand_type, access!, add!, deep, worst,
     components, foreign_name, foreign_library, FOREIGN_EFFECTS, BLAS_EFFECTS, foreign_effects, blas_library, CallEffects, join_accesses!, JOIN_LIMIT, join_limit, widen, UNSETTLED, Accesses, Edges, Holds, null_pointer, variant_parameters!, Body, type_sources, static_sources, derive!, caller_doubt!, source_provenance,
     Callback, Callees, Variant, DefaultRng, root_summary!, deferred, parameter_origin, Shortcut, claims!, reaches_untrusted!, stand_in_cut!, CUT, catches!, cut!,
-    special_kind, lazy_holder, memo_global, memo_state, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
+    special_kind, lazy_holder, memo_global, memo_state, once_slot, once_init, audited_field, site_kind, field_kind, scheduler_method, step_type, HoldCount, HoldCounts, Unguarded, Balance, empty_balance, Resource, Path, PATH_LIMIT, plus, join_hold, widen_holds,
     unsettled, add_path!, RELEASE_PATTERN, ZERO_HOLD, unit_body!, root_calls!, merge_calls, merge_callees, load!, store!, store_backing!,
-    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keyword_types, over_budget, outside_targets!, unknown, Slot, held_summary,
-    after_successors, component_graph
+    beneath, map_nodes!, merges_exactly, exact_path, extend, load_any, keywords_hold_no_callable, over_budget, outside_targets!, unknown, Slot, held_summary,
+    after_successors, component_graph, DispatchLookup, known_candidates
 using Supposition: Supposition, Data, @check, @composed
 using Moshi.Data: isa_variant
 using Random: Random, Xoshiro, AbstractRNG
@@ -72,10 +72,16 @@ function line_text(span::Span)::String
     return file.text[start:stop]
 end
 
+"""Instance of only method of `f` that argument `types` match in `world`, specialized unsplit, as run roots are."""
+function root_instance(world::UInt, f::Any, types::Type...)::Core.MethodInstance
+    matches = Base._methods_by_ftype(Tuple{typeof(f), types...}, 1, world)::Vector
+    return Summaries.CC.specialize_method(only(matches)::Core.MethodMatch)
+end
+
 """Run with package `modules`, solved from instance of `f` on argument `types`, and that root instance."""
 function solved_root(modules::Vector{Module}, f::Any, types::Type...)::Tuple{Summaries.Run, Variant}
     run = start_run(nothing, modules)
-    root = (only(something(dispatch(Any[typeof(f), types...], run.world, 1))), Pair{Int, Any}[])
+    root = (root_instance(run.world, f, types...), Pair{Int, Any}[])
     solve!(run, [root])
     return run, root
 end
@@ -89,6 +95,11 @@ draw_after_rand(values::Vector{Float64})::Vector{Float64} = (rand(); CASES.draw_
 draw_offered_root(values::Vector{Float64})::Float64 = CASES.draw_offered(values)
 draw_keyword_root(values::Vector{Float64})::Float64 = CASES.draw_keyword(values; scale = 2.0)
 draw_chosen_root(values::Vector{Float64})::Vector{Float64} = CASES.draw_each(Random.default_rng(), values)
+"""Package methods of draw path test: comprehension, closure and keyword body over package drawer, own draw beside it."""
+draw_in_comprehension(values::Vector{Float64})::Vector{Vector{Float64}} = [draw_after_rand(values) for _ in 1:2]
+draw_in_closure(values::Vector{Float64})::Vector{Float64} = map(value -> first(draw_after_rand([value])), values)
+draw_in_keyword(values::Vector{Float64}; copies::Int = 2)::Vector{Vector{Float64}} = [draw_after_rand(values) for _ in 1:copies]
+draw_beside_rand(values::Vector{Float64})::Float64 = first(draw_after_rand(values)) + rand()
 
 @testset "fixture verdicts" begin
     definite, possible = Confidence.definite, Confidence.possible
@@ -243,6 +254,22 @@ end
     @test all(access -> isnothing(access.site), [access for found in FACTS for access in [found.reads; found.writes]])
 end
 
+@testset "package draw paths" begin
+    paths(root::Function)::Summaries.DefaultRng = root_summary!(solved_root(Module[@__MODULE__], root, Vector{Float64})...).rng
+    drawer = which(draw_after_rand, (Vector{Float64},))
+    # Own and dependency draws go through no package method.
+    @test isempty(paths(draw_after_rand).through) && !iszero(paths(draw_after_rand).direct)
+    # Comprehension and closure pass on nearest package method; keyword body counts as method.
+    @test all(root -> paths(root).through == [drawer] && iszero(paths(root).direct), (draw_in_comprehension, draw_in_closure))
+    @test startswith(String(only(paths(draw_in_keyword).through).name), '#')
+    @test Summaries.closure_method(only(methods(value -> value))) && !Summaries.closure_method(drawer)
+    # Own draw beside package drawer keeps its statement.
+    beside = paths(draw_beside_rand)
+    @test beside.through == [drawer] && !iszero(beside.direct)
+    @test Summaries.drawn_through(beside) == Type[] && Summaries.drawn_through(paths(draw_in_closure)) == Type[drawer.sig]
+    @test Summaries.drawn_cause(beside, 1) == beside.direct && Summaries.drawn_cause(paths(draw_after_rand), 1) == 1
+end
+
 """Effects of only fixture method `name`."""
 named(name::Symbol)::MethodVerdict = only(found for found in FACTS if found.site.method.name == name)
 
@@ -283,7 +310,7 @@ doubts(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect})::Dict{Tuple, 
 """Summary of fixture method `f` on argument `types`, solved as package code, before root resolves its callback records."""
 function raw_summary(f::Any, types::Type...)::Summary
     run = start_run(nothing, Module[CASES])
-    root = (only(something(dispatch(Any[typeof(f), types...], run.world, 1))), Pair{Int, Any}[])
+    root = (root_instance(run.world, f, types...), Pair{Int, Any}[])
     solve!(run, [root])
     return held_summary(run.slots, root)
 end
@@ -316,13 +343,22 @@ end
     @test_broken shape(named(:pick_setter!).writes) == [(parameter(2, box), false, definite)]
     # Record waits for caller only when callable holds object below caller parameter, beside no fresh object.
     held, fresh = Targets(Origin.Caller(parameter(2)) => NO_DOUBT), Targets(Origin.Allocation(1) => NO_DOUBT)
+    flow = start_flow(Summaries.CC.IRCode(), Union{Nothing, Outcome.Type}[nothing], Bool[false], false, false, Sources[], false, false, 100)
+    callback = only(raw.callbacks)
+    site = CallSite(Targets[Targets(), held, Targets()], zeros(Sources, 3), 1, raw)
+    record = Summaries.callback_record!(flow, site, callback)
+    Summaries.defer!(flow, site.index, record)
+    waiting = only(flow.callbacks[site.index])
+    @test waiting.variant == callback.variant
+    @test first(waiting.arguments) == held
+    @test first(waiting.arguments) !== first(record.arguments)
     @test deferred([held, Targets()]) && !deferred([held, fresh]) && !deferred([fresh])
     @test !deferred([Targets(Origin.Caller(Place.Deep(Root.Parameter(2))) => BLIND_DOUBT)])
     @test !deferred([Targets(Origin.Caller(global_place(CASES, :COUNTER)) => NO_DOUBT)]) && !deferred([Targets(Origin.Unknown() => CODE_DOUBT)])
     @test parameter_origin(Origin.Caller(parameter(3, box))) && !parameter_origin(Origin.Unknown())
     # Root without records keeps summary of solve.
     run = start_run(nothing, Module[])
-    root = (only(something(dispatch(Any[typeof(CASES.set_value!), CASES.Box, Int], run.world, 1))), Pair{Int, Any}[])
+    root = (root_instance(run.world, CASES.set_value!, CASES.Box, Int), Pair{Int, Any}[])
     solve!(run, [root])
     @test root_summary!(run, root) === held_summary(run.slots, root)
 end
@@ -335,11 +371,13 @@ sourceless(x::Int)::Int = x + 3
 
 """Methods on one line: default argument and keyword give two positional and two keyword methods."""
 same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
+# Signature with alias (`Vector{ComplexF64}`) and type outside `Core` (`Complex`), for `signature_text`.
+aliased(values::Vector{ComplexF64})::Int = length(values)
 
 @testset "compiler effects" begin
     definite = Confidence.definite
     run = start_run(nothing, Module[CASES])
-    instance_of(f::Any, types::Type...)::Core.MethodInstance = only(something(dispatch(Any[typeof(f), types...], run.world, 1)))
+    instance_of(f::Any, types::Type...)::Core.MethodInstance = root_instance(run.world, f, types...)
     # Compiler proves `+` empty: shortcut, no code. Each other instance fails one condition, so engine analyzes it.
     # Base instances: coverage counters are effects, so instrumented fixture code never takes shortcut.
     @test body!(run, instance_of(+, Int, Int)) isa Shortcut
@@ -349,7 +387,7 @@ same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
     end
     root = (instance_of(+, Int, Int), Pair{Int, Any}[])
     solve!(run, [root])
-    @test same(root_summary!(run, root), empty_summary(false)) && !haskey(run.codes, root)
+    @test same(root_summary!(run, root), empty_summary(false, true)) && !haskey(run.codes, root)
     # Unit verdict keeps no read of constant `Memory` length, which own analysis reads. Fixture coverage turns shortcut off.
     @test isempty(named(:memory_length).reads) == !instrumented(CASE)
     own = start_run(nothing, Module[CASES])
@@ -370,7 +408,9 @@ same_line(x::Int, y::Int = 1; k::Int = 2)::Int = x + y + k
     method.source = nothing
     @test claims!(run, method)
     # Callee without inferred code counts as untrusted. Search that finds none marks instances it visited; other edges skip.
-    @test reaches_untrusted!(run, Any[Base.method_instance(never_called, (Int,))])
+    uncached = Base.method_instance(never_called, (Int,))
+    @test reaches_untrusted!(run, Any[uncached])
+    @test reaches_untrusted!(run, [uncached])
     plus = Base.method_instance(+, (Int, Int))
     @test !reaches_untrusted!(run, Any[1, Int, plus]) && plus in run.trusted && !reaches_untrusted!(run, Core.svec(plus))
 end
@@ -406,6 +446,16 @@ cut_spots(name::Symbol)::Vector{BlindSpot} = [spot for spot in SPOTS if spot.cau
     @test isempty(cut_spots(:set_maybe_bump!))
     # Branch dead on declared signature too: no cut. Type test alone makes method incomplete.
     @test isempty(unit(:integer_bump!).cuts) && isempty(cut_spots(:integer_bump!))
+    # Branch on tuple length stand-in makes method incomplete; branch inference cannot fold does not.
+    @test unit(:length_bump!).signature == Tuple{typeof(CASES.length_bump!), NTuple{2, Int}}
+    @test isempty(unit(:length_bump!).cuts)
+    @test !named(:length_bump!).complete
+    @test isempty(unit(:length_read_bump!).cuts)
+    @test !named(:length_read_bump!).complete
+    @test unit(:lengthed_bump!).signature == Tuple{typeof(CASES.lengthed_bump!), CASES.Lengthed{2}}
+    @test !named(:lengthed_bump!).complete
+    @test isempty(unit(:length_above!).cuts)
+    @test named(:length_above!).complete
     # Call that fails on stand-in only is cut; dead return conversion is dead on declared signature too.
     zero = unit(:maybe_zero!)
     @test !isempty(zero.cuts) && all(index -> zero.code.ssavaluetypes[index] === Union{}, zero.cuts) && !isempty(dead_calls(zero.code))
@@ -435,7 +485,7 @@ cut_spots(name::Symbol)::Vector{BlindSpot} = [spot for spot in SPOTS if spot.cau
     @test cuts!(IdDict{Method, Union{Nothing, Core.CodeInfo}}(), method, method.sig, unit(:maybe_bump!).code, Int[]) == Int[]
     # Library call fails on stand-in only: instance keeps own analysis, and its summary carries cut.
     run = start_run(nothing, Module[CASES])
-    instance_of(f::Any, types::Type...)::Core.MethodInstance = only(something(dispatch(Any[typeof(f), types...], run.world, 1)))
+    instance_of(f::Any, types::Type...)::Core.MethodInstance = root_instance(run.world, f, types...)
     frame_of(instance::Core.MethodInstance)::Core.Compiler.InferenceState = Core.Compiler.typeinf_frame(run.interpreter, instance, false)
     stand_in = instance_of(pointer, ArrayStandIn{Int, 1})
     @test stand_in_cut!(run, frame_of(stand_in)) && (body!(run, stand_in)::Body).cut
@@ -655,6 +705,37 @@ derived_spread!(x::Any, values::Vector{Int}) = (kind_after!(values, Int, eltype(
 half_write!(values::Vector{Int}) = (values[1] = 0; nothing)
 half_write!(::Vector{Float64}) = nothing
 half_join!(values::Union{Vector{Int}, Vector{Float64}}) = half_write!(values)
+# Native inference splits union argument and widens `@nospecializeinfer` signature.
+split_target(values::Vector{Any}, item::Any) = (values[1] = item; nothing)
+split_caller(values::Vector{Any}, item::Union{Int, Nothing}) = split_target(values, item)
+Base.@nospecializeinfer wide_target(@nospecialize(item::Any)) = item
+wide_caller(item::Int) = wide_target(item)
+# Store of union value splits `setproperty!`: `Nothing` member throws in `convert`, so it never returns.
+mutable struct SplitNode
+    parent::Union{Nothing, SplitNode}
+end
+mutable struct SplitTree
+    root::SplitNode
+end
+reroot!(tree::SplitTree, node::SplitNode) = (tree.root = node.parent; nothing)
+function reroot_caught!(tree::SplitTree, node::SplitNode)::Nothing
+    try
+        tree.root = node.parent
+    catch
+    end
+    return nothing
+end
+# Task body that throws ends its task only: caller returns either way. One method, so library join takes both.
+const TASK_VALUES = [1]
+struct StepBody{throws} end
+(::StepBody{throws})() where {throws} = throws ? error("stop") : (TASK_VALUES[1] = 0; nothing)
+start_either(body::Union{StepBody{true}, StepBody{false}}) = (schedule(Task(body)); nothing)
+# Union split on `x` picks target: unsplit body writes `a` or `b`, so each write stays `possible`.
+pick_push!(a::Vector{Int}, b::Vector{Int}, x::Union{Int, Nothing}) = (push!(x isa Int ? a : b, 1); nothing)
+pick_caller!(a::Vector{Int}, b::Vector{Int}, x::Union{Int, Nothing}) = pick_push!(a, b, x)
+# `Nothing` instance of split cannot write optional argument: write of other instance stays exact.
+optional_push!(a::Union{Nothing, Vector{Int}}) = (isnothing(a) || push!(a, 1); nothing)
+optional_caller!(a::Union{Nothing, Vector{Int}}) = optional_push!(a)
 static_write!(::Type{T}, values::Vector{Int}) where {T} = (kind_write!(T, values); nothing)
 static_both(values::Vector{T}, extra::T...) where {T} = nothing
 typeof_write!(x::Any, values::Vector{Int}) = (kind_write!(typeof(x), values); nothing)
@@ -992,7 +1073,7 @@ end
     @test summary_of(field_global).result == Nodes(Node.Placed(global_place(@__MODULE__, :slot)) => none)
     @test summary_of(make_backed, Vector{Int}).result == Nodes(Node.Placed(parameter(2)) => none)
     run = start_run(nothing, Module[])
-    instance = only(something(dispatch(Any[typeof(broken), Int], run.world, 1)))
+    instance = root_instance(run.world, broken, Int)
     @test library_body!(run, instance) == "inference gave no code"
     @test summary_of(calls_broken, Vector{Int}).writes == Dict()
     # Callee without code may write global state, though its `Int` argument points to no object.
@@ -1045,9 +1126,31 @@ end
     @test summary_of(derived_part!, Any, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
     @test summary_of(static_write!, Type, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
     joined_run = start_run(nothing, Module[@__MODULE__])
-    joined_root = (only(something(dispatch(Any[typeof(half_join!), Union{Vector{Int}, Vector{Float64}}], joined_run.world, 1))), Pair{Int, Any}[])
+    joined_root = (root_instance(joined_run.world, half_join!, Union{Vector{Int}, Vector{Float64}}), Pair{Int, Any}[])
     solve!(joined_run, [joined_root])
     @test root_summary!(joined_run, joined_root).writes[memory(top(2))].doubt == sourced(2)
+    # Dispatch names instances that native inference records as edges: library cache keys hold them.
+    function native_callees(caller::Function, types::Type{<:Tuple})::Set{Core.MethodInstance}
+        instance = Base.method_instance(caller, types)
+        Summaries.CC.typeinf_ext_toplevel(Summaries.CC.NativeInterpreter(), instance, Summaries.CC.SOURCE_MODE_ABI)
+        return Set{Core.MethodInstance}(edge.def for edge in instance.cache.edges if edge isa Core.CodeInstance)
+    end
+    world = Base.get_world_counter()
+    @test Set(known_candidates(dispatch(Any[typeof(split_target), Vector{Any}, Union{Int, Nothing}], world, 1))) == native_callees(split_caller, Tuple{Vector{Any}, Union{Int, Nothing}})
+    @test Set(known_candidates(dispatch(Any[typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    @test Set(known_candidates(dispatch([typeof(wide_target), Int], world, 1))) == native_callees(wide_caller, Tuple{Int})
+    # Split keeps limit of unsplit call: each member matches one method of two.
+    @test isa_variant(dispatch(Any[typeof(half_write!), Union{Vector{Int}, Vector{Float64}}], world, 1), DispatchLookup.TooMany)
+    # Split member that never returns leaves store of other member exact.
+    @test doubts(summary_of(reroot!, SplitTree, SplitNode).writes) == Dict(top(2) => NO_DOUBT)
+    # Throw that `try` catches or that ends task body leaves write of other member `possible`.
+    memory_levels(summary::Summary)::Set{Level.T} = Set(level_of(effect.doubt) for ((_, _, kind), effect) in summary.writes if kind == EffectKind.memory)
+    @test memory_levels(summary_of(reroot_caught!, SplitTree, SplitNode)) == Set([Level.code])
+    # Scheduler queues make other writes blind spots: test write to `TASK_VALUES` alone.
+    task_levels = [level_of(effect.doubt) for ((place, _, kind), effect) in summary_of(start_either, Union{StepBody{true}, StepBody{false}}).writes if kind == EffectKind.memory && occursin("TASK_VALUES", string(place))]
+    @test task_levels == [Level.code]
+    @test memory_levels(summary_of(pick_caller!, Vector{Int}, Vector{Int}, Union{Int, Nothing})) == Set([Level.code])
+    @test memory_levels(summary_of(optional_caller!, Union{Nothing, Vector{Int}})) == Set([Level.none])
     # `DataType` value dispatches on type it holds: `typeof(x)` keeps source of `x`.
     @test summary_of(typeof_write!, Any, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
     @test summary_of(derived_rest!, Vector{Type}, Vector{Int}).writes[memory((parameter(3), true))].doubt == sourced(2)
@@ -1060,15 +1163,15 @@ end
     mktempdir(@__DIR__; prefix = ".jl_") do directory
         journal = open_journal(directory)
         try
-            target = only(something(dispatch(Any[typeof(push!), Vector{Int}, Int], run.world, 1)))
+            target = root_instance(run.world, push!, Vector{Int}, Int)
             push!(journal.crashed, journal_key!(run, target))
             crashed = start_run(journal, Module[])
-            root = (only(something(dispatch(Any[typeof(latest!), Vector{Int}], crashed.world, 1))), Pair{Int, Any}[])
+            root = (root_instance(crashed.world, latest!, Vector{Int}), Pair{Int, Any}[])
             solve!(crashed, [root])
             effect = held_summary(crashed.slots, root).writes[memory((parameter(2), true))]
             @test effect.doubt == blind && effect.reason == "inference crashed process"
             fresh = start_run(journal, Module[])
-            other = (only(something(dispatch(Any[typeof(fill_one!), Vector{Int}], fresh.world, 1))), Pair{Int, Any}[])
+            other = (root_instance(fresh.world, fill_one!, Vector{Int}), Pair{Int, Any}[])
             solve!(fresh, [other])
             @test any(record -> startswith(record.key, "effects\n") && record.finished, records(directory))
         finally
@@ -1116,8 +1219,13 @@ end
     @test doubts(summary_of(rounded_any, Any, Any).writes) == Dict((parameter(2), true) => sourced(2, 3), (parameter(3), true) => sourced(2, 3))
     @test doubts(summary_of(hinted!, Any).writes) == Dict((parameter(2), true) => sourced(2))
     # Keyword tuple with abstract value takes upper bound of its value tuple.
-    @test keyword_types(NamedTuple{(:a,), <:Tuple{Tuple{Any}}}) == [Tuple{Any}] && keyword_types(@NamedTuple{a::Int}) == [Int]
-    @test isnothing(keyword_types(Int)) && isnothing(keyword_types(NamedTuple))
+    @test keywords_hold_no_callable(NamedTuple{(:a,), <:Tuple{Tuple{Any}}})
+    @test keywords_hold_no_callable(@NamedTuple{a::Int})
+    @test !keywords_hold_no_callable(@NamedTuple{by::typeof(sin)})
+    @test !keywords_hold_no_callable(@NamedTuple{by::Union{Int, typeof(sin)}})
+    # Open fields can hold callable.
+    @test !keywords_hold_no_callable(Int)
+    @test !keywords_hold_no_callable(NamedTuple)
     # Logger interface: `handle_message` writes logger as IO; logged value takes no write. `@warn` uses global logger.
     @test doubts(summary_of(logged!, Base.AbstractLogger, Vector{Int}).writes) == Dict((parameter(2), false, EffectKind.io) => none)
     logger = (Place.At(Root.Global(GlobalRef(Base.CoreLogging, :_global_logstate)), Step.Type[Step.Field(:logger)]), false, EffectKind.io)
@@ -1182,7 +1290,7 @@ end
 
 """Summary with `fresh` fresh nodes and stores `edges`, memory `backing` and unknown-slot `spread`; it accesses nothing."""
 function fresh_summary(fresh::Integer, edges::Edges, backing::Holds, spread::Holds)::Summary
-    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    return Summary(Accesses(), Accesses(), edges, backing, spread, Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), fresh, false, false, true, empty_balance(), DefaultRng(false, false, nothing, Method[], 0))
 end
 
 """Summary with `fresh` fresh nodes and no stores."""
@@ -1216,7 +1324,7 @@ four_way(x::Symbol) = x
     @test stronger(Effect(sourced(2), 3, ""), Effect(sourced(4), 2, "")) == Effect(sourced(2, 4), 2, "")
     @test stronger(Effect(CODE_DOUBT, 3, ""), Effect(CODE_DOUBT, 2, "")) == Effect(CODE_DOUBT, 2, "")
     @test stronger(Effect(NO_DOUBT, 3, ""), Effect(CODE_DOUBT, 2, "")) == Effect(NO_DOUBT, 3, "")
-    @test same(empty_summary(false), empty_summary(false)) && !same(empty_summary(false), open_summary(1, "cause")) && !same(empty_summary(true), empty_summary(false))
+    @test same(empty_summary(false, true), empty_summary(false, true)) && !same(empty_summary(false, true), open_summary(1, "cause")) && !same(empty_summary(true, true), empty_summary(false, true))
     opened = open_summary(2, "cause")
     @test opened.writes[memory((parameter(2), true))] == Effect(BLIND_DOUBT, 0, "cause") && opened.result[Node.Outside()] == BLIND_DOUBT
     @test opened.reads[memory((Place.At(Root.Elsewhere(), Step.Type[]), true))] == Effect(BLIND_DOUBT, 0, "cause")
@@ -1280,7 +1388,7 @@ four_way(x::Symbol) = x
     access!(table, Targets(Origin.Allocation(1) => BLIND_DOUBT), false, Effect(BLIND_DOUBT, 4, "cause"), EffectKind.memory)
     @test table[(Origin.Allocation(1), false, EffectKind.memory)] == Effect(BLIND_DOUBT, 4, "cause")
     run = start_run(nothing, Module[])
-    instance = only(something(dispatch(Any[typeof(fill_one!), Vector{Int}], run.world, 1)))
+    instance = root_instance(run.world, fill_one!, Vector{Int})
     solve!(run, [(instance, Pair{Int, Any}[])])
     code = run.codes[(instance, Pair{Int, Any}[])]
     @test constant(code.ir, GlobalRef(Base, :nothing)) == Some(nothing)
@@ -1391,7 +1499,7 @@ four_way(x::Symbol) = x
     end
     # A call with many stores reuses traces of other slots on the same object.
     many = start_flow(code.ir, code.outcomes, code.message, false, false, Sources[], false, false, run.work_limit)
-    summary = empty_summary(false)
+    summary = empty_summary(false, true)
     prefix = Step.Field(:chain)
     root = global_place(@__MODULE__, :NESTED)
     for index in 1:40
@@ -1473,41 +1581,74 @@ four_way(x::Symbol) = x
     typed = only(unit for unit in UNITS.typed if unit.site.method.name == :add)
     @test cause_span(typed, code, 0) == typed.site.span
     shared, partial = (Origin.Allocation(1), false, EffectKind.memory), (Origin.Allocation(2), false, EffectKind.memory)
+    # Members of different methods, unless test names one method.
+    method_list = Method[which(sin, (Float64,)), which(cos, (Float64,)), which(tan, (Float64,))]
     joined = Dict(partial => Effect(NO_DOUBT, 1, ""))
     # Blind spot of one member leaves exact write of other `possible`; blind in every member stays blind.
-    join_accesses!(joined, [Dict(shared => Effect(NO_DOUBT, 5, ""), partial => Effect(CODE_DOUBT, 5, "")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias"))], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(NO_DOUBT, 5, ""), partial => Effect(CODE_DOUBT, 5, "")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias"))], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(CODE_DOUBT, 5, ""), partial => Effect(NO_DOUBT, 1, ""))
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(shared => Effect(BLIND_DOUBT, 5, "alias")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(BLIND_DOUBT, 5, "alias")), Dict(shared => Effect(BLIND_DOUBT, 4, "alias")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:3], [Set{Origin.Type}() for _ in 1:3], [true, true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(BLIND_DOUBT, 5, "alias"))
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], sourced(4))
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(sourced(4), 5, ""))
+    # Member that never returns ends caller: write of other member stays exact, unless no member returns.
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, false], sourced(4))
+    @test joined == Dict(partial => Effect(NO_DOUBT, 5, ""))
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [false, false], sourced(4))
     @test joined == Dict(partial => Effect(sourced(4), 5, ""))
     # Members with `code` doubt from different sources: join keeps sources of all.
     joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
-    join_accesses!(joined, [Dict(shared => Effect(sourced(2), 5, "")), Dict(shared => Effect(sourced(3), 6, ""))], CODE_DOUBT)
+    join_accesses!(joined, [Dict(shared => Effect(sourced(2), 5, "")), Dict(shared => Effect(sourced(3), 6, ""))], method_list[1:2], [Set{Origin.Type}() for _ in 1:2], [true, true], CODE_DOUBT)
     @test joined == Dict(shared => Effect(sourced(2, 3), 5, ""))
+    # Split instance whose argument holds no object lacks access there by type: other instance of its method covers it.
+    vacant = [Set{Origin.Type}(), Set([Origin.Allocation(2)])]
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[[1, 1]], vacant, [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(NO_DOUBT, 5, ""))
+    # Split instance that holds argument but writes other place leaves write `possible` (`x isa Int ? a : b`).
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[[1, 1]], [Set{Origin.Type}() for _ in 1:2], [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(sourced(4), 5, ""))
+    # Instance of other method: vacant origin does not cover it.
+    joined = Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()
+    join_accesses!(joined, [Dict(partial => Effect(NO_DOUBT, 5, "")), Dict{Tuple{Origin.Type, Bool, EffectKind.T}, Effect}()], method_list[1:2], vacant, [true, true], sourced(4))
+    @test joined == Dict(partial => Effect(sourced(4), 5, ""))
     # Join must reach every call native inference resolves.
     @test JOIN_LIMIT >= Summaries.CC.InferenceParams().max_methods
     world = Base.get_world_counter()
-    @test length(something(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
-    @test isnothing(dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT))
+    @test length(known_candidates(dispatch(Any[typeof(three_way), Any], world, JOIN_LIMIT))) == JOIN_LIMIT
+    capped = dispatch(Any[typeof(four_way), Any], world, JOIN_LIMIT)
+    @test isa_variant(capped, DispatchLookup.TooMany)
+    @test known_candidates(capped) === ()
     # Package code joins; library code keeps run-time dispatch open.
-    @test isnothing(dispatch(Any[typeof(three_way), Any], world, 1))
+    @test isa_variant(dispatch(Any[typeof(three_way), Any], world, 1), DispatchLookup.TooMany)
     package_run = start_run(nothing, [@__MODULE__])
-    @test join_limit(package_run, only(something(dispatch(Any[typeof(three_way), Int], world, 1)))) == JOIN_LIMIT
-    @test join_limit(package_run, only(something(dispatch(Any[typeof(push!), Vector{Int}, Int], world, 1)))) == 1
-    possible_first = Access(parameter(2), false, EffectKind.memory, Confidence.possible, false, typed.site.span, nothing)
-    @test worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, false, typed.site.span, nothing)])[1].confidence == Confidence.definite
+    @test join_limit(package_run, root_instance(world, three_way, Int)) == JOIN_LIMIT
+    @test join_limit(package_run, root_instance(world, push!, Vector{Int}, Int)) == 1
+    possible_first = Access(parameter(2), false, EffectKind.memory, Confidence.possible, false, typed.site.span, nothing, Type[])
+    @test worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, false, typed.site.span, nothing, Type[])])[1].confidence == Confidence.definite
     # Kinds stay apart: definite IO write never hides `possible` memory write.
-    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing)])) == 2
+    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.io, Confidence.definite, false, typed.site.span, nothing, Type[])])) == 2
     # Callback mark stays apart too: definite write of callable argument never hides `possible` own write.
-    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing)])) == 2
+    @test length(worst([possible_first, Access(parameter(2), false, EffectKind.memory, Confidence.definite, true, typed.site.span, nothing, Type[])])) == 2
+    # Unit that draws through no package method empties merged methods and gives cause; units through methods join.
+    drawn(through::Vector{Type}, cause::Span, confidence::Confidence.T)::Access = Access(Place.At(Root.Elsewhere(), Step.Type[]), false, EffectKind.default_rng, confidence, false, cause, nothing, through)
+    direct_span = Span(typed.site.span.file, typed.site.span.first_byte + 1, typed.site.span.last_byte, typed.site.span.precision)
+    helper = drawn(Type[Tuple{typeof(sum), Int}], typed.site.span, Confidence.definite)
+    for direct in (drawn(Type[], direct_span, Confidence.definite), drawn(Type[], direct_span, Confidence.possible))
+        merged = only(worst([helper, direct]))
+        @test isempty(merged.through) && merged.cause == direct_span && merged.confidence == direct.confidence
+    end
+    @test only(worst([helper, drawn(Type[Tuple{typeof(max), Int}], direct_span, Confidence.definite)])).through == Type[Tuple{typeof(max), Int}, Tuple{typeof(sum), Int}]
     # Sort key runs once per item: `repr` key at every comparison cost seconds on large packages.
     keyed = Ref(0)
     @test text_order([(3, :c), (1, :a), (3, :b), (2, :d)], item -> (keyed[] += 1; first(item))) == [(1, :a), (2, :d), (3, :c), (3, :b)] && keyed[] == 4
     @test text_order(Symbol[], repr) == Symbol[]
-    # Tie runs once per item that shares its key, and only then: printing signature searches loaded modules.
+    # Tie runs once per item that shares its key, and only then: tie costs more than key.
     tied = Ref(0)
     @test tie_order([(2, :b), (1, :z), (2, :a), (3, :c)], first, item -> (tied[] += 1; last(item))) == [(1, :z), (2, :a), (2, :b), (3, :c)] && tied[] == 2
     @test tie_order(Symbol[], repr, repr) == Symbol[]
@@ -1518,6 +1659,9 @@ four_way(x::Symbol) = x
     @test length(one_line) == 4
     @test allunique(map(Facts.callee_key, one_line))
     @test methods_callee(reverse(one_line)) == methods_callee(one_line)
+    @test Facts.ordered_methods([reverse(one_line); first(one_line)]) == known_methods(methods_callee(one_line))
+    # Tie text expands aliases and qualifies names from `Core`: alias search cost seconds, and `Main` imports changed text.
+    @test endswith(signature_text(only(methods(aliased))), ".aliased), Array{Base.Complex{Float64}, 1}}")
 end
 
 """Whether `first` and `second` hold same state: same type, and same fields and elements, deep."""
@@ -1687,7 +1831,7 @@ switch_log(switch::Switch) = switch.log
 
 @testset "variant parameters" begin
     run = start_run(nothing, Module[])
-    instance = only(something(dispatch(Any[typeof(fill_one!), Vector{Int}], run.world, 1)))
+    instance = root_instance(run.world, fill_one!, Vector{Int})
     solve!(run, [(instance, Pair{Int, Any}[])])
     ir = run.codes[(instance, Pair{Int, Any}[])].ir
     # Chain of 10^5 calls: explicit stack keeps deep call chains off native stack.
@@ -1695,11 +1839,11 @@ switch_log(switch::Switch) = switch.log
     argument = Operand.Value(Core.Argument(2))
     for (position, link) in enumerate(links)
         outcome = position == length(links) ? Outcome.Builtin(Core.getfield, [argument, Operand.Value(QuoteNode(:a))]) : Outcome.Dispatch([links[position + 1]], [Operand.Value(chain_link), argument])
-        run.bodies[link] = Body(ir, Int[], nothing, Union{Nothing, Outcome.Type}[outcome], [false], [false], false, false)
+        run.bodies[link] = Body(ir, Int[], nothing, Union{Nothing, Outcome.Type}[outcome], [false], [false], false, false, true)
     end
     @test variant_parameters!(run, first(links)) == Set([2])
     # Branch condition: constant flag drops unreached store, as Julia inference does; unknown flag keeps it.
-    flagged = only(something(dispatch(Any[typeof(flag_store!), Vector{Int}, Bool], run.world, 1)))
+    flagged = root_instance(run.world, flag_store!, Vector{Int}, Bool)
     # Position 2 reaches object operand of `getfield` in `setindex!`.
     @test variant_parameters!(run, flagged) == Set([2, 3])
     @test isempty(summary_of(flag_off, Vector{Int}).writes)
@@ -1748,14 +1892,14 @@ peel(f::Any, shell::InnerShell) = (STEPS[] += 1; peel(f ∘ identity, shell.inne
     cases = ((deepen, (Int, Int), (:deepen,), 3, Tuple{typeof(deepen), Layer, Int}), (deepen_odd, (Int, Int), (:deepen_odd, :deepen_even), 5, Tuple{typeof(deepen_odd), Layer, Int}), (peel, (typeof(sin), OuterShell), (:peel,), 5, Tuple{typeof(peel), ComposedFunction, InnerShell}), (retag, (Layer{Int}, Int), (:retag,), 3, Tuple{typeof(retag), Layer{Float32}, Int}))
     for (f, types, names, total, expected) in cases
         run = start_run(nothing, [@__MODULE__])
-        root = (only(something(dispatch(Any[typeof(f), types...], run.world, 1))), Pair{Int, Any}[])
+        root = (root_instance(run.world, f, types...), Pair{Int, Any}[])
         solve!(run, [root])
         reached = filter(instance -> instance.def.name in names, collect(keys(run.bodies)))
         @test length(reached) == total
         @test any(instance -> instance.specTypes == expected, reached)
     end
     # Journal key agrees across runs, as canonical type text does across processes, and tells instances apart.
-    pushed(run, types...) = journal_key!(run, only(something(dispatch(Any[typeof(push!), types...], Base.get_world_counter(), 1))))
+    pushed(run, types...) = journal_key!(run, root_instance(Base.get_world_counter(), push!, types...))
     first_run, second_run = start_run(nothing, Module[]), start_run(nothing, Module[])
     @test pushed(first_run, Vector{Int}, Int) == pushed(second_run, Vector{Int}, Int) != pushed(second_run, Vector{Float64}, Float64)
     @test startswith(pushed(first_run, Vector{Int}, Int), "effects\n")
@@ -1776,27 +1920,27 @@ const SITES = Data.SampledFrom(Union{Nothing, LineNumberNode}[nothing, LineNumbe
 const SUMMARIES = @composed function summaries(writes = ACCESSES, reads = ACCESSES, held = NODES, result = NODES, fresh = Data.Integers(0, 2), closed = Data.Booleans(), cut = Data.Booleans(), seeds = Data.Booleans(), draws = Data.Booleans(), site = SITES)
     edges = isempty(held) ? Edges() : Edges((Node.Placed(parameter(2)), Step.Element()) => held)
     bound = isempty(held) ? Dict{GlobalRef, Nodes}() : Dict(GlobalRef(Main, :slot) => held)
-    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(seeds, draws, site))
+    return Summary(writes, reads, edges, Holds(Node.Fresh(1) => held), Holds(), bound, Set{Callback}(), result, fresh, closed, cut, true, empty_balance(), DefaultRng(seeds, draws, site, Method[], 0))
 end
 
 @testset "call cycle widening" begin
     key, single = (Node.Placed(parameter(2)), Resource.lock), HoldCount(1, Level.none, 3, "")
     old_holds, old_unguarded = HoldCounts(key => single), Dict(key => (hold = single, throws = 4))
-    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, old_holds, old_holds, old_unguarded, DefaultRng(true, false, LineNumberNode(1, :old)))
+    old = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(NO_DOUBT, 3, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 1, false, true, true, Balance(old_holds, old_holds, old_unguarded), DefaultRng(true, false, LineNumberNode(1, :old), Method[], 0))
     new_unguarded = Dict(key => (hold = single, throws = 5))
-    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded, DefaultRng(false, true, LineNumberNode(2, :new)))
+    new = Summary(Accesses((parameter(2), false, EffectKind.memory) => Effect(CODE_DOUBT, 2, "")), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, true, false, false, Balance(HoldCounts(key => HoldCount(2, Level.none, 2, "")), old_holds, new_unguarded), DefaultRng(false, true, LineNumberNode(2, :new), Method[], 1))
     widened = widen(old, new)
     @test widened.writes == Accesses((parameter(2), false, EffectKind.memory) => Effect(BLIND_DOUBT, 3, UNSETTLED))
     # Hold count and unguarded hold that change become blind; equal ones stay.
-    @test widened.held == HoldCounts(key => unsettled(single)) && widened.thrown == old_holds
-    @test widened.unguarded == Dict(key => (hold = unsettled(single), throws = 4))
-    @test widened.fresh == 1 && widened.closed_world && widened.cut
+    @test widened.balance.held == HoldCounts(key => unsettled(single)) && widened.balance.thrown == old_holds
+    @test widened.balance.unguarded == Dict(key => (hold = unsettled(single), throws = 4))
+    @test widened.fresh == 1 && widened.closed_world && widened.cut && widened.returns
     # Reseed must hold in both; draw before reseed in either; old draw site stays.
-    @test widened.rng == DefaultRng(false, true, LineNumberNode(1, :old))
+    @test widened.rng == DefaultRng(false, true, LineNumberNode(1, :old), Method[], 1)
     # Callback records of both summaries stay.
-    instance = only(something(dispatch(Any[typeof(CASES.set_value!), CASES.Box, Int], Base.get_world_counter(), 1)))
+    instance = root_instance(Base.get_world_counter(), CASES.set_value!, CASES.Box, Int)
     record = Callback((variant = (instance, Pair{Int, Any}[]), parameters = [Nodes(Node.Placed(parameter(2)) => NO_DOUBT)]))
-    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, HoldCounts(), HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    recorded = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set([record]), Nodes(), 0, false, false, true, empty_balance(), DefaultRng(false, false, nothing, Method[], 0))
     @test widen(recorded, new).callbacks == Set([record]) && widen(new, recorded).callbacks == Set([record])
     @check max_examples = 300 db = false function widen_grows(old = SUMMARIES, new = SUMMARIES)
         widened = widen(old, new)
@@ -1818,10 +1962,22 @@ end
     end
 end
 
+@testset "summary read order" begin
+    # Solve marks each slot final; component that reads summary from outside its cycle before that summary is final fails loud.
+    ordered = start_run(nothing, Module[])
+    caller = (root_instance(ordered.world, wrap_fill, Vector{Int}), Pair{Int, Any}[])
+    held = (root_instance(ordered.world, fill_held!, Vector{Int}), Pair{Int, Any}[])
+    solve!(ordered, [caller])
+    @test all(slot -> slot.solved, values(ordered.slots))
+    ordered.slots[held].solved = false
+    @test_throws "before its component solved" Summaries.solve_cycle!(ordered, [caller])
+    @test_throws "read before solve gave one" held_summary(Dict(held => Slot()), held)
+end
+
 @testset "effects budget" begin
     # Flow past budget stops: variant gets open summary with budget cause, and root keeps no call facts.
     tight = start_run(nothing, Module[]; work_limit = 0)
-    root = (only(something(dispatch(Any[typeof(fill_one!), Vector{Int}], tight.world, 1))), Pair{Int, Any}[])
+    root = (root_instance(tight.world, fill_one!, Vector{Int}), Pair{Int, Any}[])
     solve!(tight, [root])
     @test tight.slots[root].over_budget && same(root_summary!(tight, root), open_summary(2, Summaries.BUDGET)) && isempty(root_calls!(tight, root))
     # Default budget keeps same variant precise.
@@ -1837,8 +1993,8 @@ end
     roomy.slots[root].over_budget = false
     # Caller applies name summary of callee past budget: its write becomes `possible`.
     wrapped = start_run(nothing, Module[])
-    caller = (only(something(dispatch(Any[typeof(wrap_fill), Vector{Int}], wrapped.world, 1))), Pair{Int, Any}[])
-    held = (only(something(dispatch(Any[typeof(fill_held!), Vector{Int}], wrapped.world, 1))), Pair{Int, Any}[])
+    caller = (root_instance(wrapped.world, wrap_fill, Vector{Int}), Pair{Int, Any}[])
+    held = (root_instance(wrapped.world, fill_held!, Vector{Int}), Pair{Int, Any}[])
     solve!(wrapped, [caller])
     @test level_of(held_summary(wrapped.slots, caller).writes[memory((parameter(2), false))].doubt) == Level.none
     wrapped.slots[held].over_budget = true
@@ -1846,13 +2002,13 @@ end
     @test [(key, effect.doubt) for (key, effect) in first(Summaries.variant_summary!(wrapped, caller, false)).writes] == [(memory((parameter(2), true)), CODE_DOUBT)]
     # Root can pass budget only in rerun that resolves its callback records: own verdict still gets open summary.
     called = start_run(nothing, Module[CASES])
-    setter = (only(something(dispatch(Any[typeof(CASES.call_setter!), CASES.Setter, Int], called.world, 1))), Pair{Int, Any}[])
+    setter = (root_instance(called.world, CASES.call_setter!, CASES.Setter, Int), Pair{Int, Any}[])
     solve!(called, [setter])
     @test !isempty(held_summary(called.slots, setter).callbacks) && !called.slots[setter].over_budget
     spent = Summaries.Run((name == :work_limit ? 0 : getfield(called, name) for name in fieldnames(Summaries.Run))...)
     @test same(root_summary!(spent, setter), open_summary(3, Summaries.BUDGET)) && spent.slots[setter].over_budget
     # Name subject skips RNG and values that point to no object; method without `!` names none.
-    seeded = (only(something(dispatch(Any[typeof(seeded_fill!), Xoshiro, Int, Vector{Int}], wrapped.world, 1))), Pair{Int, Any}[])
+    seeded = (root_instance(wrapped.world, seeded_fill!, Xoshiro, Int, Vector{Int}), Pair{Int, Any}[])
     solve!(wrapped, [seeded])
     @test Summaries.named_subject(first(seeded).def, wrapped.codes[seeded].ir) == 4
     @test isnothing(Summaries.named_subject(first(caller).def, wrapped.codes[caller].ir)) && isnothing(Summaries.named_subject(which(!, (Bool,)), wrapped.codes[caller].ir))
@@ -1864,7 +2020,7 @@ end
     @test !isempty(load!(spent, holder, Step.Field(:z))) && over_budget(spent) && isempty(load!(spent, holder, Step.Field(:z)))
     # Open callee may touch global state: caller of zero-argument callee keeps blind write and read on `Elsewhere`.
     open_run = start_run(nothing, Module[])
-    measured, holder = ((only(something(dispatch(Any[typeof(f)], open_run.world, 1))), Pair{Int, Any}[]) for f in (holder_length, read_holder))
+    measured, holder = ((root_instance(open_run.world, f), Pair{Int, Any}[]) for f in (holder_length, read_holder))
     solve!(open_run, [measured])
     open_run.slots[holder].summary = open_summary(1, "cause")
     measured_summary, global_key = first(Summaries.variant_summary!(open_run, measured, false)), memory((Place.At(Root.Elsewhere(), Step.Type[]), true))
@@ -1952,7 +2108,7 @@ pop_twice!(stack::Vector{Any}, flag::Bool) = (pop!(stack); flag ? throw(Argument
 """Run and root of `f` on argument `types`, solved with `modules` as package code."""
 function solved(f::Any, modules::Vector{Module}, types::Type...)::Tuple{Summaries.Run, Variant}
     run = start_run(nothing, modules)
-    root = (only(something(dispatch(Any[typeof(f), types...], run.world, 1))), Pair{Int, Any}[])
+    root = (root_instance(run.world, f, types...), Pair{Int, Any}[])
     solve!(run, [root])
     return run, root
 end
@@ -2146,6 +2302,28 @@ counted_level() = Counted()[]
 hold!(l::ReentrantLock) = lock(l)
 matches(r::Regex, s::String) = occursin(r, s)
 text_of(s::LazyString) = String(s)
+
+"""Base lazy holders: first call fills holder; `push!` grows cached vector."""
+const LAZY_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[])
+const LAZY_THREAD = Base.OncePerThread{Vector{Int}}(() -> Int[])
+once_value()::Vector{Int} = LAZY_ONCE()
+thread_value()::Vector{Int} = LAZY_THREAD()
+once_push()::Vector{Int} = push!(LAZY_ONCE(), 1)
+thread_push()::Vector{Int} = push!(LAZY_THREAD(), 1)
+"""Package code that writes holder state or replaces holder: memory, though holder state is lazy init in Base fill."""
+clobber_once()::Nothing = (setfield!(LAZY_ONCE, :value, Int[]); nothing)
+global REPLACED_ONCE::Base.OncePerProcess{Vector{Int}} = Base.OncePerProcess{Vector{Int}}(() -> Int[])
+replace_once()::Nothing = (global REPLACED_ONCE = Base.OncePerProcess{Vector{Int}}(() -> Int[]); nothing)
+field_replace(holder::Vector{Int})::Nothing = ccall(:jl_set_precompile_field_replace, Cvoid, (Any, Any, Any), holder, :ref, nothing)
+"""Initializer that writes other holder state, by name or through captured holder: memory, though Base fill runs it."""
+const INIT_CLOBBER = Base.OncePerProcess{Int}(() -> (clobber_once(); 1))
+init_clobber()::Int = INIT_CLOBBER()
+struct ClobberCaptured{F}
+    target::Base.OncePerProcess{Vector{Int}, F}
+end
+(captured::ClobberCaptured)()::Int = (setfield!(captured.target, :value, Int[]); 1)
+const CAPTURED_CLOBBER = Base.OncePerProcess{Int}(ClobberCaptured(LAZY_ONCE))
+captured_clobber()::Int = CAPTURED_CLOBBER()
 note(x::Int) = @info "note" x
 """Seconds `sum` of `x` takes: `@timed` turns lock profiling on, then off."""
 seconds_to_sum(x::Vector{Int}) = (@timed sum(x)).time
@@ -2439,6 +2617,22 @@ kinds_at(table::Dict{Tuple{Place.Type, Bool, EffectKind.T}, Effect}, root::Root.
     @test lazy_holder(TOOLBOX_STAND_IN.LazyInitialized{Int})
     @test lazy_holder(TOOLBOX_STAND_IN.DictMemo)
     @test !lazy_holder(UNKNOWN_TOOLBOX.LazyInitialized{Int})
+    # Base lazy holder: first call fills holder; write to cached value persists across calls: memory.
+    once_root, thread_root = Root.Global(GlobalRef(@__MODULE__, :LAZY_ONCE)), Root.Global(GlobalRef(@__MODULE__, :LAZY_THREAD))
+    @test kinds_at(summary_of(once_value).writes, once_root) == kinds_at(summary_of(thread_value).writes, thread_root) == Set([EffectKind.lazy_init])
+    @test EffectKind.memory in kinds_at(summary_of(once_push).writes, once_root)
+    @test EffectKind.memory in kinds_at(summary_of(thread_push).writes, thread_root)
+    @test kinds_at(summary_of(clobber_once).writes, once_root) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(replace_once).writes, Root.Global(GlobalRef(@__MODULE__, :REPLACED_ONCE))) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(field_replace, Vector{Int}).writes, Root.Parameter(2)) == Set([EffectKind.memory])
+    @test kinds_at(summary_of(init_clobber).writes, once_root) == Set([EffectKind.memory])
+    # Fill of own holder stays lazy init; write to captured holder is memory.
+    @test kinds_at(summary_of(captured_clobber).writes, Root.Global(GlobalRef(@__MODULE__, :CAPTURED_CLOBBER))) == Set([EffectKind.lazy_init, EffectKind.memory])
+    @test !once_init(only(methods(clobber_once))) && !once_init(which(foreach, (Any, Any)))
+    @test once_slot(typeof(LAZY_ONCE), Step.Type[]) && !once_slot(typeof(LAZY_ONCE), Step.Type[Step.Field(:value)])
+    @test once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs)]) && !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Element()])
+    @test !once_slot(typeof(LAZY_THREAD), Step.Type[Step.Field(:xs), Step.Element()])
+    @test !once_slot(Union{}, Step.Type[]) && !once_slot(1, Step.Type[]) && !once_slot(Vector{Int}, Step.Type[])
     @test !lazy_holder(Some{Int})
     @test !lazy_holder(Union{Int, String})
     # Channel wait changes Base task queues: synchronization, never memory.
@@ -2617,6 +2811,47 @@ function scoped_sum(x::Int)
     end
 end
 lock_either!(flag::Bool, a::ReentrantLock, b::ReentrantLock) = (lock(flag ? a : b); nothing)
+"""Release in `finally`: throw exit releases too."""
+function release_finally!(s::Base.Semaphore, x::Vector{Int})
+    try
+        x[1] = 1
+    finally
+        Base.release(s)
+    end
+    return nothing
+end
+const GLOBAL_SLOT = Base.Semaphore(1)
+"""Global slot released in `finally`: throw exit releases too."""
+function release_global_finally!(x::Vector{Int})
+    try
+        x[1] = 1
+    finally
+        Base.release(GLOBAL_SLOT)
+    end
+    return nothing
+end
+"""Catch path hands slot to callee that releases it in `finally`; normal path keeps slot for later release."""
+function acquire_caught!(s::Base.Semaphore, x::Vector{Int})
+    Base.acquire(s)
+    try
+        x[1] = 1
+    catch
+        release_finally!(s, x)
+        rethrow()
+    end
+    return nothing
+end
+"""Same hand-off with global slot."""
+function acquire_global_caught!(x::Vector{Int})
+    Base.acquire(GLOBAL_SLOT)
+    try
+        x[1] = 1
+    catch
+        release_global_finally!(x)
+        rethrow()
+    end
+    return nothing
+end
 
 """Hold of `summary` by caller node and resource: count and level."""
 holds(table::HoldCounts)::Dict{Tuple{Node.Type, Resource.T}, Tuple{Int, Level.T}} = Dict(key => (hold.count, hold.level) for (key, hold) in table)
@@ -2624,67 +2859,90 @@ holds(table::HoldCounts)::Dict{Tuple{Node.Type, Resource.T}, Tuple{Int, Level.T}
 """Node at parameter `position` and `steps`."""
 placed(position::Int, steps::Step.Type...)::Node.Type = Node.Placed(parameter(position, steps...))
 
+@testset "release balance joins read-only exit states" begin
+    key = (Origin.Caller(parameter(2)), Resource.lock)
+    acquired = HoldCount(1, Level.none, 1, "")
+    holds_lock = Base.ImmutableDict(key => acquired)
+    holds_none = Base.ImmutableDict{typeof(key), HoldCount}()
+    unreached = Summaries.ExitState.Unreached()
+    @test isempty(Summaries.exit_counts(unreached))
+    reached = Summaries.join_into(unreached, holds_lock)
+    @test Summaries.exit_counts(reached)[key] == acquired
+    reached_empty = Summaries.join_into(unreached, holds_none)
+    joined = Summaries.join_into(reached_empty, holds_lock)
+    @test Summaries.exit_counts(joined)[key] == HoldCount(0, Level.code, 1, "")
+end
+
 @testset "release balance" begin
     lock_, file, none, code, blind = Resource.lock, Resource.file, Level.none, Level.code, Level.blind
     lk = Step.Field(:lk)
     # Release skipped on throw: F98 fact at statement that throws; `finally`, `@lock`, do-block and `catch` give none.
     bare = summary_of(store_bare!, ReentrantLock, Vector{Int})
-    @test isempty(bare.held) && holds(bare.thrown) == Dict((placed(2), lock_) => (0, code))
-    @test only(values(bare.unguarded)).hold.count == 1 && only(keys(bare.unguarded)) == (placed(2), lock_)
+    @test isempty(bare.balance.held) && holds(bare.balance.thrown) == Dict((placed(2), lock_) => (0, code))
+    @test only(values(bare.balance.unguarded)).hold.count == 1 && only(keys(bare.balance.unguarded)) == (placed(2), lock_)
     for (f, types) in ((store_finally!, (ReentrantLock, Vector{Int})), (store_macro!, (ReentrantLock, Vector{Int})), (store_do!, (ReentrantLock, Vector{Int})), (store_caught!, (ReentrantLock, Vector{Int})), (scoped_store!, (ReentrantLock, Vector{Int})), (write_file_do, (String,)), (wait_signal, (Threads.Condition,)))
         found = summary_of(f, types...)
-        @test isempty(found.held) && isempty(found.thrown) && isempty(found.unguarded)
+        @test isempty(found.balance.held) && isempty(found.balance.thrown) && isempty(found.balance.unguarded)
     end
-    @test only(values(summary_of(store_rethrow!, ReentrantLock, Vector{Int}).unguarded)).hold.level == none
-    @test only(values(summary_of(read_locked, ReentrantLock).unguarded)).hold.count == 1
-    @test isempty(summary_of(release_try!, ReentrantLock, Vector{Int}).held)
+    @test only(values(summary_of(store_rethrow!, ReentrantLock, Vector{Int}).balance.unguarded)).hold.level == none
+    @test only(values(summary_of(read_locked, ReentrantLock).balance.unguarded)).hold.count == 1
+    @test isempty(summary_of(release_try!, ReentrantLock, Vector{Int}).balance.held)
     # Engine never reads lock or `wait` body: no scheduler writes.
     @test isempty(summary_of(wait_signal, Threads.Condition).writes)
     # Hold through callee: own acquire, callee normal exit, callback record; release balances it.
-    @test holds(summary_of(acquire_guard!, Guarded).held) == Dict((placed(2, lk), lock_) => (1, none))
-    @test holds(summary_of(release_guard!, Guarded).held) == Dict((placed(2, lk), lock_) => (-1, none))
+    @test holds(summary_of(acquire_guard!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (1, none))
+    @test holds(summary_of(release_guard!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (-1, none))
     # Acquire that throws takes nothing; release that throws still counts.
-    @test isempty(summary_of(acquire_guard!, Guarded).thrown)
-    @test holds(summary_of(release_guard!, Guarded).thrown) == Dict((placed(2, lk), lock_) => (-1, none))
+    @test isempty(summary_of(acquire_guard!, Guarded).balance.thrown)
+    @test holds(summary_of(release_guard!, Guarded).balance.thrown) == Dict((placed(2, lk), lock_) => (-1, none))
     pair = summary_of(guard_pair!, Guarded, Vector{Int})
-    @test isempty(pair.held) && only(values(pair.unguarded)).hold.count == 1
-    @test holds(summary_of(lock_through!, Guarded).held) == Dict((placed(2, lk), lock_) => (1, none))
-    @test holds(summary_of(closure_throw!, Guarded).held) == Dict((placed(2, lk), lock_) => (0, code))
-    @test holds(summary_of(hold_global).held) == Dict((Node.Placed(global_place(@__MODULE__, :GLOBAL_LOCK)), lock_) => (1, none))
+    @test isempty(pair.balance.held) && only(values(pair.balance.unguarded)).hold.count == 1
+    @test holds(summary_of(lock_through!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (1, none))
+    @test holds(summary_of(closure_throw!, Guarded).balance.held) == Dict((placed(2, lk), lock_) => (0, code))
+    @test holds(summary_of(hold_global).balance.held) == Dict((Node.Placed(global_place(@__MODULE__, :GLOBAL_LOCK)), lock_) => (1, none))
+    # Callee that releases in `finally` releases at both exits, so catch path that calls it holds nothing on throw.
+    slot_node = Node.Placed(global_place(@__MODULE__, :GLOBAL_SLOT))
+    @test holds(summary_of(release_finally!, Base.Semaphore, Vector{Int}).balance.held) == Dict((placed(2), lock_) => (-1, none))
+    @test holds(summary_of(release_finally!, Base.Semaphore, Vector{Int}).balance.thrown) == Dict((placed(2), lock_) => (-1, none))
+    @test holds(summary_of(release_global_finally!, Vector{Int}).balance.held) == Dict((slot_node, lock_) => (-1, none))
+    @test holds(summary_of(release_global_finally!, Vector{Int}).balance.thrown) == Dict((slot_node, lock_) => (-1, none))
+    @test holds(summary_of(acquire_caught!, Base.Semaphore, Vector{Int}).balance.held) == Dict((placed(2), lock_) => (1, none))
+    @test isempty(summary_of(acquire_caught!, Base.Semaphore, Vector{Int}).balance.unguarded)
+    @test isempty(summary_of(acquire_global_caught!, Vector{Int}).balance.unguarded)
     # Callee throw-exit count alone is no F98 fact; catch turns it into `possible` hold.
     caught = summary_of(catch_pair!, Guarded, Vector{Int})
-    @test holds(caught.held) == Dict((placed(2, lk), lock_) => (0, code)) && isempty(caught.unguarded)
+    @test holds(caught.balance.held) == Dict((placed(2, lk), lock_) => (0, code)) && isempty(caught.balance.unguarded)
     passed = summary_of(pair_caller!, Guarded, Vector{Int})
-    @test isempty(passed.unguarded) && holds(passed.thrown) == Dict((placed(2, lk), lock_) => (0, code))
+    @test isempty(passed.balance.unguarded) && holds(passed.balance.thrown) == Dict((placed(2, lk), lock_) => (0, code))
     # Join of branches, loops and methods gives unknown; branch on same condition balances.
-    @test holds(summary_of(maybe_lock!, ReentrantLock, Bool).held) == Dict((placed(2), lock_) => (0, code))
-    @test isempty(summary_of(paired_lock!, ReentrantLock, Bool, Vector{Int}).held)
-    @test holds(summary_of(lock_each!, ReentrantLock, Int).held) == Dict((placed(2), lock_) => (0, code))
-    @test holds(root_summary!(solved(grab_either!, Module[@__MODULE__], Union{Guarded, Lockless})...).held) == Dict((placed(2, lk), lock_) => (0, code))
+    @test holds(summary_of(maybe_lock!, ReentrantLock, Bool).balance.held) == Dict((placed(2), lock_) => (0, code))
+    @test isempty(summary_of(paired_lock!, ReentrantLock, Bool, Vector{Int}).balance.held)
+    @test holds(summary_of(lock_each!, ReentrantLock, Int).balance.held) == Dict((placed(2), lock_) => (0, code))
+    @test holds(root_summary!(solved(grab_either!, Module[@__MODULE__], Union{Guarded, Lockless})...).balance.held) == Dict((placed(2, lk), lock_) => (0, code))
     either_store = root_summary!(solved(grab_either_store!, Module[@__MODULE__], Union{Guarded, Lockless}, Vector{Int})...)
-    @test only(values(either_store.unguarded)).hold.level == code
+    @test only(values(either_store.balance.unguarded)).hold.level == code
     # `IOStream` code locks stream only when `_dolock` holds: same condition, so stream ends balanced.
-    @test isempty(summary_of(stream_byte, IOStream).held)
+    @test isempty(summary_of(stream_byte, IOStream).balance.held)
     # Fresh file: hold stays local, its skipped `close` is F98 fact.
     opened = summary_of(write_file, String)
     # Coverage shifts statement index of fresh node.
-    @test isempty(opened.held) && isa_variant(only(keys(opened.unguarded))[1], Node.Fresh) && only(keys(opened.unguarded))[2] == file
+    @test isempty(opened.balance.held) && isa_variant(only(keys(opened.balance.unguarded))[1], Node.Fresh) && only(keys(opened.balance.unguarded))[2] == file
     # Fresh lock that does not escape holds nothing caller sees; `close` releases file caller gets.
-    @test isempty(summary_of(lock_local).held) && isempty(summary_of(closed_file, String).held)
+    @test isempty(summary_of(lock_local).balance.held) && isempty(summary_of(closed_file, String).balance.held)
     # Lock operand with two targets: Corset cannot count which one holds.
-    merged = summary_of(lock_either!, Bool, ReentrantLock, ReentrantLock).held
+    merged = summary_of(lock_either!, Bool, ReentrantLock, ReentrantLock).balance.held
     @test holds(merged) == Dict((placed(3), lock_) => (0, blind), (placed(4), lock_) => (0, blind)) && all(hold -> hold.reason == RELEASE_PATTERN, values(merged))
-    @test holds(summary_of(lock_open!, Any).held) == Dict((placed(2), lock_) => (0, blind))
+    @test holds(summary_of(lock_open!, Any).balance.held) == Dict((placed(2), lock_) => (0, blind))
     # Lock write counts lock resource only; file hold on caller place writes nothing.
     span = Span("fixture.jl", 1, 1, Precision.line)
     file_held = HoldCounts((placed(2), lock_) => HoldCount(1, none, 1, ""), (placed(3), file) => HoldCount(1, none, 1, ""))
-    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}(), DefaultRng(false, false, nothing))
+    found = Summary(Accesses(), Accesses(), Edges(), Holds(), Holds(), Dict{GlobalRef, Nodes}(), Set{Callback}(), Nodes(), 0, false, false, true, Balance(file_held, HoldCounts(), Dict{Tuple{Node.Type, Resource.T}, Unguarded}()), DefaultRng(false, false, nothing, Method[], 0))
     writes, blind_writes = Summaries.lock_writes(found, _ -> span, _ -> EffectKind.memory)
     @test shape(writes) == [(parameter(2), false, Confidence.definite)] && only(writes).kind == EffectKind.synchronization && isempty(blind_writes)
     # Semaphore slot counts like lock; `trylock` gives blind spot.
-    @test only(values(summary_of(slot_store!, Base.Semaphore, Vector{Int}).unguarded)).hold.count == 1
+    @test only(values(summary_of(slot_store!, Base.Semaphore, Vector{Int}).balance.unguarded)).hold.count == 1
     tried = summary_of(try_unlock, ReentrantLock)
-    @test holds(tried.held) == Dict((placed(2), lock_) => (0, blind)) && only(values(tried.held)).reason == RELEASE_PATTERN
+    @test holds(tried.balance.held) == Dict((placed(2), lock_) => (0, blind)) && only(values(tried.balance.held)).reason == RELEASE_PATTERN
     # Hold count: reason exactly at blind level; count only at none level.
     @test_throws ArgumentError HoldCount(0, blind, 1, "")
     @test_throws ArgumentError HoldCount(0, code, 1, RELEASE_PATTERN)
@@ -2743,8 +3001,10 @@ end
 end
 
 @testset "call facts" begin
+    @test all(callee -> known_methods(callee) === (), (Callee.Builtin(Core.ifelse), Callee.Foreign(), Callee.Open()))
+    @test known_methods(Callee.Methods(Method[])) == Method[]
     memory_kind, lock_kind = EffectKind.memory, EffectKind.synchronization
-    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, something(callee_methods(call.callee), Method[]))]
+    calls_to(name::Symbol, callee::Symbol)::Vector{CallSummary} = [call for call in named(name).calls if any(method -> method.name === callee, known_methods(call.callee))]
     # Unit keeps discarded call that compaction deletes: no effect, no throw, terminates.
     dropped = only(calls_to(:drop_calls!, :abs))
     @test !dropped.used && isempty(dropped.kinds) && !dropped.throws && dropped.terminates
@@ -2775,7 +3035,7 @@ end
     run.bodies[plus] = body
     root = (plus, Pair{Int, Any}[])
     solve!(run, [root])
-    @test same(root_summary!(run, root), empty_summary(false)) && haskey(run.codes, root)
+    @test same(root_summary!(run, root), empty_summary(false, true)) && haskey(run.codes, root)
     added = only(last.(root_calls!(run, root)))
     @test added.callee == Callee.Builtin(Core.Intrinsics.add_int) && added.used && !added.throws && added.terminates
     # Passes empty unreachable set of their state; frame keeps own set, so second body drops dead `convert` too.

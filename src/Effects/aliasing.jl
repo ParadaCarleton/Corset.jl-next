@@ -22,8 +22,10 @@ function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Co
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || !bang_function(callee) || callee in UNALIAS_FUNCTIONS) && return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
+    (!bang_function(callee) || callee in UNALIAS_FUNCTIONS) && return nothing
     position = written_position(walk, callee, operands)
     isnothing(position) && return nothing
     entry, breaks = alias_entry(callee)
@@ -39,9 +41,9 @@ function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Co
             shared |= shares_memory(walk, sources, operand)
         end
     end
-    same && breaks && return (string(nameof(callee)), Confidence.definite)
+    same && breaks && return (string(nameof(callee))::String, Confidence.definite)
     (shared && (breaks || aliasing_warned(walk, callee, operands))) || return nothing
-    return (string(nameof(callee)), Confidence.possible)
+    return (string(nameof(callee))::String, Confidence.possible)
 end
 
 """`ALIAS_BREAKS` entry of `callee`: input position (`nothing`: any input), and whether table holds `callee`."""
@@ -69,16 +71,20 @@ function view_result(walk::Walk, @nospecialize(operand::Any))::Bool
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return false
     statement.head === :call || return false
-    return call_parts(walk, statement)[1] in ALIAS_FUNCTIONS
+    return called_function(walk, statement) in ALIAS_FUNCTIONS
 end
 
-"""IR value that `operand` passes on unchanged through `π` nodes, `identity` and `typeassert` calls, or `operand` itself."""
+"""
+IR value that `operand` passes on unchanged through `π` nodes and direct `identity` and `typeassert` calls, or
+`operand` itself. Splatted or keyword call hides which operand passes on.
+"""
 function underlying(walk::Walk, @nospecialize(operand::Any))::Any
     while operand isa Core.SSAValue
         statement = walk.ir.stmts[operand.id][:stmt]
         if statement isa Core.PiNode
             operand = statement.val
-        elseif statement isa Expr && statement.head === :call && call_parts(walk, statement)[1] in (identity, typeassert)
+        elseif statement isa Expr && statement.head === :call && length(statement.args) >= 2
+            constant_value(walk, statement.args[1]) in (identity, typeassert) || break
             operand = statement.args[2]
         else
             break

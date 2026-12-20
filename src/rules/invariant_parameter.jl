@@ -82,7 +82,6 @@ end
 """Findings for argument annotations of package methods with abstract parameter of invariant type."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     # Default arguments give one definition several methods; each parameter node reports once.
     seen = Base.IdSet{SyntaxNode}()
     return reduce(vcat, (site_findings!(site, seen) for site in package.methods); init = Finding[])

@@ -73,40 +73,98 @@ end
 """Allocation kind of statement `index` of `walk`, its callee and operands; `nothing` when statement allocates no array."""
 function allocation(walk::Walk, index::Integer)::Union{Nothing, Tuple{AllocationKind.T, Any, Vector{Any}}}
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return nothing
+    statement isa Expr || return nothing
+    statement.head === :call || return nothing
     allocated_type(CC.widenconst(walk.ir.stmts[index][:type])) || return nothing
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
     kind = call_allocation(walk, callee, operands)
     return isnothing(kind) ? nothing : (something(kind), callee, operands)
 end
 
+"""Struct family of `type` when package struct defines it (`lifecycle.md`, Field arrays); `nothing` else."""
+function package_struct(walk::Walk, @nospecialize(type::Any))::Union{Nothing, DataType}
+    body = Base.unwrap_unionall(type)
+    body isa DataType || return nothing
+    (isabstracttype(body) || body <: Union{Tuple, NamedTuple}) && return nothing
+    return body.name.module in walk.modules ? body : nothing
+end
+
+"""Whether field load from `type` can read struct that no single key names: `Union`, abstract type or `Any`."""
+function open_receiver(@nospecialize(type::Any))::Bool
+    body = Base.unwrap_unionall(type)
+    return (body isa Union || (body isa DataType && isabstracttype(body))) && !(type <: Union{Type, Module})
+end
+
 """
-Size operands of `undef` or `filled` allocation call `callee` with `operands`: operands after array, value, `undef`
-and element type operands. `nothing` for other kind, or `similar` that copies size of its array.
+Receiver types of package `getproperty` methods that call on `object` can run (`Any` when match fails): name there can
+mean any field. Methods of other modules read no package field: proof treats fields as package internals.
 """
-function size_operands(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::Union{Nothing, Vector{Any}}
-    kind in (AllocationKind.undef, AllocationKind.filled) || return nothing
+function package_getproperty(walk::Walk, @nospecialize(object::Type))::Type
+    matches = Base._methods_by_ftype(Tuple{typeof(getproperty), object, Symbol}, -1, walk.world)
+    matches isa Vector || return Any
+    return Union{(something(argument_type(match.method, 1)) for match in matches if match.method.module in walk.modules)...}
+end
+
+"""
+Field that statement `index` of `walk` loads from package struct (`lifecycle.md`, Field arrays): `getfield`, or
+`getproperty` that only Base default method serves, with constant name and result that can be array (`Any` too). Name
+that is no constant, or package `getproperty` method, gives key without name. Receiver of several structs
+(`open_receiver`) gives `OpenLoad` when result can be array; position name gives `nothing` name there, and package
+`getproperty` receivers go in its `custom` type. `nothing` for other statement.
+"""
+function field_load(walk::Walk, index::Integer, parts::CallParts)::Union{Nothing, FieldKey, OpenLoad}
+    (; callee, operands) = parts
+    (callee in (getfield, getproperty) && length(operands) >= 2) || return nothing
+    object = operand_type(walk, operands[1])
+    body = package_struct(walk, object)
+    array = typeintersect(CC.widenconst(walk.ir.stmts[index][:type]), AbstractArray) !== Union{}
+    if isnothing(body)
+        (array && open_receiver(object)) || return nothing
+        constant = constant_value(walk, operands[2])
+        return OpenLoad(object, constant isa Symbol ? constant : nothing, callee === getproperty ? package_getproperty(walk, object) : Union{})
+    end
+    default = callee === getfield || generic_match(walk, Tuple{typeof(getproperty), object, Symbol}, Tuple{typeof(getproperty), Any, Symbol}) == Confidence.definite
+    name = default ? constant_value(walk, operands[2]) : nothing
+    key = type_key(something(body))
+    generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
+    name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
+    name isa Symbol || return FieldKey(key, nothing)
+    return array ? FieldKey(key, name) : nothing
+end
+
+"""
+Size facts of allocation call: source for size-copying `similar`, sole size operand when present, and constant dimensions.
+Other allocation kinds give unknown dimensions.
+"""
+function allocation_sizes(walk::Walk, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::@NamedTuple{source::Any, size::Any, dimensions::Dimensions.Type}
+    kind in (AllocationKind.undef, AllocationKind.filled) || return (source = nothing, size = nothing, dimensions = Dimensions.Unknown())
     Base.require_one_based_indexing(operands)
     skipped = callee === similar || callee === fill ? 1 : 0
     found = Any[operand for operand in @view(operands[(skipped + 1):end]) if !(operand_type(walk, operand) <: Union{Type, UndefInitializer})]
-    return callee === similar && isempty(found) ? nothing : found
+    if callee === similar && isempty(found)
+        return (source = operands[1], size = nothing, dimensions = Dimensions.Unknown())
+    end
+    return (source = nothing, size = length(found) == 1 ? only(found) : nothing, dimensions = constant_dimensions(walk, found))
 end
 
-"""Constant dimensions that size `operands` give: integers or one tuple of them; `nothing` when one is not constant."""
-function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Union{Nothing, Vector{Int}}
+"""
+Dimensions that size `operands` give: Base integers or one tuple of them. `Unknown` when one is not constant, negative,
+or past `typemax(Int)`.
+"""
+function constant_dimensions(walk::Walk, operands::AbstractVector{Any})::Dimensions.Type
     found = Int[]
     for operand in operands
         constant = constant_value(walk, operand)
-        if constant isa Int
-            push!(found, constant)
-        elseif constant isa Tuple{Vararg{Int}}
-            append!(found, constant)
-        else
-            return nothing
+        dimensions = constant isa Tuple ? constant : (constant,)
+        for dimension in dimensions
+            dimension isa Union{Base.BitInteger, Bool, BigInt} || return Dimensions.Unknown()
+            0 <= dimension <= typemax(Int) || return Dimensions.Unknown()
+            push!(found, Int(dimension))
         end
     end
-    return found
+    return Dimensions.Constant(found)
 end
 
 """Control flow of `ir` (`Flow`)."""
@@ -315,7 +373,7 @@ function same_extent(walk::Walk, @nospecialize(operand::Any), extent::Extent)::B
     !isnothing(extent.source) && root === underlying(walk, extent.source) && return true
     counted = isnothing(extent.size) ? nothing : call_of(walk, extent.size)
     isnothing(counted) && return false
-    counter, counted_operands = something(counted)
+    counter, counted_operands = counted.callee, counted.operands
     return counter === length && length(counted_operands) == 1 && underlying(walk, only(counted_operands)) === root
 end
 
@@ -325,7 +383,7 @@ function written_roots(walk::Walk)::Base.IdSet{Any}
     for index in 1:length(walk.ir.stmts)
         call = call_of(walk, Core.SSAValue(index))
         isnothing(call) && continue
-        callee, operands = something(call)
+        (; callee, operands) = call
         bang_function(callee) || continue
         position = written_position(walk, callee, operands)
         isnothing(position) || push!(roots, underlying(walk, operands[something(position)]))
@@ -341,10 +399,13 @@ function statement_event(walk::Walk, index::Integer, current::Core.SSAValue, ext
     statement = walk.ir.stmts[index][:stmt]
     statement isa Core.PiNode && return :same
     statement isa Union{Core.PhiNode, Core.PhiCNode, Core.UpsilonNode} && return [(ArrayEventKind.joined, Coverage.unknown, Int[])]
-    statement isa Expr && statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
-    callee, operands = call_parts(walk, statement)
-    positions = isnothing(operands) ? Int[] : Int[position for (position, operand) in enumerate(operands) if operand === current]
+    statement isa Expr || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    statement.head === :call || return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     # Splat hides positions; use as callee passes array on.
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
+    (; callee, operands) = parts
+    positions = Int[position for (position, operand) in enumerate(operands) if operand === current]
     isempty(positions) && return [(ArrayEventKind.escape, Coverage.unknown, Int[])]
     return call_event(walk, index, callee, operands, positions, extent)
 end
@@ -357,7 +418,7 @@ array (`eachindex`, `LinearIndices`, `CartesianIndices`) or of source that it co
 function covering_range(walk::Walk, @nospecialize(range::Any), extent::Extent)::Bool
     call = call_of(walk, range)
     isnothing(call) && return false
-    callee, operands = something(call)
+    (; callee, operands) = call
     value, source = extent.value, extent.source
     # Source that `!` call writes can shrink after allocation (`pop!(x)`).
     covered(root::Any)::Bool = root === underlying(walk, value) || (!(root in extent.written) && !isnothing(source) && root === underlying(walk, source))
@@ -370,7 +431,7 @@ function covering_range(walk::Walk, @nospecialize(range::Any), extent::Extent)::
     !isnothing(extent.size) && underlying(walk, stop) === underlying(walk, extent.size) && return true
     counted = call_of(walk, stop)
     isnothing(counted) && return false
-    counter, counted_operands = something(counted)
+    counter, counted_operands = counted.callee, counted.operands
     return counter in (length, lastindex) && operand_type(walk, value) <: Union{Array, BitArray} && any(covers, counted_operands)
 end
 
@@ -385,13 +446,14 @@ function fill_loops(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
         statement = ir.stmts[write][:stmt]
         statement isa Expr || continue
         statement.head === :call || continue
-        callee, operands = call_parts(walk, statement)
-        isnothing(operands) && continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        (; callee, operands) = parts
         (callee === setindex! && length(operands) == 3 && operands[1] === current) || continue
         index = underlying(walk, operands[3])
         loaded = call_of(walk, index)
-        (isnothing(loaded) || something(loaded)[1] !== getfield || constant_value(walk, something(loaded)[2][2]) !== 1) && continue
-        phi = underlying(walk, something(loaded)[2][1])
+        (isnothing(loaded) || loaded.callee !== getfield || constant_value(walk, loaded.operands[2]) !== 1) && continue
+        phi = underlying(walk, loaded.operands[1])
         phi isa Core.SSAValue || continue
         ir.stmts[phi.id][:stmt] isa Core.PhiNode || continue
         steps = fill_steps(walk, flow, domtree, phi, write, extent)
@@ -416,9 +478,9 @@ function fill_steps(walk::Walk, flow::Flow, domtree::CC.DomTree, phi::Core.SSAVa
     step isa Core.SSAValue || return nothing
     started, stepped = call_of(walk, start), call_of(walk, step)
     (isnothing(started) || isnothing(stepped)) && return nothing
-    (something(started)[1] === iterate && something(stepped)[1] === iterate && length(something(started)[2]) == 1) || return nothing
-    range = something(started)[2][1]
-    (something(stepped)[2][1] === range && covering_range(walk, range, extent)) || return nothing
+    (started.callee === iterate && stepped.callee === iterate && length(started.operands) == 1) || return nothing
+    range = started.operands[1]
+    (stepped.operands[1] === range && covering_range(walk, range, extent)) || return nothing
     step_block = CC.block_for_inst(ir.cfg, step.id)
     CC.dominates(domtree, CC.block_for_inst(ir.cfg, write), step_block) || return nothing
     # Loop exit other than step skips writes of later iterations: `break`. Return and throw leave method.
@@ -431,16 +493,16 @@ end
 
 """Whether every array or tuple operand of broadcast that statement `index` materializes is `value`: result keeps its axes."""
 function same_axes(walk::Walk, index::Integer, value::Core.SSAValue)::Bool
-    pending, seen = Any[only(something(call_of(walk, Core.SSAValue(index)))[2])], Set{Any}()
+    pending, seen = Any[only(something(call_of(walk, Core.SSAValue(index))).operands)], Set{Any}()
     while !isempty(pending)
         operand = pop!(pending)
         # Broadcast can reuse one inner broadcast many times: visit each once.
         operand in seen && continue
         push!(seen, operand)
         call = call_of(walk, operand)
-        if !isnothing(call) && something(call)[1] === Base.broadcasted
+        if !isnothing(call) && call.callee === Base.broadcasted
             # First operand is function that broadcast applies.
-            append!(pending, something(call)[2][2:end])
+            append!(pending, call.operands[2:end])
         elseif operand_type(walk, operand) <: Union{AbstractArray, Tuple}
             underlying(walk, operand) === value || return false
         end
@@ -450,16 +512,16 @@ end
 
 """Statements of `broadcasted` calls that build broadcast which statement `index` materializes."""
 function broadcast_tree(walk::Walk, index::Integer)::Set{Int}
-    found, pending = Set{Int}(), Any[only(something(call_of(walk, Core.SSAValue(index)))[2])]
+    found, pending = Set{Int}(), Any[only(something(call_of(walk, Core.SSAValue(index))).operands)]
     while !isempty(pending)
         operand = underlying(walk, pop!(pending))
         call = call_of(walk, operand)
-        (isnothing(call) || something(call)[1] !== Base.broadcasted) && continue
+        (isnothing(call) || call.callee !== Base.broadcasted) && continue
         # Broadcast can reuse one inner broadcast many times: visit each once.
         operand.id in found && continue
         push!(found, operand.id)
         # First operand is function that broadcast applies.
-        append!(pending, something(call)[2][2:end])
+        append!(pending, call.operands[2:end])
     end
     return found
 end
@@ -566,34 +628,38 @@ function rebind_pair(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVec
     return nothing
 end
 
+"""Call metadata for array event: Base callee, array operand position, and Base function passed first."""
+const ArrayCall = @NamedTuple{callee::Union{Nothing, Symbol}, position::Union{Nothing, Int}, operator::Union{Nothing, Symbol}}
+
 """
-Call at statement `index` of `walk` that uses `current`: Base function it calls, first position of `current` among its
-positional operands, and Base function it takes as first operand (`vcat` in `reduce(vcat, a)`). `nothing` for each part
-that statement lacks: other statement or callee, splat, operand that is no Base function.
+Call at statement `index` of `walk` that uses `current` (`ArrayCall`). `callee`: Base function it calls. `position`:
+first position of `current` among its positional operands. `operator`: Base function it takes as first operand (`vcat`
+in `reduce(vcat, a)`). `nothing` for each part that statement lacks: other statement or callee, splat, operand that is
+no Base function.
 """
-function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::Tuple{Union{Nothing, Symbol}, Union{Nothing, Int}, Union{Nothing, Symbol}}
+function statement_call(walk::Walk, index::Integer, current::Core.SSAValue)::ArrayCall
     statement = walk.ir.stmts[index][:stmt]
-    (statement isa Expr && statement.head === :call) || return (nothing, nothing, nothing)
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return (base_name(callee), nothing, nothing)
-    found = something(operands)
-    operator = isempty(found) ? nothing : base_name(constant_value(walk, first(found)))
-    return (base_name(callee), findfirst(@nospecialize(operand) -> operand === current, found), operator)
+    statement isa Expr || return (; callee = nothing, position = nothing, operator = nothing)
+    statement.head === :call || return (; callee = nothing, position = nothing, operator = nothing)
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return (; callee = base_name(called_function(walk, statement)), position = nothing, operator = nothing)
+    operator = isempty(parts.operands) ? nothing : base_name(constant_value(walk, first(parts.operands)))
+    position = findfirst(@nospecialize(operand) -> operand === current, parts.operands)
+    return (; callee = base_name(parts.callee), position, operator)
 end
 
 """
 Array that statement `index` of `walk` allocates with `kind` by call `callee` with `operands`: events of uses of its
 value, of `π` nodes, `identity` and `typeassert` of it, and of views and wrappers of it (`view`); fill loop replaces
 its `setindex!` event with whole write. `lines` and `spans` give source statement and span of each IR statement;
-`written` holds roots that `!` calls write (`written_roots`).
+`written` holds roots that `!` calls write (`written_roots`). Field load (`field`) has unknown extent.
 """
-function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
+function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVector{<:Integer}}, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}, written::Base.IdSet{Any}, index::Integer, kind::AllocationKind.T, field::Union{Nothing, FieldKey, OpenLoad}, @nospecialize(callee::Any), operands::AbstractVector{Any})::ArrayLife
     ir, value = walk.ir, Core.SSAValue(index)
     block = CC.block_for_inst(ir.cfg, index)
     path_of(statement::Integer)::ArrayPath.T = event_path(flow, block, CC.block_for_inst(ir.cfg, statement))
-    sizes = size_operands(walk, kind, callee, operands)
-    source = callee === similar && isnothing(sizes) ? operands[1] : nothing
-    extent = Extent(value, source, !isnothing(sizes) && length(something(sizes)) == 1 ? only(something(sizes)) : nothing, written)
+    sizes = allocation_sizes(walk, kind, callee, operands)
+    extent = Extent(value, sizes.source, sizes.size, written)
     # Each pending value: whether events through it act through view, and whether it is array itself.
     events, same, pending, seen = Tuple{Int, ArrayEvent}[], Core.SSAValue[], [(value, false, true)], Set{Int}(index)
     while !isempty(pending)
@@ -608,7 +674,8 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
                 continue
             end
             for (event, coverage, indices) in found
-                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), statement_call(walk, user, current)..., view, lines[user])))
+                call = statement_call(walk, user, current)
+                push!(events, (user, ArrayEvent(spans[user], event, coverage, indices, path_of(user), call.callee, call.position, call.operator, view, lines[user])))
             end
         end
     end
@@ -617,20 +684,43 @@ function array_life(walk::Walk, flow::Flow, users::AbstractVector{<:AbstractVect
         push!(events, (step, ArrayEvent(spans[start], ArrayEventKind.write, Coverage.whole, Int[], path_of(start), nothing, nothing, nothing, false, lines[step])))
     end
     sort!(events; by = ((statement, event),) -> (event.order, statement))
-    dimensions = isnothing(sizes) ? nothing : constant_dimensions(walk, something(sizes))
     pair = kind == AllocationKind.broadcast ? rebind_pair(walk, flow, users, spans, written, index, block) : nothing
-    return ArrayLife(spans[index], lines[index], kind, dimensions, ArrayEvent[event for (_, event) in events], pair)
+    return ArrayLife(spans[index], lines[index], kind, field, sizes.dimensions, ArrayEvent[event for (_, event) in events], pair)
 end
 
-"""Arrays that unit `walk` allocates (`lifecycle.md`), with source statement (`lines`) and span (`spans`) of each IR statement."""
+"""Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
+struct ArraySource
+    statement::Int
+    kind::AllocationKind.T
+    field::Union{Nothing, FieldKey, OpenLoad}
+    callee::Any
+    operands::Vector{Any}
+end
+
+"""
+Arrays that unit `walk` allocates or loads from package struct field (`lifecycle.md`), with source statement (`lines`)
+and span (`spans`) of each IR statement.
+"""
 function unit_arrays(walk::Walk, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Vector{ArrayLife}
     Base.require_one_based_indexing(lines, spans)
-    found = Tuple{Int, Tuple{AllocationKind.T, Any, Vector{Any}}}[]
+    found = ArraySource[]
     for index in 1:length(walk.ir.stmts)
         allocated = allocation(walk, index)
-        isnothing(allocated) || push!(found, (index, something(allocated)))
+        if !isnothing(allocated)
+            kind, callee, operands = something(allocated)
+            push!(found, ArraySource(index, kind, nothing, callee, operands))
+            continue
+        end
+        statement = walk.ir.stmts[index][:stmt]
+        statement isa Expr || continue
+        statement.head === :call || continue
+        parts = call_parts(walk, statement)
+        isnothing(parts) && continue
+        field = field_load(walk, index, parts)
+        isnothing(field) && continue
+        push!(found, ArraySource(index, AllocationKind.field, field, parts.callee, parts.operands))
     end
     isempty(found) && return ArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)
-    return ArrayLife[array_life(walk, flow, users, lines, spans, written, index, allocated...) for (index, allocated) in found]
+    return ArrayLife[array_life(walk, flow, users, lines, spans, written, source.statement, source.kind, source.field, source.callee, source.operands) for source in found]
 end

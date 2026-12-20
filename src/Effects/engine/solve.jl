@@ -2,8 +2,8 @@
 IR of instance before specialization, source statement index of each IR statement, frame debuginfo of library code
 (`library_line`; `nothing` outside it), call outcome of each statement, whether each statement builds thrown value only
 (`message_statements`), whether code uses value of each statement, whether stand-ins cut path of its own code
-(`engine.md`, Stand-in cuts), and `shortcut`: compiler effects prove empty summary (`proven_empty!`). Only unit keeps
-body with shortcut: its call facts need code.
+(`engine.md`, Stand-in cuts), `shortcut`: compiler effects prove empty summary (`proven_empty!`), and `returns`:
+inference gives instance return type other than `Union{}`. Only unit keeps body with shortcut: its call facts need code.
 """
 struct Body
     ir::CC.IRCode
@@ -14,11 +14,12 @@ struct Body
     used::Vector{Bool}
     cut::Bool
     shortcut::Bool
+    returns::Bool
 end
 
 """
 Code of variant for solve: specialized IR, statement lines, library debuginfo, outcomes, message statements, used
-statements, cut and shortcut of its body, and variants each call reaches.
+statements, variants each call reaches, and cut, shortcut and `returns` of its body.
 """
 struct Code
     ir::CC.IRCode
@@ -30,10 +31,16 @@ struct Code
     callees::Vector{Vector{Variant}}
     cut::Bool
     shortcut::Bool
+    returns::Bool
 end
 
-"""Instance whose compiler effects prove empty summary (`engine.md`, Compiler effects): engine skips own analysis."""
-struct Shortcut end
+"""
+Instance whose compiler effects prove empty summary (`engine.md`, Compiler effects): engine skips own analysis.
+`returns`: inference gives return type other than `Union{}`.
+"""
+struct Shortcut
+    returns::Bool
+end
 
 """
 Closure key state of one phase (`closure_key!`): component key per node of native edge graph (`nothing` when closure
@@ -54,13 +61,13 @@ text and named root modules per type (`type_text!`), owner texts and their diges
 (`node_text!`), closure keys for lookup (`Closure`), answers of `names_package!`, native inference edges of each
 instance run inferred (`inferred!`), instances of units method store served (`stored`), callees whose throw helper
 verdict each instance read (`helper!`), instances whose cut read model-type inference (`stand_in_cut!`), keys of
-entries that hit, and text of alias methods outside Core (`alias_text`).
+entries that hit, text of alias methods outside Core (`alias_text`), and package roots for entry reads (`Cache.Roots`).
 """
 struct Lookup
     library::Library
     keys::IdDict{Core.MethodInstance, String}
     types::IdDict{Any, Tuple{String, Vector{Module}}}
-    owners::IdDict{Module, Union{Nothing, Vector{String}}}
+    owners::IdDict{Module, Cache.OwnerTexts.Type}
     owned::IdDict{Module, Union{Nothing, String}}
     texts::IdDict{Any, Tuple{String, Vector{Any}}}
     closure::Closure
@@ -71,6 +78,7 @@ struct Lookup
     modeled::Base.IdSet{Core.MethodInstance}
     hits::Set{String}
     aliases::String
+    roots::Cache.Roots
 end
 
 """
@@ -82,7 +90,7 @@ instance whether stand-ins cut its own code; instances whose reach compiler effe
 """
 struct Run  # corset: allow wide-struct -- one memo per analysis; summary cache state nests in `Lookup`
     world::UInt
-    interpreter::CC.NativeInterpreter
+    interpreter::Interpreter
     journal::Union{Nothing, Journal}
     modules::Set{Module}
     bodies::IdDict{Core.MethodInstance, Union{Body, Shortcut, String}}
@@ -116,11 +124,11 @@ function start_run(journal::Union{Nothing, Journal}, modules::AbstractVector{Mod
     parameters, claims, catches = IdDict{Core.MethodInstance, Set{Int}}(), IdDict{Method, Bool}(), IdDict{Method, Bool}()
     helpers, cuts, trusted = IdDict{Any, Tuple{Bool, Vector{Any}}}(), IdDict{Core.MethodInstance, Bool}(), Base.IdSet{Core.MethodInstance}()
     return Run(
-        world, CC.NativeInterpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Dict{Variant, Code}(), Dict{Variant, Slot}(),
+        world, Interpreter(world), journal, Set(modules), bodies, callers, parameters, claims, catches, helpers, cuts, IdDict{Core.MethodInstance, Tuple{CC.InferenceState, Bool}}(), trusted, Dict{Variant, Code}(), Dict{Variant, Slot}(),
         Lookup(
-            library, IdDict{Core.MethodInstance, String}(), IdDict{Any, Tuple{String, Vector{Module}}}(), IdDict{Module, Union{Nothing, Vector{String}}}(),
+            library, IdDict{Core.MethodInstance, String}(), IdDict{Any, Tuple{String, Vector{Module}}}(), IdDict{Module, Cache.OwnerTexts.Type}(),
             IdDict{Module, Union{Nothing, String}}(), IdDict{Any, Tuple{String, Vector{Any}}}(), Closure(Base.IdSet{Core.MethodInstance}()), IdDict{Any, Bool}(), IdDict{Core.MethodInstance, Vector{Any}}(),
-            Base.IdSet{Core.MethodInstance}(), IdDict{Core.MethodInstance, Vector{Any}}(), Base.IdSet{Core.MethodInstance}(), Set{String}(), alias_text(),
+            Base.IdSet{Core.MethodInstance}(), IdDict{Core.MethodInstance, Vector{Any}}(), Base.IdSet{Core.MethodInstance}(), Set{String}(), alias_text(), Cache.package_roots(modules),
         ),
         work_limit,
     )
@@ -179,8 +187,9 @@ Whether native inference `edges` (callee code instances) reach instance whose co
 types: method that `claims!` effects, instance that stand-ins cut (`cut!`), or callee without cached code. Search that
 finds none marks every instance it visited trusted.
 """
-function reaches_untrusted!(run::Run, edges::Union{AbstractVector{Any}, Core.SimpleVector})::Bool
-    visited, pending = Base.IdSet{Core.MethodInstance}(), Union{AbstractVector{Any}, Core.SimpleVector}[edges]
+function reaches_untrusted!(run::Run, edges::EdgeList)::Bool where {EdgeList <: Union{AbstractVector, Core.SimpleVector}}
+    # Pending lists hold caller list type and callee `edges` (`SimpleVector`): two concrete types.
+    visited, pending = Base.IdSet{Core.MethodInstance}(), Union{EdgeList, Core.SimpleVector}[edges]
     while !isempty(pending)
         for edge in pop!(pending)
             edge isa Union{Core.CodeInstance, Core.MethodInstance} || continue
@@ -291,7 +300,8 @@ under block claim of instance that `claims!` effects. Unit keeps every call: cal
 function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, shortcut::Bool)::Body
     method = frame.linfo.def
     own = method isa Method && claims!(run, method)
-    kept = [
+    # Typed comprehensions: element type of untyped one comes from `enumerate` state that infers `Any`, which packages invalidate.
+    kept = Bool[
         (unit && call_statement(frame.src.code[index])) || (own && overrides(frame.src.ssaflags[index])) || reaches_untrusted!(run, call_edges(info))
             for (index, info) in enumerate(frame.stmt_info)
     ]
@@ -301,9 +311,11 @@ function frame_body!(run::Run, frame::CC.InferenceState, cut::Bool, unit::Bool, 
     outcomes = [limited_outcome!(run, chain, statement_outcome(ir, index, run.world, limit, started)) for index in 1:length(ir.stmts)]
     users = statement_users(ir)
     # Statement compiler inserted has no source statement: its uses after compaction count.
-    used = [iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
+    used = Bool[iszero(line) ? !isempty(users[index]) : before[line] for (index, line) in enumerate(lines)]
     debuginfo = method isa Method && library_line(run, method) ? frame.src.debuginfo : nothing
-    return Body(ir, lines, debuginfo, outcomes, message_statements(users, throw_sinks!(run, frame.linfo, ir)), used, cut, shortcut)
+    # Call that never returns leaves its block reached, so `return` after it stays in IR: inferred type tells.
+    returns = frame.bestguess !== Union{}
+    return Body(ir, lines, debuginfo, outcomes, message_statements(users, throw_sinks!(run, frame.linfo, ir)), used, cut, shortcut, returns)
 end
 
 """
@@ -344,7 +356,7 @@ function stand_in_cut!(run::Run, frame::CC.InferenceState)::Bool
     Base.hasgenerator(method) && return true
     modeled = Inference.instance(method, model_type(instance.specTypes))
     isnothing(modeled) || push!(run.cache.modeled, instance)
-    reference = isnothing(modeled) ? nothing : CC.typeinf_frame(run.interpreter, modeled, false)
+    reference = isnothing(modeled) ? nothing : Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, modeled, false)::Union{Nothing, CC.InferenceState}
     isnothing(reference) && return true
     return any(index -> reference.src.ssavaluetypes[index] !== Union{}, failing) || any(index -> !(reference.src.code[index] isa Core.Const), dead)
 end
@@ -382,6 +394,45 @@ function draw_site!(flow::Flow, callees::Callees, code::Code, instance::Core.Met
 end
 
 """
+Whether `method` belongs to closure or anonymous function: function type of `#` name that no global of its module binds.
+Keyword body (`#f#1`) has binding, so it is named method.
+"""
+function closure_method(method::Method)::Bool
+    # Closure over typed capture has type parameter: method signature names its `UnionAll`.
+    type = Base.unwrap_unionall(Base.unwrap_unionall(method.sig).parameters[1])
+    type isa DataType || return false
+    (type <: Function && startswith(String(nameof(type)), '#')) || return false
+    isdefined(type, :instance) || return true
+    name = nameof(type.instance)
+    return !(isdefined(method.module, name) && getglobal(method.module, name) === type.instance)
+end
+
+"""
+Nearest package methods outside closures (`closure_method`) that draws of `flow` at fixpoint go through, from callee
+summaries of `callees` (`engine.md`, Effect kinds), and statement of first draw that goes through none (own draw,
+library draw), 0 when none. Closure and library callee pass on methods of their own summary.
+"""
+function draw_paths!(run::Run, flow::Flow, callees::Callees)::DrawPaths
+    through, direct = Method[], 0
+    for index in flow.draws
+        # Callback that callee calls (comprehension closure in `collect`) resolves here; its draw is draw of call.
+        drawing = [variant for variant in [callees.variants[index]; get(flow.resolved, index, Variant[])] if summary!(callees, variant).rng.draws]
+        isempty(drawing) && (direct = first_statement(direct, index))
+        for variant in drawing
+            method = first(variant).def
+            if method isa Method && method.module in run.modules && !closure_method(method)
+                push!(through, method)
+            else
+                rng = summary!(callees, variant).rng
+                append!(through, rng.through)
+                iszero(rng.direct) || (direct = first_statement(direct, index))
+            end
+        end
+    end
+    return DrawPaths((ordered_methods(through), direct))
+end
+
+"""
 Crash journal key of native inference of `instance`; prefix keeps it apart from method store keys. Canonical type text
 (`type_text!`) agrees across processes and caches each type part per run, as library keys do; `show` of deep types is slow.
 """
@@ -391,7 +442,7 @@ journal_key!(run::Run, instance::Core.MethodInstance)::String = "effects\n" * fi
 Body of inference `frame` whose own code stand-ins `cut`, or shortcut when its compiler effects prove empty summary
 (`proven_empty!`). Compiler effects hold for stand-ins only, so cut instance gets no shortcut.
 """
-instance_body!(run::Run, frame::CC.InferenceState, cut::Bool)::Union{Body, Shortcut} = !cut && proven_empty!(run, frame) ? Shortcut() : frame_body!(run, frame, cut, false, false)
+instance_body!(run::Run, frame::CC.InferenceState, cut::Bool)::Union{Body, Shortcut} = !cut && proven_empty!(run, frame) ? Shortcut(frame.bestguess !== Union{}) : frame_body!(run, frame, cut, false, false)
 
 """
 Body of unit with inference `frame` whose own code stand-ins `cut`: every call stays, and shortcut (`instance_body!`)
@@ -409,11 +460,11 @@ function inferred!(run::Run, instance::Core.MethodInstance)::Union{Tuple{CC.Infe
     key = isnothing(journal) ? "" : journal_key!(run, instance)
     isnothing(journal) || !(key in journal.crashed) || return "inference crashed process"
     isnothing(journal) || record!(journal, start_record(key, method_label(instance.def::Method), true))
-    frame = CC.typeinf_frame(run.interpreter, instance, false)
+    frame = Base.inferencebarrier(CC.typeinf_frame)(run.interpreter, instance, false)::Union{Nothing, CC.InferenceState}
     isnothing(frame) || (run.cache.edges[instance] = frame.edges)
     # Model-type inference of cut check runs inside journal record too; library cache can spare it.
     cut = !isnothing(frame) && get!(() -> stored_or_cut!(run, instance, frame), run.cuts, instance)
-    isnothing(journal) || record!(journal, finish_record(key, nothing))
+    isnothing(journal) || record!(journal, finish_record(key))
     return isnothing(frame) ? "inference gave no code" : (frame, cut)
 end
 
@@ -476,9 +527,10 @@ callee. Library cache entry gives parameters at once, without code.
 """
 function parameters_frame!(run::Run, instance::Core.MethodInstance)::ParametersFrame
     stored = stored_parameters!(run, instance)
-    found = run.parameters[instance] = isnothing(stored) ? Set{Int}() : copy(stored)
+    hit = isa_variant(stored, StoredParameters.Hit)
+    found = run.parameters[instance] = hit ? stored.parameters : Set{Int}()
     frame = ParametersFrame(found, Pair{Vector{Operand.Type}, Core.MethodInstance}[], 1)
-    isnothing(stored) || return frame
+    hit && return frame
     body = body!(run, instance)
     body isa Body || return frame
     for index in 1:length(body.ir.stmts)
@@ -547,7 +599,7 @@ function variant_code(run::Run, variant::Variant, body::Body)::Code
             _ => nothing
         end
     end
-    return Code(ir, body.lines, body.debuginfo, outcomes, body.message, body.used, callees, body.cut, body.shortcut)
+    return Code(ir, body.lines, body.debuginfo, outcomes, body.message, body.used, callees, body.cut, body.shortcut, body.returns)
 end
 
 """Outcomes of `body` that specialized `ir` keeps: statement that specialization drops (`drop_unreached`) has none."""
@@ -569,7 +621,7 @@ function reach!(run::Run, roots::AbstractVector{Variant})::Vector{Variant}
         push!(order, variant)
         slot = get!(Slot, run.slots, variant)
         stored = stored_summary!(run, variant)
-        isnothing(stored) || (slot.summary = stored; continue)
+        isnothing(stored) || (slot.summary = stored; slot.solved = true; continue)
         body = body!(run, first(variant))
         body isa Body || continue
         code = run.codes[variant] = variant_code(run, variant, body)
@@ -628,7 +680,7 @@ function named_summary(run::Run, variant::Variant)::Summary
     method = first(variant).def::Method
     open, subject = open_summary(Int(method.nargs), BUDGET), named_subject(method, run.codes[variant].ir)
     writes = isnothing(subject) ? Accesses() : Accesses((Place.At(Root.Parameter(subject), NO_STEPS), true, EffectKind.memory) => Effect(CODE_DOUBT, 0, ""))
-    return Summary(writes, open.reads, open.edges, open.backing, open.spread, open.bound, open.callbacks, open.result, open.fresh, true, open.cut, open.held, open.thrown, open.unguarded, open.rng)
+    return Summary(writes, open.reads, open.edges, open.backing, open.spread, open.bound, open.callbacks, open.result, open.fresh, true, open.cut, open.returns, open.balance, open.rng)
 end
 
 """
@@ -640,7 +692,8 @@ function variant_summary!(run::Run, variant::Variant, flush::Bool)::Tuple{Summar
     method, slot = first(variant).def::Method, run.slots[variant]
     slot.over_budget && return named_summary(run, variant), Set{Variant}()
     flow, callees = variant_flow(run, variant, flush, false)
-    over_budget(flow) || return summarize!(flow, method, callees, draw_site!(flow, callees, run.codes[variant], first(variant))), callees.read
+    code = run.codes[variant]
+    over_budget(flow) || return summarize!(flow, method, callees, code.returns, draw_site!(flow, callees, code, first(variant)), draw_paths!(run, flow, callees)), callees.read
     slot.over_budget = true
     return named_summary(run, variant), callees.read
 end
@@ -684,7 +737,7 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
     queued, reruns = Set(queue), Dict{Variant, Int}()
     for member in members
         body = run.bodies[first(member)]
-        run.slots[member].summary = body isa String ? open_summary(Int((first(member).def::Method).nargs), body) : empty_summary(member in queued)
+        run.slots[member].summary = body isa String ? open_summary(Int((first(member).def::Method).nargs), body) : empty_summary(member in queued, body.returns)
     end
     readers = Dict(member => Variant[] for member in members)
     while !isempty(queue)
@@ -692,6 +745,8 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
         delete!(queued, member)
         summary, read = variant_summary!(run, member, false)
         for callee in read
+            # Call graph solves callee components first, so summary from outside cycle is final.
+            haskey(readers, callee) || run.slots[callee].solved || error("$(first(member)) read summary of $(first(callee)) before its component solved")
             haskey(readers, callee) && !(member in readers[callee]) && push!(readers[callee], member)
         end
         reruns[member] = get(reruns, member, 0) + 1
@@ -702,6 +757,7 @@ function solve_cycle!(run::Run, members::AbstractVector{Variant})::Nothing
             reader in queued || (push!(queue, reader); push!(queued, reader))
         end
     end
+    foreach(member -> run.slots[member].solved = true, members)
     return nothing
 end
 
@@ -802,7 +858,7 @@ function after_successors(step::Function, successors::AbstractVector{<:AbstractV
     queue = SolveQueue(Channel{Int}(Inf), callers, [Threads.Atomic{Int}(length(targets)) for targets in successors], Threads.Atomic{Int}(length(successors)))
     foreach(vertex -> isempty(successors[vertex]) && put!(queue.ready, vertex), eachindex(successors))
     isempty(successors) && return nothing
-    waitall([Threads.@spawn(work!(step, queue)) for _ in 1:min(workers, length(successors))]; failfast = false)
+    waitall([spawn(() -> work!(step, queue)) for _ in 1:min(workers, length(successors))]; failfast = false)
     return nothing
 end
 
@@ -841,8 +897,8 @@ function solve!(run::Run, roots::AbstractVector{Variant}; workers::Integer = Thr
         found = components(successors)
         after_successors(component_graph(successors, found); workers) do component
             members = order[found[component]]
-            # Only hit has summary before its component solves.
-            all(member -> !isnothing(run.slots[member].summary), members) || solve_cycle!(run, members)
+            # Hit, or component of earlier solve of run, is solved already.
+            all(member -> run.slots[member].solved, members) || solve_cycle!(run, members)
         end
     end
     return nothing

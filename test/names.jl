@@ -3,14 +3,15 @@ using Corset: Corset
 using Corset.Facts: Facts, MethodEffects, Access, Callee, Place, Root, Step, Confidence, EffectKind, BlindSpot, ArrayOperand, OperandIndex, IndexSource, callee_name, place_text, root_global, subject_position, step_child, current_objects
 using Corset.Inference: infer_package
 using Corset.Effects: Effects, record_bytes, unit_record!, place_root, ALWAYS_THROWS
+using Moshi.Data: isa_variant
 using Supposition: Supposition, Data, @check
 using Random: Random, Xoshiro
 include("coverage.jl")
 
 const CASE = joinpath(@__DIR__, "names", "NameCases")
 
-"""Fixture module, package facts, inference units and `effects` stage run of `NameCases`."""
-function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units, Effects.StageRun}
+"""Fixture module, package facts, inference units, `effects` stage run and method store runtime of `NameCases`."""
+function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units, Effects.StageRun, Corset.Inference.StoreRuntime}
     sources = Corset.Discovery.discover(CASE; environment = nothing)
     push!(LOAD_PATH, CASE)
     loaded = try
@@ -18,11 +19,11 @@ function case_facts()::Tuple{Module, Facts.PackageFacts, Corset.Inference.Units,
     finally
         pop!(LOAD_PATH)
     end
-    _, _, units, _ = infer_package(loaded.facts, loaded.sources.files, nothing, nothing)
-    return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
+    _, _, units, runtime = infer_package(loaded.facts, loaded.sources.files, Corset.Inference.StoreRequest(UInt8[], true, realpath(CASE)), nothing)
+    return first(loaded.facts.modules), loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()), something(runtime)
 end
 
-const CASES, PACKAGE, UNITS, RUN = case_facts()
+const CASES, PACKAGE, UNITS, RUN, RUNTIME = case_facts()
 const FACTS, SPOTS, RECORDS, VERDICTS, EDGES = RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, RUN.edges
 
 """Effects of fixture method `name`; fixture names are unique."""
@@ -162,6 +163,12 @@ loop_shape(name::Symbol)::Vector{Tuple{String, Confidence.T}} = [(write.callee, 
     @test count(spot -> spot.cause == Effects.OFFSET_UNMAPPED, SPOTS) == 1 && isempty(effects(:generated_shifting).indices.unproven)
 end
 
+@testset "lower-bounded type variable" begin
+    # `typeintersect` with offset stand-in overflows stack in Julia 1.13: unit skips offset inference.
+    spot = only(spot for spot in SPOTS if spot.cause == Effects.OFFSET_LOWER_BOUND)
+    @test spot.span == effects(:bounded_pick).site.span && isempty(effects(:bounded_pick).indices.unproven)
+end
+
 @testset "index contract" begin
     contract = only(effects(:picked_at).indices.contracts)
     @test (contract.index, contract.element, contract.array, contract.position, contract.count) == (2, false, 1, 1, 1)
@@ -202,11 +209,14 @@ end
         return !isnothing(instance) && instance.def isa Method && instance.def.name === :offset_helper
     end
     # Only offset inference takes branch to `offset_helper`, so store entry must read it through effects stage edges.
-    @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position])
+    @test isa_variant(EDGES[position], Effects.OffsetEdges.Known)
+    @test !reaches_helper(UNITS.typed[position].frame.edges) && reaches_helper(EDGES[position].edges)
+    unindexed = only(index for index in eachindex(EDGES) if UNITS.typed[index].site.method.name === :add)
+    @test isa_variant(EDGES[unindexed], Effects.OffsetEdges.Skipped)
     files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
     entry = Corset.Inference.Entry(Corset.Inference.Source("file", Corset.Inference.Scope.file, "hash"), Pair{String, String}[], Corset.Inference.Staged[], Pair{String, String}[], UInt8[], UInt8[])
-    memo = Corset.Inference.StoreMemo(PACKAGE, IdDict{Method, String}())
-    extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position], files, nothing))
+    memo = Corset.Inference.store_context(RUNTIME).memo
+    extended = something(Corset.Inference.with_edges!(memo, entry, EDGES[position].edges, files, nothing))
     @test Corset.Inference.method_id(only(methods(CASES.offset_helper))) in first.(extended.methods)
     @test "call $(CASES).offset_helper" in first.(extended.names)
     @test Corset.Inference.with_edges!(memo, entry, Any[], files, nothing) === entry
@@ -215,28 +225,45 @@ end
     offset_key = "offset " * Corset.Inference.entry_key(typed.site.method, something(Effects.offset_signature(typed.site.method, typed.signature)))
     mktempdir() do directory
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set([offset_key]), Set{String}())
-        record, unknown = Effects.unit_effects(typed, Set(PACKAGE.modules), world, crashed, true)
+        (; record, edges) = Effects.unit_effects(typed, Set(PACKAGE.modules), world, crashed, true)
         close(crashed.io)
-        @test isnothing(unknown) && any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
+        @test isa_variant(edges, Effects.OffsetEdges.Failed)
+        @test any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
     end
     # Suspect offset inference runs alone; others run beside each other. Repeat instance gets no record.
     head = only(index for (index, unit) in enumerate(UNITS.typed) if unit.site.method.name == :generated_head)
     mktempdir() do directory
         suspected = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set{String}(), Set([offset_key]))
         @test Effects.offset_suspect(typed, suspected) && !Effects.offset_suspect(UNITS.typed[head], suspected) && !Effects.offset_suspect(typed, nothing)
-        found, found_edges = Effects.name_records(UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected)
+        results = Effects.name_records(UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected)
         close(suspected.io)
-        @test !isnothing(found[1]) && isnothing(found[2]) && found_edges[2] == Any[] && !isnothing(found[3])
+        @test !isnothing(results.fresh[1])
+        @test isnothing(results.fresh[2])
+        @test isa_variant(results.edges[2], Effects.OffsetEdges.Skipped)
+        @test !isnothing(results.fresh[3])
         starts = [record for record in Corset.Inference.records(directory) if !record.finished]
         @test length(starts) == 2 && all(record -> record.alone == (record.key == offset_key || Threads.nthreads(:default) == 1), starts)
     end
-    @test isnothing(Corset.Inference.with_edges!(memo, entry, nothing, files, nothing))
-    key = Corset.Inference.entry_key(typed.site.method, typed.signature)
-    used, failed = Corset.Inference.Store(key => entry), copy(EDGES)
-    failed[position] = nothing
+    key, failed = Corset.Inference.entry_key(typed.site.method, typed.signature), copy(EDGES)
+    failed[position] = Effects.OffsetEdges.Failed()
     failed_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts, failed, RUN.ordered, RUN.library, RUN.hits)
-    @test haskey(Corset.Effects.with_records(used, UNITS, RUN, collect(values(files)), PACKAGE, nothing), key)
-    @test isempty(Corset.Effects.with_records(used, UNITS, failed_run, collect(values(files)), PACKAGE, nothing))
+    salsa = Corset.Inference.Salsa
+    recorded()::Bool = haskey(last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))), salsa.DerivedKey{typeof(Corset.Inference.effects_record!)}((key,)))
+    @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
+    short_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, RUN.verdicts[1:(end - 1)], EDGES, RUN.ordered, RUN.library, RUN.hits)
+    @test_throws DimensionMismatch Effects.store_records!(RUNTIME, UNITS, short_run)
+    @test !recorded()
+    outside_records = copy(RUN.fresh)
+    offset_record = something(outside_records[position])
+    outside = BlindSpot("outside entry frame", Facts.Span(joinpath(realpath(CASE), "other.jl"), 1, 1, Facts.Precision.exact))
+    outside_records[position] = Effects.UnitEffects((name === :spots ? [outside] : getfield(offset_record, name) for name in fieldnames(Effects.UnitEffects))...)
+    outside_run = Effects.StageRun(RUN.facts, RUN.spots, outside_records, RUN.verdicts, EDGES, RUN.ordered, RUN.library, RUN.hits)
+    Effects.store_records!(RUNTIME, UNITS, outside_run)
+    @test !recorded()
+    Effects.store_records!(RUNTIME, UNITS, failed_run)
+    @test !recorded()
+    Effects.store_records!(RUNTIME, UNITS, RUN)
+    @test recorded()
 end
 
 @testset "generator digest journal" begin
@@ -251,7 +278,9 @@ end
         @test [(record.key, record.finished) for record in Corset.Inference.records(directory)] == [("staged " * staged_key, false), ("staged " * staged_key, true)]
         # Generator that aborted earlier run gives no digest, so entry that needs it drops.
         crashed = Corset.Inference.Journal(open(Corset.Inference.journal_file(directory), "a"), Set(["staged " * staged_key]), Set{String}())
-        @test isnothing(Corset.Inference.staged_record(Corset.Inference.StoreMemo(PACKAGE, IdDict{Method, String}()), specialized, crashed))
+        files = Dict(file.path => file for file in Corset.Discovery.discover(CASE; environment = nothing).files)
+        memo = Corset.Inference.StoreMemo(PACKAGE, Corset.Inference.method_index(files, Set(PACKAGE.modules)), realpath(CASE))
+        @test haskey(memo.ids, specialized.def) && isnothing(Corset.Inference.staged_record(memo, specialized, crashed))
         close(crashed.io)
     end
 end
@@ -274,6 +303,7 @@ end
     # Field that name selects is `Deep` place: name tier cannot tell objects apart, so write is blind spot.
     @test isempty(loop_shape(:loop_named!)) && any(spot -> spot.cause == Effects.LOOP_UNKNOWN, SPOTS)
     @test isempty(loop_shape(:loop_literal!))
+    @test isempty(loop_shape(:splat_iterate))
     # Loop without `iterate(x)` starts at its step, after write in source.
     resume = only(effects(:loop_resume!).loop_writes)
     @test resume.callee == "push!" && resume.loop.first_byte > resume.write.first_byte
@@ -294,6 +324,29 @@ hold_shape(name::Symbol)::Vector{Tuple{EffectKind.T, Confidence.T}} = [(hold.kin
     @test 40 <= length(visited) <= length(ir.stmts)
 end
 
+@testset "release balance builds root-user index once" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    cache = Effects.Reaches(walk)
+    @test isa_variant(cache.users, Effects.RootUsers.Unbuilt)
+    users = Effects.built_users!(cache)
+    @test isa_variant(cache.users, Effects.RootUsers.Built)
+    @test Effects.built_users!(cache) === users
+end
+
+@testset "release balance binds each root-user index to its walk" begin
+    arg = Core.Argument(2)
+    for statement in (Core.ReturnNode(nothing), Core.ReturnNode(arg))
+        ir = Effects.CC.IRCode()
+        ir.stmts[1][:stmt] = statement
+        walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+        cache = Effects.Reaches(walk)
+        @test cache.walk === walk
+        @test haskey(Effects.built_users!(cache), arg) == (statement.val === arg)
+        @test !applicable(Effects.built_users!, cache, walk)
+    end
+end
+
 @testset "release balance" begin
     # Throw while lock, slot or file is held, outside every `try`: exact count gives `definite`.
     @test hold_shape(:hold_lock!) == [(EffectKind.synchronization, DEFINITE)]
@@ -312,6 +365,14 @@ end
     @test hold_shape(:hold_late_global) == [(EffectKind.io, DEFINITE)]
     # Store on other branch leaves escape on this branch counted.
     @test hold_shape(:hold_branch_global) == [(EffectKind.io, POSSIBLE)]
+    # Package call can release global lock without operand; `Base` call cannot.
+    @test hold_shape(:hold_global_lock) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_caught) == [(EffectKind.synchronization, POSSIBLE)]
+    @test hold_shape(:hold_global_base) == [(EffectKind.synchronization, DEFINITE)]
+    # Package type operand of `Base` call runs its constructor; `Base` type (`Int` in `parse`) runs none.
+    @test hold_shape(:hold_global_built) == [(EffectKind.synchronization, POSSIBLE)]
+    # `Base` type with package constructor method runs package code too.
+    @test hold_shape(:hold_global_converted) == [(EffectKind.synchronization, POSSIBLE)]
     # `trylock` forks path: success path holds lock at throw before result test.
     @test hold_shape(:hold_tried_late) == [(EffectKind.synchronization, DEFINITE)]
     # Release through other element load, or of lock path does not hold, leaves count in doubt.
@@ -329,7 +390,8 @@ end
     # Forks past limit share path; second `trylock` throws while first holds.
     @test hold_shape(:hold_tries!) == [(EffectKind.synchronization, DEFINITE)]
     # Release in `finally` (scope inside `try` included), function forms, same condition, `trylock` sides, loop pass, code that cannot throw.
-    for name in (:hold_finally!, :hold_scoped, :hold_forms, :hold_same_condition, :hold_tried_finally, :hold_polled, :hold_each!, :hold_safe, :hold_helper!)
+    # Release after package call that can release: bound 1 leaves none (`hold_global_scoped`, `hold_handed_finally!`).
+    for name in (:hold_finally!, :hold_scoped, :hold_forms, :hold_same_condition, :hold_tried_finally, :hold_polled, :hold_each!, :hold_safe, :hold_helper!, :hold_global_scoped, :hold_handed_finally!)
         @test isempty(hold_shape(name))
     end
 end
@@ -346,12 +408,36 @@ end
     resource, paths = (7, EffectKind.synchronization), Effects.Path[]
     # Five paths with other counts; one holds nothing.
     for count in 0:4
-        counts = count == 0 ? Effects.Counts() : Effects.Counts(resource => Effects.Hold(count, count))
+        counts = count == 0 ? Effects.Counts() : Effects.Counts(resource => Effects.Hold(count, count, count))
         Effects.add_path!(paths, Effects.Path(counts, Dict{Any, Bool}(:flag => isodd(count)), Set{Any}(), false))
     end
     joined = only(paths)
-    @test joined.counts == Effects.Counts(resource => Effects.Hold(nothing, 1))
+    # Joins of 0 and 1 keep bound 1; join with 2 passes it, so count grows without bound.
+    @test joined.counts == Effects.Counts(resource => Effects.Hold(nothing, nothing, 1))
     @test isempty(joined.conditions) && joined.dropped == Set{Any}([:flag]) && !joined.blurred
+end
+
+"""Counts with one hold of `resource`: `count` and bound `most`, acquired at statement 1."""
+one_hold(resource::Effects.Resource, count::Union{Nothing, Int}, most::Union{Nothing, Int})::Effects.Counts = Effects.Counts(resource => Effects.Hold(count, most, 1))
+
+@testset "hold bound" begin
+    resource = (7, EffectKind.synchronization)
+    # Callee can only release: count becomes unknown, bound stays; own release then frees resource.
+    counts = one_hold(resource, 1, 1)
+    Effects.forget!(counts, resource)
+    @test counts == one_hold(resource, nothing, 1)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, -1), 5)
+    @test isempty(counts)
+    # Acquire raises bound; unknown step drops it.
+    counts = one_hold(resource, nothing, 1)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, 1), 5)
+    @test counts == one_hold(resource, nothing, 2)
+    Effects.apply_change!(counts, Effects.HoldChange(resource, nothing), 6)
+    @test counts == one_hold(resource, nothing, nothing)
+    # Join keeps larger bound, unless it passes bound of unknown side.
+    @test Effects.join_counts(one_hold(resource, nothing, 1), Effects.Counts()) == one_hold(resource, nothing, 1)
+    @test Effects.join_counts(one_hold(resource, 1, 1), one_hold(resource, 2, 2)) == one_hold(resource, nothing, 2)
+    @test Effects.join_counts(one_hold(resource, nothing, 1), one_hold(resource, 2, 2)) == one_hold(resource, nothing, nothing)
 end
 
 """Writing function and confidence of each self-alias call of fixture method `name`."""
@@ -379,7 +465,77 @@ end
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Confidence.T}} = [(reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for reuse in effects(name).stateful_reuses]
 
+@testset "call parts require positional operands" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    empty_call = something(Effects.call_parts(walk, Expr(:call, zip)))
+    @test empty_call.callee === zip
+    @test isempty(empty_call.operands)
+    keyword_call = Expr(:call, Core.kwcall, (rev = true,), sort, 1:3)
+    parts = something(Effects.call_parts(walk, keyword_call))
+    @test parts.callee === sort
+    @test parts.operands == Any[1:3]
+    splat = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.call_parts(walk, splat) === nothing
+    @test Effects.called_function(walk, splat) === zip
+end
+
+@testset "array call metadata names its fields" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    array = Core.SSAValue(2)
+    ir.stmts[1][:stmt] = Expr(:call, reduce, vcat, array)
+    call = Effects.statement_call(walk, 1, array)
+    @test call.callee === :reduce
+    @test call.position === 2
+    @test call.operator === :vcat
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, reduce, array)
+    splat = Effects.statement_call(walk, 1, array)
+    @test splat.callee === :reduce
+    @test isnothing(splat.position)
+    @test isnothing(splat.operator)
+end
+
+@testset "no operand storage for non-iterate statements" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, length, 1:2)
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, iterate, (1:2,))
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, iterate, 1:2, 1)
+    @test Effects.iterate_operands(walk, 1) == Any[1:2, 1]
+end
+
+@testset "underlying operand of direct calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    result, argument = Core.SSAValue(1), Core.Argument(2)
+    ir.stmts[1][:stmt] = Expr(:call, identity, argument)
+    @test Effects.underlying(walk, result) === argument
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, identity, argument)
+    @test Effects.underlying(walk, result) === result
+    ir.stmts[1][:stmt] = Expr(:call, Core.kwcall, (;), identity, argument)
+    @test Effects.underlying(walk, result) === result
+end
+
+@testset "joint operands require direct iterator calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(ir, Effects.Value[], Bool[], Dict{Place.Type, Set{Place.Type}}(), Set{Module}(), Base.get_world_counter())
+    result = Core.SSAValue(1)
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.joint_operands(walk, result) === ()
+    ir.stmts[1][:stmt] = Expr(:call, zip)
+    @test Effects.joint_operands(walk, result) == Any[]
+    ir.stmts[1][:stmt] = Expr(:call, Iterators.product, 1:2)
+    @test Effects.joint_operands(walk, result) == Any[1:2]
+end
+
 @testset "stateful reuses" begin
+    @test isempty(reuse_shape(:reuse_partition_range))
+    @test !isempty(reuse_shape(:reuse_partition_stateful))
     # Second start of one argument: `first` then loop, `first` inside loop (restarts each pass), zip with itself.
     @test reuse_shape(:reuse_first) == [(false, false, "itr", DEFINITE)]
     @test reuse_shape(:reuse_loop) == [(false, false, "itr", DEFINITE)]
@@ -394,7 +550,7 @@ reuse_shape(name::Symbol)::Vector{Tuple{Bool, Bool, Union{Nothing, String}, Conf
     # Nested `zip(z, z)`: each operand starts at most twice per statement, so events grow with chain length only.
     @test reuse_shape(:reuse_zip_chain) == [(false, false, "itr", DEFINITE)]
     chain = only(typed for typed in UNITS.typed if typed.site.method.name == :reuse_zip_chain)
-    walk = first(Effects.unit_walk(chain, Set{Module}(PACKAGE.modules), Core.Compiler.NativeInterpreter(), Base.get_world_counter()))
+    walk = first(Effects.unit_walk(chain, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(Base.get_world_counter()), Base.get_world_counter()))
     @test sum(index -> length(Effects.iterator_events(walk, index)), 1:length(walk.ir.stmts)) <= 64
     # Shared part type of nested `zip(z, z)` answers once: 40 levels stay fast.
     nested = foldl((type, _) -> Iterators.Zip{Tuple{type, type}}, 1:40; init = Vector{Int})
@@ -534,10 +690,42 @@ end
     @test count(spot -> spot.cause == ALWAYS_THROWS, SPOTS) == 1
 end
 
+@testset "name-tier callee lookup" begin
+    world = Base.get_world_counter()
+    typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
+    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
+    plain = Expr(:call, QuoteNode(identity), 1)
+    @test Effects.called_function(walk, plain) === identity
+    matched = Effects.call_callee(walk, plain)
+    unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
+    @test matched == Callee.Methods([which(identity, (Int,))])
+    # No method matches: call throws.
+    @test unmatched == Callee.Methods(Method[])
+    @test Effects.known_candidates(Effects.DispatchLookup.TooMany{Core.MethodMatch}()) === ()
+end
+
+"""`method` with `calls` in place of its own call facts."""
+with_call_facts(method::MethodEffects, calls::Vector{Facts.CallFact})::MethodEffects =
+    MethodEffects((name === :calls ? calls : getfield(method, name) for name in fieldnames(MethodEffects))...)
+
+@testset "hidden-input callees at read cause" begin
+    caller = first(found for found in FACTS.methods if !isempty(found.calls))
+    cause = first(caller.calls).span
+    none = EffectKind.T[]
+    call_fact(callee::Callee.Type)::Facts.CallFact = Facts.CallFact(cause, callee, none, none, none, none, true, false, true, true, false, false)
+    package_callees_of(callee::Callee.Type)::Vector{Method} =
+        Corset.Rules.HiddenInput.package_callees(with_call_facts(caller, [call_fact(callee)]), cause, PACKAGE.modules)
+    @test package_callees_of(Callee.Methods([caller.site.method])) == [caller.site.method]
+    # Open callee can run code of any package.
+    @test isempty(package_callees_of(Callee.Open()))
+    # Callee in other package: caller cannot know its code.
+    @test isempty(package_callees_of(Callee.Methods([which(sum, (Vector{Int},))])))
+end
+
 @testset "walk widens past round limit" begin
     world = Base.get_world_counter()
     typed = first(unit for unit in UNITS.typed if unit.site.method.name == :store_then_fill!)
-    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Effects.CC.NativeInterpreter(world), world))
+    walk = first(Effects.unit_walk(typed, Set{Module}(PACKAGE.modules), Corset.Interpreters.Interpreter(world), world))
     Effects.walk_values!(walk, 1)
     # Widened value holds every root as root and `Deep`; next round settles.
     @test all(value -> value.fresh && Place.Deep(Root.Parameter(2)) in value.places && Place.Deep(Root.Parameter(3)) in value.inner, walk.values)
@@ -564,6 +752,7 @@ object_place(name::Symbol, steps::Step.Type...)::Place.Type = Place.At(Root.Glob
     @test isnothing(current_objects(object_place(:unset), false)) && isnothing(current_objects(object_place(:HELD, Step.Field(:missing)), false))
     @test isnothing(current_objects(Place.Deep(Root.Global(GlobalRef(ObjectCases, :HELD))), false))
     @test isnothing(current_objects(Place.At(Root.Parameter(2), Step.Type[]), false))
+    @test isnothing(current_objects(Place.At(Root.Elsewhere(), Step.Type[Step.Element()]), false))
     # Moshi variants are immutable, so table hits compare by `===`; call `==` directly.
     @test Step.Position(1) == Step.Position(1) && Step.Position(1) != Step.Position(2)
     @test Place.Deep(Root.Parameter(2)) == Place.Deep(Root.Parameter(2)) && Place.Deep(Root.Parameter(2)) != Place.Deep(Root.Parameter(3))
@@ -606,6 +795,13 @@ end
     @test Effects.referent(Tuple{Vararg{Vector{Int}}}) && Effects.referent(Tuple{Int, Vararg})
 end
 
+@testset "vararg tuple position type" begin
+    # `fieldcount` throws on `Vararg` tuple: DataFrames check crashed in name tier.
+    @test Effects.step_type(Tuple{Vararg{IOBuffer}}, Step.Position(3)) == IOBuffer
+    @test Effects.step_type(Tuple{Int, Vararg{IOBuffer}}, Step.Position(1)) == Int
+    @test Effects.step_type(Tuple{Int}, Step.Position(2)) == Any
+end
+
 @testset "RNG type facts" begin
     # Argument takes every RNG only when its type covers `AbstractRNG`; untyped and missing arguments count for none.
     draws(rng::Random.AbstractRNG, maybe::Union{Nothing, Random.AbstractRNG}, seeded::Xoshiro, untyped) = nothing
@@ -617,46 +813,46 @@ end
 end
 
 @testset "unit record round trip" begin
-    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter())
-    analyzed = Set(typed.site.file.path for typed in UNITS.typed)
+    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
+    owned = Corset.Cache.Owned(Set(typed.site.file.path for typed in UNITS.typed), realpath(CASE))
     @test length(RECORDS) == length(VERDICTS) == length(UNITS.typed)
     for (typed, record, verdict) in zip(UNITS.typed, RECORDS, VERDICTS)
         @test isnothing(record) == isnothing(verdict)
         isnothing(record) && continue
         # Spans of every record lie in lines of its method, so entry of region scope keeps record.
         frame = Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site)))
-        bytes = something(record_bytes(record, verdict, frame, analyzed))
+        bytes = record_bytes(record, verdict, frame, owned).bytes
         loaded, loaded_verdict = something(unit_record!(bytes, lookup, frame))
-        @test record_bytes(loaded, loaded_verdict, frame, analyzed) == bytes
+        @test record_bytes(loaded, loaded_verdict, frame, owned).bytes == bytes
         @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
         # Method lines that start later move every span with them.
         moved = Corset.Cache.Frame(frame.path, frame.bytes .+ 7)
         shifted, shifted_verdict = something(unit_record!(bytes, lookup, moved))
-        @test record_bytes(shifted, shifted_verdict, moved, analyzed) == bytes
+        @test record_bytes(shifted, shifted_verdict, moved, owned).bytes == bytes
         @test [span.first_byte for ((_, span), _) in shifted.calls] == [span.first_byte + 7 for ((_, span), _) in record.calls]
     end
     file = first(UNITS.typed).site.file
     frame = Corset.Cache.Frame(file.path, 1:ncodeunits(file.text))
-    @test isnothing(unit_record!(record_bytes(nothing, nothing, frame, analyzed), lookup, frame))
+    @test isnothing(unit_record!(record_bytes(nothing, nothing, frame, owned).bytes, lookup, frame))
     # Both tiers judge same units: record without verdict fails loud.
     position = findfirst(record -> !isnothing(record) && !isempty(record.calls), RECORDS)
     record, verdict = something(RECORDS[position]), something(VERDICTS[position])
-    @test_throws ArgumentError record_bytes(record, nothing, frame, analyzed)
-    @test_throws ArgumentError record_bytes(nothing, verdict, frame, analyzed)
+    @test_throws ArgumentError record_bytes(record, nothing, frame, owned)
+    @test_throws ArgumentError record_bytes(nothing, verdict, frame, owned)
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
-    @test isnothing(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), analyzed))
+    @test isa_variant(record_bytes(record, verdict, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned), Corset.Cache.Framed.Outside)
     # Decode on threads gives each stored unit record of serial decode, in unit order.
     frames = [Corset.Cache.Frame(typed.site.file.path, something(Corset.Inference.region(typed.site))) for typed in UNITS.typed]
     stored = [
-        Corset.Inference.StoredUnit(typed.site, typed.signature, something(record_bytes(record, verdict, frame, analyzed)), frame, position)
+        Corset.Inference.StoredUnit(typed.site, typed.signature, record_bytes(record, verdict, frame, owned).bytes, frame, position)
             for (position, (typed, record, verdict, frame)) in enumerate(zip(UNITS.typed, RECORDS, VERDICTS, frames))
     ]
     first_typed = first(UNITS.typed)
-    pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames), analyzed), first(frames), 0))
-    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = something(record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, analyzed))
-    @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter()), stored)] == [unit.effects for unit in stored]
-    @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter()))
+    pushfirst!(stored, Corset.Inference.StoredUnit(first_typed.site, first_typed.signature, record_bytes(nothing, nothing, first(frames), owned).bytes, first(frames), 0))
+    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} = record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned).bytes
+    @test [again(kept, unit) for (kept, unit) in zip(Effects.stored_records(stored, Base.get_world_counter(), Corset.Cache.Roots()), stored)] == [unit.effects for unit in stored]
+    @test isempty(Effects.stored_records(Corset.Inference.StoredUnit[], Base.get_world_counter(), Corset.Cache.Roots()))
 end
 
 """State of fixture argument `argument` that writes change."""

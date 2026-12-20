@@ -5,8 +5,10 @@ include("helpers.jl")
 using Corset: Corset
 using Corset.Cache: Cache
 using Corset.Config: Flags
+using Moshi.Data: isa_variant
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
+using TOML: TOML
 using Random: RandomDevice
 using Serialization: serialize
 
@@ -26,6 +28,16 @@ function cached_corset(cache::String, args::String...)::Tuple{Int, String, Strin
     return code, String(take!(out)), String(take!(err))
 end
 
+"""Stand-in for copy of `Pkg` (`Package.copy_load!`): own module, own `Types.PackageSpec`."""
+const PKG_COPY = Module(:Pkg)
+Core.eval(
+    PKG_COPY, :(
+        module Types
+        struct PackageSpec end
+        end
+    )
+)
+
 @testset "cache" begin
     @testset "tree files" begin
         mktempdir(@__DIR__; prefix = ".jl_") do root
@@ -34,6 +46,11 @@ end
             symlink(joinpath(root, "a"), joinpath(root, "directory link"))
             symlink(joinpath(root, "b.jl"), joinpath(root, "file link"))
             @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "file link"])
+            # Cache named through link to root (macOS `/var` is `/private/var`) stays out of real tree too.
+            mktempdir(@__DIR__; prefix = ".jl_") do links
+                symlink(root, joinpath(links, "root"))
+                @test Cache.tree_files(root, joinpath(links, "root", "cache")) == joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "file link"])
+            end
         end
     end
 
@@ -134,6 +151,22 @@ end
             key(shape::Vector{String}, files::Vector{String}, project::String = joinpath(environment, "Project.toml"))::String =
                 Cache.method_key(root, root, files, shape, [project], joinpath(root, "cache"))
             original = key(["shape"], analyzed)
+            # Copy of project, with environment that develops copy, keys alike: paths below root count from it.
+            moved, moved_environment = joinpath.(scratch, ["moved", "moved environment"])
+            cp(root, moved)
+            write_files(moved_environment, "Project.toml" => "", "Manifest.toml" => replace(manifest, "../root" => "../moved"))
+            moved_key = Cache.method_key(moved, moved, [joinpath(moved, "src", "A.jl")], ["shape"], [joinpath(moved_environment, "Project.toml")], joinpath(moved, "cache"))
+            @test moved_key == original
+            # Store entry name holds package identity and path below root, so copy shares it.
+            named = joinpath(scratch, "named")
+            write_files(named, "Project.toml" => "name = \"N\"\nuuid = \"$(Base.UUID(1))\"\n", "src/N.jl" => "")
+            twin = cp(named, joinpath(scratch, "twin"))
+            store_entry(path::String)::String = Corset.Engine.method_entry(realpath(path))
+            @test store_entry(named) == store_entry(twin) == "N $(Base.UUID(1))\n@root\nmethod store"
+            @test store_entry(joinpath(twin, "src", "N.jl")) == "N $(Base.UUID(1))\n@root/src/N.jl\nmethod store" != store_entry(root)
+            mktempdir() do outside
+                @test store_entry(outside) == "$(realpath(outside))\nmethod store"
+            end
             # Relaunch runs in new temporary copy of environment each time: copy keys alike.
             copied = cp(environment, joinpath(scratch, "copied"))
             @test key(["shape"], analyzed, joinpath(copied, "Project.toml")) == original
@@ -231,6 +264,11 @@ end
             write_files(developed, "src/Developed.jl" => "module Developed f() = 1 end\n")
             edited = contents()
             @test edited[1] == original[1] && edited[2] != original[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"1.0.0\"\n")
+            julia_project = Cache.package_content(ids[2], SubString(developed), [depot])
+            @test julia_project == contents()[2]
+            write_files(developed, "JuliaProject.toml" => "version = \"2.0.0\"\n")
+            @test contents()[2] != julia_project
             # Preferences of package count too.
             write_files(environment, "Project.toml" => "[deps]\nDeveloped = \"$(ids[2].uuid)\"\n\n[preferences.Developed]\nmode = \"fast\"\n")
             push!(LOAD_PATH, environment)
@@ -258,11 +296,19 @@ end
     end
 
     @testset "owner texts" begin
-        texts(mod::Module)::Union{Nothing, Vector{String}} = Cache.owner_texts!(IdDict{Module, Union{Nothing, Vector{String}}}(), mod, DEPOT_PATH)
+        texts(mod::Module)::Cache.OwnerTexts.Type = Cache.owner_texts!(IdDict{Module, Cache.OwnerTexts.Type}(), mod, DEPOT_PATH)
         # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
-        @test texts(Base) == texts(Core) == texts(Base.Iterators) == texts(Base.Compiler) == texts(Base.Compiler.EscapeAnalysis) == String[] && isnothing(texts(Main))
+        for mod in (Base, Core, Base.Iterators, Base.Compiler, Base.Compiler.EscapeAnalysis)
+            outcome = texts(mod)
+            @test isa_variant(outcome, Cache.OwnerTexts.Known)
+            @test isempty(outcome.texts)
+        end
+        @test isa_variant(texts(Main), Cache.OwnerTexts.Untracked)
+        memo = Dict{Module, Cache.OwnerTexts.Type}()
+        @test isa_variant(Cache.owner_texts!(memo, Main, DEPOT_PATH), Cache.OwnerTexts.Untracked)
+        @test isa_variant(memo[Main], Cache.OwnerTexts.Untracked)
         # Partition key holds content of Corset, so it gives texts of its dependencies only.
-        own = something(texts(Corset))
+        own = texts(Corset).texts
         @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             uuids = Dict(name => Base.UUID(rand(RandomDevice(), UInt128)) for name in ["Lib", "User", "Host", "Trigger", "Absent", "Fresh"])
@@ -271,7 +317,12 @@ end
             write_files(roots["Lib"], "Project.toml" => project("Lib"), "src/Lib.jl" => "module Lib\nf(x) = x\nend\n")
             # Dependency that never loads adds no text.
             deps = "\n[deps]\nLib = \"$(uuids["Lib"])\"\nAbsent = \"$(uuids["Absent"])\"\n"
-            write_files(roots["User"], "Project.toml" => project("User", deps), "src/User.jl" => "module User\nusing Lib: Lib\nend\n")
+            write_files(
+                roots["User"], "JuliaProject.toml" => project("User", deps), "Project.toml" => project("User"),
+                "src/User.jl" => "module User\nusing Lib: Lib\nend\n",
+            )
+            @test Set(Cache.dependency_ids(SubString(joinpath(roots["User"], "JuliaProject.toml")))) ==
+                Set([Base.PkgId(uuids["Lib"], "Lib"), Base.PkgId(uuids["Absent"], "Absent")])
             extension = "\n[weakdeps]\nTrigger = \"$(uuids["Trigger"])\"\n\n[extensions]\nHostTriggerExt = \"Trigger\"\n"
             write_files(roots["Host"], "Project.toml" => project("Host", extension), "src/Host.jl" => "module Host\nf(x) = 1\nend\n")
             write_files(roots["Host"], "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n")
@@ -285,18 +336,28 @@ end
             finally
                 filter!(path -> !startswith(path, scratch), LOAD_PATH)
             end
-            lib, user = texts(loaded["Lib"]), texts(loaded["User"])
+            lib, user = texts(loaded["Lib"]).texts, texts(loaded["User"]).texts
             @test length(lib) == 1 && startswith(only(lib), "Lib ") && sort!([lib; filter(startswith("User "), user)]) == user
+            # Failed dependency read leaves both roots available for retry.
+            retry = IdDict{Module, Cache.OwnerTexts.Type}()
+            write_files(roots["Lib"], "Project.toml" => "[deps\n")
+            @test_throws TOML.ParserError Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH)
+            @test !haskey(retry, loaded["User"])
+            @test !haskey(retry, loaded["Lib"])
+            write_files(roots["Lib"], "Project.toml" => project("Lib"))
+            @test Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH).texts == user
             # Extension depends on its parent and trigger, and has no own text.
             hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
-            @test texts(hosted) == sort!([texts(loaded["Host"]); texts(loaded["Trigger"])])
+            @test texts(hosted).texts == sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
             # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
-            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath) && isnothing(texts(loaded["Fresh"]))
+            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath)
+            @test isa_variant(texts(loaded["Fresh"]), Cache.OwnerTexts.Untracked)
             # Root without project file or gone from disk has no texts, nor has package that depends on it.
             rm(joinpath(roots["Lib"], "Project.toml"))
-            @test isnothing(texts(loaded["Lib"])) && isnothing(texts(loaded["User"]))
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
+            @test isa_variant(texts(loaded["User"]), Cache.OwnerTexts.Untracked)
             rm(roots["Lib"]; recursive = true)
-            @test isnothing(texts(loaded["Lib"]))
+            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
         end
     end
 
@@ -411,17 +472,19 @@ end
     @testset "framed spans" begin
         exact = Corset.Facts.Precision.exact
         Span(file::String, first_byte::Int, last_byte::Int) = Corset.Facts.Span(file, first_byte, last_byte, exact)
-        frame, inside, analyzed = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15), Set(["/x/a.jl", "/x/b.jl"])
-        bytes = something(Cache.framed(Any[inside, inside => 1], frame, analyzed))
+        frame, inside, owned = Cache.Frame("/x/a.jl", 11:30), Span("/x/a.jl", 12, 15), Cache.Owned(Set(["/x/a.jl", "/elsewhere/b.jl"]), "/x")
+        bytes = Cache.framed(Any[inside, inside => 1], frame, owned).bytes
         # Read at later frame moves span with frame start; path comes from frame, so moved project reads it too.
-        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40)) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
-        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame) == Any[inside, inside => 1]
-        # Span before frame, past frame end, or in other analyzed file cannot move with frame.
-        @test all(span -> isnothing(Cache.framed([inside, span], frame, analyzed)), [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/x/b.jl", 12, 15)])
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), Span("/y/a.jl", 22, 25) => 1]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), frame, Cache.Roots()) == Any[inside, inside => 1]
+        # Span before frame, past frame end, in other analyzed file or in other file below root cannot move with frame.
+        outside = [Span("/x/a.jl", 5, 12), Span("/x/a.jl", 30, 31), Span("/elsewhere/b.jl", 12, 15), Span("/x/test/c.jl", 12, 15)]
+        @test all(span -> isa_variant(Cache.framed([inside, span], frame, owned), Cache.Framed.Outside), outside)
+        @test isa_variant(Cache.framed([inside, Span("/x2/c.jl", 12, 15)], frame, owned), Cache.Framed.Kept)
         # Span in file outside run (dependency line) keeps its bytes at any frame: store key counts that file by content.
         dependency = Span("/dependency/c.jl", 5, 8)
-        kept = something(Cache.framed(Any[inside, dependency], frame, analyzed))
-        @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40)) == Any[Span("/y/a.jl", 22, 25), dependency]
+        kept = Cache.framed(Any[inside, dependency], frame, owned).bytes
+        @test Cache.deserialized(Vector{Any}, IOBuffer(kept), Cache.Frame("/y/a.jl", 21:40), Cache.Roots()) == Any[Span("/y/a.jl", 22, 25), dependency]
         # Dependency file in depot names depot of read: same Manifest can load package from other depot.
         mktempdir(@__DIR__; prefix = ".jl_") do scratch
             written, other = joinpath(scratch, "written"), joinpath(scratch, "other")
@@ -430,32 +493,56 @@ end
             saved = copy(DEPOT_PATH)
             try
                 pushfirst!(DEPOT_PATH, written)
-                portable = something(Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, analyzed))
+                portable = Cache.framed(Any[Span(joinpath(written, relative), 1, 1)], frame, owned).bytes
                 @test !occursin(written, String(copy(portable)))
                 DEPOT_PATH[1] = other
-                @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame) == Any[Span(joinpath(other, relative), 1, 1)]
+                @test Cache.deserialized(Vector{Any}, IOBuffer(portable), frame, Cache.Roots()) == Any[Span(joinpath(other, relative), 1, 1)]
             finally
                 copy!(DEPOT_PATH, saved)
             end
         end
         # Bytes without frame keep absolute spans.
-        @test Cache.deserialized(Vector{Any}, IOBuffer(Cache.serialized(Any[Span("/x/a.jl", 5, 8)]))) == Any[Span("/x/a.jl", 5, 8)]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(Cache.serialized(Any[Span("/x/a.jl", 5, 8)])), nothing, Cache.Roots()) == Any[Span("/x/a.jl", 5, 8)]
+    end
+
+    @testset "package roots" begin
+        # Copy shares package id with loaded package: read takes it from roots, other packages from loaded modules.
+        bytes = Cache.serialized(Any[Pkg.PackageSpec, Cache.Frame])
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), nothing, Cache.Roots(Base.PkgId(Pkg) => PKG_COPY)) == Any[PKG_COPY.Types.PackageSpec, Cache.Frame]
+        @test Cache.deserialized(Vector{Any}, IOBuffer(bytes), nothing, Cache.Roots()) == Any[Pkg.PackageSpec, Cache.Frame]
+        @test Cache.package_roots([Pkg, Pkg.Types, Cache]) == Cache.Roots(Base.PkgId(Pkg) => Pkg)
     end
 
     @testset "intrinsic functions" begin
         # Stock serializer writes no intrinsic function; Julia that learns to fails this test, and `IntrinsicName` can go.
         @test_throws MethodError serialize(IOBuffer(), Core.Intrinsics.add_int)
         intrinsics = Any[getglobal(Core.Intrinsics, name) for name in names(Core.Intrinsics; all = true) if isdefined(Core.Intrinsics, name) && getglobal(Core.Intrinsics, name) isa Core.IntrinsicFunction]
-        reread(data::Any)::Any = Cache.deserialized(Any, IOBuffer(Cache.serialized(data)))
+        reread(data::Any)::Any = Cache.deserialized(Any, IOBuffer(Cache.serialized(data)), nothing, Cache.Roots())
         @test length(intrinsics) > 80 && all(intrinsic -> reread(intrinsic) === intrinsic, intrinsics)
         # Mooncake signature holds intrinsic as type parameter; relocating entry keeps it too.
         signature = Tuple{typeof(identity), Val{Core.Intrinsics.add_int}}
         @test reread(signature) === signature && reread(Any[signature, Core.Intrinsics.mul_int]) == Any[signature, Core.Intrinsics.mul_int]
-        @test_throws TypeError Cache.deserialized(Int, IOBuffer(Cache.serialized("text")))
+        @test_throws TypeError Cache.deserialized(Int, IOBuffer(Cache.serialized("text")), nothing, Cache.Roots())
         mktempdir() do directory
             Cache.store!(directory, "intrinsic", "key", Any["/a/b/c.jl", signature]; root = "/a/b")
             @test Cache.lookup(Vector{Any}, directory, "intrinsic", "key"; root = "/q") == Any["/q/c.jl", signature]
         end
+    end
+
+    @testset "renumbered names" begin
+        # Edit above keyword function renumbers its body (`##kw#1` to `##kw#2`); digests keep entry, so read must follow.
+        renumbered(added::Expr)::Module = redirect_stderr(() -> Core.eval(Main, Expr(:module, true, :RenumberedNames, Expr(:block, added, :(kw(x::Int; by::Int = 1) = x + by)))), devnull)
+        body_name(mod::Module)::Symbol = only(name for name in names(mod; all = true) if startswith(String(name), "#kw#"))
+        entry_data(mod::Module)::Vector{Any} = Any[Tuple{Type, Type}[(Tuple{typeof(getglobal(mod, body_name(mod))), Int}, Int)], GlobalRef(mod, body_name(mod))]
+        before = renumbered(Expr(:block))
+        kept = invokelatest(Cache.serialized, invokelatest(entry_data, before))
+        after = renumbered(:(first_kw(x::Int; step::Int = 2) = x * step))
+        @test invokelatest(body_name, before) == Symbol("#kw#1")
+        @test invokelatest(body_name, after) == Symbol("#kw#2")
+        @test invokelatest(Cache.deserialized, Vector{Any}, IOBuffer(kept), nothing, Cache.Roots()) == invokelatest(entry_data, after)
+        # Rank that load lacks fails loud: digests should have dropped entry.
+        redirect_stderr(() -> Core.eval(Main, :(module RenumberedNames end)), devnull)
+        @test_throws ErrorException invokelatest(Cache.deserialized, Vector{Any}, IOBuffer(kept), nothing, Cache.Roots())
     end
 
     @testset "prune" begin
@@ -534,7 +621,7 @@ end
             fixed, plain = cached_corset(cache, "fix", directory), corset("fix", other)
             @test fixed[1:2] == plain[1:2] && read(joinpath(directory, "a.jl"), String) == read(joinpath(other, "a.jl"), String)
         end
-        # Rerun after edit takes facts of unchanged files from method store. New method drops only entries that call its function.
+        # Rerun after edit takes facts of unchanged files from method store. New method drops only summaries that call its function.
         entry = "\"\"\"Package with two files.\"\"\"\nmodule Stored\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nend\n"
         first_part, second_part = "first_part(x::Real) = x + 1\n", "second_part(x::Real) = x * 2\nthird_part(x::Real) = first_part(x)\n"
         with_package(@__DIR__, "Stored", "src/Stored.jl" => entry, "src/a.jl" => first_part, "src/b.jl" => second_part) do package
@@ -542,20 +629,23 @@ end
                 @test first(cached_corset(cache, "check", package)) == 0
                 checked, store_entry = realpath(package), Corset.Engine.method_entry(realpath(package))
                 key, b = readline(Cache.entry(cache, store_entry)), joinpath(realpath(package), "src", "b.jl")
-                store = Cache.lookup(Corset.Inference.Store, cache, store_entry, key; root = nothing)
-                # Entries of `b.jl` that claim failing call show store serves facts: `fake` for `second_part`, `faker` for `third_part`.
+                salsa, inference = Corset.Inference.Salsa, Corset.Inference
+                store = salsa.load(IOBuffer(something(Cache.lookup(Vector{UInt8}, cache, store_entry, key; root = nothing))); version = inference.STORE_VERSION)
+                # Summaries of `b.jl` that claim failing call show store serves facts: `fake` for `second_part`, `faker` for `third_part`.
                 span = Corset.Facts.Span(b, 1, 11, Corset.Facts.Precision.exact)
-                # Fakes take file scope, so any edit of `b.jl` drops them.
-                source = Corset.Inference.Source(b, Corset.Inference.Scope.file, (text = read(b, String); Corset.Inference.text_digest(text, 1:ncodeunits(text))))
-                for (name, held) in store
-                    held.source.path == b || continue
-                    callee = any(==("call Stored.first_part") ∘ first, held.names) ? "faker" : "fake"
-                    fake = Corset.Facts.FailingCall(span, span, callee, Corset.Facts.Confidence.definite)
+                # Fakes keep inputs of their method, so edit in lines of `second_part` drops its fake. File scope keeps span in place.
+                reads_first = salsa.InputKey{typeof(inference.name_meaning)}(("call Stored.first_part",))
+                for held in values(salsa.storage(store).derived_function_maps[salsa.DerivedKey{typeof(inference.unit_summary!), Tuple{String}}])
+                    source = first(held.value)
+                    source.path == "@root/src/b.jl" || continue
+                    fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)
                     bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
-                    store[name] = Corset.Inference.Entry(source, held.methods, held.staged, held.names, bytes, held.effects)
+                    held.value = (inference.Source(source.path, inference.Scope.file, source.digest), bytes)
                 end
-                Cache.store!(cache, store_entry, key, store; root = nothing)
-                # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its entry.
+                forged = IOBuffer()
+                salsa.save(forged, store; version = inference.STORE_VERSION)
+                Cache.store!(cache, store_entry, key, take!(forged); root = nothing)
+                # New method of `first_part` and new function: `third_part` infers again, `second_part` keeps its summary.
                 # Rerun in process keeps loaded module (`Base.require`), so new lines run in it at their file lines.
                 # Rerun of old line would overwrite its method (`method-overwrite`).
                 added, a = "first_part(x::Int) = x - 1\nunrelated(x::Int) = x\n", joinpath(checked, "src", "a.jl")
@@ -563,7 +653,7 @@ end
                 include_string(Base.root_module(Base.identify_package("Stored")), "\n" * added, a)
                 rerun = cached_corset(cache, "check", package)[2]
                 @test occursin("call to `fake` never succeeds", rerun) && !occursin("call to `faker` never succeeds", rerun)
-                write(b, second_part * "\n")
+                write(b, replace(second_part, "x * 2" => "x * 3"))
                 @test first(cached_corset(cache, "check", package)) == 0
                 rm(Cache.entry(cache, store_entry))
                 write(b, second_part)
@@ -582,13 +672,22 @@ end
             # `--timings` on cold cache times store reads and writes too; hit times lookup only.
             mktempdir(@__DIR__; prefix = ".jl_") do cache
                 cold = cached_corset(cache, "check", package, "--timings")
-                stages = [
+                # Effects engine is off by default: no library summaries read or written.
+                stages = ["cache lookup", "discovery", "cache lookup", "package load", "method store read", "inference", "method store write", "external", "rules", "cache write"]
+                @test occursin(skipped, cold[2])
+                @test timing_rows(cold[3]) == stages
+                # Store run counts units after inference stage; cold store infers each unit.
+                @test occursin(r"^corset: inference units 0 stored, \d+ new \([\d.]+ s\), 0 record \(0\.000 s\), 0 same \(0\.000 s\), 0 changed \(0\.000 s\), \d+ entryless \([\d.]+ s\)$"m, cold[3])
+                @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
+                # `--effects` misses entry of default run: it reads stored and shipped library summaries and writes library
+                # file. Repeat hits own entry.
+                effects_stages = [
                     "cache lookup", "discovery", "cache lookup", "package load", "method store read", "library read", "shipped library read", "inference",
                     EFFECTS_ROWS...,
                     "method store update", "lifecycle", "method store write", "library write", "external", "rules", "cache write",
                 ]
-                @test occursin(skipped, cold[2]) && timing_rows(cold[3]) == stages
-                @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) == ["cache lookup"]
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == effects_stages
+                @test timing_rows(cached_corset(cache, "check", package, "--timings", "--effects")[3]) == ["cache lookup"]
             end
         end
     end

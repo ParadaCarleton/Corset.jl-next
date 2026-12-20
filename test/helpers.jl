@@ -9,8 +9,8 @@ function corset(args::String...)::Tuple{Int, String, String}
     return code, String(take!(out)), String(take!(err))
 end
 
-"""Line `--timings` prints: stage name, then wall, compile and garbage collection seconds, then allocated mebibytes."""
-const TIMING_ROW = r"^corset: stage (\S+(?: \S+)*) +[\d.]+ s wall +[\d.]+ s compile +[\d.]+ s gc +[\d.]+ MiB alloc$"
+"""Line `--timings` prints: stage name, then wall, task, compile and garbage collection seconds, then allocated mebibytes."""
+const TIMING_ROW = r"^corset: stage (\S+(?: \S+)*) +[\d.]+ s wall +(?:[\d.]+|-) s tasks +[\d.]+ s compile +[\d.]+ s gc +[\d.]+ MiB alloc$"
 
 """Timing rows of `effects` stage: its steps as each ends, then stage."""
 const EFFECTS_ROWS = [

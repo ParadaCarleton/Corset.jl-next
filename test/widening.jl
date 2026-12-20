@@ -27,6 +27,7 @@ module WideningCases
     narrowly(x) = narrow(x, 0.5)
     scaled_all(xs) = xs .* 0.5
     scaled(x) = x * 0.5
+    scaled_sum(x, y) = (x + y) * 0.5
     doubled(x) = 2x
     named(x) = Float64(x) + x
     narrowed(x) = Float32(x)
@@ -162,6 +163,21 @@ module WideningCases
     # Qualified name of fixed function stays weak; local variable can hold input at call, so it never is.
     qualified(x) = x * Base.sqrt(2)
     aliased(x) = (g = sqrt; x * g(2))
+    # Branch on tuple length: static parameter, argument length, and test inference cannot fold.
+    length_check(values::NTuple{N, Int}) where {N} = N == 3 ? 1 : 0
+    length_read(values::NTuple{N, Int}) where {N} = length(values) == 3 ? 1 : 0
+    length_open(values::NTuple{N, Int}, bound::Int) where {N} = N > bound ? 1 : 0
+    # Static parameter 2 that counts no tuple length came from call.
+    valued_half(::Val{N}) where {N} = N == 2 ? 0.5 : 1
+    # Loop copies length down chain of slots in reverse order: taint reaches `a1` through every slot.
+    @eval function length_chain(values::NTuple{N, Int}) where {N}
+        $([:($(Symbol(:a, step)) = 2) for step in 1:39]...)
+        a40 = N
+        for _ in 1:2
+            $([:($(Symbol(:a, step)) = $(Symbol(:a, step + 1))) for step in 1:39]...)
+        end
+        return a1 == 3 ? 1 : 0
+    end
 end
 
 """Changes `Widening` finds in `f` on argument types `arguments`, as (kind, value, exit, found, expected), and type branch."""
@@ -185,10 +201,17 @@ end
 
 const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, ArrayStandIn{IntStandIn, 1}
 
+"""Whether `Widening.type_branch` finds type test in `f` on argument types `arguments`."""
+function tests_type(f::Function, arguments::Type...)::Bool
+    (; instance, code) = something(Corset.Inference.infer(only(methods(f)), Tuple{typeof(f), arguments...}))
+    return Corset.Widening.type_branch(code, instance)
+end
+
 @testset "widening" begin
     cases = WideningCases
     @testset "weak values that escape" begin
         @test scan(cases.scaled, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
+        @test scan(cases.scaled_sum, F, F) == ([(Weak.literal, 0.5, Exit.returned, Float64, F)], false)
         @test reported(cases.named, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.converted, F) == [(Weak.name, Float64, Exit.returned)]
         @test reported(cases.broadcast_named, FV) == [(Weak.name, Float64, Exit.returned)]
@@ -199,7 +222,7 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         @test reported(cases.circled, F) == [(Weak.constant, 2π, Exit.returned)]
         # Parts of folded call collect into typed vector: no collect method compiles for package number type.
         @test reported(cases.twiced, F) == [(Weak.constant, cases.twicepi * 2, Exit.returned)]
-        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:Tuple{Irrational{:twicepi}, Any}}
+        typed_parts(instance::Core.MethodInstance)::Bool = instance.specTypes.parameters[2] <: Vector{<:NamedTuple{(:value, :kind), <:Tuple{Irrational{:twicepi}, Any}}}
         @test !any(typed_parts, (instance for method in methods(Base.collect_to_with_first!) for instance in Base.specializations(method)))
         @test reported(cases.qualified, F) == [(Weak.constant, sqrt(2), Exit.returned)]
         @test reported(cases.poly, F) == [(Weak.literal, (1.0, 2.0, 3.0), Exit.returned)]
@@ -208,6 +231,15 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         @test reported(cases.chained, F) == [(Weak.literal, 2.0, Exit.returned), (Weak.literal, 1.0, Exit.returned)]
         @test length(reported(cases.horner, F)) == 5
         @test scan(cases.summed, FV) == ([(Weak.variable, 0, Exit.returned, Union{Int64, F}, F)], false)
+        (; code) = something(Corset.Inference.infer(only(methods(cases.summed)), Tuple{typeof(cases.summed), FV}))
+        assignments = Corset.Widening.variable_origins(code)
+        @test any(origin -> origin.value == 0 && origin.kind == Weak.variable, Iterators.flatten(values(assignments)))
+        empty_origins = Corset.Widening.AssignmentOrigin[]
+        missing_slot = Core.SlotNumber(length(code.slotnames) + 1)
+        @test Corset.Widening.held_origins(code, assignments, missing_slot, empty_origins) === empty_origins
+        @test Corset.Widening.held_origins(code, assignments, nothing, empty_origins) === empty_origins
+        assigned_slot = first(keys(assignments))
+        @test Corset.Widening.held_origins(code, assignments, Core.SlotNumber(assigned_slot), empty_origins) === assignments[assigned_slot]
         @test reported(cases.static, F) == [(Weak.literal, 0.5, Exit.returned)]
         # Row lengths of matrix literal cannot convert; elements still do.
         @test reported(cases.grid, F) == [(Weak.literal, 0.5, Exit.returned), (Weak.literal, 1.0, Exit.returned), (Weak.literal, 2.0, Exit.returned)]
@@ -221,6 +253,11 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         # Dictionary converts value to its value type.
         @test reported(cases.keyed!, Dict{Symbol, Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
         @test reported(cases.keyed!, Dict{Symbol, Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        # Instances of this dictionary family can use abstract value types.
+        @test reported(cases.keyed!, Dict{Symbol, <:Real}, F) == [(Weak.literal, 2.0, Exit.stored)]
+        @test reported(cases.keyed!, Dict{<:Any, Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        @test reported(cases.keyed!, Dict{Symbol, <:Float32}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
+        @test reported(cases.keyed!, Union{Dict{Symbol, Float32}, Dict{Symbol, Float64}}, F) == [(Weak.literal, 2.0, Exit.intermediate)]
         # Abstract field keeps stored value; concrete field converts it, so only intermediate widens.
         @test reported(cases.held!, cases.Holder, F) == [(Weak.literal, 2.0, Exit.stored), (Weak.literal, 2.0, Exit.intermediate)]
         @test scan(cases.global_store, F) == ([(Weak.literal, 2.0, Exit.stored, Float64, F), (Weak.literal, 2.0, Exit.intermediate, Float64, F)], false)
@@ -314,5 +351,13 @@ const F, I, FV, IV = FloatStandIn, IntStandIn, ArrayStandIn{FloatStandIn, 1}, Ar
         @test Corset.Facts.irrational_name(3.14159) == "π"
         @test Corset.Facts.irrational_name(0.70710678) == "invsqrt2"
         @test isnothing(Corset.Facts.irrational_name(3.14))
+    end
+    @testset "branch on tuple length stand-in" begin
+        cases = WideningCases
+        @test tests_type(cases.length_check, NTuple{2, Int})
+        @test tests_type(cases.length_read, NTuple{2, Int})
+        @test tests_type(cases.length_chain, NTuple{2, Int})
+        @test !tests_type(cases.length_open, NTuple{2, Int}, Int)
+        @test !tests_type(cases.valued_half, Val{2})
     end
 end

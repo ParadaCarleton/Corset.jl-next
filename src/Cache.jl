@@ -7,6 +7,8 @@ checked path and environment shares.
 """
 module Cache
 
+using Moshi.Data: @data
+using Moshi.Match: @match
 using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
 using SHA: SHA, sha256
@@ -23,7 +25,7 @@ corset_uuid()::String = string(Base.PkgId(Base.moduleroot(@__MODULE__)).uuid)
 Entry files below `src` of Corset modules that make method store entries and library summaries: `Inference`, `Effects`,
 each module they import, transitively, and `Cache`. Store and library keys hash these and files they include.
 """
-const PRODUCERS = ("Cache.jl", "Config.jl", "Discovery.jl", "Effects/Effects.jl", "Facts.jl", "Guesses.jl", "HardArrays.jl", "Inference.jl", "Narrowing.jl", "Package.jl", "Signatures.jl", "StandIns.jl", "Syntax.jl", "Timings.jl", "Widening.jl")
+const PRODUCERS = ("Cache.jl", "Config.jl", "Discovery.jl", "Effects/Effects.jl", "Facts.jl", "Guesses.jl", "HardArrays.jl", "Inference.jl", "Interpreters.jl", "Narrowing.jl", "Package.jl", "Signatures.jl", "StandIns.jl", "Syntax.jl", "Timings.jl", "Widening.jl")
 
 """Cache directory of command line: scratch space of Corset in Julia depot. CI that saves depot keeps it."""
 directory()::String = get_scratch!(Base.moduleroot(@__MODULE__), "analyses")
@@ -34,8 +36,10 @@ whose entries would change key they are stored under.
 """
 function tree_files(root::String, cache::String)::Vector{String}
     files = String[]
+    # Link can name cache (macOS `/var` is `/private/var`), so directory matches it by file identity, never by path.
+    # Each match stats cache again: other check can create it during walk. Empty `cache` names none.
     for (directory, directories, names) in walkdir(root)
-        filter!(name -> !startswith(name, '.') && joinpath(directory, name) != cache, directories)
+        filter!(name -> !startswith(name, '.') && !(!isempty(cache) && samefile(joinpath(directory, name), cache)), directories)
         # Symbolic link to directory arrives in `names`; `isfile` drops it.
         kept = [joinpath(directory, name) for name in names if !startswith(name, '.')]
         append!(files, filter(isfile, kept))
@@ -101,7 +105,7 @@ function path_entries(environment::String)::Vector{String}
     manifest = Base.project_file_manifest_path(environment)
     isnothing(manifest) && return String[]
     deps = Base.get_deps(TOML.parsefile(manifest))
-    return [abspath(dirname(manifest), entry["path"]) for entries in values(deps) for entry in entries if haskey(entry, "path")]
+    return [abspath(dirname(manifest), entry["path"]::String) for entries in values(deps) for entry in entries if haskey(entry, "path")]
 end
 
 """`path` by real path when it exists."""
@@ -115,6 +119,9 @@ struct Naming
     anchors::Vector{Pair{String, String}}
     manifests::Set{String}
 end
+
+"""Label of project root in key and in method store paths (`anchored`)."""
+const ROOT_LABEL = "@root"
 
 """Whether `file` holds text `path`."""
 names_path(file::String, path::String)::Bool = isfile(file) && !isnothing(findfirst(codeunits(path), read(file)))
@@ -130,7 +137,7 @@ function naming(root::Union{Nothing, String}, load_path::AbstractVector{String},
     manifests = Set{String}(real_path(manifest) for manifest in Base.project_file_manifest_path.(environments) if !isnothing(manifest))
     real = isnothing(root) ? nothing : realpath(root)
     named = !isnothing(real) && any(file -> !(file in manifests) && names_path(file, real), files)
-    anchors = isnothing(real) ? Pair{String, String}[] : [real => (named ? real : "@root")]
+    anchors = isnothing(real) ? Pair{String, String}[] : [real => (named ? real : ROOT_LABEL)]
     for (position, environment) in enumerate(load_path), file in (environment in environments ? environment_files(environment) : String[])
         push!(anchors, real_path(file) => "@environment$position/" * basename(file))
     end
@@ -139,11 +146,11 @@ end
 
 """Real project root whose copy shares key of `naming`; `nothing` when root does not anchor."""
 function relocated_root(naming::Naming)::Union{Nothing, String}
-    position = findfirst(anchor -> last(anchor) == "@root", naming.anchors)
+    position = findfirst(anchor -> last(anchor) == ROOT_LABEL, naming.anchors)
     return isnothing(position) ? nothing : first(naming.anchors[position])
 end
 
-"""Name of real `path` in key: relative to first of `anchors` that holds it, else `path` itself."""
+"""Name of real `path` in key: relative to first of `anchors` that holds it, else `path` itself (`unanchored` inverts)."""
 function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::String
     for (directory, label) in anchors
         path == directory && return label
@@ -151,6 +158,16 @@ function anchored(path::String, anchors::AbstractVector{Pair{String, String}})::
         startswith(path, prefix) && return label * "/" * chopprefix(path, prefix)
     end
     return path
+end
+
+"""Real path of `name` that `anchored` gave with `anchors`: label and rest become directory and rest."""
+function unanchored(name::String, anchors::AbstractVector{Pair{String, String}})::String
+    for (directory, label) in anchors
+        name == label && return directory
+        prefix = label * "/"
+        startswith(name, prefix) && return joinpath(directory, chopprefix(name, prefix))
+    end
+    return name
 end
 
 """
@@ -166,7 +183,7 @@ function content_digest(file::String, naming::Naming)::String
     foreach(entries -> filter!(entry -> get(entry, "uuid", nothing) != corset_uuid(), entries), values(deps))
     filter!(pair -> !isempty(last(pair)), deps)
     for entries in values(deps), entry in entries
-        haskey(entry, "path") && (entry["path"] = anchored(real_path(abspath(dirname(file), entry["path"])), naming.anchors))
+        haskey(entry, "path") && (entry["path"] = anchored(real_path(abspath(dirname(file), entry["path"]::String)), naming.anchors))
     end
     return bytes2hex(sha256(sprint(io -> TOML.print(io, manifest; sorted = true))))
 end
@@ -236,6 +253,7 @@ Key line of method store of checked `path`: Julia version, cache flags, `path`, 
 (`producer_digest`), environment (`environment_inputs`), analyzed `files` by path, package `shape`, and files of project `root` that package code loads from (`src`, `ext`,
 `deps`) but `files` leave out. Store entries count analyzed files by content, so Manifest `path` entry of `root` stays out.
 Environments count by load path position (`naming`): relaunch copies environment to new temporary directory each run.
+Paths below `root` count relative to it (`ROOT_LABEL`), so copy of project shares key; store entries check code of each method.
 """
 function method_key(path::String, root::String, files::AbstractVector{String}, shape::AbstractVector{String}, load_path::AbstractVector{String}, cache::String)::String
     parts, listed, trees = environment_inputs(load_path)
@@ -243,10 +261,12 @@ function method_key(path::String, root::String, files::AbstractVector{String}, s
     kept = [filter(tree -> !(ispath(tree) && realpath(tree) == root), trees); joinpath.(root, ["src", "ext", "deps"])]
     analyzed = Set(real_path(file) for file in files)
     outside = filter(file -> !(file in analyzed), found_files(listed, kept, cache))
-    named = naming(nothing, load_path, String[])
+    environment = naming(nothing, load_path, String[])
+    named = Naming([root => ROOT_LABEL; environment.anchors], environment.manifests)
     labeled = [anchored(real_path(part), named.anchors) for part in parts]
+    relative = [anchored(real_path(file), named.anchors) for file in files]
     # Digest counts producer files even when checked package is Corset: `outside` drops analyzed files.
-    return digest([string(VERSION), repr(Base.CacheFlags()), path, producer_digest(), labeled..., files..., shape...], outside, named)
+    return digest([string(VERSION), repr(Base.CacheFlags()), anchored(path, named.anchors), producer_digest(), labeled..., relative..., shape...], outside, named)
 end
 
 """
@@ -277,16 +297,20 @@ function key(path::String, flags::String, root::Union{Nothing, String}, files::A
 end
 
 """
-Content text of package `id` at `root` for library entry key: name, UUID, then `root` below standard library
-(`stdlib/Dates`) or below `packages` directory of one of `depots` (`packages/Dates/slug`): Pkg derives slug from
-Manifest tree hash, and relative path matches on any machine. Path or developed package gives digest of its code files
-by real path instead: project file, `src`, `ext` and `deps`. Preferences of package count too.
+Content text of package `id` at `root` for library entry key: name, UUID and preferences. Package in standard library
+or depot gives its relative path (`stdlib/Dates`, `packages/Dates/slug`): Pkg derives slug from Manifest tree hash, so
+path matches on any machine. Path or developed package gives digest of its project files, `src`, `ext` and `deps`.
 """
-function package_content(id::Base.PkgId, root::String, depots::AbstractVector{String})::String
+function package_content(id::Base.PkgId, root::AbstractString, depots::AbstractVector{String})::String
     stores = ["stdlib" => Sys.STDLIB; ["packages" => joinpath(depot, "packages") for depot in depots]]
     store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
     # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
-    content = isnothing(store) ? digest(String[], found_files([joinpath(root, "Project.toml")], joinpath.(root, ["src", "ext", "deps"]), "")) : first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    content = if isnothing(store)
+        projects = String[joinpath(root, name) for name in Base.project_names]
+        digest(String[], found_files(projects, joinpath.(root, ["src", "ext", "deps"]), ""))
+    else
+        first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
+    end
     preferences = Base.get_preferences(id.uuid)
     return "$(id.name) $(id.uuid) $content" * (isempty(preferences) ? "" : "\n" * sprint(io -> TOML.print(io, preferences; sorted = true)))
 end
@@ -325,37 +349,62 @@ function local_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
-Content texts that inference of code in module `mod` depends on (`engine.md`, Solve and cache): none for Base, Core
-and compiler of system image (root module of its own, without package directory), as Julia version covers them; else content of its package (`package_content`) and texts of each loaded package
-it depends on. Corset gives texts of its dependencies only: partition key holds its producer source, home of stand-ins. Extension depends on its
-parent and triggers. `nothing` for module without package root on disk, such as `Main`. `texts` caches answers by root
-module.
+Content texts that inference of module code depends on: `Known` texts (none for Base), or `Untracked`. Untracked
+module: no package root or project file on disk (`Main`), no precompile cache, or dependency on untracked module.
 """
-function owner_texts!(texts::IdDict{Module, <:Union{Nothing, AbstractVector{String}}}, mod::Module, depots::AbstractVector{String})::Union{Nothing, Vector{String}}
+@data OwnerTexts begin
+    struct Known
+        texts::Vector{String}
+    end
+    Untracked()
+end
+
+"""
+Content texts of package of `mod` and of its loaded dependencies (`engine.md`, Solve and cache). Julia version covers
+Base, Core and compiler of system image. Partition key holds Corset source, so Corset gives texts of its dependencies
+only. Extension gives texts of its parent and triggers. `texts` caches answers by root module.
+"""
+function owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, mod::Module, depots::AbstractVector{String})::OwnerTexts.Type
     root = Base.moduleroot(mod)
-    (root === Base || root === Core || root === Base.Compiler) && return String[]
+    (root === Base || root === Core || root === Base.Compiler) && return OwnerTexts.Known(String[])
     haskey(texts, root) && return texts[root]
     # Placeholder answers cycle, which package loading forbids.
-    texts[root] = nothing
+    texts[root] = OwnerTexts.Untracked()
+    try
+        return texts[root] = collect_owner_texts!(texts, root, depots)
+    catch
+        delete!(texts, root)
+        rethrow()
+    end
+end
+
+"""Owner texts of root module `root` (`owner_texts!`); `texts` keeps answers of its dependencies."""
+function collect_owner_texts!(texts::AbstractDict{Module, OwnerTexts.Type}, root::Module, depots::AbstractVector{String})::OwnerTexts.Type
     id = Base.PkgId(root)
     extension = haskey(Base.EXT_PRIMED, id)
     directory = pkgdir(root)
-    isnothing(id.uuid) && return nothing
-    extension || (!isnothing(directory) && isdir(directory)) || return nothing
-    dependencies = extension ? Base.EXT_PRIMED[id] : dependency_ids(something(directory))
-    isnothing(dependencies) && return nothing
+    isnothing(id.uuid) && return OwnerTexts.Untracked()
+    extension || (!isnothing(directory) && isdir(directory)) || return OwnerTexts.Untracked()
+    dependencies = if extension
+        Base.EXT_PRIMED[id]
+    else
+        project = Base.locate_project_file(something(directory))
+        project isa AbstractString || return OwnerTexts.Untracked()
+        dependency_ids(project)
+    end
     own = root === Base.moduleroot(@__MODULE__)
     # Package without precompile cache runs its top level at each load, so its constants can take host values.
-    own || precompiled(id) || return nothing
+    own || precompiled(id) || return OwnerTexts.Untracked()
     found = extension || own ? String[] : [package_content(id, something(directory), depots)]
     for dependency in dependencies
         # Dependency that is not loaded cannot change loaded code.
         Base.root_module_exists(dependency) || continue
-        inherited = owner_texts!(texts, Base.root_module(dependency), depots)
-        isnothing(inherited) && return nothing
-        append!(found, inherited)
+        @match owner_texts!(texts, Base.root_module(dependency), depots) begin
+            OwnerTexts.Known(; texts = inherited) => append!(found, inherited)
+            OwnerTexts.Untracked() => return OwnerTexts.Untracked()
+        end
     end
-    return texts[root] = sort!(unique!(found))
+    return OwnerTexts.Known(sort!(unique!(found)))
 end
 
 """
@@ -367,12 +416,10 @@ function precompiled(id::Base.PkgId)::Bool
     return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
 end
 
-"""Packages in `deps` of project file at package `root`; `nothing` without project file."""
-function dependency_ids(root::String)::Union{Nothing, Vector{Base.PkgId}}
-    project = findfirst(isfile, joinpath.(root, Base.project_names))
-    isnothing(project) && return nothing
-    deps = get(TOML.parsefile(joinpath(root, Base.project_names[project])), "deps", Dict{String, Any}())
-    return [Base.PkgId(Base.UUID(uuid), name) for (name, uuid) in deps]
+"""Packages in `deps` of `project` file."""
+function dependency_ids(project::AbstractString)::Vector{Base.PkgId}
+    deps = get(TOML.parsefile(project), "deps", Dict{String, Any}())::Dict{String, Any}
+    return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
 end
 
 """Library directory of cache `directory`: one library file per partition (`partition_key`)."""
@@ -477,11 +524,26 @@ struct Frame
 end
 
 """
+Files whose spans store entry keeps only inside its frame: analyzed `files` and every file below project `root`. Store
+names them relative to root, so span outside frame there would name file of original in copy of project (`owns`).
+"""
+struct Owned{S <: AbstractSet{String}}
+    files::S
+    root::String
+end
+
+"""Whether `owned` holds `file`: analyzed file, or file below project root."""
+owns(owned::Owned, file::String)::Bool = file in owned.files || startswith(file, joinpath(owned.root, ""))
+
+"""
 Serializer of cache bytes: Serialization with intrinsic functions (`IntrinsicName`). Pattern `from` makes it replace
 matches of `from` with `to` in each string it writes or reads (`Relocating`): entry stores project root as `ROOT_MARK`,
 and read in copy of project gives paths below copy. `SubString` then fails: its offsets would go stale. `frame` makes
-it write spans from frame start and read them back at it. Write of span outside frame in `analyzed` file throws
-`OutsideFrame`; span in other file keeps its bytes. Read needs no `analyzed` files (`nothing`).
+it write spans from frame start and read them back at it. Write of span outside frame in `owned` file (`Owned`) throws
+`OutsideFrame`; span in other file keeps its bytes. Read needs no `owned` files (`nothing`). Write gives global and type
+names ranks for lowering counters (`stable_name`); read maps rank to name of this load (`loaded_name`), as digests that
+keep entries assume. `stable` also drops counter of anonymous type variable names: digest bytes only. Read resolves
+module of package id in `roots` first (`Roots`).
 """
 mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: AbstractSerializer
     io::I
@@ -493,10 +555,21 @@ mutable struct CacheSerializer{I <: IO, P <: Union{Nothing, Regex, String}} <: A
     from::P
     to::String
     frame::Union{Nothing, Frame}
-    analyzed::Union{Nothing, AbstractSet{String}}
+    owned::Union{Nothing, Owned}
+    stable::Bool
+    roots::Dict{Base.PkgId, Module}
 end
 
-"""Span that framed write meets outside its frame in analyzed file: bytes would not survive edit there."""
+"""
+Root module per package id that cache read takes in place of loaded one: copy of edited package (`Package.copy_load!`)
+shares its id, and `Base.root_module` gives original.
+"""
+const Roots = Dict{Base.PkgId, Module}
+
+"""Roots of package `modules` (`Roots`): each top module by its package id."""
+package_roots(modules::AbstractVector{Module})::Roots = Roots(Base.PkgId(mod) => mod for mod in modules if Base.moduleroot(mod) === mod)
+
+"""Span that framed write meets outside its frame in owned file (`Owned`): bytes would not survive edit or copy."""
 struct OutsideFrame <: Exception end
 
 """`CacheSerializer` that replaces project root in strings."""
@@ -504,14 +577,201 @@ const Relocating = CacheSerializer{<:IO, <:Union{Regex, String}}
 
 """`CacheSerializer` of `io` that replaces `from` with `to` in strings."""
 CacheSerializer(io::IO, from::Union{Regex, String}, to::String)::Relocating =
-    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing)
+    CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, from, to, nothing, nothing, false, Roots())
 
 """
-`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `analyzed`
-files; read and write without frame take `nothing`.
+`CacheSerializer` of `io` that keeps strings; spans count from `frame` unless `nothing`. Framed write needs `owned`
+files; read and write without frame take `nothing`. Read takes package modules from `roots`; write takes none.
 """
-function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, analyzed::Union{Nothing, AbstractSet{String}})::CacheSerializer{<:IO, Nothing}
-    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, analyzed)
+function CacheSerializer(io::IO, frame::Union{Nothing, Frame}, owned::Union{Nothing, Owned}, roots::Roots)::CacheSerializer{<:IO, Nothing}
+    return CacheSerializer(io, 0, IdDict{Any, Any}(), Int[], Dict{UInt64, Any}(), Serialization.ser_version, nothing, "", frame, owned, false, roots)
+end
+
+"""
+Module that `serialize_module` wrote, its package root from `roots` of `serializer` when there (`Roots`). Stdlib read
+takes `Base.root_module`, which gives original package in place of copy.
+"""
+function Serialization.deserialize_module(serializer::CacheSerializer)::Module
+    key = deserialize(serializer)
+    name = String(deserialize(serializer)::Symbol)
+    id = isnothing(key) ? Base.PkgId(name) : Base.PkgId(Base.UUID(key), name)
+    mod = get(() -> Base.root_module(id), serializer.roots, id)
+    while (next = deserialize(serializer)) !== ()
+        mod = getglobal(mod, next::Symbol)::Module
+    end
+    return mod
+end
+
+"""
+Counter that lowering puts in names: gensym `#12`, macro hygiene `#12#x`, keyword body `#f#12`. Lowering counts per
+module, so edit that adds one renumbers later ones. Closure name `#f##0#f##1` counts per function: `##` keeps it.
+ASCII digits only: `\\d` matches Unicode digits too (`var"#١"`), which no counter holds.
+"""
+const LOWERING_COUNTER = r"(?<!#)#[0-9]+(?=#|$)"
+
+"""Text of `name` without lowering counter (`LOWERING_COUNTER`)."""
+stable_text(name::Symbol)::String = replace(String(name), LOWERING_COUNTER => "#")
+
+"""
+Slot `name` without lowering counter (`LOWERING_COUNTER`). Code reads slots by number, so two slots that this maps to
+one name stay distinct.
+"""
+slot_name(name::Symbol)::Symbol = Symbol(stable_text(name))
+
+"""Lowering counters in `name` (`LOWERING_COUNTER`), in order; `BigInt`, since `var"#99…9"` can pass `Int`."""
+counters(name::Symbol)::Vector{BigInt} = [parse(BigInt, SubString(found.match, 2)) for found in eachmatch(LOWERING_COUNTER, String(name))]
+
+"""
+Ranks that `stable_name` gave in one module: stable name of each name, name of each stable name (`loaded`), count of
+ranks per `stable_text`, and `world`.
+"""
+struct NameRanks
+    world::UInt
+    names::Dict{Symbol, Symbol}
+    loaded::Dict{Symbol, Symbol}
+    counts::Dict{String, Int}
+end
+
+"""`NameRanks` with no names."""
+NameRanks()::NameRanks = NameRanks(0, Dict{Symbol, Symbol}(), Dict{Symbol, Symbol}(), Dict{String, Int}())
+
+"""
+`ranks` with each name of `mod` at `world` that has lowering counter and no rank yet: `#R`, next rank among names of
+its `stable_text`, `#`, and that text; new names take ranks in counter order. Given rank never changes, so memoized keys
+stay valid.
+"""
+function ranked_names(mod::Module, ranks::NameRanks, world::UInt)::NameRanks
+    found, loaded, counts = copy(ranks.names), copy(ranks.loaded), copy(ranks.counts)
+    fresh = [name for name in names(mod; all = true, imported = true) if !haskey(found, name) && stable_text(name) != String(name)]
+    for name in sort!(fresh; by = counters)
+        text = stable_text(name)
+        rank = counts[text] = get(counts, text, 0) + 1
+        ranked = found[name] = Symbol("#R$rank#$text")
+        loaded[ranked] = name
+    end
+    return NameRanks(world, found, loaded, counts)
+end
+
+"""Ranks of `mod` in `table`, ranked again (`ranked_names`) when world moved since: new binding moves it."""
+function reranked!(table::IdDict{Module, NameRanks}, mod::Module)::NameRanks
+    ranks, world = get(NameRanks, table, mod), Base.get_world_counter()
+    return ranks.world < world ? (table[mod] = ranked_names(mod, ranks, world)) : ranks
+end
+
+"""`NameRanks` of each module that `stable_name` met; threads digest at once."""
+const NAME_RANKS = Base.Lockable(IdDict{Module, NameRanks}())
+
+"""
+Stable name of global `name` of `mod`: edit that renumbers lowering names keeps it, and distinct names stay distinct.
+Prefix code: name without `#` stays; ranked name (`ranked_names`) starts `#R`; other name with `#`, such as one that `mod`
+lacks, is `#S` and name. New binding moves world, so miss at old world ranks new names.
+"""
+function stable_name(mod::Module, name::Symbol)::Symbol
+    contains(String(name), '#') || return name
+    stable_text(name) == String(name) && return Symbol("#S$name")
+    return lock(NAME_RANKS) do table
+        ranks = get(NameRanks, table, mod)
+        haskey(ranks.names, name) || (ranks = reranked!(table, mod))
+        get(() -> Symbol("#S$name"), ranks.names, name)
+    end
+end
+
+"""Name of `mod` in this load that stable `name` (`stable_name`) stands for; ranked name `mod` lacks throws."""
+function loaded_name(mod::Module, name::Symbol)::Symbol
+    text = String(name)
+    startswith(text, "#S") && return Symbol(chopprefix(text, "#S"))
+    startswith(text, "#R") || return name
+    return lock(NAME_RANKS) do table
+        ranks = get(NameRanks, table, mod)
+        haskey(ranks.loaded, name) || (ranks = reranked!(table, mod))
+        # Kept entry names only bindings that digests of its key read, so missing rank is digest bug.
+        get(() -> error("cache entry names `$text` in `$mod`, which this load lacks"), ranks.loaded, name)
+    end
+end
+
+"""Global reference in cache bytes: module and stable name (`stable_name`)."""
+struct RankedRef
+    mod::Module
+    name::Symbol
+end
+
+"""
+Write `global_ref` with stable name (`stable_name`); read gives name of this load (`loaded_name`). Symbol literals and
+type parameters keep their counter: `:var"#1"` and `:var"#2"` are other values.
+"""
+function Serialization.serialize(serializer::CacheSerializer, global_ref::GlobalRef)::Nothing
+    serialize(serializer, RankedRef(global_ref.mod, stable_name(global_ref.mod, global_ref.name)))
+    return nothing
+end
+
+function Serialization.deserialize(serializer::CacheSerializer, ::Type{RankedRef})::GlobalRef
+    mod = deserialize(serializer)::Module
+    return GlobalRef(mod, loaded_name(mod, deserialize(serializer)::Symbol))
+end
+
+"""
+Read type as `Serialization` does, but with name of this load (`loaded_name`): type that `serialize_type_data` wrote
+with stable name. Whole type (`should_send_whole_type`) carries its `TypeName`.
+"""
+function Serialization.deserialize_datatype(serializer::CacheSerializer, full::Bool)::Type
+    full && return invoke(Serialization.deserialize_datatype, Tuple{AbstractSerializer, Bool}, serializer, full)
+    slot = serializer.counter
+    serializer.counter += 1
+    name = deserialize(serializer)::Symbol
+    mod = deserialize(serializer)::Module
+    type = getglobal(mod, loaded_name(mod, name))
+    if !(type isa DataType && isempty(type.parameters))
+        count = Int(read(serializer.io, Int32))
+        parameters = Any[deserialize(serializer) for _ in 1:count]
+        type = count == 0 ? Base.unwrap_unionall(type) : type === Tuple ? Tuple{parameters...} : type{parameters...}
+    end
+    return serializer.table[slot] = type
+end
+
+function Serialization.serialize_type_data(serializer::CacheSerializer, @nospecialize(type::DataType))::Nothing
+    whole = Serialization.should_send_whole_type(serializer, type)
+    whole && return invoke(Serialization.serialize_type_data, Tuple{Any, DataType}, serializer, type)
+    Serialization.serialize_cycle(serializer, type) && return nothing
+    Serialization.writetag(serializer.io, Serialization.DATATYPE_TAG)
+    serialize(serializer, stable_name(parentmodule(type), nameof(type)))
+    serialize(serializer, parentmodule(type))
+    wrapper = type === Base.unwrap_unionall(type.name.wrapper)
+    # Typed field and loop: call that inference cannot see dispatches at run time, and package `iterate` invalidates it.
+    parameters::Core.SimpleVector = type.parameters
+    isempty(parameters) && return nothing
+    write(serializer.io, Int32(wrapper ? 0 : length(parameters)))
+    wrapper && return nothing
+    for parameter in parameters
+        serialize(serializer, parameter)
+    end
+    return nothing
+end
+
+"""
+Name that lowering gives anonymous type variable (`Vector{<:Real}`): `#s` and counter, which code lowered earlier in
+same file or module moves.
+"""
+const TYPEVAR_COUNTER = r"^#s[0-9]+$"
+
+"""
+Stable name of type variable `name`: anonymous name (`TYPEVAR_COUNTER`) is `#s`; other name with `#` takes `#S` prefix;
+name without `#` stays. Prefix code: distinct names other than anonymous ones stay distinct. Code that reads anonymous
+name (`C.var.name`) can see counter change that digest skips: printing hides it, and keeping it misses store on edit.
+"""
+typevar_name(name::Symbol)::Symbol = occursin(TYPEVAR_COUNTER, String(name)) ? Symbol("#s") : contains(String(name), '#') ? Symbol("#S$name") : name
+
+"""
+Write `typevar` as Serialization does, with stable name (`typevar_name`) when `serializer` is stable. `TypeVar` is
+mutable, so second use writes back reference: two anonymous variables stay distinct.
+"""
+function Serialization.serialize(serializer::CacheSerializer, typevar::TypeVar)::Nothing
+    serializer.stable || return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, typevar)
+    Serialization.serialize_cycle(serializer, typevar) && return nothing
+    Serialization.serialize_type(serializer, TypeVar, true)
+    serialize(serializer, typevar_name(typevar.name))
+    serialize(serializer, typevar.lb)
+    serialize(serializer, typevar.ub)
+    return nothing
 end
 
 """
@@ -532,35 +792,59 @@ Serialization.deserialize(serializer::CacheSerializer, ::Type{IntrinsicName})::C
 
 """Write `data` to `io` through `CacheSerializer`, header first."""
 function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
-    serializer = CacheSerializer(io, nothing, nothing)
+    serializer = CacheSerializer(io, nothing, nothing, Roots())
     Serialization.writeheader(serializer)
     serialize(serializer, data)
     return nothing
 end
 
-"""Bytes that `write_serialized` writes for `data`: store entries, library entries and digests."""
+"""Bytes that `write_serialized` writes for `data`: store entries and library entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} = (buffer = IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
-"""
-Bytes of `data` with spans counted from `frame` (`Frame`), or `nothing` when span of data lies outside frame in one of
-`analyzed` files: such bytes would not survive edit there. Span in other file keeps its bytes.
-"""
-function framed(@nospecialize(data::Any), frame::Frame, analyzed::AbstractSet{String})::Union{Nothing, Vector{UInt8}}
+"""Bytes of `data` that digests hash: `serialized` with global and type names ranked (`stable_name`)."""
+function digest_bytes(@nospecialize(data::Any))::Vector{UInt8}
     buffer = IOBuffer()
-    serializer = CacheSerializer(buffer, frame, analyzed)
+    serializer = CacheSerializer(buffer, nothing, nothing, Roots())
+    serializer.stable = true
+    Serialization.writeheader(serializer)
+    serialize(serializer, data)
+    return take!(buffer)
+end
+
+"""
+Bytes of data with spans counted from frame (`framed`): `Kept` bytes, or `Outside` when span of data lies outside frame
+in owned file. Such bytes would not survive edit or copy.
+"""
+@data Framed begin
+    struct Kept
+        bytes::Vector{UInt8}
+    end
+    Outside()
+end
+
+"""
+Bytes of `data` with spans counted from `frame` (`Frame`); `Outside` when span of data lies outside frame in one of
+`owned` files (`Owned`). Span in other file keeps its bytes.
+"""
+function framed(@nospecialize(data::Any), frame::Frame, owned::Owned)::Framed.Type
+    buffer = IOBuffer()
+    serializer = CacheSerializer(buffer, frame, owned, Roots())
     Serialization.writeheader(serializer)
     try
         serialize(serializer, data)
     catch error
         error isa OutsideFrame || rethrow()
-        return nothing
+        return Framed.Outside()
     end
-    return take!(buffer)
+    return Framed.Kept(take!(buffer))
 end
 
-"""Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`."""
-function deserialized(::Type{T}, io::IO, frame::Union{Nothing, Frame} = nothing)::T where {T}
-    return deserialize(CacheSerializer(io, frame, nothing))::T
+"""
+Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans come back at `frame` unless `nothing`.
+Package modules come from `roots` (`Roots`).
+"""
+function deserialized(::Type{T}, io::IO, frame::Union{Nothing, Frame}, roots::Roots)::T where {T}
+    return deserialize(CacheSerializer(io, frame, nothing, roots))::T
 end
 
 function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothing
@@ -568,7 +852,7 @@ function Serialization.serialize(serializer::CacheSerializer, span::Span)::Nothi
     isnothing(frame) && return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, span)
     inside = span.file == frame.path && first(frame.bytes) <= span.first_byte && span.last_byte <= last(frame.bytes)
     if !inside
-        (span.file == frame.path || span.file in something(serializer.analyzed)) && throw(OutsideFrame())
+        (span.file == frame.path || owns(something(serializer.owned), span.file)) && throw(OutsideFrame())
         kept = Span(portable_file(span.file, DEPOT_PATH), span.first_byte, span.last_byte, span.precision)
         return invoke(serialize, Tuple{AbstractSerializer, Any}, serializer, kept)
     end
@@ -631,7 +915,7 @@ function entry_value(::Type{T}, bytes::AbstractVector{UInt8}, key::String, root:
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.
     readline(io) == key || return nothing
-    return deserialize(isnothing(root) ? CacheSerializer(io, nothing, nothing) : CacheSerializer(io, ROOT_MARK, something(root)))::T
+    return deserialize(isnothing(root) ? CacheSerializer(io, nothing, nothing, Roots()) : CacheSerializer(io, ROOT_MARK, something(root)))::T
 end
 
 """
@@ -640,7 +924,7 @@ none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entr
 """
 function store!(directory::String, name::String, key::String, value::T; root::Union{Nothing, String})::Nothing where {T}
     buffer = IOBuffer()
-    serializer = isnothing(root) ? CacheSerializer(buffer, nothing, nothing) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
+    serializer = isnothing(root) ? CacheSerializer(buffer, nothing, nothing, Roots()) : CacheSerializer(buffer, root_pattern(something(root)), ROOT_MARK)
     Serialization.writeheader(serializer)
     serialize(serializer, value)
     bytes = take!(buffer)

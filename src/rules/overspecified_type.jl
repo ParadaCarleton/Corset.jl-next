@@ -181,13 +181,17 @@ end
 nested(inner::Type, outer::Type)::Bool = inner <: outer && !(outer <: inner)
 
 """Fix of positional argument: its position and parameter type of fixed signature."""
-const Edit = Pair{Int, Any}
+struct Edit
+    position::Int
+    type::Any
+end
 
 """Signature `signature` with each of `edits` applied."""
-function edited(signature::Type, edits::AbstractVector{Edit})::Type
+function edited(signature::Type, edits::Union{Tuple{}, AbstractVector{Edit}})::Type
+    isempty(edits) && return signature
     parameters = Any[tuple_parameters(signature)...]
-    for (position, type) in edits
-        parameters[position + 1] = type
+    for edit in edits
+        parameters[edit.position + 1] = edit.type
     end
     return Base.rewrap_unionall(Tuple{parameters...}, signature)
 end
@@ -202,26 +206,41 @@ function subsets(edits::AbstractVector{Edit})::Vector{Vector{Edit}}
     return chosen
 end
 
+"""Subsets of no edits (`subsets`): only empty one."""
+subsets(::Tuple{})::Tuple{Tuple{}} = ((),)
+
+"""
+Fixes of package methods: signature edits of each method in `built`, and methods whose widened signature Corset
+cannot build in `unbuilt`. Method in neither has no fix.
+"""
+struct MethodEdits
+    built::IdDict{Method, Vector{Edit}}
+    unbuilt::Base.IdSet{Method}
+end
+
 """Most fixes of two methods whose combinations rule checks: 2^10 signature pairs."""
 const COMBINATION_LIMIT = 10
 
 """
-Whether `edit` of `method` keeps dispatch beside each other method of its function, under every combination of other
-fixes of both (`edits`; method without entry has none): signatures stay disjoint or nested, so no call becomes ambiguous
-and no method replaces other. Other method whose fixes are unknown (`nothing`) fails; `nothing` past `COMBINATION_LIMIT`.
-Other methods come from package `world`.
+Whether `edit` of `method` keeps dispatch beside each other method of its function in package `world`. Every
+combination of other fixes of both (`edits`) must leave signatures disjoint or nested: no call turns ambiguous, no
+method replaces other. Other method with unbuilt fixes fails; `nothing` past `COMBINATION_LIMIT`.
 """
-function dispatch_safe(method::Method, edit::Edit, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, world::UInt)::Union{Nothing, Bool}
-    own = Edit[other for other in something(edits[method]) if first(other) != first(edit)]
+function dispatch_safe(method::Method, edit::Edit, edits::MethodEdits, world::UInt)::Union{Nothing, Bool}
+    own = Edit[other for other in edits.built[method] if other.position != edit.position]
     callee = tuple_parameters(method.sig)[1]
     for sibling in matching_methods(Base.rewrap_unionall(Tuple{callee, Vararg{Any}}, method.sig), world)
         sibling === method && continue
-        theirs = get(edits, sibling, Edit[])
-        isnothing(theirs) && return false
+        sibling in edits.unbuilt && return false
+        theirs = get(edits.built, sibling, ())
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
-        for mine in subsets(own), others in subsets(theirs)
-            wide, other = edited(method.sig, Edit[edit; mine]), edited(sibling.sig, others)
-            typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+        their_subsets = subsets(theirs)
+        for mine in subsets(own)
+            wide = edited(method.sig, Edit[edit; mine])
+            for others in their_subsets
+                other = edited(sibling.sig, others)
+                typeintersect(wide, other) === Union{} || nested(wide, other) || nested(other, wide) || return false
+            end
         end
     end
     return true
@@ -280,11 +299,11 @@ end
 
 """
 What to do before fix `edit` of `method`; `nothing` when fix is safe. Fix of keyword, or of position method lacks, is
-`nothing` edit: signature stays. `edits` holds fixes of each package method, `nothing` when rule cannot build them;
-package code tests functions of `probed` for methods. Dispatch reads package `world`.
+`nothing` edit: signature stays. `edits` holds fixes of each package method (`MethodEdits`); package code tests
+functions of `probed` for methods. Dispatch reads package `world`.
 """
-function fix_blocker(method::Method, edit::Union{Nothing, Edit}, edits::IdDict{Method, <:Union{Nothing, AbstractVector{Edit}}}, probed::AbstractSet, world::UInt)::Union{Nothing, String}
-    isnothing(edits[method]) && return "checking other methods of function: Corset cannot build widened signature"
+function fix_blocker(method::Method, edit::Union{Nothing, Edit}, edits::MethodEdits, probed::AbstractSet, world::UInt)::Union{Nothing, String}
+    method in edits.unbuilt && return "checking other methods of function: Corset cannot build widened signature"
     safe = isnothing(edit) || dispatch_safe(method, edit, edits, world)
     isnothing(safe) && return "checking other methods of function: too many fixes to check each combination"
     safe || return "other methods change: widened method overlaps them"
@@ -340,13 +359,16 @@ end
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     modules = Set(package.modules)
     # Default arguments give one definition several methods; each annotation reports once, with uses of all.
     definitions = IdDict{SyntaxNode, Vector{Method}}()
-    foreach(site -> isnothing(site.node) || push!(get!(Vector{Method}, definitions, site.node), site.method), package.methods)
+    for site in package.methods
+        # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
+        node = site.node
+        isnothing(node) || push!(get!(Vector{Method}, definitions, node), site.method)
+    end
     # Fixes of every method come first: blocker of one method needs fixes of others.
-    edits, reports, order = IdDict{Method, Union{Nothing, Vector{Edit}}}(), IdDict{SyntaxNode, Report}(), SyntaxNode[]
+    edits, reports, order = MethodEdits(IdDict{Method, Vector{Edit}}(), Base.IdSet{Method}()), IdDict{SyntaxNode, Report}(), SyntaxNode[]
     for site in package.methods
         parts = isnothing(site.node) ? nothing : signature(site.node)
         (isnothing(parts) || !owned(site.method, modules) || fast_path(site, package.methods)) && continue
@@ -374,7 +396,11 @@ function findings(facts::FactSet)::Vector{Finding}
                 push!(report.sites, (site.method, edit))
             end
         end
-        edits[site.method] = typed ? own : nothing
+        if !typed
+            push!(edits.unbuilt, site.method)
+        elseif !isempty(own)
+            edits.built[site.method] = own
+        end
     end
     found = Finding[]
     for annotation in order

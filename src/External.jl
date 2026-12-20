@@ -11,14 +11,14 @@ it skips code (`include` it cannot follow, file it cannot parse); each becomes b
 module External
 
 using ..Facts: ExternalFacts, PackageFacts, MethodSite, InternalAccess, BareUsing, ExplicitImport, SyntaxFile, SyntaxNode, Span, Precision, BlindSpot
-using ..Facts: children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
+using ..Facts: signature_text, children_of, descendants, forms, kind_name, line_starts, span, call_head, include_target
 using Aqua: Aqua
 using ExplicitImports: ExplicitImports
 using Logging: AbstractLogger, Warn, current_logger, handle_message, with_logger
 using Test: Test, LogRecord, TestLogger
 
 """Source order of method site: file, first byte, then signature text for sites on one line."""
-source_order(site::MethodSite)::Tuple{String, Int, String} = (site.span.file, site.span.first_byte, string(site.method.sig))
+source_order(site::MethodSite)::Tuple{String, Int, String} = (site.span.file, site.span.first_byte, signature_text(site.method))
 
 """
 Pairs of `package` method sites `Test.detect_ambiguities` reports: earlier site first, pairs sorted by later site.
@@ -78,24 +78,30 @@ end
 
 """`ImportFiles` of analyzed `files`."""
 ImportFiles(files::AbstractVector{SyntaxFile})::ImportFiles =
-    ImportFiles(Dict(file.path => file for file in files), Dict{String, Vector{Int}}(file.path => kept_lines(file.text) for file in files if occursin(EXPLICIT_OFF, file.text)))
+    ImportFiles(Dict{String, SyntaxFile}(file.path => file for file in files), Dict{String, Vector{Int}}(file.path => kept_lines(file.text) for file in files if occursin(EXPLICIT_OFF, file.text)))
 
 """Source line of line `line` that ExplicitImports.jl names in analyzed file `path`."""
 source_line(files::ImportFiles, path::AbstractString, line::Integer)::Int = haskey(files.lines, path) ? files.lines[path][line] : line
 
 """
 Span of `name` at ExplicitImports.jl `location` (`path:line:column`; column counts characters) in `files` by path.
-Macro location points after `@`; string macro `@r_str` written `r"…"` gets span of prefix `r`. `nothing` outside
-analyzed files; location away from name throws.
+Macro call location points after `@`, and `var"@name"` at `@`; string macro `@r_str` written `r"…"` gets span of
+prefix `r`. `nothing` outside analyzed files; location away from name throws.
 """
 function location_span(location::String, name::String, files::ImportFiles)::Union{Nothing, Span}
     path, line, column = rsplit(location, ':'; limit = 3)
     file = get(files.files, path, nothing)
     isnothing(file) && return nothing
     start = nextind(file.text, file.starts[source_line(files, path, parse(Int, line))] - 1, parse(Int, column))
-    macro_call = startswith(name, '@') && startswith(SubString(file.text, start), SubString(name, 2))
-    written = macro_call || !startswith(name, '@') ? name : replace(name[2:end], r"_(str|cmd)$" => "")
-    start -= macro_call
+    text = SubString(file.text, start)
+    written = if !startswith(name, '@') || startswith(text, name)
+        name
+    elseif startswith(text, SubString(name, 2))
+        start -= 1
+        name
+    else
+        replace(name[2:end], r"_(str|cmd)$" => "")
+    end
     startswith(SubString(file.text, start), written) || error("ExplicitImports.jl location $location does not point at `$name`")
     return Span(path, start, start + ncodeunits(written) - 1, Precision.exact)
 end
@@ -146,7 +152,7 @@ Access from `own` module or of module to itself passes.
 function qualified_accesses!(found::AbstractVector{InternalAccess}, qualified::AbstractVector{<:Pair{Module}}, own::AbstractSet{Module}, files::ImportFiles)::Nothing
     for (_, rows) in qualified, row in rows
         span = location_span(row.location, string(row.name), files)
-        row.self_qualified || row.accessing_from in own || isnothing(span) || push!(found, InternalAccess(row.accessing_from, string(row.name), span, false))
+        row.self_qualified || row.accessing_from in own || isnothing(span) || push!(found, InternalAccess(row.accessing_from::Module, string(row.name)::String, span, false))
     end
     return nothing
 end
@@ -155,7 +161,7 @@ end
 function explicit_accesses!(found::AbstractVector{InternalAccess}, explicit::AbstractVector{<:Pair{Module}}, files::ImportFiles)::Nothing
     for (_, rows) in explicit, row in something(rows, ())
         span = location_span(row.location, string(row.name), files)
-        row.public_import || isnothing(span) || push!(found, InternalAccess(row.importing_from, string(row.name), span, true))
+        row.public_import || isnothing(span) || push!(found, InternalAccess(row.importing_from::Module, string(row.name)::String, span, true))
     end
     return nothing
 end
@@ -310,7 +316,8 @@ analyzed `files`; `logger` gets every other record.
 """
 function import_spots!(logger::AbstractLogger, records::AbstractVector{LogRecord}, entry::String, files::ImportFiles)::Vector{BlindSpot}
     for record in Iterators.filter(!skip_record, records)
-        handle_message(logger, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
+        # Barrier: untyped record fields reach `convert` methods that later packages add.
+        Base.inferencebarrier(handle_message)(logger, record.level, record.message, record._module, record.group, record.id, record.file, record.line; record.kwargs...)
     end
     return unique!([skip_spot(record, entry, files) for record in records if skip_record(record)])
 end

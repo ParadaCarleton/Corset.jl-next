@@ -80,15 +80,14 @@ end
 
 """Name of Base query function (`QUERIES`) that every method of `call` belongs to; `nothing` for other callee."""
 function query_name(call::CallFact)::Union{Nothing, String}
-    name, methods = callee_name(call.callee), callee_methods(call.callee)
-    (isnothing(name) || isnothing(methods) || isempty(methods)) && return nothing
+    name, methods = callee_name(call.callee), known_methods(call.callee)
+    (isnothing(name) || isempty(methods)) && return nothing
     return name in QUERIES && all(method -> Base.moduleroot(method.module) === Base, methods) ? name : nothing
 end
 
 """Findings for each call of Base query function whose anonymous function argument writes state; certain write first."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found, sources = Finding[], calls(facts.files)
     for method in effects.methods, call in method.calls
         EffectKind.memory in call.closure_kinds && call.span.precision == Precision.exact || continue

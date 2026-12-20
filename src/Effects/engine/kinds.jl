@@ -128,6 +128,30 @@ function memo_state(place::Place.Type)::Bool
     end
 end
 
+"""
+Whether `method` fills Base lazy holder on its first call (`init_perprocesss`, `init_perthread`): only its writes to
+state of holder argument are lazy init (`once_slot`). Other code that writes holder state, or replaces holder, writes
+memory; so does initializer that fill method runs.
+"""
+once_init(method::Method)::Bool = method.module === Base && method.name in (:init_perprocesss, :init_perthread)
+
+"""
+Whether `rest` steps below object of `type` name state that first call of Base lazy holder fills (`once_init`):
+`OncePerProcess` itself; `OncePerThread` itself, and its value and state memories (`xs`, `ss`). Cached value sits
+deeper, so write to it, as `push!` on cached vector, is memory.
+"""
+function once_slot(@nospecialize(type::Any), rest::AbstractVector{Step.Type})::Bool
+    (type isa Type && type !== Union{}) || return false
+    type <: Base.OncePerProcess && return isempty(rest)
+    type <: Base.OncePerThread || return false
+    isempty(rest) && return true
+    length(rest) == 1 || return false
+    return @match only(rest) begin
+        Step.Field(name) => name in (:xs, :ss)
+        _ => false
+    end
+end
+
 """Argument types of audited method (`AUDITED_METHODS`) that every instance has."""
 const ANY_ARGUMENTS = Tuple{Vararg{Any}}
 
@@ -265,15 +289,15 @@ end
 
 """
 Kind of memory access to `place` in instance of `method` with IR `ir` (`engine.md`, Effect kinds): lazy init for state
-of `@memoize` cache (`memo_state`); audited global when `method` belongs to its package; else first special type or
-audited field along path, root first (JIT compile writes
+of `@memoize` cache (`memo_state`); audited global when `method` belongs to its package; else lazy init for state of
+Base lazy holder in its fill method (`once_init`, `once_slot`), first special type or audited field along path, root first (JIT compile writes
 below `Regex` field); else memory. Package method that writes `Dict` from `parsed_toml` writes memory below Base cache.
 """
 function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind.T
     memo_state(place) && return EffectKind.lazy_init
-    root, steps = @match place begin
-        Place.At(root, steps) => (root, steps)
-        Place.Deep(root) => (root, Step.Type[])
+    root, steps, deep = @match place begin
+        Place.At(root, steps) => (root, steps, false)
+        Place.Deep(root) => (root, Step.Type[], true)
     end
     global_kind = @match root begin
         Root.Global(binding) => Base.moduleroot(method.module) === Base.moduleroot(binding.mod) ? audited_global(binding) : nothing
@@ -281,6 +305,8 @@ function path_kind(ir::CC.IRCode, method::Method, place::Place.Type)::EffectKind
     end
     isnothing(global_kind) || return global_kind
     type = root_type(ir, root)
+    # Fill method writes state of own holder argument; writes of initializer it runs keep their kind.
+    once_init(method) && !deep && root == Root.Parameter(2) && once_slot(type, steps) && return EffectKind.lazy_init
     for step in steps
         found = special_kind(type)
         isnothing(found) || return found

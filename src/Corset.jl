@@ -5,6 +5,7 @@ Stages build facts (`Facts`), rules turn facts into findings (`Rules`), `Config`
 """
 module Corset
 
+include("Interpreters.jl")
 include("Facts.jl")
 include("StandIns.jl")
 include("Signatures.jl")
@@ -12,6 +13,7 @@ include("Syntax.jl")
 include("Rules.jl")
 include("Config.jl")
 include("Discovery.jl")
+include("Timings.jl")
 include("Package.jl")
 include("Widening.jl")
 include("HardArrays.jl")
@@ -20,7 +22,6 @@ include("Narrowing.jl")
 include("Cache.jl")
 include("Inference.jl")
 include("Launch.jl")
-include("Timings.jl")
 include("Effects/Effects.jl")
 include("Lifecycle.jl")
 include("External.jl")
@@ -72,10 +73,10 @@ function workload(directory::String)::Nothing
     isnothing(Engine.cached(script, Config.Flags(), joinpath(directory, "cache"), Base.load_path())) && error("precompile workload: cache missed sample analysis")
     # Fresh cache outside sample project: hit of first cache skips analysis, and files in project change its inputs.
     mktempdir() do outside
-        loading, err = Timings.timing("load Corset", @timed nothing), IOBuffer()
+        loading, err = Timings.timing("load Corset", @timed(nothing), 0.0), IOBuffer()
         code = CLI.execute(["check", script, "--timings"], IOBuffer(), err; launch = false, cache = joinpath(outside, "cache"), journal = mkpath(joinpath(outside, "journal")), loading)
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code")
         printed = String(take!(err))
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code:\n$printed")
         (occursin("load Corset", printed) && occursin("stage rules", printed)) || error("precompile workload: relaunched `corset check` printed no analysis timings")
     end
     return nothing
@@ -91,7 +92,7 @@ function package_rules(package::Facts.PackageFacts, inference::Union{Nothing, Fa
 end
 
 """
-Run package stages and every rule on Corset itself, then on `PackageSample` with `inference` and `effects` stages. Own
+Run package stages and every rule on Corset itself, then on `PackageSample` with `inference` stage. Own
 source covers wide range of syntax and project shape; sample covers interfaces and inference of Base callees on stand-in
 types. Own project also keys temporary environment, as relaunching process does before cache lookup. Second sample run
 goes through package analysis with crash journal, as relaunched process runs it.
@@ -104,23 +105,18 @@ function package_workload()::Nothing
     path = joinpath(@__DIR__, "PackageSample.jl")
     files = [Syntax.parse_file(path, read(path, String), Facts.Role.package)]
     package = Package.package_facts([PackageSample], files)
-    # Second run takes method store and library summaries from first, as rerun of `corset check` does.
+    # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off by default.
     mktempdir() do cache
-        Engine.stage_facts(path, package, files, true, true, true, cache, nothing, nothing, nothing)
-        store = Cache.lookup(Inference.Store, cache, Engine.method_entry(path), Engine.store_key(path, package, files, cache); root = nothing)
-        isempty(something(store, Inference.Store())) && error("precompile workload: inference stage stored no sample method")
-        library = Cache.read_library(Cache.library_directory(cache), Cache.library_partition())
-        isempty(library) && error("precompile workload: effects stage stored no library summary")
+        Engine.stage_facts(path, package, files, true, false, false, cache, nothing, nothing, nothing)
+        saved = Engine.read_store(path, package, files, cache).saved
+        isempty(Inference.stored_keys(saved, Inference.unit_summary!)) && error("precompile workload: inference stage stored no sample method")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.
-        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], nothing)
+        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], Facts.TestLoads.Unresolved())
         sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
         settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
-        loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[])
+        loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[])
         facts, _ = Engine.analyze_loaded(path, settings, cache, mktempdir(), nothing, loaded)
-        isnothing(facts.effects) && error("precompile workload: package analysis ran no effects stage")
-        # Fresh units read library summaries, as check of other package does.
-        _, _, units, _ = Inference.infer_package(package, files, nothing, nothing)
-        isempty(Effects.effects_facts(package, units, nothing, Effects.Summaries.Library(library)).hits) && error("precompile workload: effects stage hit no library summary")
+        Facts.built(facts, Facts.Stage.effects) && error("precompile workload: package analysis ran effects stage, which is off by default")
     end
     return nothing
 end

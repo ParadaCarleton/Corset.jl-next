@@ -4,6 +4,7 @@ Opt-out comments, modeled on Rust lint attributes:
 - `# corset: allow <rule>, <rule> -- <reason>` after code covers that line.
 - Same comment on own line covers next statement: function, struct, block or expression.
 - `# corset: allow-file <rule> -- <reason>` before first code covers whole file.
+- `# corset: private` on own line marks next statement private (`Facts.private_starts`); after code it is problem.
 
 Malformed comment, missing reason, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses
 nothing are problems.
@@ -100,6 +101,11 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
         LEGACY_FIX[something(legacy[:form], "line")],
     )
     occursin(ADDRESSED, text) || return nothing
+    # Same placement test as `Facts.private_starts`, so accepted marker always marks.
+    occursin(Facts.PRIVATE, text) && return Facts.own_line(file, bytes) ? nothing : problem(
+            file, bytes, :late_private, "`private` after code", "`private` marks next statement, so it needs own line",
+            "move comment to own line above definition",
+        )
     parsed = match(GRAMMAR, text)
     isnothing(parsed) && return problem(
         file, bytes, :malformed, "malformed opt-out comment", "Corset cannot tell which rule comment allows",
@@ -127,8 +133,11 @@ function read_comment(layout::Layout, bytes::UnitRange{<:Integer}, known::Abstra
     return OptOut(rules, bytes, trailing ? line : next_statement(layout, last(bytes)))
 end
 
-"""Findings no opt-out covers, and problems: bad comments plus opt-out rules that suppressed nothing. `known` holds rule names."""
-function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
+"""
+Findings no opt-out covers, and problems: bad comments plus opt-out rules that suppressed nothing. `known` holds rule
+names; `checked` holds rules whose stage facts exist, so opt-out of other rule never counts as unused.
+"""
+function apply(facts::FactSet, findings::AbstractVector{Finding}, known::AbstractSet{Symbol}, checked::AbstractSet{Symbol})::Tuple{Vector{Finding}, Vector{Finding}}
     problems = Finding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files
@@ -150,7 +159,7 @@ function apply(facts::FactSet, findings::AbstractVector{Finding}, known::Abstrac
         end
     end
     for file in facts.files, optout in optouts[file.path], rule in optout.rules
-        (file.path, optout.comment, rule) in used || push!(
+        (rule in checked && !((file.path, optout.comment, rule) in used)) && push!(
             problems, problem(
                 file, optout.comment, :unused, "opt-out for `$rule` suppresses nothing",
                 "stale opt-out would hide later findings of `$rule` here", "delete `$rule` from comment, or move comment to code it covers",

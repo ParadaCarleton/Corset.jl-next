@@ -9,13 +9,14 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
+using Moshi.Data: isa_variant
 using Test: @test, @testset, @test_logs
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
 const BLESS = get(ENV, "CORSET_BLESS", "") == "1"
-"""Settings UI cases render under: library preset with restriction rules on, both confidences."""
-const UI_SETTINGS = Settings(Kind.library, Confidence.possible, Tier.breaking, Dict("restriction" => (Level.warn, "UI cases")), false, Ban[])
+"""Settings UI cases render under: library preset with restriction rules and effects engine on, both confidences."""
+const UI_SETTINGS = Settings(; kind = Kind.library, confidence = Confidence.possible, tier = Tier.breaking, levels = Dict("restriction" => Corset.Config.LevelSetting(Level.warn, "UI cases")), deny_warnings = false, syntax_only = false, effects = true, bans = Ban[])
 
 """Bans of `[Corset]` table in `config.toml` next to case, as LocalPreferences.toml holds them; none without file."""
 case_bans(directory::String)::Vector{Ban} = Corset.Config.bans(Corset.Config.read_table(joinpath(directory, "config.toml"), ("Corset",)))
@@ -186,6 +187,42 @@ end
         @test startswith(text[spot.span.first_byte:end], "    include(string(\"dyn\", \"amic.jl\"))\n")
     end
     @test isempty(package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots)
+end
+
+@testset "operator-consistency distinguishes unknown and empty field reads" begin
+    rule = Corset.Rules.OperatorConsistency
+    package = package_facts(joinpath(UI, "operator-consistency", "negative"), Stage.package).package
+    fixture = only(mod for mod in package.modules if nameof(mod) === :OperatorConsistencyNegative)
+    for name in (:Counter, :SingletonKey, :Label)
+        type = getglobal(fixture, name)
+        method = only(site.method for site in package.methods if site.method.name === :hash && Corset.Facts.argument_type(site.method, 1) === type)
+        reads = rule.read_fields(method, type)
+        if name === :Counter
+            @test isa_variant(reads, rule.FieldReads.Unknown)
+        else
+            @test isa_variant(reads, rule.FieldReads.Known)
+            @test reads.fields == (name === :SingletonKey ? Set{Symbol}() : Set([:text]))
+        end
+    end
+end
+
+@testset "overspecified-type edits address positional arguments" begin
+    rule = Corset.Rules.OverspecifiedType
+    edit = rule.Edit(2, Real)
+    @test edit.position == 2
+    @test edit.type === Real
+    @test rule.edited(Tuple{typeof(identity), Int, Float64}, [edit]) === Tuple{typeof(identity), Int, Real}
+end
+
+@testset "overspecified-type checks siblings without signature edits" begin
+    rule = Corset.Rules.OverspecifiedType
+    package = package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
+    method = only(site.method for site in package.methods if site.method.name === :stepped && site.method.sig.parameters[2] === Int)
+    edit = rule.Edit(3, Real)
+    edits = rule.MethodEdits(IdDict(method => [edit]), Base.IdSet{Method}())
+    @test rule.subsets(()) === ((),)
+    @test rule.edited(method.sig, ()) === method.sig
+    @test rule.dispatch_safe(method, edit, edits, package.world) === true
 end
 
 @testset "every rule has UI tests" begin
