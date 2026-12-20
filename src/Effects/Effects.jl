@@ -31,6 +31,7 @@ using ..Facts:
     ArrayEvent,
     Rebind,
     ArrayLife,
+    Dimensions,
     FieldKey,
     OpenLoad,
     type_key,

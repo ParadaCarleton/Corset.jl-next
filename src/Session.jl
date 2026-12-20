@@ -43,7 +43,75 @@ session_cache()::String = get_scratch!(Base.moduleroot(@__MODULE__), "session-an
 Name prefix of crash journal directories of in-process runs on real `path`; source revision (`revision`) ends name.
 Journal outlives session, so run after Julia abort skips crash; edit makes new revision, which infers again.
 """
-journal_prefix(path::String)::String = "session-$(bytes2hex(sha256(path))[1:16])-"
+journal_prefix(path::String)::String = "session-$(path_key(path))-"
+
+"""Key of real `path` in names of its crash journals and their lock."""
+path_key(path::String)::String = bytes2hex(sha256(path))[1:16]
+
+"""
+File that session locks (`file_locked`) while it reads and writes crash journals of real `path`. Other session waits:
+start record of inference in flight reads as crash.
+"""
+journal_lock(path::String)::String = joinpath(
+    get_scratch!(Base.moduleroot(@__MODULE__), "session-locks"),
+    "$(path_key(path)).lock",
+)
+
+@static if Sys.iswindows()
+    # Coverage run is Linux only and never reaches this branch: markers keep it out of line count.
+    # `file lock - Windows` CI job runs lock test (test/file_lock.jl) on this branch.
+    # COV_EXCL_START
+    """Whether this process now holds exclusive lock on file of `io`; false when other handle holds it (`LockFileEx`)."""
+    function try_lock(io::IOStream)::Bool
+        # OVERLAPPED of 64-bit Windows: 32 bytes; zero offset locks from file start.
+        overlapped = zeros(UInt8, 32)
+        # Flags: LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY; range: one byte.
+        held = ccall(
+            (:LockFileEx, "kernel32"),
+            stdcall,
+            Cint,
+            (Ptr{Cvoid}, UInt32, UInt32, UInt32, UInt32, Ptr{UInt8}),
+            Libc._get_osfhandle(fd(io)),
+            0x03,
+            0,
+            1,
+            0,
+            overlapped,
+        )
+        held == 0 || return true
+        # ERROR_LOCK_VIOLATION: other handle holds lock.
+        Libc.GetLastError() == 33 || Base.windowserror(:LockFileEx, true)
+        return false
+    end
+    # COV_EXCL_STOP
+else
+    """Whether this process now holds exclusive lock on file of `io`; false when other open file holds it (`flock`)."""
+    function try_lock(io::IOStream)::Bool
+        # LOCK_EX | LOCK_NB: same values on Linux and macOS.
+        @ccall(flock(fd(io)::RawFD, 6::Cint)::Cint) == 0 && return true
+        Libc.errno() == Libc.EAGAIN || throw(SystemError("flock"))
+        return false
+    end
+end
+
+"""
+Value of `body`, run while this process holds exclusive lock on file `path`, as Cargo locks build directory. Kernel frees
+lock when holder process ends, abort too, so lock never goes stale. Lock of other holder: `note` to `err`, then wait.
+"""
+function file_locked(body::Function, path::String, note::String, err::IO)::Any
+    return open(path; write=true, create=true, truncate=false) do io
+        if !try_lock(io)
+            println(err, note)
+            flush(err)
+            # Poll: `sleep` yields, so Ctrl-C stops wait.
+            while !try_lock(io)
+                sleep(0.5)
+            end
+        end
+        # Close of `io` frees lock.
+        body()
+    end
+end
 
 """
 Note on crash of earlier session that unfinished `crash` records of journal `directory` show, as `Launch.supervise`
@@ -65,7 +133,7 @@ stderr, and `timings` adds stage times. Report displays as `corset check` text o
 Coverage or allocation tracking of target code changes its optimized code, so check refuses to run. Package that
 session loaded before edits, or changed at REPL prompt, loads as copy of its current text; check describes files.
 Crash journal outlives session: after Julia abort in inference, later checks skip crashed method until edit to analyzed
-file. Check keeps own cache (`session_cache`).
+file. Checks of one path in several sessions take turns (`journal_lock`). Check keeps own cache (`session_cache`).
 """
 function check(
     path::AbstractString;
@@ -83,21 +151,26 @@ function check(
     journal_prefix(real)
     found = Engine.inputs(real, flags)
     name = prefix * revision(last(found))
-    # Journal of earlier revision names crash in code that edit replaced.
-    foreach(
-        old -> rm(joinpath(crashes, old); recursive=true),
-        filter(old -> startswith(old, prefix) && old != name, readdir(crashes)),
-    )
-    journal = mkpath(joinpath(crashes, name))
-    crash = unfinished(records(journal))
-    isempty(crash) || println(stderr, crash_note(crash, journal))
-    note = timings ? metrics_note(current_task()) : nothing
-    isnothing(note) || println(stderr, note)
-    report = Engine.report(
-        Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...
-    )
-    # Journal that holds no crash serves no later run.
-    isempty(unfinished(records(journal))) && rm(journal; recursive=true)
+    report = file_locked(
+        journal_lock(real), "corset: other session checks $real; waiting for it", stderr
+    ) do
+        # Journal of earlier revision names crash in code that edit replaced.
+        foreach(
+            old -> rm(joinpath(crashes, old); recursive=true),
+            filter(old -> startswith(old, prefix) && old != name, readdir(crashes)),
+        )
+        journal = mkpath(joinpath(crashes, name))
+        crash = unfinished(records(journal))
+        isempty(crash) || println(stderr, crash_note(crash, journal))
+        note = timings ? metrics_note(current_task()) : nothing
+        isnothing(note) || println(stderr, note)
+        checked = Engine.report(
+            Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...
+        )
+        # Journal that holds no crash serves no later run.
+        isempty(unfinished(records(journal))) && rm(journal; recursive=true)
+        checked
+    end::Report
     foreach(warning -> println(stderr, warning), CLI.warnings(report))
     return report
 end

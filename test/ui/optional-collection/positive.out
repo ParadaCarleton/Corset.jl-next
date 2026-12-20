@@ -1,0 +1,62 @@
+warning[optional-collection]: `Union{Nothing, Vector{String}}` holds `nothing` beside collection
+ --> src/OptionalCollectionPositive.jl:9:11
+  |
+9 |     tags::Union{Nothing, Vector{String}}
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nothing` beside collection
+  |
+  = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+  = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+  = docs: corset explain optional-collection
+  = note: warn from composability group, library preset
+  = note: opt out with `# corset: allow optional-collection -- <reason>`
+
+warning[optional-collection]: `Union{Dict{Symbol, String}, Nothing}` holds `nothing` beside collection
+  --> src/OptionalCollectionPositive.jl:10:12
+   |
+10 |     notes::Union{Dict{Symbol, String}, Nothing}
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nothing` beside collection
+   |
+   = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+   = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+   = docs: corset explain optional-collection
+
+warning[optional-collection]: `Union{Nothing, Set{String}}` holds `nothing` beside collection
+  --> src/OptionalCollectionPositive.jl:14:36
+   |
+14 | function tags(order::Order, extra::Union{Nothing, Set{String}})::Union{Nothing, Vector{String}}
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nothing` beside collection
+   |
+   = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+   = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+   = docs: corset explain optional-collection
+
+warning[optional-collection]: `Union{Nothing, Vector{String}}` holds `nothing` beside collection
+  --> src/OptionalCollectionPositive.jl:14:66
+   |
+14 | function tags(order::Order, extra::Union{Nothing, Set{String}})::Union{Nothing, Vector{String}}
+   |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nothing` beside collection
+   |
+   = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+   = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+   = docs: corset explain optional-collection
+
+warning[optional-collection]: `MaybeLines` holds `nothing` beside collection
+  --> src/OptionalCollectionPositive.jl:23:13
+   |
+23 | keep(lines::MaybeLines)::Int = isnothing(lines) ? 0 : length(lines)
+   |             ^^^^^^^^^^ alias of `nothing` beside collection: change its definition
+   |
+   = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+   = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+   = docs: corset explain optional-collection
+
+warning[optional-collection]: `Union{Nothing, Vector{Int}}` holds `nothing` beside collection
+  --> src/OptionalCollectionPositive.jl:26:30
+   |
+26 | total(scale::Int = 1; items::Union{Nothing, Vector{Int}} = nothing)::Int = isnothing(items) ? 0 : scale * sum(items)
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nothing` beside collection
+   |
+   = why: readers must tell `nothing` from empty collection; missed check throws on `nothing` only
+   = fix: use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed   [manual]
+   = docs: corset explain optional-collection
+

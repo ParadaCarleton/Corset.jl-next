@@ -192,16 +192,21 @@ end
 constant_value(walk::Walk, @nospecialize(operand::Any))::Any =
     (found=constant(walk.ir, operand); isnothing(found) ? nothing : something(found))
 
+"""Function that call `call` calls, splatted call included; `nothing` when inference does not know callee."""
+called_function(walk::Walk, call::Expr)::Any = called(walk.ir, call, walk.ir.sptypes)
+
+"""Callee and positional operands of call with known operand positions."""
+const CallParts = @NamedTuple{callee::Any, operands::Vector{Any}}
+
 """
-Called function and its operands of call `call`: keyword call drops keyword tuple; splatted call (`_apply_iterate`)
-gives `nothing` operands, since splat hides positions. `nothing` function when inference does not know callee.
+Called function and positional operands of `call`. Keyword call drops keyword tuple.
+Splat hides operand positions, so result is `nothing`.
 """
-function call_parts(walk::Walk, call::Expr)::Tuple{Any,Union{Nothing,Vector{Any}}}
-    callee = called(walk.ir, call, walk.ir.sptypes)
+function call_parts(walk::Walk, call::Expr)::Union{Nothing,CallParts}
     head = constant_value(walk, call.args[1])
-    head === Core._apply_iterate && return callee, nothing
-    head === Core.kwcall && return callee, call.args[4:end]
-    return callee, call.args[2:end]
+    head === Core._apply_iterate && return nothing
+    operands = head === Core.kwcall ? call.args[4:end] : call.args[2:end]
+    return CallParts((called_function(walk, call), operands))
 end
 
 """Step that constant field operand `field` names: field name, tuple position, or `nothing` when not constant."""
@@ -362,8 +367,9 @@ Value of call `call` with result of `type`: type assertion gives operand, field 
 iteration and element functions give elements, constructors hold operands, others give fresh object.
 """
 function call_value(walk::Walk, call::Expr, @nospecialize(type::Any))::Value
-    callee, operands = call_parts(walk, call)
-    isnothing(operands) && return fresh_value(Set{Place.Type}(), true)
+    parts = call_parts(walk, call)
+    isnothing(parts) && return fresh_value(Set{Place.Type}(), true)
+    (; callee, operands) = parts
     # Constructor without operands builds new object that holds nothing (`IOBuffer()`).
     isempty(operands) && return fresh_value(Set{Place.Type}(), !(callee isa Type))
     # Array literal: `[a, b]` (`vect`), or `T[a, b]` (element type operand, then elements).
@@ -594,8 +600,10 @@ function store_target(walk::Walk, index::Integer)::Union{Nothing,Tuple{Any,Value
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands)) && return nothing
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return nothing
+    (; callee, operands) = parts
+    isempty(operands) && return nothing
     position = if callee in STORE_BUILTINS
         1
     elseif bang_function(callee)
@@ -910,8 +918,10 @@ package closures it invokes. Call that compiler proves `effect_free` invokes no 
 function call_events(
     walk::Walk, call::Expr, index::Integer
 )::Tuple{Vector{Event},Vector{ClosureWrite}}
-    callee, operands = call_parts(walk, call)
-    isnothing(operands) && return splat_events(walk, callee, call), ClosureWrite[]
+    parts = call_parts(walk, call)
+    isnothing(parts) &&
+        return splat_events(walk, called_function(walk, call), call), ClosureWrite[]
+    (; callee, operands) = parts
     found = Event[]
     if callee in STORE_BUILTINS
         append!(

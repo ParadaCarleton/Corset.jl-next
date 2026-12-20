@@ -42,7 +42,7 @@ Base.hash(span::Span, h::UInt) = hash(span.stop, hash(span.start, hash(Span, h))
 
 ## Limitations
 Field checks read `x.field` and `getfield(x, :field)` only; method that passes whole argument to call skips them.
-Float check reads declared field types and their parameters; it does not follow fields of nested structs.
+Float check requires known equality fields. It reads declared field types and their parameters and skips nested struct fields.
 `isless` check needs own equality whose fields are known.
 Method counts when its first package type argument is struct or abstract type; unions are skipped.
 """
@@ -148,32 +148,58 @@ value_side(statement::Any)::Any =
     statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
 
 """
-Fields `method` reads from arguments of `type`, by `x.field` or `getfield(x, :field)`; `nothing` when method uses such
-argument any other way (passes it whole, returns it), so fields it reads stay unknown.
+Field that lowered `statement` of `code` reads from argument `slot` by `x.field` or `getfield(x, :field)`; `nothing` for
+other use.
 """
-function read_fields(method::Method, type::Type)::Union{Nothing,Set{Symbol}}
+function field_read(
+    code::AbstractVector{Any}, @nospecialize(statement::Any), slot::Core.SlotNumber
+)::Union{Nothing,Symbol}
+    call = value_side(statement)
+    call isa Expr || return nothing
+    call.head === :call || return nothing
+    (length(call.args) == 3 && call.args[2] == slot) || return nothing
+    field = call.args[3]
+    field isa QuoteNode || return nothing
+    name = field.value
+    name isa Symbol || return nothing
+    return lowered_value(code, call.args[1]) isa
+           Union{typeof(getproperty),typeof(getfield)} ? name : nothing
+end
+
+"""Slots of `method` arguments of `type`."""
+function type_slots(method::Method, type::Type)::Vector{Core.SlotNumber}
     name = Base.unwrap_unionall(type).name
-    slots = [
+    return [
         Core.SlotNumber(position + 1) for
         position in 1:(method.nargs - 1) if names_type(method, position, name)
     ]
-    code = Base.uncompressed_ast(method).code
+end
+
+"""
+Fields method reads from argument (`read_fields`): `Known` set, or `Unknown` when method uses argument whole (passes
+or returns it), so fields it reads stay unknown.
+"""
+Facts.@data FieldReads begin
+    struct Known
+        fields::Set{Symbol}
+    end
+    Unknown()
+end
+
+"""
+Fields `method` reads from arguments of `type` (`FieldReads`), by `x.field` or `getfield(x, :field)`. Other use of
+such argument leaves fields unknown.
+"""
+function read_fields(method::Method, type::Type)::FieldReads.Type
+    code, slots = Base.uncompressed_ast(method).code, type_slots(method, type)
     fields = Set{Symbol}()
     for statement in code, slot in slots
         mentions(statement, slot) || continue
-        call = value_side(statement)
-        call isa Expr || return nothing
-        read =
-            call.head === :call &&
-            length(call.args) == 3 &&
-            call.args[2] == slot &&
-            call.args[3] isa QuoteNode &&
-            lowered_value(code, call.args[1]) isa
-            Union{typeof(getproperty),typeof(getfield)}
-        read || return nothing
-        push!(fields, call.args[3].value)
+        field = field_read(code, statement, slot)
+        isnothing(field) && return FieldReads.Unknown()
+        push!(fields, field)
     end
-    return fields
+    return FieldReads.Known(fields)
 end
 
 """
@@ -368,33 +394,54 @@ function contract_findings(
     equals = [get(sites, :(==), MethodSite[]); get(sites, :isequal, MethodSite[])]
     compared = equality(type, sites, skipped, world)
     compared_site = isnothing(compared) ? nothing : site_of(compared, all_sites)
-    equal = isnothing(compared_site) ? nothing : read_fields(compared, type)
+    equal = isnothing(compared_site) ? FieldReads.Unknown() : read_fields(compared, type)
     # `==` without own `isequal` is what `isequal` reaches; fields it compares decide float check.
     by_eq = !isnothing(compared_site) && compared.name === :(==)
-    floats = by_eq ? fields_float(type, something(equal, struct_fields(type))) : nothing
+    floats = if by_eq
+        Facts.@match equal begin
+            FieldReads.Known(fields) => fields_float(type, fields)
+            FieldReads.Unknown() => nothing
+        end
+    else
+        nothing
+    end
     hashed = covering(hash, (type, UInt), skipped, world)
     hash_site = isnothing(hashed) ? nothing : site_of(hashed, all_sites)
-    hashed_fields = isnothing(hash_site) ? nothing : read_fields(hashed, type)
+    hashed_fields = isnothing(hash_site) ? FieldReads.Unknown() : read_fields(hashed, type)
     if isnothing(hashed)
         isempty(equals) || push!(found, unhashed_finding(type, equals, !isnothing(floats)))
     elseif isnothing(compared)
         # `hash` over fields asks for value equality; `hash(objectid(x), h)` keeps identity on purpose.
-        valued = !isnothing(hashed_fields) && !isempty(hashed_fields)
+        valued = Facts.@match hashed_fields begin
+            FieldReads.Known(fields) => !isempty(fields)
+            FieldReads.Unknown() => false
+        end
         valued && identity_compared(type) && push!(found, identity_finding(type, hash_site))
     elseif !isnothing(compared_site)
         isnothing(floats) || push!(found, float_finding(type, compared_site, floats))
-        extra =
-            isnothing(hashed_fields) || isnothing(equal) ? Set{Symbol}() :
-            setdiff(hashed_fields, equal)
-        isempty(extra) ||
-            push!(found, extra_field_finding(type, hash_site, extra, compared_site))
+        Facts.@match (hashed_fields, equal) begin
+            (FieldReads.Known(hash_fields), FieldReads.Known(equality_fields)) => begin
+                extra = setdiff(hash_fields, equality_fields)
+                isempty(extra) || push!(
+                    found,
+                    extra_field_finding(type, hash_site, extra, compared_site),
+                )
+            end
+            _ => nothing
+        end
     end
-    isnothing(equal) && return found
+    compared_fields = Facts.@match equal begin
+        FieldReads.Known(fields) => fields
+        FieldReads.Unknown() => return found
+    end
     for site in get(sites, :isless, MethodSite[])
-        ordered = read_fields(site.method, type)
-        isnothing(ordered) ||
-            ordered == equal ||
-            push!(found, order_finding(type, site, ordered, compared_site, equal))
+        Facts.@match read_fields(site.method, type) begin
+            FieldReads.Known(fields) =>
+                fields == compared_fields || push!(
+                    found, order_finding(type, site, fields, compared_site, compared_fields)
+                )
+            FieldReads.Unknown() => nothing
+        end
     end
     return found
 end

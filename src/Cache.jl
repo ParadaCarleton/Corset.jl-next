@@ -30,6 +30,7 @@ const PRODUCERS = (
     "Config.jl",
     "Discovery.jl",
     "Effects/Effects.jl",
+    "Elements.jl",
     "Facts.jl",
     "Guesses.jl",
     "HardArrays.jl",

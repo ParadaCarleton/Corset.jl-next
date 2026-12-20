@@ -361,8 +361,13 @@ end
                instance.def.name === :offset_helper
     end
     # Only offset inference takes branch to `offset_helper`, so store entry must read it through effects stage edges.
+    @test isa_variant(EDGES[position], Effects.OffsetEdges.Known)
     @test !reaches_helper(UNITS.typed[position].frame.edges) &&
-        reaches_helper(EDGES[position])
+        reaches_helper(EDGES[position].edges)
+    unindexed = only(
+        index for index in eachindex(EDGES) if UNITS.typed[index].site.method.name === :add
+    )
+    @test isa_variant(EDGES[unindexed], Effects.OffsetEdges.Skipped)
     files = Dict(
         file.path => file for
         file in Corset.Discovery.discover(CASE; environment=nothing).files
@@ -377,7 +382,7 @@ end
     )
     memo = Corset.Inference.store_context(RUNTIME).memo
     extended = something(
-        Corset.Inference.with_edges!(memo, entry, EDGES[position], files, nothing)
+        Corset.Inference.with_edges!(memo, entry, EDGES[position].edges, files, nothing)
     )
     @test Corset.Inference.method_id(only(methods(CASES.offset_helper))) in
         first.(extended.methods)
@@ -396,12 +401,12 @@ end
             Set([offset_key]),
             Set{String}(),
         )
-        record, unknown = Effects.unit_effects(
+        (; record, edges) = Effects.unit_effects(
             typed, Set(PACKAGE.modules), world, crashed, true
         )
         close(crashed.io)
-        @test isnothing(unknown) &&
-            any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
+        @test isa_variant(edges, Effects.OffsetEdges.Failed)
+        @test any(spot -> spot.cause == Effects.OFFSET_CRASHED, record.spots)
     end
     # Suspect offset inference runs alone; others run beside each other. Repeat instance gets no record.
     head = only(
@@ -417,14 +422,14 @@ end
         @test Effects.offset_suspect(typed, suspected) &&
             !Effects.offset_suspect(UNITS.typed[head], suspected) &&
             !Effects.offset_suspect(typed, nothing)
-        found, found_edges = Effects.name_records(
+        results = Effects.name_records(
             UNITS.typed[[position, position, head]], Set(PACKAGE.modules), world, suspected
         )
         close(suspected.io)
-        @test !isnothing(found[1]) &&
-            isnothing(found[2]) &&
-            found_edges[2] == Any[] &&
-            !isnothing(found[3])
+        @test !isnothing(results.fresh[1])
+        @test isnothing(results.fresh[2])
+        @test isa_variant(results.edges[2], Effects.OffsetEdges.Skipped)
+        @test !isnothing(results.fresh[3])
         starts = [
             record for record in Corset.Inference.records(directory) if !record.finished
         ]
@@ -435,10 +440,9 @@ end
             starts,
         )
     end
-    @test isnothing(Corset.Inference.with_edges!(memo, entry, nothing, files, nothing))
     key, failed = Corset.Inference.entry_key(typed.site.method, typed.signature),
     copy(EDGES)
-    failed[position] = nothing
+    failed[position] = Effects.OffsetEdges.Failed()
     failed_run = Effects.StageRun(
         RUN.facts,
         RUN.spots,
@@ -771,6 +775,89 @@ reuse_shape(name::Symbol)::Vector{Tuple{Bool,Bool,Union{Nothing,String},Confiden
     reuse in effects(name).stateful_reuses
 ]
 
+@testset "call parts require positional operands" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    empty_call = something(Effects.call_parts(walk, Expr(:call, zip)))
+    @test empty_call.callee === zip
+    @test isempty(empty_call.operands)
+    keyword_call = Expr(:call, Core.kwcall, (rev=true,), sort, 1:3)
+    parts = something(Effects.call_parts(walk, keyword_call))
+    @test parts.callee === sort
+    @test parts.operands == Any[1:3]
+    splat = Expr(:call, Core._apply_iterate, iterate, zip, ())
+    @test Effects.call_parts(walk, splat) === nothing
+    @test Effects.called_function(walk, splat) === zip
+end
+
+@testset "array call metadata names its fields" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    array = Core.SSAValue(2)
+    ir.stmts[1][:stmt] = Expr(:call, reduce, vcat, array)
+    call = Effects.statement_call(walk, 1, array)
+    @test call.callee === :reduce
+    @test call.position === 2
+    @test call.operator === :vcat
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, reduce, array)
+    splat = Effects.statement_call(walk, 1, array)
+    @test splat.callee === :reduce
+    @test isnothing(splat.position)
+    @test isnothing(splat.operator)
+end
+
+@testset "no operand storage for non-iterate statements" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, length, 1:2)
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, iterate, (1:2,))
+    @test Effects.iterate_operands(walk, 1) === ()
+    ir.stmts[1][:stmt] = Expr(:call, iterate, 1:2, 1)
+    @test Effects.iterate_operands(walk, 1) == Any[1:2, 1]
+end
+
+@testset "underlying operand of direct calls" begin
+    ir = Effects.CC.IRCode()
+    walk = Effects.Walk(
+        ir,
+        Effects.Value[],
+        Bool[],
+        Dict{Place.Type,Set{Place.Type}}(),
+        Set{Module}(),
+        Base.get_world_counter(),
+    )
+    result, argument = Core.SSAValue(1), Core.Argument(2)
+    ir.stmts[1][:stmt] = Expr(:call, identity, argument)
+    @test Effects.underlying(walk, result) === argument
+    ir.stmts[1][:stmt] = Expr(:call, Core._apply_iterate, iterate, identity, argument)
+    @test Effects.underlying(walk, result) === result
+    ir.stmts[1][:stmt] = Expr(:call, Core.kwcall, (;), identity, argument)
+    @test Effects.underlying(walk, result) === result
+end
+
 @testset "joint operands require direct iterator calls" begin
     ir = Effects.CC.IRCode()
     walk = Effects.Walk(
@@ -1098,7 +1185,9 @@ end
             world,
         ),
     )
-    matched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1))
+    plain = Expr(:call, QuoteNode(identity), 1)
+    @test Effects.called_function(walk, plain) === identity
+    matched = Effects.call_callee(walk, plain)
     unmatched = Effects.call_callee(walk, Expr(:call, QuoteNode(identity), 1, 2))
     @test matched == Callee.Methods([which(identity, (Int,))])
     # No method matches: call throws.

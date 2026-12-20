@@ -127,8 +127,9 @@ function iterator_type(walk::Walk, @nospecialize(operand::Any))::Any
     statement = walk.ir.stmts[value.id][:stmt]
     statement isa Expr || return type
     statement.head === :call || return type
-    callee, operands = call_parts(walk, statement)
-    isnothing(operands) && return type
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return type
+    (; callee, operands) = parts
     length(operands) == 2 || return type
     object = operand_type(walk, operands[1])
     # Field load: `getfield`, or `getproperty` that only Base default method serves.
@@ -182,7 +183,7 @@ function iterate_result(walk::Walk, @nospecialize(operand::Any))::Bool
         elseif !(
             statement isa Expr &&
             statement.head === :call &&
-            call_parts(walk, statement)[1] === iterate
+            called_function(walk, statement) === iterate
         )
             return false
         end
@@ -314,7 +315,7 @@ function dotcall_result(walk::Walk, @nospecialize(operand::Any))::Bool
     statement = walk.ir.stmts[value.id][:stmt]
     return statement isa Expr &&
            statement.head === :call &&
-           call_parts(walk, statement)[1] === Broadcast.materialize
+           called_function(walk, statement) === Broadcast.materialize
 end
 
 """Whether events `one` and `other` are one statement and operand path of one starts with path of other."""
@@ -337,8 +338,9 @@ function iterator_events(walk::Walk, index::Integer)::Vector{IteratorEvent}
             IteratorEvent(index, [1], statement.val, true, Confidence.definite, false),
         )
     elseif statement isa Expr && statement.head === :call
-        callee, operands = call_parts(walk, statement)
-        isnothing(operands) && return found
+        parts = call_parts(walk, statement)
+        isnothing(parts) && return found
+        (; callee, operands) = parts
         starts = started_positions(walk, callee, operands)
         # Consuming call of open operand: package methods beside generic one decide start for their types.
         protocol = callee === iterate || callee === Base.indexed_iterate
@@ -414,7 +416,7 @@ Operands of direct `zip` or `Iterators.product` call behind IR `operand` in `wal
 function joint_operands(walk::Walk, @nospecialize(operand::Any))::Union{Tuple{},Vector{Any}}
     call = call_of(walk, operand)
     isnothing(call) && return ()
-    callee, operands = something(call)
+    (; callee, operands) = call
     return callee in JOINT_FUNCTIONS ? operands : ()
 end
 
@@ -480,8 +482,10 @@ function loaded_operands(
 )::Union{Tuple{},Vector{Any}}
     statement isa Expr || return ()
     statement.head === :call || return ()
-    callee, operands = call_parts(walk, statement)
-    (isnothing(operands) || isempty(operands)) && return ()
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return ()
+    (; callee, operands) = parts
+    isempty(operands) && return ()
     # `T[a, b]` is array literal: new object.
     loads =
         callee in LOAD_BUILTINS ||
@@ -563,13 +567,15 @@ function held_operands(walk::Walk, @nospecialize(statement::Any))::Vector{Any}
     statement isa Expr || return Any[]
     statement.head === :new && return statement.args[2:end]
     statement.head === :call || return Any[]
-    callee, operands = call_parts(walk, statement)
+    parts = call_parts(walk, statement)
+    isnothing(parts) && return Any[]
+    (; callee, operands) = parts
     holding =
         callee === Core.tuple ||
         callee === convert ||
         callee in JOINT_FUNCTIONS ||
         (callee isa Type && !(callee <: MULTI_PASS))
-    return (holding && !isnothing(operands)) ? operands : Any[]
+    return holding ? operands : Any[]
 end
 
 """Source text of value `operand` of `walk` in `method`: its one caller place, else `nothing`."""

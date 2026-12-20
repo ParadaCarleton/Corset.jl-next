@@ -1,5 +1,6 @@
 using Corset: Corset
-using Corset.Session: tracking, revision, session_cache, journal_prefix, crash_note
+using Corset.Session:
+    tracking, revision, session_cache, journal_prefix, journal_lock, file_locked, crash_note
 using Corset.Inference: open_journal, record!, start_record
 using Scratch: Scratch
 using Test: @test, @testset, @test_throws
@@ -89,6 +90,27 @@ journals(crashes::String, root::String)::Vector{String} =
                 # Warm check measured 10.1 MB (cold 3.7 GB) on laptop.
                 @test repr(MIME"text/plain"(), warm.value) == text
                 @test warm.bytes <= 2 * 10_070_528
+                # Session that checks same path holds journal lock: check waits, since its in-flight start reads as crash.
+                release, held = Channel{Nothing}(1), Channel{Nothing}(1)
+                holder = @async file_locked(
+                    () -> (put!(held, nothing); take!(release)),
+                    journal_lock(realpath(root)),
+                    "holder waits",
+                    devnull,
+                )
+                @test timedwait(() -> isready(held), 10) === :ok
+                note = "corset: other session checks $(realpath(root)); waiting for it"
+                waited = mktemp() do log, io
+                    waiting = @async redirect_stderr(() -> Corset.check(root; cache), io)
+                    # Note shows that check met held lock; `file_locked` flushes it.
+                    @test timedwait(() -> occursin(note, read(log, String)), 120) === :ok &&
+                        !istaskdone(waiting)
+                    put!(release, nothing)
+                    @test timedwait(() -> istaskdone(waiting) && istaskdone(holder), 60) ===
+                        :ok
+                    fetch(waiting)
+                end
+                @test repr(MIME"text/plain"(), waited) == text
                 # Crash of earlier session at this revision stays in journal: check notes it and keeps journal.
                 journal = joinpath(
                     crashes,
