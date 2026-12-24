@@ -49,10 +49,22 @@ const PRODUCERS = (
 directory()::String = get_scratch!(Base.moduleroot(@__MODULE__), "analyses")
 
 """
-Files under `root`, sorted. Names that start with dot stay out, with everything below them; so does directory `cache`,
-whose entries would change key they are stored under.
+Name of coverage or allocation output Julia writes beside source file (`a.jl.4242.cov`, `a.jl.4242.mem`), with source
+file name: process writes it at exit, so it can change key between store write and read of other process.
 """
-function tree_files(root::String, cache::String)::Vector{String}
+const TOOL_OUTPUT = r"\A(.+\.jl)\.[0-9]+\.(?:cov|mem)\z"s
+
+"""Whether `name` matches `TOOL_OUTPUT` and has a source file beside it in `directory`."""
+function tool_output(directory::AbstractString, name::AbstractString)::Bool
+    found = match(TOOL_OUTPUT, name)
+    return !isnothing(found) && isfile(joinpath(directory, something(found.captures[1])))
+end
+
+"""
+Files under `root`, sorted. Names that start with dot stay out, with everything below them; so do directory `cache`,
+whose entries would change key they are stored under, and `tool_output` files.
+"""
+function tree_files(root::AbstractString, cache::AbstractString)::Vector{String}
     files = String[]
     # Link can name cache (macOS `/var` is `/private/var`), so directory matches it by file identity, never by path.
     # Each match stats cache again: other check can create it during walk. Empty `cache` names none.
@@ -64,7 +76,10 @@ function tree_files(root::String, cache::String)::Vector{String}
             directories,
         )
         # Symbolic link to directory arrives in `names`; `isfile` drops it.
-        kept = [joinpath(directory, name) for name in names if !startswith(name, '.')]
+        kept = [
+            joinpath(directory, name) for
+            name in names if !startswith(name, '.') && !tool_output(directory, name)
+        ]
         append!(files, filter(isfile, kept))
     end
     return sort!(files)
