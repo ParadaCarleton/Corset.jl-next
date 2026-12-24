@@ -66,6 +66,20 @@ const Built = @NamedTuple{
 const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
+Whether syntax of `call` in `code` spells type of its container. `T[x]` and `T[x for x in xs]` lower to call of Base global in
+place; `Vector{T}()` applies type parameters first. Call through other name (`getindex(Real, x)`, `RealList()`) does
+neither: no literal or type application in source stands for it.
+"""
+function spelled(call::Expr, code::Core.CodeInfo)::Bool
+    callee = call.args[1]
+    callee isa GlobalRef && return true
+    callee isa Core.SSAValue || return false
+    applied = statement_call(code.code[callee.id])
+    # Written call (`Core.apply_type(Vector, Real)`) loads its callee first.
+    return !isnothing(applied) && applied.args[1] == GlobalRef(Core, :apply_type)
+end
+
+"""
 Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
 Add dependencies of untyped constructions to `edges`. `chosen`: unit signature is narrower than method signature.
 """
@@ -85,7 +99,7 @@ function constructions!(
             (uses = use_index(code))
         own = isnothing(uses) ? Int[] : fills(code, parameters, index, uses)
         construction = contents!(edges, call, code, parameters, index, chosen, own)
-        isnothing(construction) && continue
+        (isnothing(construction) || !spelled(call, code)) && continue
         isnothing(uses) && (uses = use_index(code))
         narrowed =
             isa_variant(construction.contents, Contents.Untyped) ?
