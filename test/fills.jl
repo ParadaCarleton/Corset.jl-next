@@ -200,9 +200,8 @@ isodd(x) = Flag()
         Role.package,
     )
     bound = bound_names([file])
-    @test filter(startswith('@'), bound) == Set([
-        "@view", "@coalesce", "@views", "@inbounds", "@assert", "@r_str"
-    ])
+    @test filter(startswith('@'), bound) ==
+        Set(["@view", "@coalesce", "@views", "@inbounds", "@assert", "@r_str"])
     for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)", "@inbounds(done)")
         loop = "for x in xs\n    push!(out, $value)\nend"
         @test !isnothing(fill_text(loop))

@@ -52,7 +52,8 @@ function bound_macros(file::SyntaxFile)::Set{String}
         known = if kind == ":"
             source(file, first(parts)) in MACRO_MODULES
         else
-            kind == "importpath" && length(parts) == 2 &&
+            kind == "importpath" &&
+                length(parts) == 2 &&
                 identifier_name(first(parts)) in MACRO_MODULES
         end
         imports = kind == ":" ? Iterators.drop(parts, 1) : (entry,)
@@ -66,8 +67,8 @@ function bound_macros(file::SyntaxFile)::Set{String}
             union!(
                 found,
                 (
-                    "@" * source(file, leaf) for leaf in descendants(local_name) if
-                    kind_name(leaf) == "MacroName"
+                    "@" * source(file, leaf) for
+                    leaf in descendants(local_name) if kind_name(leaf) == "MacroName"
                 ),
             )
         end
