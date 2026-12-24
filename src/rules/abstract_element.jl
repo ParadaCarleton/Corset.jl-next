@@ -48,10 +48,11 @@ const NAME = Symbol("abstract-element")
 """Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
-"""Module of method and names bound inside it."""
+"""Module of method, names bound inside it, and its `result` annotation."""
 struct Scope
     mod::Module
     variables::Set{Symbol}
+    result::Union{Nothing,SyntaxNode}
 end
 
 """Whether leftmost name of `node` is bound inside method."""
@@ -392,6 +393,78 @@ function fill_edits(
     return moved_assignment(file, assignment, loop, "$target = $text")
 end
 
+"""Type that fix gives container of `fact`: its values, or what writes store."""
+given_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents begin
+    Contents.Untyped(type) => type
+    Contents.Filled(type) => type
+    Contents.Empty() => nothing
+    Contents.Promoting() => nothing
+    Contents.Overloaded() => nothing
+end
+
+"""
+Type that annotation `node` names with `<:` before each element type that is not settled: `Vector{<:Real}` for
+`Vector{Real}`. Add first byte of each such element type to `starts`. `nothing` when part of annotation has no known type.
+"""
+function opened_type!(
+    starts::AbstractVector{Int}, scope::Scope, file::SyntaxFile, node::SyntaxNode
+)::Union{Nothing,Type}
+    type = scoped_type(scope, file, node)
+    (isnothing(type) || kind_name(node) != "curly") && return type
+    head, parts... = children_of(node)
+    constructor = scoped_type(scope, file, head)
+    isnothing(constructor) && return nothing
+    if constructor === Union
+        members = [opened_type!(starts, scope, file, part) for part in parts]
+        return any(isnothing, members) ? nothing : Union{members...}
+    end
+    constructor <: Union{AbstractArray,AbstractDict,AbstractSet} || return type
+    variables, arguments = TypeVar[], Any[]
+    for part in parts
+        if kind_name(part) in Facts.LITERAL_LEAVES
+            push!(arguments, part.val)
+            continue
+        end
+        held = opened_type!(starts, scope, file, part)
+        isnothing(held) && return nothing
+        if !Facts.settled(held)
+            push!(starts, span(file, part).first_byte)
+            held = TypeVar(:T, held)
+            push!(variables, held)
+        end
+        push!(arguments, held)
+    end
+    return foldr(UnionAll, variables; init=constructor{arguments...})
+end
+
+"""
+Edits that let result annotation pass container that fix gives each of `facts`. None when it passes already. Else `<:` goes
+before element types of annotation. `nothing` when opened annotation would still convert container, or other value that
+method returns: its conversion must not go.
+"""
+function annotation_edits(
+    scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
+)::Union{Nothing,Vector{Edit}}
+    returned = [fact for fact in facts if !isnothing(fact.result)]
+    all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
+    annotation, starts = scope.result, Int[]
+    isnothing(annotation) && return nothing
+    opened = opened_type!(starts, scope, file, annotation)
+    isnothing(opened) && return nothing
+    all(
+        fact ->
+            given_type(fact) <: opened && all(type -> type <: opened, fact.result.returned),
+        returned,
+    ) || return nothing
+    place, text = span(file, annotation), source(file, annotation)
+    cuts = [1; sort!(starts) .- place.first_byte .+ 1; ncodeunits(text) + 1]
+    pieces = [
+        text[start:prevind(text, stop)] for
+        (start, stop) in zip(cuts, Iterators.drop(cuts, 1))
+    ]
+    return [Edit(place, join(pieces, "<:"))]
+end
+
 """
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
 unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
@@ -408,21 +481,28 @@ function construction_fix(
 )::Fix
     (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
         return manual_fix(MANUAL)
-    tier = any(fact -> fact.escapes, facts) ? Tier.breaking : Tier.safe
+    declared = first(facts).declared::DataType
     if all(filled_by_writes, facts)
-        edits = fill_edits(
-            scope, file, node, first(facts).declared::DataType, indexes[file.path]
-        )
-        return isnothing(edits) ? manual_fix(MANUAL) :
-               Fix(
-            "replace fill loop with comprehension: values give element type", edits, tier
-        )
+        text = "replace fill loop with comprehension"
+        edits = fill_edits(scope, file, node, declared, indexes[file.path])
+    elseif all(typed_by_values, facts) &&
+        !any(fact -> fact.chosen && !isempty(fact.written), facts)
+        text = "drop element type"
+        dropped = drop_edit(scope, file, node, declared)
+        edits = isnothing(dropped) ? nothing : [dropped]
+    else
+        return manual_fix(MANUAL)
     end
-    all(typed_by_values, facts) || return manual_fix(MANUAL)
-    any(fact -> fact.chosen && !isempty(fact.written), facts) && return manual_fix(MANUAL)
-    edit = drop_edit(scope, file, node, first(facts).declared::DataType)
-    isnothing(edit) && return manual_fix(MANUAL)
-    return Fix("drop element type: values give concrete one", [edit], tier)
+    opened = annotation_edits(scope, file, facts)
+    (isnothing(edits) || isnothing(opened)) && return manual_fix(MANUAL)
+    # Callers of opened annotation see narrower element type.
+    isempty(opened) || return Fix(
+        "$text and open result annotation: values give element type",
+        [edits; opened],
+        Tier.breaking,
+    )
+    tier = any(fact -> fact.escapes, facts) ? Tier.breaking : Tier.safe
+    return Fix("$text: values give element type", edits, tier)
 end
 
 """
@@ -464,7 +544,9 @@ function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode,Scope}
     for site in package.methods
         definition = site.node
         isnothing(definition) && continue
-        scope = get!(() -> Scope(site.method.module, Set{Symbol}()), scopes, definition)
+        scope = get!(scopes, definition) do
+            Scope(site.method.module, Set{Symbol}(), result_annotation(definition))
+        end
         parameter_names!(scope.variables, site.method)
     end
     return scopes

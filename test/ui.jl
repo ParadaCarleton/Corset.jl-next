@@ -388,7 +388,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}())
+    scope = rule.Scope(Base, Set{Symbol}(), nothing)
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -434,7 +434,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",

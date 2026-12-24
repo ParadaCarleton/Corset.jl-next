@@ -781,7 +781,10 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Fix, values present: drop element type when <code>Untyped</code> type is concrete, holds written parameters as subtypes, and each write stores its element type.</li>
 <li>Tier <code>safe</code> without escape; <code>breaking</code> with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.</li>
 <li>Write in unit with chosen argument types (stand-ins) keeps fix <code>manual</code>: other callers can write values that narrowed type rejects (<code>InexactError</code>).</li>
-<li><code>convert</code> of container to type that untyped type does not subtype keeps fix <code>manual</code>: result annotation <code>::Vector{Real}</code> would copy it back.</li>
+<li><code>convert</code> of container to type that new type does not subtype keeps fix <code>manual</code>: it would copy container back.</li>
+<li>Result annotation <code>::Vector{Real}</code> would convert container back too. Same fix opens it: <code>::Vector{&lt;:Real}</code>, tier <code>breaking</code>.</li>
+<li>Every value that method returns must pass opened annotation without conversion. Early return of <code>1:0</code> keeps fix <code>manual</code>.</li>
+<li>Annotation through alias (<code>::Reals</code>) spells no element type, so fix stays <code>manual</code>.</li>
 <li>Fix, empty with writes in unit (planned): comprehension when loop fits; else <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
 <li>Loop that fills empty container (<code>Filled</code>) becomes comprehension (<code>Facts.Fills</code>), whose values give element type. <code>Set</code> takes generator: <code>Set(v for …)</code>. Other callers of chosen unit can write other types, so chosen unit takes one write only.</li>
 <li>Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of <code>push-loop</code> keep it <code>manual</code>.</li>
