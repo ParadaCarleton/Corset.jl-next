@@ -109,6 +109,17 @@ module ConcreteStructs
 end
 end
 
+"""External facts that hold explicit `imports` only."""
+imports_only(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.ExternalFacts =
+    Facts.ExternalFacts(
+        Tuple{Facts.MethodSite,Facts.MethodSite}[],
+        Facts.MethodSite[],
+        Facts.InternalAccess[],
+        Facts.BareUsing[],
+        imports,
+        Facts.BlindSpot[],
+    )
+
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
 function sample_finding(
     bytes::UnitRange{Int}; precision=Precision.exact, causes=Label[], fix=nothing
@@ -988,7 +999,9 @@ end
         "partial.jl", "using .Boxes: IntBox, RealBox\n", Role.package
     )
     partial_statement = Facts.span(partial, only(Facts.forms(partial, "using")))
-    partial_import = Facts.ExplicitImport(partial_statement, [:IntBox, :RealBox], [])
+    partial_import = Facts.ExplicitImport(
+        partial_statement, [:IntBox, :RealBox], Tuple{Symbol,Span}[]
+    )
     unused = Corset.Rules.UnusedImport.unused_finding(partial, partial_import, sole)
     revived = engine.revived(
         Diagnostic(something(unused), Level.deny, "test"),
@@ -1031,7 +1044,7 @@ end
     waived_import = Facts.ExplicitImport(
         waived_statement, [:IntBox], [(:IntBox, waived_span)]
     )
-    external = Facts.ExternalFacts([], [], [], [], [waived_import], [])
+    external = imports_only([waived_import])
     facts = Facts.FactSet(
         [waived],
         String[],
@@ -1071,7 +1084,7 @@ end
         nothing,
         nothing,
         nothing,
-        Facts.ExternalFacts([], [], [], [], [macro_import], []),
+        imports_only([macro_import]),
     )
     misplaced = Diagnostic(
         only(Corset.Rules.MisplacedImport.findings(macro_facts)), Level.warn, "test"
@@ -1144,7 +1157,7 @@ end
         nothing,
         nothing,
         nothing,
-        Facts.ExternalFacts([], [], [], [], [nested_import], []),
+        imports_only([nested_import]),
     )
     @test occursin(
         "leaves `IntBox` unused",
@@ -1344,7 +1357,7 @@ end
         nothing,
         nothing,
         nothing,
-        Facts.ExternalFacts([], [], [], [], imports, []),
+        imports_only(imports),
     )
     contributors = last.(cases)
     @test engine.import_follow_ups(loading(first.(cases)), contributors, settings) ==
@@ -3917,7 +3930,7 @@ end
     file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
     caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
     wider = "AbstractVector{<:Number}"
-    sites = @NamedTuple{annotation::Facts.SyntaxNode, plain::String}[]
+    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.ArgumentEdit}}[]
     report = rule.Report(
         file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
     )
