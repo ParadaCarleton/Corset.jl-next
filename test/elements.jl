@@ -641,7 +641,9 @@ end
     early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
-    first_return, second_return = built(ElementCases.annotated_alternatives, Tuple{Int,Bool})
+    first_return, second_return = built(
+        ElementCases.annotated_alternatives, Tuple{Int,Bool}
+    )
     @test first_return.result.returned === second_return.result.returned
     @test Set(first_return.result.returned) == Set([Vector{Integer}, Vector{Real}])
     filled = only(built(ElementCases.annotated_filled, Tuple{Vector{Int}}))

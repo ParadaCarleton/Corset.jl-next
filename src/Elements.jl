@@ -167,13 +167,12 @@ function constructions!(
             written_container(construction.declared, written) : nothing
         if !isnothing(filled_type)
             # Writes give type of container, so uses need second look at that type.
-            stored = first(written)
             (; written, converted, result, escapes, overloaded) = writes!(
                 edges, code, parameters, index, uses, filled_type, own
             )
-            if !isempty(written) && all(isequal(stored), written)
-                contents = Contents.Filled(filled_type)
-            end
+            # Use that can change at that type adds `Any` to writes.
+            written_container(construction.declared, written) === filled_type &&
+                (contents = Contents.Filled(filled_type))
         end
         # Use that reaches package method at narrowed type would change behavior after fix.
         overloaded && (contents = Contents.Overloaded())
@@ -188,7 +187,8 @@ function constructions!(
                 result=if isnothing(result)
                     nothing
                 else
-                    isnothing(returned) && (returned = returned_types(code, parameters, uses))
+                    isnothing(returned) &&
+                        (returned = returned_types(code, parameters, uses))
                     ResultAnnotation(result, returned)
                 end,
                 escapes=escapes,
@@ -377,7 +377,9 @@ function use_index(code::Core.CodeInfo)::UseIndex
                 if target isa Core.SlotNumber
                     (; count, first) = assignments[target.id]
                     assignments[target.id] = (
-                        count=count + 1, first=iszero(count) ? position : first, last=position,
+                        count=count + 1,
+                        first=iszero(count) ? position : first,
+                        last=position,
                     )
                 end
             end
