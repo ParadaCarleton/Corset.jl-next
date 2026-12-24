@@ -772,7 +772,8 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Construction counts only where source spells its type: literal, typed comprehension, or type application. Call through other name (<code>getindex(Real, x)</code>, <code>RealList()</code>) gives none.</li>
 <li>Span: exact where TypedSyntax.jl maps construction to its node (typed literal, <code>undef</code> constructor).</li>
 <li>Exact too where statement spells declared type as often as code builds it. Constructions of one type then map in evaluation order.</li>
-<li>No such map: closure, comprehension body, and statement whose macro call spells same type.</li>
+<li>No such map: closure, comprehension body, and statement that overlaps macro call.</li>
+<li>Macro can emit construction that source does not show: literal beside macro call then gets no fact.</li>
 <li>No such map where counts disagree: <code>finally</code> body can lower twice.</li>
 <li>No such map for several constructions of one type when one is keyword argument, which runs before positional ones.</li>
 <li>Else line span, as for constructor of generator. It holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.</li>

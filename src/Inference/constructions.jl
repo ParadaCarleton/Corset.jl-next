@@ -8,20 +8,23 @@ const APART = (
 )
 
 """
-Add construction nodes at or below `node` outside `APART` scopes to `found`. Nodes inside macro call go to `hidden`:
-expansion can reorder, drop or copy them.
+Add construction nodes at or below `node` outside `APART` scopes to `found`, and macro calls to `macros`. Nodes inside
+macro call count for neither: expansion can reorder, drop or copy them.
 """
 function spelled_constructions!(
-    found::AbstractVector{SyntaxNode}, hidden::AbstractVector{SyntaxNode}, node::SyntaxNode
+    found::AbstractVector{SyntaxNode}, macros::AbstractVector{SyntaxNode}, node::SyntaxNode
 )::Nothing
     kind = kind_name(node)
+    if kind == "macrocall"
+        push!(macros, node)
+        return nothing
+    end
     (
         kind in ("ref", "typed_comprehension") ||
         (kind == "call" && kind_name(callee_node(node)) == "curly")
     ) && push!(found, node)
     kind in APART && return nothing
-    inner = kind == "macrocall" ? hidden : found
-    foreach(child -> spelled_constructions!(inner, hidden, child), children_of(node))
+    foreach(child -> spelled_constructions!(found, macros, child), children_of(node))
     return nothing
 end
 
@@ -133,19 +136,41 @@ function nodes_by_statement(
     return found
 end
 
+"""First bytes of sorted `statements` that overlap macro call of `macros`."""
+function macro_statements(
+    file::SyntaxFile,
+    macros::AbstractVector{SyntaxNode},
+    statements::AbstractVector{<:Integer},
+)::Set{Int}
+    found = Set{Int}()
+    for node in macros
+        (; first_byte, last_byte) = Facts.span(file, node)
+        positions =
+            max(1, searchsortedlast(statements, first_byte)):searchsortedlast(
+                statements, last_byte
+            )
+        union!(found, view(statements, positions))
+    end
+    return found
+end
+
 """
-Source nodes for constructions `built` with no exact statement span. Type name alone can make TypedSyntax.jl mapping ambiguous.
+Source nodes for constructions `built` with no exact statement span. Type name alone can make TypedSyntax.jl mapping
+ambiguous.
 Match constructions and source nodes of each declared type in evaluation order. Require equal counts.
 Statement holds nodes from its line up to line of next statement. A `finally` body can lower twice.
+
+Macro can emit construction that source does not show. Statement that overlaps macro call therefore gives no nodes.
+`unsure`: constructions of such statement that can belong to macro or to literal beside it.
 """
 function construction_nodes(
     site::MethodSite,
     built::AbstractVector{Elements.Built},
     spans::AbstractVector{Span},
     locals::AbstractSet{String},
-)::Dict{Int,SyntaxNode}
+)::@NamedTuple{nodes::Dict{Int,SyntaxNode}, unsure::Set{Int}}
     Base.require_one_based_indexing(spans)
-    found = Dict{Int,SyntaxNode}()
+    found = (nodes=Dict{Int,SyntaxNode}(), unsure=Set{Int}())
     isnothing(site.node) && return found
     groups = Dict{Int,IdDict{Type,Vector{Elements.Built}}}()
     for construction in built
@@ -160,23 +185,28 @@ function construction_nodes(
     statements = sort!(
         unique(span.first_byte for span in spans if span.precision == Precision.line)
     )
-    candidates, hidden = SyntaxNode[], SyntaxNode[]
-    spelled_constructions!(candidates, hidden, last(children_of(site.node)))
+    candidates, macros = SyntaxNode[], SyntaxNode[]
+    spelled_constructions!(candidates, macros, last(children_of(site.node)))
+    expanded = macro_statements(file, macros, statements)
     by_start = nodes_by_statement(
         file, filter(node -> !(Facts.span(file, node) in taken), candidates), statements
     )
-    hidden_by_start = nodes_by_statement(file, hidden, statements)
     for (start, types) in groups, (declared, same) in types
-        spells(node::SyntaxNode)::Bool =
-            spells_construction(mod, file, node, declared, locals)
-        any(spells, get(hidden_by_start, start, SyntaxNode[])) && continue
-        nodes = filter(spells, get(by_start, start, SyntaxNode[]))
+        nodes = filter(
+            node -> spells_construction(mod, file, node, declared, locals),
+            get(by_start, start, SyntaxNode[]),
+        )
+        if start in expanded
+            isempty(nodes) ||
+                union!(found.unsure, (construction.index for construction in same))
+            continue
+        end
         length(nodes) == length(same) || continue
         length(nodes) > 1 && any(node -> runs_early(node, site.node), nodes) && continue
         # Inner construction runs first and ends first.
         sort!(nodes; by=node -> Facts.span(file, node).last_byte)
         for (construction, node) in zip(same, nodes)
-            found[construction.index] = node
+            found.nodes[construction.index] = node
         end
     end
     return found
@@ -199,7 +229,7 @@ function element_values!(
     isempty(built) && return ElementValues[]
     any(
         construction -> typed.spans[construction.index].precision == Precision.line, built
-    ) || return placed_elements(built, typed.site, typed.spans, chosen)
+    ) || return placed_elements(built, typed.site, typed.spans, Set{Int}(), chosen)
     locals = Set(String(name) for name in typed.code.slotnames)
     union!(
         locals,
@@ -208,23 +238,23 @@ function element_values!(
             variable in Widening.type_variables(typed.site.method.sig)
         ),
     )
-    nodes = construction_nodes(typed.site, built, typed.spans, locals)
-    isempty(nodes) && return placed_elements(built, typed.site, typed.spans, chosen)
+    (; nodes, unsure) = construction_nodes(typed.site, built, typed.spans, locals)
     spans = Span[
         haskey(nodes, index) ? Facts.span(typed.site.file, nodes[index]) : span for
         (index, span) in enumerate(typed.spans)
     ]
-    return placed_elements(built, typed.site, spans, chosen)
+    return placed_elements(built, typed.site, spans, unsure, chosen)
 end
 
 """
-Keep exact construction spans and line spans on lines with one construction. Skip whole definition span. `chosen`:
-unit signature is narrower than method signature.
+Keep exact construction spans and line spans on lines with one construction. Skip whole definition span, and
+statement indexes in `unsure`. `chosen`: unit signature is narrower than method signature.
 """
 function placed_elements(
     built::AbstractVector{Elements.Built},
     site::MethodSite,
     spans::AbstractVector{Span},
+    unsure::AbstractSet{<:Integer},
     chosen::Bool,
 )::Vector{ElementValues}
     starts = site.file.starts
@@ -237,6 +267,7 @@ function placed_elements(
     end
     found = ElementValues[]
     for construction in built
+        construction.index in unsure && continue
         span = spans[construction.index]
         span.precision == Precision.exact && span == site.span && continue
         span.precision == Precision.line &&

@@ -162,7 +162,8 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Construction counts only where source spells its type: literal, typed comprehension, or type application. Call through other name (`getindex(Real, x)`, `RealList()`) gives none.
 - Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor).
 - Exact too where statement spells declared type as often as code builds it. Constructions of one type then map in evaluation order.
-- No such map: closure, comprehension body, and statement whose macro call spells same type.
+- No such map: closure, comprehension body, and statement that overlaps macro call.
+- Macro can emit construction that source does not show: literal beside macro call then gets no fact.
 - No such map where counts disagree: `finally` body can lower twice.
 - No such map for several constructions of one type when one is keyword argument, which runs before positional ones.
 - Else line span, as for constructor of generator. It holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.

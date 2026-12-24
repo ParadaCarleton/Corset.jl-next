@@ -42,3 +42,10 @@ function lowered_twice(x::Int)
     end
 end
 other_names(x::Int) = (Array{Real,1}(), Tuple{Int,Real}[], x)
+# Inference drops branch with literal: construction of other branch has no literal in source.
+const EMITS = true
+macro real_list()
+    return :(Real[1])
+end
+emitted_beside(x::Int) = EMITS ? (@real_list()) : Real[x]
+applied_beside(x::Int) = EMITS ? Core.apply_type(Vector, Real)([1]) : Real[x]

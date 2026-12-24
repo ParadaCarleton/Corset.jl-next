@@ -376,7 +376,7 @@ function placed_fixture(
     constructions::AbstractVector{Corset.Elements.Built},
     lines::AbstractVector{<:Integer};
     locals::AbstractSet{String}=Set{String}(),
-)::Dict{Int,Corset.Facts.SyntaxNode}
+)::@NamedTuple{nodes::Dict{Int,Corset.Facts.SyntaxNode}, unsure::Set{Int}}
     file = Corset.Syntax.parse_file("placement.jl", String(source), Role.package)
     definition = only(Corset.Facts.forms(file, "function"))
     site = MethodSite(
@@ -402,15 +402,21 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     escapes=false,
 )
 
-@testset "construction inside macro call hides only its own type and statement" begin
+@testset "statement that overlaps macro call places no construction" begin
     built = [empty_construction(1), empty_construction(2)]
+    # Literals inside macro call alone keep line span.
     reversed = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
-    @test isempty(placed_fixture(reversed, built, [2, 2]))
-    # Macro can drop its literal, so one construction does not tell which literal ran.
-    beside = "function anchor(x)\n    (Real[], @dropped(Real[]))\nend"
-    @test isempty(placed_fixture(beside, built[1:1], [2]))
-    apart = "function anchor(x)\n    @checked(Real[])\n    (Real[], r\"a\", @checked(x))\nend"
-    @test only(keys(placed_fixture(apart, built, [2, 3]))) == 2
+    @test placed_fixture(reversed, built, [2, 2]) == (nodes=Dict(), unsure=Set())
+    # Macro can drop its literal, or emit construction that source does not show.
+    for tuple in ("(Real[], @dropped(Real[]))", "x ? (@emitted()) : Real[]")
+        beside = "function anchor(x)\n    $tuple\nend"
+        @test placed_fixture(beside, built[1:1], [2]) == (nodes=Dict(), unsure=Set(1))
+    end
+    apart = "function anchor(x)\n    @checked(x)\n    Real[]\nend"
+    @test only(keys(placed_fixture(apart, built[2:2], [2, 3]).nodes)) == 2
+    # Literal after macro call that spans lines starts no statement of its own.
+    after = "function anchor(x)\n    tuple(@checked(begin\n        Real[]\n    end), Real[])\nend"
+    @test placed_fixture(after, built, [2, 3]) == (nodes=Dict(), unsure=Set(2))
 end
 
 @testset "construction placement respects local type shadowing" begin
@@ -424,14 +430,14 @@ end
     @test isempty(
         placed_fixture(
             source, [empty_construction(1)], [4]; locals=Set(["Real", "Different"])
-        ),
+        ).nodes,
     )
 end
 
 @testset "construction placement groups independent statements by line" begin
     lines = 2:41
     source = "function anchor(x)\n" * join(("    Real[$line]\n" for line in lines)) * "end"
-    matches = placed_fixture(source, empty_construction.(eachindex(lines)), lines)
+    matches = placed_fixture(source, empty_construction.(eachindex(lines)), lines).nodes
     @test length(matches) == length(lines)
     file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
     @test [Corset.Facts.source(file, matches[index]) for index in eachindex(lines)] == ["Real[$line]" for line in lines]
@@ -537,6 +543,9 @@ end
         @test [fact.text for fact in placed("closure_beside")] == ["Real[]"]
         @test [fact.text for fact in placed("lowered_once")] == ["Real[]", "Integer[]"]
         @test isempty(placed("lowered_twice"))
+        # Inference drops branch that holds only literal in source.
+        @test isempty(placed("emitted_beside"))
+        @test isempty(placed("applied_beside"))
         @test [fact.text for fact in placed("other_names")] == ["Array{Real,1}()", "Tuple{Int,Real}[]"]
     end
     @testset "native code cache leaves results alone" begin

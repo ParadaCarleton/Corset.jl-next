@@ -163,6 +163,7 @@ collected(xs) = collect(Real, (x for x in xs))
 const RealList = Vector{Real}
 aliased_list() = RealList()
 local_list() = (type=Vector{Real}; type())
+applied_type(x) = Core.apply_type(Vector, Real)([x])
 abstract type Item end
 struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
@@ -277,19 +278,25 @@ end
     file = Corset.Syntax.parse_file("elements.jl", repeat(" ", 38) * "\nx\n", Role.package)
     definition = Span(file.path, 1, 40, Precision.exact)
     site = MethodSite(only(methods(ElementCases.two_literals)), file, nothing, definition)
-    @test isempty(Corset.Inference.placed_elements(constructions, site, spans, false))
+    @test isempty(
+        Corset.Inference.placed_elements(constructions, site, spans, Set{Int}(), false)
+    )
     spans[first(constructions).index] = exact
-    @test only(Corset.Inference.placed_elements(constructions, site, spans, false)).span ==
-        exact
+    @test only(
+        Corset.Inference.placed_elements(constructions, site, spans, Set{Int}(), false)
+    ).span == exact
     spans[last(constructions).index] = second_line
     @test [
-        fact.span for
-        fact in Corset.Inference.placed_elements(constructions, site, spans, false)
+        fact.span for fact in
+        Corset.Inference.placed_elements(constructions, site, spans, Set{Int}(), false)
     ] == [exact, second_line]
     spans[first(constructions).index] = definition
-    @test only(Corset.Inference.placed_elements(constructions, site, spans, false)).span ==
-        second_line
-    @test only(Corset.Inference.placed_elements(constructions, site, spans, true)).chosen
+    @test only(
+        Corset.Inference.placed_elements(constructions, site, spans, Set{Int}(), false)
+    ).span == second_line
+    @test only(
+        Corset.Inference.placed_elements(constructions, site, spans, Set{Int}(), true)
+    ).chosen
 end
 
 @testset "comprehension without filter builds through loop stores" begin
@@ -408,6 +415,7 @@ end
     @test isempty(built(ElementCases.collected, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.aliased_list, Tuple{}))
     @test isempty(built(ElementCases.local_list, Tuple{}))
+    @test isempty(built(ElementCases.applied_type, Tuple{Int}))
 end
 
 @testset "unrelated calls skip operand types" begin
