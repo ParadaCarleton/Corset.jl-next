@@ -177,6 +177,7 @@ Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
 annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
+annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
 annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
 annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
     out=Real[];
@@ -662,6 +663,13 @@ end
     early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
+    # Float argument reaches range that annotation converts; unit for `Int` never sees it.
+    for (chosen, returned) in ((false, [Vector{Real}]), (true, [Any, Vector{Real}]))
+        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen))
+        @test skipped.result.returned == returned
+    end
+    @test Any ∉
+        only(built(ElementCases.annotated_early, Tuple{Int,Bool}; chosen=true)).result.returned
     first_return, second_return = built(
         ElementCases.annotated_alternatives, Tuple{Int,Bool}
     )

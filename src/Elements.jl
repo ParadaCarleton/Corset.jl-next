@@ -188,7 +188,7 @@ function constructions!(
                     nothing
                 else
                     isnothing(returned) &&
-                        (returned = returned_types(code, parameters, uses))
+                        (returned = returned_types(code, parameters, uses, chosen))
                     ResultAnnotation(result, returned)
                 end,
                 escapes=escapes,
@@ -627,11 +627,28 @@ function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber
     return returned
 end
 
-"""Types of values that `code` returns through result annotation, before conversion."""
+"""
+Whether inference reached no `return` of some value in `code`. Lowering ends code that never returns with
+`return nothing`, which returns no value.
+"""
+skips_return(code::Core.CodeInfo)::Bool = any(code.code) do statement
+    statement isa Core.Const &&
+        statement.val isa Core.ReturnNode &&
+        statement.val.val isa Core.SSAValue
+end
+
+"""
+Types of values that `code` returns through result annotation, before conversion. Unit with `chosen` argument types can
+skip return that other callers reach: `Any` stands for it.
+"""
 function returned_types(
-    code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, uses::UseIndex
+    code::Core.CodeInfo,
+    parameters::AbstractVector{CC.VarState},
+    uses::UseIndex,
+    chosen::Bool,
 )::Vector{Type}
     found = Type[]
+    chosen && skips_return(code) && push!(found, Any)
     for (position, statement) in enumerate(code.code)
         Meta.isexpr(statement, :(=)) || continue
         slot, bound = statement.args

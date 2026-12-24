@@ -50,7 +50,8 @@ end
 
 """
 Result annotation `f(x)::T` that container passes through: `type` is `T` (`Any` when inference does not know it).
-`returned` holds types of all values that unit returns through it, before conversion to `T`.
+`returned` holds types of all values that unit returns through it, before conversion to `T`. `Any` stands for return that
+unit with `chosen` argument types never reaches: other callers can.
 """
 struct ResultAnnotation
     type::Type
