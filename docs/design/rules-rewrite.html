@@ -783,10 +783,10 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Write in unit with chosen argument types (stand-ins) keeps fix <code>manual</code>: other callers can write values that narrowed type rejects (<code>InexactError</code>).</li>
 <li><code>convert</code> of container to type that new type does not subtype keeps fix <code>manual</code>: it would copy container back.</li>
 <li>Result annotation <code>::Vector{Real}</code> would convert container back too. Same fix opens it: <code>::Vector{&lt;:Real}</code>, tier <code>breaking</code>.</li>
-<li>Every value that method returns must pass opened annotation without conversion. Early return of <code>1:0</code> keeps fix <code>manual</code>.</li>
+<li>Every value that method returns must pass written and opened annotation without conversion. Early return of <code>1:0</code> or <code>[1]</code> keeps fix <code>manual</code>.</li>
 <li>Annotation through alias (<code>::Reals</code>) spells no element type, so fix stays <code>manual</code>.</li>
-<li>Fix, empty with writes in unit (planned): comprehension when loop fits; else <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
-<li>Loop that fills empty container (<code>Filled</code>) becomes comprehension (<code>Facts.Fills</code>), whose values give element type. <code>Set</code> takes generator: <code>Set(v for …)</code>. Other callers of chosen unit can write other types, so chosen unit takes one write only.</li>
+<li>Fix, empty with writes that no loop below fits (planned): <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
+<li>Loop that fills empty container (<code>Filled</code>) becomes comprehension (<code>Facts.Fills</code>), whose values give element type. <code>Set</code> takes generator: <code>Set(v for …)</code>. Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.</li>
 <li>Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of <code>push-loop</code> keep it <code>manual</code>.</li>
 <li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes, fill loop that does other work.</li>
 </ul>
