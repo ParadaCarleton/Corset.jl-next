@@ -136,6 +136,16 @@ end
 # Conversion result reaches return through type assertion only, or goes to other call.
 asserted(x::Int) = (out=Real[x]; convert(Vector{Int}, out)::Vector{Int})
 measured(x::Int) = (out=Real[x]; length(convert(Vector{Int}, out)))
+abstract type ReadMarker end
+struct ReadItem <: ReadMarker
+    tag::Int
+end
+Base.first(items::Vector{ReadItem}) = (items[1] = ReadItem(2); 0)
+function read_copy(x::ReadItem)
+    out = ReadMarker[x]
+    first(convert(Vector{ReadItem}, out))
+    return out[1].tag
+end
 function renamed(x::Int)
     out = Real[x]
     other = out
@@ -511,6 +521,9 @@ end
     measured = only(built(ElementCases.measured, Tuple{Int}))
     @test isempty(measured.written)
     @test !measured.escapes
+    read_copy = only(built(ElementCases.read_copy, Tuple{ElementCases.ReadItem}))
+    @test Any in read_copy.written
+    @test read_copy.escapes
     # Narrowing falsifies an explicit test of the original element type.
     checked = only(built(ElementCases.checked, Tuple{Int}))
     @test isempty(checked.converted)

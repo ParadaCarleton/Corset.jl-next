@@ -723,15 +723,19 @@ function only_returned!(
                     current.after <: target ||
                     push!(trace.converted, target)
             end
+            holds = operand ->
+                operand == Core.SSAValue(current.position) ||
+                Meta.isexpr(statement, :(=)) && operand == statement.args[1]
             if callee in READERS
                 holds_none(statement_type(code, user)) || return false
+                if !(callee isa Core.Builtin)
+                    base_call!(trace, call) || return false
+                    narrowed_base!(trace.edges, call, code, parameters, holds, current.after) ||
+                        return false
+                end
             elseif callee in (convert, Core.typeassert)
                 push!(pending, (position=user, after=current.after))
             elseif callee === tuple || callee isa Type
-                holds =
-                    operand ->
-                        operand == Core.SSAValue(current.position) ||
-                        Meta.isexpr(statement, :(=)) && operand == statement.args[1]
                 result =
                     isnothing(current.after) ? nothing :
                     result_after!(trace, call, user, holds, current.after)
