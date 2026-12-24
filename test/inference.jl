@@ -315,7 +315,7 @@ translate(::Val{Core.Intrinsics.add_int}) = 1
 end
 
 """Typed code of method named `name` (source name for keyword body) on signature with argument types `arguments`."""
-function typed(name::String, arguments::Type...)::TypedCode
+function typed(name::AbstractString, arguments::Type...)::TypedCode
     return only(
         code for code in TYPED if source_name(code.site.method) == name &&
             collect(Base.unwrap_unionall(code.signature).parameters[2:end]) ==
@@ -372,12 +372,12 @@ end
 
 """Place synthetic units in parsed fixture to isolate fallback from TypedSyntax.jl."""
 function placed_fixture(
-    source::String,
+    source::AbstractString,
     constructions::AbstractVector{Corset.Elements.Built},
     lines::AbstractVector{<:Integer};
     locals::AbstractSet{String}=Set{String}(),
 )::Dict{Int,Corset.Facts.SyntaxNode}
-    file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
+    file = Corset.Syntax.parse_file("placement.jl", String(source), Role.package)
     definition = only(Corset.Facts.forms(file, "function"))
     site = MethodSite(only(methods(PlacementCases.anchor)), file, definition, Corset.Facts.span(file, definition))
     spans = [Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line) for line in lines]
@@ -460,7 +460,7 @@ end
     @testset "constructions that share statement take exact spans" begin
         """Source text, known element type and writes of element facts with exact span in fixture `name`, in source order."""
         function placed(
-            name::String
+            name::AbstractString
         )::Vector{
             @NamedTuple{text::String,untyped::Union{Nothing,Type},written::Vector{Type}}
         }
@@ -491,6 +491,7 @@ end
             (text="Integer[]", untyped=nothing, written=[Int]),
         ]
         same_type = placed("same_type")
+        @test placed(SubString("same_type")) == same_type
         @test [fact.text for fact in same_type] == ["Real[x]", "Real[0.5x]"]
         @test [fact.untyped for fact in same_type] == [Vector{Int}, Vector{Float64}]
         @test [fact.text for fact in placed("argument_lines")] == [
