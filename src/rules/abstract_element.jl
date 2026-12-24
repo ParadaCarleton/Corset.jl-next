@@ -33,6 +33,7 @@ for returned one because callers see narrowed element type. A breaking fix can a
 Fix stays `manual` if opening would remove conversion from another return or inference can miss a return.
 Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
+Fill loop is exception: comprehension takes types that each caller gives.
 Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`):
 `out = Real[]; for x in xs; y = f(x); isnothing(y) && continue; push!(out, y); end` becomes
 `out = [y for x in xs for y in (f(x),) if !isnothing(y)]`. Every write must store one concrete type.
@@ -125,6 +126,10 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     return !isnothing(type) && !Facts.settled(type)
 end
 
+"""Whether each method that call with `signature` can reach in `world` belongs to Base."""
+reaches_base(signature::Type, world::UInt)::Bool =
+    all(method -> method.module === Base, matching_methods(signature, world))
+
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
 function literal_type(
     scope::Scope,
@@ -150,10 +155,7 @@ function literal_type(
     indices =
         any(item -> kind_name(item) == "...", items) ? Vararg{Any} :
         Vararg{Any,length(items)}
-    return all(
-        method -> method.module === Base,
-        matching_methods(Tuple{typeof(getindex),selector,indices}, world),
-    )
+    return reaches_base(Tuple{typeof(getindex),selector,indices}, world)
 end
 
 """Whether call head resolves to Base `similar` in method scope."""
@@ -326,18 +328,23 @@ function moved_assignment(
     start = line_start(file, place.first_byte)
     indent = file.text[start:prevind(file.text, place.first_byte)]
     notes = [
-        Fills.text_at(file, comment) * "\n" * indent for
-        comment in comments_in(file, lines)
+        Fills.text_at(file, comment) * "\n" * indent for comment in comments_in(file, lines)
     ]
     return [line_deletion(file, lines), Edit(place, join(notes) * statement)]
 end
 
 """
 Text of container that `fill` states in place of empty container `node`: comprehension for `Vector`, generator call for
-`Set`. `nothing` for other container, and for constructor with arguments (`Vector{T}(undef, n)` holds `n` elements).
+`Set`. `nothing` for other container, for constructor with arguments (`Vector{T}(undef, n)` holds `n` elements), and for
+`Set` when package method takes generator.
 """
 function filled_text(
-    scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::DataType, fill::Fills.Fill
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    declared::DataType,
+    fill::Fills.Fill,
+    world::UInt,
 )::Union{Nothing,String}
     comprehension = "[$(fill.text)]"
     kind_name(node) == "ref" && return comprehension
@@ -345,8 +352,9 @@ function filled_text(
     head = first(children_of(callee_node(node)))
     constructor = scoped_type(scope, file, head)
     constructor === Vector && return comprehension
-    return constructor === Set && declared <: Set ? "$(source(file, head))($(fill.text))" :
-           nothing
+    constructor === Set || return nothing
+    return declared <: Set && reaches_base(Tuple{Type{Set},Base.Generator}, world) ?
+           "$(source(file, head))($(fill.text))" : nothing
 end
 
 """Container type that writes in unit of `fact` give; `nothing` for other contents."""
@@ -356,13 +364,13 @@ written_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents be
 end
 
 """
-Whether a fill loop can narrow its container without adding conversions.
-Narrower inference units cannot prove dispatch for writes and reads of containers from other inputs.
+Whether fill loop can narrow its container without new conversion. Unit with chosen argument types takes one write only:
+other callers can give second write value of other type.
 """
 function filled_by_writes(fact::ElementValues)::Bool
     type = written_type(fact)
     return !isnothing(type) &&
-           !fact.chosen &&
+           !(fact.chosen && length(fact.written) > 1) &&
            all(target -> type <: target, fact.converted)
 end
 
@@ -377,16 +385,18 @@ function fill_edits(
     node::SyntaxNode,
     declared::DataType,
     index::Fills.FileIndex,
+    world::UInt,
 )::Union{Nothing,Vector{Edit}}
     found = filling(node)
     isnothing(found) && return nothing
     (; target, assignment, loop) = found
     fill = Fills.fill_of(file, loop, target, index.bound)
-    (isnothing(fill) || !fill.stepwise) && return nothing
+    isnothing(fill) && return nothing
+    fill.stepwise || return nothing
     captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
     Fills.captures_per_value(loop, captured, index.bound) && return nothing
     isnothing(Fills.hazard(file, index, target, loop, captured)) || return nothing
-    text = filled_text(scope, file, node, declared, fill)
+    text = filled_text(scope, file, node, declared, fill, world)
     isnothing(text) && return nothing
     return moved_assignment(file, assignment, loop, "$target = $text")
 end
@@ -441,14 +451,13 @@ end
 """
 Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
 Return `nothing` if an existing return needs conversion or if the opened annotation needs conversion.
-A narrower inference unit can miss returns, so it cannot justify opening a method annotation.
+Return that chosen argument types skip counts as `Any`, which needs conversion.
 """
 function annotation_edits(
     scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
 )::Union{Nothing,Vector{Edit}}
     returned = [fact for fact in facts if !isnothing(fact.result)]
     all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
-    any(fact -> fact.chosen, returned) && return nothing
     annotation, starts = scope.result, Int[]
     isnothing(annotation) && return nothing
     opened = opened_type!(starts, scope, file, annotation, true)
@@ -485,13 +494,14 @@ function construction_fix(
     node::SyntaxNode,
     facts::AbstractVector{ElementValues},
     indexes::AbstractDict{String,Fills.FileIndex},
+    world::UInt,
 )::Fix
     (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
         return manual_fix(MANUAL)
     declared = first(facts).declared::DataType
     if all(filled_by_writes, facts)
         text = "replace fill loop with comprehension"
-        edits = fill_edits(scope, file, node, declared, indexes[file.path])
+        edits = fill_edits(scope, file, node, declared, indexes[file.path], world)
     elseif all(typed_by_values, facts) &&
         !any(fact -> fact.chosen && !isempty(fact.written), facts)
         text = "drop element type"
@@ -501,7 +511,8 @@ function construction_fix(
         return manual_fix(MANUAL)
     end
     opened = annotation_edits(scope, file, facts)
-    (isnothing(edits) || isnothing(opened)) && return manual_fix(MANUAL)
+    isnothing(edits) && return manual_fix(MANUAL)
+    isnothing(opened) && return manual_fix(MANUAL)
     # Callers of opened annotation see narrower element type.
     isempty(opened) || return Fix(
         "$text and open result annotation: values give element type",
@@ -656,7 +667,7 @@ function findings(facts::FactSet)::Vector{Finding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, matched, indexes)
+        fix = construction_fix(scope, file, node, matched, indexes, package.world)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

@@ -447,10 +447,13 @@ end
     root_type = only(Corset.Facts.children_of(annotation_file.tree))
     starts = UInt16[]
     scope = rule.Scope(Base, Set{Symbol}(), root_type)
-    @test rule.opened_type!(starts, scope, annotation_file, root_type, true) == Vector{<:Real}
+    @test rule.opened_type!(starts, scope, annotation_file, root_type, true) ==
+        Vector{<:Real}
     @test starts == [8]
     @test isempty(opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}; chosen=true))
-    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; chosen=true))
+    @test opened("Vector{Real}", lists, Vector{Int}; chosen=true) == ["Vector{<:Real}"]
+    # Return that chosen argument types skip.
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Any, chosen=true))
     # Local type parameter, unknown name, and other value that needs conversion keep annotation.
     @test isnothing(opened("Vector{T}", lists, Vector{Int}))
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
@@ -458,16 +461,36 @@ end
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
 end
 
-@testset "abstract-element requires complete inference for a fill rewrite" begin
+@testset "abstract-element takes one write in unit with chosen argument types" begin
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, Span) = Corset.Facts
     span = Span("element-fill.jl", 1, 1, Precision.exact)
-    for chosen in (false, true)
+    for (written, chosen, fills) in (
+        (Type[Int], false, true),
+        (Type[Int], true, true),
+        (Type[Int, Int], false, true),
+        (Type[Int, Int], true, false),
+    )
         fact = ElementValues(
-            span, Vector{Real}, Contents.Filled(Vector{Int}), Type[Int], Type[], nothing, false, chosen
+            span,
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            written,
+            Type[],
+            nothing,
+            false,
+            chosen,
         )
-        @test rule.filled_by_writes(fact) == !chosen
+        @test rule.filled_by_writes(fact) == fills
     end
+end
+
+@testset "abstract-element trusts Base methods only" begin
+    rule = Corset.Rules.AbstractElement
+    world = Base.get_world_counter()
+    (; Sample) = ElementFixCases
+    @test rule.reaches_base(Tuple{Type{Set},Base.Generator}, world)
+    @test !rule.reaches_base(Tuple{typeof(eltype),Type{Vector{Sample}}}, world)
 end
 
 @testset "abstract-element distinguishes fill types from literal types" begin
@@ -479,7 +502,9 @@ end
         (Contents.Untyped(Vector{Int}), Vector{Int}, nothing),
         (Contents.Promoting(), nothing, nothing),
     )
-        fact = ElementValues(span, Vector{Real}, contents, Type[], Type[], nothing, false, false)
+        fact = ElementValues(
+            span, Vector{Real}, contents, Type[], Type[], nothing, false, false
+        )
         @test rule.given_type(fact) === given
         @test rule.written_type(fact) === written
     end
@@ -494,7 +519,8 @@ end
     )
     assignment, loop = Corset.Facts.children_of(file.tree)
     edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
-    @test last(edits).replacement == "#= stored type =#\n# fill below\nout = [x for x in xs]"
+    @test last(edits).replacement ==
+        "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
