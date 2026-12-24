@@ -477,6 +477,15 @@ function optional_collection_findings(source::AbstractString)::Vector{Corset.Fac
     end
 end
 
+@testset "optional-collection reads result annotations through Facts" begin
+    found = optional_collection_findings("""
+        function lookup(key::T)::Union{Nothing, Vector{Int}} where {T}
+            return nothing
+        end
+        """)
+    @test occursin("Union{Nothing, Vector{Int}}", only(found).message)
+end
+
 @testset "optional-collection flattens union members" begin
     found = optional_collection_findings("""
         const Payload = Union{Vector{Int}, Set{Int}}
