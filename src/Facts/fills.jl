@@ -5,7 +5,7 @@ hazards that keep fix manual.
 module Fills
 
 using ..Facts
-using ..Facts: CONDITION, negated, operand, terms
+using ..Facts: negated, operand, terms
 using Moshi.Data: @data, isa_variant
 
 """Kinds whose nodes leave loop early."""
@@ -236,7 +236,9 @@ const BITS = (
 )
 
 """Annotation of parameter `name` in signature `parts` of method; `nothing` when none binds `name` with type."""
-function parameter_annotation(parts::NamedTuple, name::AbstractString)::Union{Nothing,SyntaxNode}
+function parameter_annotation(
+    parts::NamedTuple, name::AbstractString
+)::Union{Nothing,SyntaxNode}
     for argument in parts.arguments,
         parameter in
         (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
@@ -438,7 +440,10 @@ end
 
 """Add steps of `for` statement `loop` to `steps`, as `fill_steps!` does for its body."""
 function loop_steps!(
-    steps::AbstractVector{Step.Type}, file::SyntaxFile, loop::SyntaxNode, target::AbstractString
+    steps::AbstractVector{Step.Type},
+    file::SyntaxFile,
+    loop::SyntaxNode,
+    target::AbstractString,
 )::Union{Nothing,Pushed}
     iteration, body = children_of(loop)
     push!(steps, Step.Loop(extent(file, loop, iteration), collect(children_of(iteration))))
@@ -459,9 +464,35 @@ bound_by(step::Step.Type)::Set{String} = @match step begin
     Step.Guard(; tests) => Set{String}()
 end
 
-"""Whether code in `nodes` can leave loop through explicit control flow or macro expansion."""
-jumps(nodes::AbstractVector{SyntaxNode})::Bool = any(
-    node -> kind_name(node) in (EXITS..., "macrocall"),
+"""
+Macros of Base and standard library that give value and leave code around them alone. String macros go by name before
+quote (`r"a"`).
+"""
+const VALUE_MACROS = (
+    "@view",
+    "@views",
+    "@inbounds",
+    "@sprintf",
+    "@something",
+    "@coalesce",
+    "@NamedTuple",
+    "r",
+    "b",
+    "s",
+    "v",
+    "raw",
+    "lazy",
+    "big",
+)
+
+"""
+Whether code in `nodes` can leave loop: `return`, `break`, `continue`, or macro outside `VALUE_MACROS`, whose expansion
+can hold one.
+"""
+jumps(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::Bool = any(
+    node ->
+        kind_name(node) in EXITS ||
+        (kind_name(node) == "macrocall" && !(macro_name(file, node) in VALUE_MACROS)),
     (inner for node in nodes for inner in descendants(node)),
 )
 
@@ -521,7 +552,8 @@ function binding_clauses(
     for binding in bindings
         names = bound_by(binding)
         # Destructuring can run iteration or property access before next assignment evaluates.
-        alone = kind_name(binding.target) == "tuple" ||
+        alone =
+            kind_name(binding.target) == "tuple" ||
             any(name -> get(tested, name, 0) >= position, names)
         if alone ||
             isempty(open) ||
@@ -666,12 +698,14 @@ Fill that `for` statement `loop` of `file` states, when it only builds values fo
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
 """
-function fill_of(file::SyntaxFile, loop::SyntaxNode, target::AbstractString)::Union{Nothing,Fill}
+function fill_of(
+    file::SyntaxFile, loop::SyntaxNode, target::AbstractString
+)::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target)
     isnothing(pushed) && return nothing
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
-    (jumps(nodes) || target in names_in(nodes)) && return nothing
+    (jumps(file, nodes) || target in names_in(nodes)) && return nothing
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps
@@ -698,7 +732,8 @@ function fill_of(file::SyntaxFile, loop::SyntaxNode, target::AbstractString)::Un
     # Moving assignment to a later generator can rebind a name instead of updating its captured local.
     if !isempty(assigned)
         deferred = SyntaxNode[
-            inner for node in nodes for inner in descendants(node) if kind_name(inner) in DEFERRED
+            inner for node in nodes for
+            inner in descendants(node) if kind_name(inner) in DEFERRED
         ]
         isdisjoint(assigned, names_in(deferred)) || return nothing
     end

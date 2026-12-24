@@ -142,8 +142,9 @@ function stable_annotation(
     definition = ancestors(loop)[method]
     parts = signature(definition)
     annotation = isnothing(parts) ? nothing : Fills.parameter_annotation(parts, name)
-    return !isnothing(annotation) && Fills.binding_count(file, positions, definition, name) == 1 ?
-           annotation : nothing
+    return !isnothing(annotation) &&
+           Fills.binding_count(file, positions, definition, name) == 1 ? annotation :
+           nothing
 end
 
 """Whether `annotation` names `BITS` type without parameters (`trusted_name`): `MutableInteger{Int}` is not."""
@@ -253,7 +254,8 @@ function push_finding(
     identifier_name(target) in
     Fills.names_in(isnothing(condition) ? [value, spec] : [value, spec, condition]) &&
         return nothing
-    Fills.jumps(isnothing(condition) ? [value, spec] : [value, spec, condition]) && return nothing
+    Fills.jumps(file, isnothing(condition) ? [value, spec] : [value, spec, condition]) &&
+        return nothing
     filter_text = isnothing(condition) ? "" : " if $(operand(file, condition, CONDITION))"
     text = "$element[$(operand(file, value, :(=>))) for $(source(file, spec))$filter_text]"
     loop_names = Fills.names_in([children_of(spec)[1]])
@@ -298,7 +300,10 @@ function findings(facts::FactSet)::Vector{Finding}
     found, bound = Finding[], Fills.bound_names(facts.files)
     for file in facts.files
         index = Fills.FileIndex(
-            Fills.binding_positions(file), Fills.deferred_names(file), Fills.declared_globals(file), bound
+            Fills.binding_positions(file),
+            Fills.deferred_names(file),
+            Fills.declared_globals(file),
+            bound,
         )
         for block in [file.tree; forms(file, "block")],
             (assignment, loop) in zip(children_of(block), children_of(block)[2:end])

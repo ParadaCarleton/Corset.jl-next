@@ -19,6 +19,8 @@ const FITTING = [
     "for x in xs\n    a = half(x)\n    b = x + 2\n    isnothing(a) && continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for a in (half(x),) for b in (x + 2,) if !isnothing(a)",
     # Second binding reads first one: each takes its own clause.
     "for x in xs\n    a = x + 1\n    b = 2a\n    x > 1 || continue\n    push!(out, b)\nend" => "b for x in xs for a in (x + 1,) for b in (2a,) if x > 1",
+    # Known macros give value only: literal `r"a"` is macro call too.
+    "for x in xs\n    occursin(r\"[1-3]\", string(x)) && continue\n    push!(out, @view(xs[1:1]))\nend" => "@view(xs[1:1]) for x in xs if !occursin(r\"[1-3]\", string(x))",
     "for x in xs\n    x = x + 1\n    x > 2 || continue\n    push!(out, x)\nend" => "x for x in xs for x in (x + 1,) if x > 2",
 ]
 
