@@ -41,6 +41,7 @@ Loop with other work or several writes, literal of mixed value types, constructo
 """
 module AbstractElement
 
+using ConcreteStructs: @concrete
 using ...Facts
 
 const Fills = Facts.Fills
@@ -51,20 +52,22 @@ const NAME = Symbol("abstract-element")
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
 """Module of method, names bound inside it, and its `result` annotation."""
-struct Scope
+@concrete struct Scope
     mod::Module
-    variables::Set{Symbol}
+    variables <: AbstractSet{Symbol}
     result::Union{Nothing,SyntaxNode}
 end
 
 """Whether leftmost name of `node` is bound inside method."""
-function locally_bound(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
+function locally_bound(scope::Scope, file::SyntaxFile, node::JS.AbstractSyntaxNode)::Bool
     kind_name(node) in ("Identifier", ".") || return false
     return Symbol(first(split(source(file, node), '.'; limit=2))) in scope.variables
 end
 
 """Type of name `node` when method has no local binding of its leftmost name."""
-scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Type} =
+scoped_type(
+    scope::Scope, file::SyntaxFile, node::JS.AbstractSyntaxNode
+)::Union{Nothing,Type} =
     locally_bound(scope, file, node) ? nothing : resolve_type(scope.mod, file, node)
 
 """Add type parameter names of `method` to `names`."""
@@ -88,7 +91,7 @@ end
 
 """Union of resolved member types, or `nothing` when any member is unresolved."""
 function resolved_union(
-    scope::Scope, file::SyntaxFile, members::AbstractVector{SyntaxNode}
+    scope::Scope, file::SyntaxFile, members::AbstractVector{<:JS.AbstractSyntaxNode}
 )::Union{Nothing,Type}
     types = Type[]
     for member in members
@@ -135,7 +138,7 @@ function literal_type(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
-    items::AbstractVector{SyntaxNode},
+    items::AbstractVector{<:JS.AbstractSyntaxNode},
     world::UInt,
 )::Bool
     head = kind_name(node) == "curly" ? children_of(node)[1] : node
@@ -206,7 +209,7 @@ end
 const MANUAL = "name concrete element type, or type parameter of method; write `Any` where elements share no type"
 
 """Finding for element type `node` of construction in `file`, with `fix` of construction."""
-function element_finding(file::SyntaxFile, node::SyntaxNode, fix::Fix)::Finding
+function element_finding(file::SyntaxFile, node::JS.AbstractSyntaxNode, fix::Fix)::Finding
     text = source(file, node)
     return finding(
         NAME,
@@ -454,7 +457,7 @@ Return `nothing` if an existing return needs conversion or if the opened annotat
 Return that chosen argument types skip counts as `Any`, which needs conversion.
 """
 function annotation_edits(
-    scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
+    scope::Scope, file::SyntaxFile, facts::AbstractVector{<:ElementValues}
 )::Union{Nothing,Vector{Edit}}
     returned = [fact for fact in facts if !isnothing(fact.result)]
     all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
@@ -492,7 +495,7 @@ function construction_fix(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
-    facts::AbstractVector{ElementValues},
+    facts::AbstractVector{<:ElementValues},
     indexes::AbstractDict{String,Fills.FileIndex},
     world::UInt,
 )::Fix
@@ -532,7 +535,7 @@ function construction_facts(
     exact::Span,
     line::Span,
     head::Union{Nothing,Core.TypeName},
-    by_span::AbstractDict{Span,<:AbstractVector{ElementValues}},
+    by_span::AbstractDict{Span,<:AbstractVector{<:ElementValues}},
     alone::Bool,
 )::AbstractVector{ElementValues}
     on_line = get(by_span, line, ElementValues[])
@@ -572,7 +575,7 @@ end
 
 """Innermost loaded method definition around `node` and its child on path to `node`."""
 function enclosing_definition(
-    scopes::IdDict{SyntaxNode,Scope}, node::SyntaxNode
+    scopes::AbstractDict{<:JS.AbstractSyntaxNode,<:Scope}, node::JS.AbstractSyntaxNode
 )::Union{Nothing,@NamedTuple{definition::SyntaxNode,child::SyntaxNode}}
     child, around = node, parent_of(node)
     while !isnothing(around)
@@ -584,7 +587,7 @@ end
 
 """Add names of local bindings to method scopes."""
 function bind_locals!(
-    scopes::IdDict{SyntaxNode,Scope}, files::AbstractVector{SyntaxFile}
+    scopes::IdDict{SyntaxNode,<:Scope}, files::AbstractVector{<:SyntaxFile}
 )::Nothing
     for file in files, binding in file.bindings
         binding.kind == BindingKind.field && continue
@@ -597,16 +600,33 @@ function bind_locals!(
 end
 
 """Construction node in method body, its source line, scope, and unsettled element type nodes."""
-const Construction = @NamedTuple{
+const Construction = NamedTuple{
+    (:file, :node, :line, :scope, :elements),
+    <:Tuple{
+        SyntaxFile,JS.TreeNode{JS.SyntaxData},Span,Scope,Array{JS.TreeNode{JS.SyntaxData},1}
+    },
+}
+
+(::Type{Construction})(arguments::Any...; keywords...)::Construction = (@NamedTuple{
     file::SyntaxFile,
-    node::SyntaxNode,
+    node::JS.TreeNode{JS.SyntaxData},
     line::Span,
     scope::Scope,
-    elements::Vector{SyntaxNode},
+    elements::Array{JS.TreeNode{JS.SyntaxData},1},
+})(
+    arguments...; keywords...
+)
+
+"""Wide form of `Construction` for argument annotations."""
+const AbstractConstruction = NamedTuple{
+    (:file, :node, :line, :scope, :elements),
+    <:Tuple{
+        SyntaxFile,JS.AbstractSyntaxNode,Span,Scope,AbstractVector{<:JS.AbstractSyntaxNode}
+    },
 }
 
 """Count vague constructions at each source line once."""
-function line_counts(constructions::AbstractVector{Construction})::Dict{Span,Int}
+function line_counts(constructions::AbstractVector{<:AbstractConstruction})::Dict{Span,Int}
     counts = Dict{Span,Int}()
     for construction in constructions
         line = construction.line
