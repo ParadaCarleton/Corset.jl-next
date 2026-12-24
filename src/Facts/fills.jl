@@ -5,7 +5,7 @@ hazards that keep fix manual.
 module Fills
 
 using ..Facts
-using ..Facts: operand, terms
+using ..Facts: CONDITION, negated, operand, terms
 using Moshi.Data: @data, isa_variant
 
 """Kinds whose nodes leave loop early."""
@@ -335,12 +335,14 @@ extent(file::SyntaxFile, head::SyntaxNode, tail::SyntaxNode=head)::UnitRange{Int
 all_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String =
     join((operand(file, node, :&&) for node in nodes), " && ")
 
-"""Invert `condition` while keeping its Boolean check and operator calls."""
-inverted(condition::AbstractString)::String = "($condition ? false : true)"
-
-"""Condition text that holds when none of `nodes` holds."""
-none_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String =
-    inverted(join((operand(file, node, :||) for node in nodes), " || "))
+"""Condition text that holds when none of `nodes` holds, as operand of `&&`: `a || b` gives `!a && !b`."""
+none_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String = join(
+    (
+        negated(file, term, :&&) for node in nodes for
+        term in (kind_name(node) == "||" ? terms(node) : [node])
+    ),
+    " && ",
+)
 
 """Whether `node` is `continue`, alone or as only statement of block."""
 continues(node::SyntaxNode)::Bool =
@@ -377,7 +379,7 @@ function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step
         single ? operand(file, only(tests), :&&) :
         "(" * join((operand(file, test, :||) for test in tests), " || ") * ")"
     else
-        inverted(all_hold(file, tests))
+        single ? none_hold(file, tests) : "!(" * all_hold(file, tests) * ")"
     end
     return Step.Guard(whole, condition, tests)
 end

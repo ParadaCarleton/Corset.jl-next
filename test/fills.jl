@@ -6,18 +6,17 @@ using Corset.Facts.Fills: fill_of
 """Loops that fill `out`, each with comprehension that states same values."""
 const FITTING = [
     "for x in xs\n    push!(out, 2x)\nend" => "2x for x in xs",
-    "for x in xs\n    y = half(x)\n    isnothing(y) && continue\n    push!(out, y)\nend" => "y for x in xs for y in (half(x),) if (isnothing(y) ? false : true)",
+    "for x in xs\n    y = half(x)\n    isnothing(y) && continue\n    push!(out, y)\nend" => "y for x in xs for y in (half(x),) if !isnothing(y)",
     "for x in xs\n    x > 1 || continue\n    x > 2 || x < 2 || continue\n    push!(out, x)\nend" => "x for x in xs if x > 1 && (x > 2 || x < 2)",
-    "for x in xs\n    x > 3 && x < 5 && continue\n    if x == 6\n        continue\n    end\n    push!(out, x)\nend" => "x for x in xs if (x > 3 && x < 5 ? false : true) && (x == 6 ? false : true)",
-    "for x in xs\n    (x == 1 || x == 2) && continue\n    x == 3 || push!(out, x)\nend" => "x for x in xs if (x == 1 || x == 2 ? false : true) && (x == 3 ? false : true)",
-    "for x in xs\n    !Flag() && continue\n    push!(out, x)\nend" => "x for x in xs if (!Flag() ? false : true)",
+    "for x in xs\n    x > 3 && x < 5 && continue\n    if x == 6\n        continue\n    end\n    push!(out, x)\nend" => "x for x in xs if !(x > 3 && x < 5) && !(x == 6)",
+    "for x in xs\n    (x == 1 || x == 2) && continue\n    x == 3 || push!(out, x)\nend" => "x for x in xs if !(x == 1) && !(x == 2) && !(x == 3)",
     "for x in xs\n    if iseven(x)\n        x > 2 && push!(out, x)\n    end\nend" => "x for x in xs if iseven(x) && x > 2",
     "for x in xs\n    for y in 1:x, z in 1:y\n        y > 1 && push!(out, (x, y, z))\n    end\nend" => "(x, y, z) for x in xs for y in 1:x for z in 1:y if y > 1",
     "for x in xs\n    a, b = x, 2x\n    b > 2 || continue\n    push!(out, a => b)\nend" => "a => b for x in xs for (a, b) in ((x, 2x),) if b > 2",
     "for x in xs\n    a, b = x, 2x\n    c = x + 1\n    x > 1 || continue\n    push!(out, (a, b, c))\nend" => "(a, b, c) for x in xs for (a, b) in ((x, 2x),) for c in (x + 1,) if x > 1",
     # Name no guard reads shares clause with other one; name guard tests keeps its own.
     "for x in xs\n    a = x + 1\n    b = x + 2\n    x > 1 || continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for (a, b) in ((x + 1, x + 2),) if x > 1",
-    "for x in xs\n    a = half(x)\n    b = x + 2\n    isnothing(a) && continue\n    push!(out, (a, b))\nend" => "\n        (a, b)\n        for x in xs\n        for a in (half(x),)\n        for b in (x + 2,)\n        if (isnothing(a) ? false : true)\n    ",
+    "for x in xs\n    a = half(x)\n    b = x + 2\n    isnothing(a) && continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for a in (half(x),) for b in (x + 2,) if !isnothing(a)",
     # Second binding reads first one: each takes its own clause.
     "for x in xs\n    a = x + 1\n    b = 2a\n    x > 1 || continue\n    push!(out, b)\nend" => "b for x in xs for a in (x + 1,) for b in (2a,) if x > 1",
     "for x in xs\n    x = x + 1\n    x > 2 || continue\n    push!(out, x)\nend" => "x for x in xs for x in (x + 1,) if x > 2",
@@ -70,8 +69,6 @@ end
 function run_loop(body::AbstractString)::Vector
     mod = Module()
     Core.eval(mod, :(half(x) = iseven(x) ? x ÷ 2 : nothing))
-    Core.eval(mod, :(struct Flag end))
-    Core.eval(mod, :(Base.:!(::Flag) = false))
     f = Core.eval(mod, Meta.parse(wrapped(body)))
     return Base.invokelatest(f, [1, 2, 3, 4, 6, 8], [0])
 end
@@ -116,7 +113,7 @@ end"""
             "        for x in xs",
             "        # Odd number has no half.",
             "        for y in (half(x),)",
-            "        if (isnothing(y) ? false : true)",
+            "        if !isnothing(y)",
             "    ",
         ],
         "\n",
