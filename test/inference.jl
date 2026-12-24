@@ -373,6 +373,14 @@ end
     @test Corset.Inference.spells_construction(PlacementCases, file, node, Vector{PlacementCases.Marker})
 end
 
+@testset "construction placement checks literal parameters" begin
+    file = Corset.Syntax.parse_file("placement.jl", "Array{Real,1}(); Val{Unbound}()[]", Role.package)
+    array, unknown = Corset.Facts.forms(file, "curly")
+    @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real})
+    @test !Corset.Inference.spells_type(PlacementCases, file, array, Matrix{Real})
+    @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing})
+end
+
 @testset "inference stage" begin
     @testset "call-reached element facts exclude other callers" begin
         unit = typed("partial_elements", Float64)

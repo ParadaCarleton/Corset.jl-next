@@ -24,6 +24,8 @@ end
 function spells_type(
     mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(type::Any)
 )::Bool
+    kind_name(node) in Facts.LITERAL_LEAVES && return node.val === type
+    isnothing(type) && return false
     kind_name(node) == "curly" || return resolve_type(mod, file, node) === type
     name, parameters... = children_of(node)
     head = resolve_type(mod, file, name)
