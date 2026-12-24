@@ -638,6 +638,7 @@ function part_comments(
     append!(owners, ((bytes=step.extent, part=0) for step in rest))
     push!(owners, (bytes=pushed, part=0))
     kept, found = [extent(file, node) for node in nodes], Dict{Int,Vector{String}}()
+    append!(kept, (step.extent for step in rest))
     for comment in comments_in(file, extent(file, loop))
         start = first(comment)
         any(bytes -> start in bytes, kept) && continue

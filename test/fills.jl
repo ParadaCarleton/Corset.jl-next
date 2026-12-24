@@ -146,3 +146,11 @@ end
     @test fill_of(file, last(forms(file, "for")), "out").text ==
         "y for x in xs for y in (3x,) if y > 3"
 end
+
+@testset "comment inside retained binding appears once" begin
+    loop = "for x in xs\n    y = #= keep with assignment =# x\n    push!(out, y)\nend"
+    fill = fill_text(loop)
+    @test count("#= keep with assignment =#", fill.text) == 1
+    @test occursin("y = #= keep with assignment =# x", fill.text)
+    @test run_loop("out = [$(fill.text)]") == run_loop(loop)
+end
