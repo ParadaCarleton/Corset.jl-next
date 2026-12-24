@@ -229,6 +229,11 @@ function emptied(x::Int)
     last = pop!(out)
     return last
 end
+function emptied_at(x::Int)
+    out = Real[x]
+    last = popat!(out, 1)
+    return last
+end
 # Container inside tuple or struct that only returns.
 struct Report{V<:AbstractVector{<:Real}}
     items::V
@@ -434,6 +439,22 @@ end
     @test incomplete.written == [Any]
 end
 
+@testset "target type reads constant and abstract type arguments" begin
+    code = first(
+        only(code_typed(ElementCases.unknown_target, Tuple{Int,Type}; optimize=false))
+    )
+    parameters = Core.Compiler.VarState[]
+    for (argument, type) in (
+        (GlobalRef(Core, :Int), Int),
+        (QuoteNode(AbstractVector{<:Real}), AbstractVector{<:Real}),
+        (QuoteNode(:name), nothing),
+        # `type::Type` argument names no one type.
+        (Core.SlotNumber(3), nothing),
+    )
+        @test Corset.Elements.target_type(argument, code, parameters) == type
+    end
+end
+
 @testset "use index tracks local reads and assignments separately" begin
     code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize=false)))
     slot = something(findfirst(isequal(:out), code.slotnames))
@@ -578,7 +599,7 @@ end
     aliased = only(built(ElementCases.written_through_push_result, Tuple{Int}))
     @test aliased.written == [Int, Float64]
     @test !aliased.escapes
-    for f in (ElementCases.reordered, ElementCases.emptied)
+    for f in (ElementCases.reordered, ElementCases.emptied, ElementCases.emptied_at)
         found = only(built(f, Tuple{Int}))
         @test isa_variant(found.contents, Contents.Untyped)
         @test isempty(found.written)
