@@ -221,6 +221,9 @@ end
 struct RealReport
     items::Vector{Real}
 end
+struct NumberReport <: Number
+    items::AbstractVector
+end
 paired(x::Int) = (Real[x], x)
 reported(x::Int) = Report(Real[x])
 nested_report(x::Int) = (Report(Real[x]), x)
@@ -236,6 +239,12 @@ function kept_report(x::Int)
     report = Report(Real[x])
     push!(report.items, 0.5)
     return report
+end
+function kept_number_report(x::Int)
+    out = Real[x]
+    report = NumberReport(out)
+    push!(report.items, 0.5)
+    return length(out)
 end
 # Named functions without `!` keep their arguments; closure given whole container does not prove that.
 total(items) = sum(items)
@@ -578,6 +587,7 @@ end
     # Read of tuple gives container back; field of struct in variable takes later writes.
     @test Any in first(built(ElementCases.unpacked, Tuple{Int})).written
     @test Any in only(built(ElementCases.kept_report, Tuple{Int})).written
+    @test Any in only(built(ElementCases.kept_number_report, Tuple{Int})).written
 end
 
 @testset "named function without bang keeps its arguments" begin

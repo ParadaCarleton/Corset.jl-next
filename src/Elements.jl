@@ -507,9 +507,12 @@ function keeps_arguments(
     return !any(can_write, types)
 end
 
-"""Whether value of `type` cannot hold container: number, text, symbol or `nothing`."""
-holds_none(@nospecialize(type::Any))::Bool =
-    type <: Union{Nothing,Number,AbstractString,AbstractChar,Symbol}
+"""Whether `type` cannot hold container: bits value, immutable string or symbol."""
+function holds_none(@nospecialize(type::Type))::Bool
+    isbitstype(type) && return true
+    type <: Union{String,Symbol} && return true
+    return type isa Union && all(holds_none, Base.uniontypes(type))
+end
 
 """
 Statement where lowering temporary `slot` takes declared conversion of its own value:
@@ -796,7 +799,8 @@ function handed!(trace::Trace, call::Expr, position::Integer)::Nothing
     after =
         isnothing(narrowed) ? nothing :
         result_after!(trace, call, position, operand -> tracked(trace, operand), narrowed)
-    holds_none(statement_type(trace.code, position)) ||
+    (holds_none(statement_type(trace.code, position)) &&
+        (isnothing(after) || holds_none(after))) ||
         only_returned!(trace, position, after) ||
         lose!(trace)
     return nothing
