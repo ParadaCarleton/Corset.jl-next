@@ -4232,9 +4232,7 @@ end
     fixed = Corset.Fixes.apply_edits(
         text, Corset.Fixes.applicable_edits(found, Tier.breaking)
     )
-    @test occursin(
-        "struct Mixed{R <: Real, C}\n    rate::R\n    callback::C\nend", fixed
-    )
+    @test occursin("struct Mixed{R <: Real, C}\n    rate::R\n    callback::C\nend", fixed)
 end
 
 module WorldCases
