@@ -153,22 +153,39 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 
 - Fact (`Elements` scan, `inference` stage): each construction with written element type that is not settled. Records values it holds when built (`Contents`), types later writes of unit store, and escape.
 - Constructions: typed literal (`getindex(T, …)`), typed comprehension (`collect(T, generator)`), constructor of array, set or dict type with written parameters (`Dict{K, V}(pairs)`, `Vector{T}()`, `Vector{T}(undef, n)`).
-- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
-- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
+- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Filled`: no values when built, and each write of unit stores one concrete type, so container of that type fits. Scan then reads uses again at that type. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
+- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container. It records result annotation apart, with types of all values that unit returns through it. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
 - Fact marks unit whose signature is narrower than method signature (`chosen`): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as `Promoting`: `f(1, 2.0)` would promote `Real[x, y]` once type goes.
 - Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
-- Escape: return, array-valued read (`out[:]`), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
+- Scan follows container through variable bound once, result of writer (`push!`) and result of call that moves elements (`sort!`, `filter!`).
+- Call keeps its arguments unwritten when its name says so (`bang-convention`): `tuple`, constructor, named function without `!`. Container escapes there: callee can store it.
+- Function argument takes that proof away when it is closure or has `!` name: `out |> f`, `foldl(push!, xs; init=out)`. Callee that gives it elements only (`map`, `sum`) keeps proof.
+- Result of such call can hold container (`(out, n)`, `Report(out)`). It must only reach `return`; else later write can reach container unseen.
+- Such call must reach same methods with narrowed container, and must return. Callee for `Vector{Real}` alone would throw after fix: `Overloaded`.
+- Escape: return, array-valued read (`out[:]`), call that keeps its arguments, or unknown use. Unknown use (other call, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
-- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
+- Construction counts only where source spells its type: literal, typed comprehension, or type application. Call through other name (`getindex(Real, x)`, `RealList()`) gives none.
+- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor).
+- Exact too where statement spells declared type as often as code builds it. Constructions of one type then map in evaluation order.
+- No such map: closure, comprehension body, and statement that overlaps macro call.
+- Macro can emit construction that source does not show: literal beside macro call then gets no fact.
+- No such map where counts disagree: `finally` body can lower twice.
+- No such map for several constructions of one type when one is keyword argument, which runs before positional ones.
+- Else line span, as for constructor of generator. It holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
 - Rule keeps `package` stage; `fix_stage = inference`.
 - Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
 - Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
 - Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
-- `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
+- `convert` of container to type that new type does not subtype keeps fix `manual`: it would copy container back.
+- Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.
+- Every value that method returns must pass opened annotation without conversion. Early return of `1:0` keeps fix `manual`.
+- Annotation through alias (`::Reals`) spells no element type, so fix stays `manual`.
 - Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
-- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
+- Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Other callers of chosen unit can write other types, so chosen unit takes one write only.
+- Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
+- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes, fill loop that does other work.
 
 ### Index proof (`one-based-range`)
 

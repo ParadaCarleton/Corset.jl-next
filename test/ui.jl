@@ -440,6 +440,7 @@ end
         Contents.Untyped(Vector{Sample}),
         Type[Sample],
         Type[],
+        nothing,
         false,
         false,
     )
@@ -449,6 +450,7 @@ end
         Contents.Untyped(Dict{Int,Sample}),
         Type[Pair{Int,Sample}],
         Type[],
+        nothing,
         false,
         false,
     )
@@ -463,7 +465,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}())
+    scope = rule.Scope(Base, Set{Symbol}(), nothing)
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -489,10 +491,17 @@ end
     exact = Span("elements.jl", 3, 9, Precision.exact)
     line = Span(exact.file, 1, 1, Precision.line)
     known = ElementValues(
-        exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], Type[], false, false
+        exact,
+        Vector{Real},
+        Contents.Untyped(Vector{Int}),
+        Type[],
+        Type[],
+        nothing,
+        false,
+        false,
     )
     ambiguous = ElementValues(
-        line, Vector{Real}, Contents.Promoting(), Type[], Type[], false, false
+        line, Vector{Real}, Contents.Promoting(), Type[], Type[], nothing, false, false
     )
     by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
     head = Base.unwrap_unionall(Array).name
@@ -502,7 +511,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
