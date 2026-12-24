@@ -958,7 +958,8 @@ function use!(trace::Trace, position::Integer)::Nothing
         !(call.args[2] in trace.kept)
         target = target_type(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
-        !isnothing(target) && before isa Core.Const || return lose!(trace)
+        isnothing(target) && return lose!(trace)
+        before isa Core.Const || return lose!(trace)
         after = trace.narrowed
         stable =
             before.val === true ? after <: target : typeintersect(after, target) === Union{}
