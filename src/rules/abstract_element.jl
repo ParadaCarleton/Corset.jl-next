@@ -446,12 +446,14 @@ end
 """
 Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
 Return `nothing` if an existing return needs conversion or if the opened annotation needs conversion.
+A narrower inference unit can miss returns, so it cannot justify opening a method annotation.
 """
 function annotation_edits(
     scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
 )::Union{Nothing,Vector{Edit}}
     returned = [fact for fact in facts if !isnothing(fact.result)]
     all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
+    any(fact -> fact.chosen, returned) && return nothing
     annotation, starts = scope.result, Int[]
     isnothing(annotation) && return nothing
     opened = opened_type!(starts, scope, file, annotation, true)
