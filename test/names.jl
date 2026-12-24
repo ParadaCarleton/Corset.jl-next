@@ -1199,13 +1199,14 @@ end
 end
 
 """`method` with `calls` in place of its own call facts."""
-with_call_facts(method::MethodEffects, calls::Vector{Facts.CallFact})::MethodEffects =
-    MethodEffects(
-        (
-            name === :calls ? calls : getfield(method, name) for
-            name in fieldnames(MethodEffects)
-        )...,
-    )
+with_call_facts(
+    method::MethodEffects, calls::AbstractVector{<:Facts.CallFact}
+)::MethodEffects = MethodEffects(
+    (
+        name === :calls ? calls : getfield(method, name) for
+        name in fieldnames(MethodEffects)
+    )...,
+)
 
 @testset "hidden-input callees at read cause" begin
     caller = first(found for found in FACTS.methods if !isempty(found.calls))

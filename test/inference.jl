@@ -1056,18 +1056,18 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(
             Any,
-            [],
-            [],
-            [],
+            Tuple{Type,Type}[],
+            Type[],
+            Pair{Int,Union{BlindSpot,FailingCall}}[],
             nothing,
             [span => Tuple{}],
             false,
             false,
-            [],
-            [],
-            [],
-            [],
-            [],
+            Corset.Facts.Disruption[],
+            Corset.Facts.HardArray[],
+            Corset.Facts.NarrowingLoss[],
+            Corset.Facts.StatefulIterate[],
+            Corset.Facts.ElementValues[],
         )
         site = first(
             site for site in PACKAGE.methods if

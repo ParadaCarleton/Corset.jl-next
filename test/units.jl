@@ -972,10 +972,8 @@ end
         ),
         REGISTRY,
     )
-    no_edits = engine.ImportEdits((scoped=Edit[], uncertain=Edit[]))
-    uncertain = engine.ImportEdits((
-        scoped=Edit[], uncertain=something(add.finding.fix).edits
-    ))
+    no_edits = (scoped=Edit[], uncertain=Edit[])
+    uncertain = (scoped=Edit[], uncertain=something(add.finding.fix).edits)
     @test !isnothing(
         engine.import_follow_up(
             imported, file, files, [drop], [1], no_edits, sole, settings
@@ -3919,8 +3917,9 @@ end
     file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
     caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
     wider = "AbstractVector{<:Number}"
+    sites = @NamedTuple{annotation::Facts.SyntaxNode, plain::String}[]
     report = rule.Report(
-        file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, []
+        file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
     )
     carried = rule.CarriedFix[(annotation=callee, report=report)]
     fixed = something(rule.overspecified_finding(report, caller, nothing, carried).fix)

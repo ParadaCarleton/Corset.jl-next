@@ -986,7 +986,14 @@ end))
                 cache,
                 key,
                 key,
-                Corset.Engine.Analysis(checked, stored.files, [], [], [], []);
+                Corset.Engine.Analysis(
+                    checked,
+                    stored.files,
+                    Corset.Engine.Diagnostic[],
+                    Corset.Baseline.Key[],
+                    Corset.Engine.Diagnostic[],
+                    Corset.Facts.BlindSpot[],
+                );
                 root=checked,
             )
             @test isempty(Corset.Engine.check(directory; cache).diagnostics)
