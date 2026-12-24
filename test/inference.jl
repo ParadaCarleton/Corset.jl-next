@@ -362,6 +362,17 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
     code.code.code,
 ),]
 
+module PlacementCases
+    abstract type Marker end
+    Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
+end
+
+@testset "construction placement reads array type parameters" begin
+    file = Corset.Syntax.parse_file("placement.jl", "Marker[]", Role.package)
+    node = only(Corset.Facts.forms(file, "ref"))
+    @test Corset.Inference.spells_construction(PlacementCases, file, node, Vector{PlacementCases.Marker})
+end
+
 @testset "inference stage" begin
     @testset "call-reached element facts exclude other callers" begin
         unit = typed("partial_elements", Float64)

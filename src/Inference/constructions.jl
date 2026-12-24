@@ -54,8 +54,8 @@ function spells_construction(
 )::Bool
     kind_name(node) == "call" && return spells_type(mod, file, callee_node(node), declared)
     held = kind_name(node) == "ref" ? Vector : Array
-    return declared <: held &&
-           spells_type(mod, file, children_of(node)[1], eltype(declared))
+    return declared isa DataType && declared <: held &&
+           spells_type(mod, file, children_of(node)[1], declared.parameters[1])
 end
 
 """
