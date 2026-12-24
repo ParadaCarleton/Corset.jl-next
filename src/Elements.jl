@@ -855,7 +855,11 @@ function use!(trace::Trace, position::Integer)::Nothing
         tracked(trace, call.args[2]) &&
         !any(operand -> tracked(trace, operand), @view(call.args[3:end]))
         store!(trace, callee, call, position)
-    elseif callee in REORDERERS && count(operand -> tracked(trace, operand), operands) == 1
+    elseif callee in REORDERERS
+        predicate_first = callee === filter! || (callee === unique! && length(operands) == 2)
+        destination = first + Int(predicate_first)
+        destination <= length(call.args) && tracked(trace, call.args[destination]) &&
+            count(operand -> tracked(trace, operand), operands) == 1 || return lose!(trace)
         base_call!(trace, call) || return lose!(trace)
         check_narrowed!(trace, call)
         result!(trace, position)

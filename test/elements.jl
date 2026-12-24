@@ -219,6 +219,8 @@ function reordered(x::Int)
     return length(out)
 end
 returned_sorted(x::Int) = sort!(Real[x])
+returned_filtered(x::Int) = filter!(isodd, Real[x])
+kept_by_indices() = keepat!([1], Real[true])
 function emptied(x::Int)
     out = Real[x]
     last = pop!(out)
@@ -570,9 +572,13 @@ end
         @test isempty(found.written)
         @test !found.escapes
     end
-    returned = only(built(ElementCases.returned_sorted, Tuple{Int}))
-    @test isempty(returned.written)
-    @test returned.escapes
+    for f in (ElementCases.returned_sorted, ElementCases.returned_filtered)
+        returned = only(built(f, Tuple{Int}))
+        @test isempty(returned.written)
+        @test returned.escapes
+    end
+    indices = only(built(ElementCases.kept_by_indices, Tuple{}))
+    @test Any in indices.written
 end
 
 """Whether scan of `f(::Int)` finds container that fix can narrow: no unknown write, no method that needs declared type."""
