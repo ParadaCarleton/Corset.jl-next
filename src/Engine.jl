@@ -155,6 +155,33 @@ names_bare(edits::ImportEdits, name::Symbol)::Bool =
     any(edit -> names_bare(edit, name), edits.scoped) ||
     any(edit -> names_bare(edit, name), edits.uncertain)
 
+"""`diagnostic` whose finding carries `fix` in place of its own."""
+function with_fix(diagnostic::Diagnostic, fix::Union{Nothing,Fix})::Diagnostic
+    finding = diagnostic.finding
+    return Diagnostic(
+        Finding(
+            finding.rule,
+            finding.kind,
+            finding.confidence,
+            finding.message,
+            finding.primary,
+            finding.causes,
+            finding.why,
+            fix,
+        ),
+        diagnostic.level,
+        diagnostic.source,
+    )
+end
+
+"""
+`misplaced-import` diagnostic of `imported`, without its move when edit in `others` names import bare: fixed code uses
+name in more files, and moved macro import would come after its use. Later round of fix run moves import still misplaced.
+"""
+held(diagnostic::Diagnostic, imported::ExplicitImport, others::ImportEdits)::Diagnostic =
+    any(name -> names_bare(others, name), imported.names) ? with_fix(diagnostic, nothing) :
+    diagnostic
+
 """
 `unused-import` diagnostic of `imported` in `file` whose fix keeps each name that edit in `others` names bare: fixed
 code uses it. `others` holds applicable edits of other code in module of import. Fix is `nothing` when it keeps every
@@ -174,21 +201,7 @@ function revived(
     ]
     length(kept) == length(unused) && return diagnostic
     fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)
-    finding = diagnostic.finding
-    return Diagnostic(
-        Finding(
-            finding.rule,
-            finding.kind,
-            finding.confidence,
-            finding.message,
-            finding.primary,
-            finding.causes,
-            finding.why,
-            fix,
-        ),
-        diagnostic.level,
-        diagnostic.source,
-    )
+    return with_fix(diagnostic, fix)
 end
 
 """
@@ -295,7 +308,7 @@ function followed(
     follows::AbstractVector{FollowUp},
     leveled::AbstractVector{Diagnostic},
 )::Diagnostic
-    finding, own = diagnostic.finding, something(diagnostic.finding.fix)
+    own = something(diagnostic.finding.fix)
     fixes = Fix[
         own;
         [follow.fix for follow in follows];
@@ -312,27 +325,14 @@ function followed(
         [own.text; ["$(follow.reason): $(follow.fix.text)" for follow in follows]], "; "
     )
     fix = Fix(text, edits, maximum(each.tier for each in fixes))
-    return Diagnostic(
-        Finding(
-            finding.rule,
-            finding.kind,
-            finding.confidence,
-            finding.message,
-            finding.primary,
-            finding.causes,
-            finding.why,
-            fix,
-        ),
-        diagnostic.level,
-        diagnostic.source,
-    )
+    return with_fix(diagnostic, fix)
 end
 
 """
 `leveled` with import follow-ups (`import_follow_up`): fixes that drop uses of import also fix import, as
 `unused-import` and `misplaced-import` would after fixes apply. Fix run applies all in one pass. Each fix that drops
 use carries edits of every other: import changes only when all apply. Opt-out of import rule at statement skips it.
-First, `unused-import` fixes keep names other fixes start to use (`revived`).
+First, `unused-import` fixes keep names other fixes start to use (`revived`), and `misplaced-import` fixes wait (`held`).
 """
 function import_follow_ups(
     facts::FactSet, leveled::Vector{Diagnostic}, settings::Settings
@@ -397,17 +397,20 @@ function import_follow_ups(
             external.explicit_imports,
         ) for diagnostic in leveled
     ]
+    function reconciled(diagnostic::Diagnostic, statement::Union{Nothing,Int})::Diagnostic
+        finding = diagnostic.finding
+        isnothing(statement) && return diagnostic
+        applies(diagnostic) || return diagnostic
+        imported, at = external.explicit_imports[statement], finding.primary.span
+        finding.rule == UnusedImport.NAME &&
+            return revived(diagnostic, imported, files[at.file], others(at), sole)
+        finding.rule == MisplacedImport.NAME &&
+            return held(diagnostic, imported, others(at))
+        return diagnostic
+    end
     checked = Diagnostic[
-        diagnostic.finding.rule == UnusedImport.NAME &&
-        applies(diagnostic) &&
-        !isnothing(statements[index]) ?
-        revived(
-            diagnostic,
-            external.explicit_imports[something(statements[index])],
-            files[diagnostic.finding.primary.span.file],
-            others(diagnostic.finding.primary.span),
-            sole,
-        ) : diagnostic for (index, diagnostic) in enumerate(leveled)
+        reconciled(diagnostic, statement) for
+        (diagnostic, statement) in zip(leveled, statements)
     ]
     leveled, applicable = checked,
     Int[index for (index, diagnostic) in enumerate(checked) if applies(diagnostic)]

@@ -1053,6 +1053,50 @@ end
         "test",
     )
     @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
+    # Fix in same module starts to use macro whose import moves to other file: move waits for next round.
+    parent = Corset.Syntax.parse_file(
+        "parent.jl", "using Marks: @mark\nstruct Plain end\n", Role.package
+    )
+    child = Corset.Syntax.parse_file("child.jl", "@mark struct Marked end\n", Role.package)
+    macro_use = Span(child.path, 1, 5, Precision.exact)
+    macro_import = Facts.ExplicitImport(
+        Facts.span(parent, only(Facts.forms(parent, "using"))),
+        [Symbol("@mark")],
+        [(Symbol("@mark"), macro_use)],
+    )
+    macro_facts = Facts.FactSet(
+        [parent, child],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        Facts.ExternalFacts([], [], [], [], [macro_import], []),
+    )
+    misplaced = Diagnostic(
+        only(Corset.Rules.MisplacedImport.findings(macro_facts)), Level.warn, "test"
+    )
+    function marking(replacement::String)::Diagnostic
+        start = first(something(findfirst("struct", parent.text)))
+        before = Span(parent.path, start, start - 1, Precision.exact)
+        return Diagnostic(
+            sample_finding(
+                start:start; fix=Fix("mark", [Edit(before, replacement)], Tier.safe)
+            ),
+            Level.warn,
+            "test",
+        )
+    end
+    waits, _ = engine.import_follow_ups(
+        macro_facts, [misplaced, marking("@mark ")], settings
+    )
+    @test isnothing(waits.finding.fix)
+    moves, _ = engine.import_follow_ups(
+        macro_facts, [misplaced, marking("mutable ")], settings
+    )
+    @test moves === misplaced && !isempty(something(moves.finding.fix).edits)
     commented = Corset.Syntax.parse_file(
         "f.jl", "using .Boxes: IntBox # café\n", Role.package
     )
