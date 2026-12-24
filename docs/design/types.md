@@ -159,7 +159,9 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
 - Escape: return, array-valued read (`out[:]`), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
-- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
+- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor), or where statement spells its declared type as often as code builds it. Constructions of one type then map in evaluation order.
+- No such map: closure, comprehension body, `finally` body (lowers twice), and constructions of one type of which one is keyword argument (runs before positional ones).
+- Else line span, as for constructor of generator. It holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
 - Rule keeps `package` stage; `fix_stage = inference`.
 - Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
 - Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.

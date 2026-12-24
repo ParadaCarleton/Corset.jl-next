@@ -1,0 +1,195 @@
+# Places of container constructions in source (`Elements` scan): element facts of `inference` stage.
+
+"""Scopes whose code runs apart from statement around them: closure, nested definition, loop of comprehension."""
+const APART = (
+    "function", "->", "do", "macro", "generator", "comprehension", "typed_comprehension"
+)
+
+"""Add nodes below `node` that spell typed literal, typed comprehension or parametric constructor call, outside `APART` scopes."""
+function spelled_constructions!(
+    found::AbstractVector{SyntaxNode}, node::SyntaxNode
+)::Nothing
+    for child in children_of(node)
+        kind = kind_name(child)
+        (
+            kind in ("ref", "typed_comprehension") ||
+            kind == "call" && kind_name(callee_node(child)) == "curly"
+        ) && push!(found, child)
+        kind in APART || spelled_constructions!(found, child)
+    end
+    return nothing
+end
+
+"""Whether `node` of `file` spells `type` in `mod`: name, dotted name, or type application with parameters that spell its own."""
+function spells_type(
+    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(type::Any)
+)::Bool
+    kind_name(node) == "curly" || return resolve_type(mod, file, node) === type
+    name, parameters... = children_of(node)
+    head = resolve_type(mod, file, name)
+    isnothing(head) && return false
+    spelled = if head === Union
+        type isa Union || return false
+        members = Base.uniontypes(type)
+        return length(members) == length(parameters) && all(
+            member -> any(part -> spells_type(mod, file, part, member), parameters),
+            members,
+        )
+    elseif type isa DataType && type <: head
+        type.parameters
+    else
+        return false
+    end
+    # `Vector{T}` leaves out parameters that its name fixes (`N` of `Array{T, N}`).
+    head === Tuple && length(spelled) != length(parameters) && return false
+    return length(parameters) <= length(spelled) && all(
+        ((part, parameter),) -> spells_type(mod, file, part, parameter),
+        zip(parameters, spelled),
+    )
+end
+
+"""Whether `node` spells construction of container type `declared` in `mod`."""
+function spells_construction(
+    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(declared::Type)
+)::Bool
+    kind_name(node) == "call" && return spells_type(mod, file, callee_node(node), declared)
+    held = kind_name(node) == "ref" ? Vector : Array
+    return declared <: held &&
+           spells_type(mod, file, children_of(node)[1], eltype(declared))
+end
+
+"""
+Whether code below `node` can run out of source order: keyword argument runs before positional ones, and target of
+assignment (`x[T[]] = T[]`) runs after its value.
+"""
+function runs_early(node::SyntaxNode, definition::SyntaxNode)::Bool
+    child, around = node, parent_of(node)
+    while !isnothing(around) && child !== definition
+        kind = kind_name(around)
+        kind in ("parameters", "kw") && return true
+        kind == "=" &&
+            (
+                child === first(children_of(around)) ||
+                kind_name(parent_of(around)) == "call"
+            ) &&
+            return true
+        child, around = around, parent_of(around)
+    end
+    return false
+end
+
+"""
+Nodes of constructions `built` that statement mapping leaves without exact span, by statement. TypedSyntax.jl matches
+names: `T[]` holds type name only, which other code of statement can spell too. Constructions of one declared type in
+one statement map to nodes that spell that type there, in evaluation order. Statement holds nodes from its line up to
+line of next statement. Counts must agree: `finally` body lowers twice, and macro can drop or copy code.
+"""
+function construction_nodes(
+    site::MethodSite, built::AbstractVector{Elements.Built}, spans::AbstractVector{Span}
+)::Dict{Int,SyntaxNode}
+    Base.require_one_based_indexing(spans)
+    found = Dict{Int,SyntaxNode}()
+    open = filter(
+        construction -> spans[construction.index].precision == Precision.line, built
+    )
+    (isempty(open) || isnothing(site.node)) && return found
+    file, mod = site.file, site.method.module
+    taken = Set(spans[construction.index] for construction in built)
+    statements = sort!(
+        unique(span.first_byte for span in spans if span.precision == Precision.line)
+    )
+    candidates = SyntaxNode[]
+    spelled_constructions!(candidates, last(children_of(site.node)))
+    filter!(node -> !(Facts.span(file, node) in taken), candidates)
+    statement_of(node::SyntaxNode)::Int =
+        searchsortedlast(statements, Facts.span(file, node).first_byte)
+    for group in unique(
+        (spans[construction.index].first_byte, construction.declared) for
+        construction in open
+    )
+        start, declared = group
+        same = filter(
+            construction ->
+                spans[construction.index].first_byte == start &&
+                construction.declared === declared,
+            open,
+        )
+        nodes = filter(
+            node ->
+                get(statements, statement_of(node), 0) == start &&
+                spells_construction(mod, file, node, declared),
+            candidates,
+        )
+        length(nodes) == length(same) || continue
+        length(nodes) > 1 && any(node -> runs_early(node, site.node), nodes) && continue
+        # Inner construction runs first and ends first.
+        sort!(nodes; by=node -> Facts.span(file, node).last_byte)
+        for (construction, node) in zip(same, nodes)
+            found[construction.index] = node
+        end
+    end
+    return found
+end
+
+"""
+Element facts of `typed` code of `instance` (`Elements.constructions!`), at statement spans of `typed`. Add
+dependencies of untyped constructions to `edges`. Construction without exact span takes span of its node
+(`construction_nodes`). One with `line` span that shares line with other construction of unit gets none: rule could not
+tell them apart.
+"""
+function element_values!(
+    edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance
+)::Vector{ElementValues}
+    # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
+    chosen = !(typed.site.method.sig <: typed.signature)
+    built = Elements.constructions!(
+        edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
+    )
+    nodes = construction_nodes(typed.site, built, typed.spans)
+    spans = Span[
+        haskey(nodes, index) ? Facts.span(typed.site.file, nodes[index]) : span for
+        (index, span) in enumerate(typed.spans)
+    ]
+    return placed_elements(built, typed.site, spans, chosen)
+end
+
+"""
+Keep exact construction spans and line spans on lines with one construction. Skip whole definition span. `chosen`:
+unit signature is narrower than method signature.
+"""
+function placed_elements(
+    built::AbstractVector{Elements.Built},
+    site::MethodSite,
+    spans::AbstractVector{Span},
+    chosen::Bool,
+)::Vector{ElementValues}
+    starts = site.file.starts
+    lines = Dict{Int,Int}()
+    if any(construction -> spans[construction.index].precision == Precision.line, built)
+        for construction in built
+            line = searchsortedlast(starts, spans[construction.index].first_byte)
+            lines[line] = get(lines, line, 0) + 1
+        end
+    end
+    found = ElementValues[]
+    for construction in built
+        span = spans[construction.index]
+        span.precision == Precision.exact && span == site.span && continue
+        span.precision == Precision.line &&
+            lines[searchsortedlast(starts, span.first_byte)] != 1 &&
+            continue
+        push!(
+            found,
+            ElementValues(
+                span,
+                construction.declared,
+                construction.contents,
+                construction.written,
+                construction.converted,
+                construction.escapes,
+                chosen,
+            ),
+        )
+    end
+    return found
+end

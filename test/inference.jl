@@ -1,4 +1,5 @@
 using Test: @test, @testset, @test_throws
+using Moshi.Data: isa_variant
 using Corset: Corset
 using Corset.Facts:
     InferenceFacts,
@@ -371,6 +372,55 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         )
         @test fact.chosen
         @test fact.written == [Float64]
+    end
+    @testset "constructions that share statement take exact spans" begin
+        """Source text, known element type and writes of element facts with exact span in fixture `name`, in source order."""
+        function placed(
+            name::String
+        )::Vector{
+            @NamedTuple{text::String,untyped::Union{Nothing,Type},written::Vector{Type}}
+        }
+            definition = typed(name, Int).site.span
+            facts = sort!(
+                filter(
+                    fact ->
+                        fact.span.file == definition.file &&
+                        fact.span.precision == Corset.Facts.Precision.exact &&
+                        definition.first_byte <=
+                        fact.span.first_byte <=
+                        definition.last_byte,
+                    FACTS.element_values,
+                );
+                by=fact -> fact.span.first_byte,
+            )
+            return [
+                (
+                    text=text(fact.span),
+                    untyped=isa_variant(fact.contents, Corset.Facts.Contents.Untyped) ?
+                            fact.contents.type : nothing,
+                    written=fact.written,
+                ) for fact in facts
+            ]
+        end
+        @test placed("tuple_bound") == [
+            (text="Real[]", untyped=nothing, written=[Int]),
+            (text="Integer[]", untyped=nothing, written=[Int]),
+        ]
+        same_type = placed("same_type")
+        @test [fact.text for fact in same_type] == ["Real[x]", "Real[0.5x]"]
+        @test [fact.untyped for fact in same_type] == [Vector{Int}, Vector{Float64}]
+        @test [fact.text for fact in placed("argument_lines")] == [
+            "Real[]",
+            "Dict{Int,Real}()",
+            "Set{Union{Nothing,Real}}()",
+            "Vector{Tuple{Int,Real}}()",
+        ]
+        @test isempty(placed("keyword_first"))
+        @test isempty(placed("target_last"))
+        @test [fact.text for fact in placed("closure_beside")] == ["Real[]"]
+        @test [fact.text for fact in placed("lowered_once")] == ["Real[]", "Integer[]"]
+        @test isempty(placed("lowered_twice"))
+        @test [fact.text for fact in placed("other_names")] == ["Array{Real,1}()", "Tuple{Int,Real}[]"]
     end
     @testset "native code cache leaves results alone" begin
         # Fixture still shows native dependence: cached `g` of `Primed` gives other result.
