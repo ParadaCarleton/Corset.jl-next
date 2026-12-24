@@ -53,23 +53,30 @@ using ...Facts
 const NAME = Symbol("operator-consistency")
 
 """Operators Base derives from other operator: derived operator, its source, and Base definition."""
-const DERIVED = [(operator = !=, source = "==", definition = "!(a == b)"), (operator = >, source = "<", definition = "b < a"), (operator = >=, source = "<=", definition = "b <= a")]
+const DERIVED = [
+    (operator=!=, source="==", definition="!(a == b)"),
+    (operator=(>), source="<", definition="b < a"),
+    (operator=(>=), source="<=", definition="b <= a"),
+]
 
 """Functions whose package methods this rule reads per compared type."""
 const CONTRACT = (==, isequal, hash, isless)
 
 """Package method sites on `CONTRACT` functions for one type, by function name."""
-const Sites = Dict{Symbol, Vector{MethodSite}}
+const Sites = Dict{Symbol,Vector{MethodSite}}
 
 """Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
-fallbacks(world::UInt)::NTuple{3, Method} =
-    (invoked_method(Tuple{typeof(==), Any, Any}, world), invoked_method(Tuple{typeof(isequal), Any, Any}, world), invoked_method(Tuple{typeof(hash), Any, UInt}, world))
+fallbacks(world::UInt)::NTuple{3,Method} = (
+    invoked_method(Tuple{typeof(==),Any,Any}, world),
+    invoked_method(Tuple{typeof(isequal),Any,Any}, world),
+    invoked_method(Tuple{typeof(hash),Any,UInt}, world),
+)
 
 """Function type of `method`: `typeof(==)` for method of `==`."""
 function_type(method::Method)::Any = tuple_parameters(method.sig)[1]
 
 """First argument type of `method` that names type package `modules` define, with signature type variables; else `nothing`."""
-function compared_type(method::Method, modules::AbstractSet{Module})::Union{Nothing, Type}
+function compared_type(method::Method, modules::AbstractSet{Module})::Union{Nothing,Type}
     for position in 1:(method.nargs - 1)
         type = argument_type(method, position)
         body = isnothing(type) ? nothing : Base.unwrap_unionall(type)
@@ -79,27 +86,38 @@ function compared_type(method::Method, modules::AbstractSet{Module})::Union{Noth
 end
 
 """Method of `callee` in `world` other than Base `fallbacks` that covers every call with `arguments`; `nothing` when none does."""
-function covering(callee::Function, arguments::Tuple, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
-    signature = Tuple{typeof(callee), arguments...}
+function covering(
+    callee::Function, arguments::Tuple, skipped::NTuple{3,Method}, world::UInt
+)::Union{Nothing,Method}
+    signature = Tuple{typeof(callee),arguments...}
     candidates = matching_methods(signature, world)
     index = findfirst(method -> !(method in skipped) && signature <: method.sig, candidates)
     return isnothing(index) ? nothing : candidates[index]
 end
 
 """Whether argument `position` of `method` has type named `name`."""
-names_type(method::Method, position::Integer, name::Core.TypeName)::Bool = (argument = argument_type(method, position); !isnothing(argument) && (body = Base.unwrap_unionall(argument); body isa DataType && body.name === name))
+names_type(method::Method, position::Integer, name::Core.TypeName)::Bool = (
+    argument=argument_type(method, position);
+    !isnothing(argument) &&
+        (body=Base.unwrap_unionall(argument); body isa DataType && body.name === name)
+)
 
 """
 Method `isequal` reaches for two values of `type`: `isequal`, else `==`, other than Base fallbacks; `nothing` when values
 compare by `===`. Diagonal package method (`a::Point{T}, b::Point{T}`) covers no mixed pair, so it counts from `sites`.
 """
-function equality(type::Type, sites::Sites, skipped::NTuple{3, Method}, world::UInt)::Union{Nothing, Method}
+function equality(
+    type::Type, sites::Sites, skipped::NTuple{3,Method}, world::UInt
+)::Union{Nothing,Method}
     name = Base.unwrap_unionall(type).name
     for compare in (isequal, ==)
         own = covering(compare, (type, type), skipped, world)
         isnothing(own) || return own
         candidates = get(sites, nameof(compare), MethodSite[])
-        index = findfirst(site -> names_type(site.method, 1, name) && names_type(site.method, 2, name), candidates)
+        index = findfirst(
+            site -> names_type(site.method, 1, name) && names_type(site.method, 2, name),
+            candidates,
+        )
         isnothing(index) || return candidates[index].method
     end
     return nothing
@@ -119,19 +137,23 @@ end
 
 """Whether `slot` appears anywhere in `expression`."""
 mentions(expression::Any, slot::Core.SlotNumber)::Bool =
-    expression == slot || (expression isa Expr && any(argument -> mentions(argument, slot), expression.args))
+    expression == slot ||
+    (expression isa Expr && any(argument -> mentions(argument, slot), expression.args))
 
 """
 Value side of lowered `statement`: right side of assignment, else statement itself. Lowering copies reassigned
 argument to new slot, so assignment never targets argument slot, and reads after rebind make fields unknown.
 """
-value_side(statement::Any)::Any = statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
+value_side(statement::Any)::Any =
+    statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
 
 """
 Field that lowered `statement` of `code` reads from argument `slot` by `x.field` or `getfield(x, :field)`; `nothing` for
 other use.
 """
-function field_read(code::AbstractVector{Any}, @nospecialize(statement::Any), slot::Core.SlotNumber)::Union{Nothing, Symbol}
+function field_read(
+    code::AbstractVector{Any}, @nospecialize(statement::Any), slot::Core.SlotNumber
+)::Union{Nothing,Symbol}
     call = value_side(statement)
     call isa Expr || return nothing
     call.head === :call || return nothing
@@ -140,13 +162,17 @@ function field_read(code::AbstractVector{Any}, @nospecialize(statement::Any), sl
     field isa QuoteNode || return nothing
     name = field.value
     name isa Symbol || return nothing
-    return lowered_value(code, call.args[1]) isa Union{typeof(getproperty), typeof(getfield)} ? name : nothing
+    return lowered_value(code, call.args[1]) isa
+           Union{typeof(getproperty),typeof(getfield)} ? name : nothing
 end
 
 """Slots of `method` arguments of `type`."""
 function type_slots(method::Method, type::Type)::Vector{Core.SlotNumber}
     name = Base.unwrap_unionall(type).name
-    return [Core.SlotNumber(position + 1) for position in 1:(method.nargs - 1) if names_type(method, position, name)]
+    return [
+        Core.SlotNumber(position + 1) for
+        position in 1:(method.nargs - 1) if names_type(method, position, name)
+    ]
 end
 
 """
@@ -180,8 +206,9 @@ end
 Whether values of declared field `type` can hold floats: `definite` when type or one of its parameters is float type,
 `possible` when they only admit floats (`Any`, `Real`, type variable), else `nothing`.
 """
-function float_confidence(type::Any)::Union{Nothing, Confidence.T}
-    type isa TypeVar && return isnothing(float_confidence(type.ub)) ? nothing : Confidence.possible
+function float_confidence(type::Any)::Union{Nothing,Confidence.T}
+    type isa TypeVar &&
+        return isnothing(float_confidence(type.ub)) ? nothing : Confidence.possible
     (type isa Type && type !== Union{}) || return nothing
     type <: AbstractFloat && return Confidence.definite
     typeintersect(type, AbstractFloat) === Union{} || return Confidence.possible
@@ -193,9 +220,12 @@ function float_confidence(type::Any)::Union{Nothing, Confidence.T}
 end
 
 """Float confidence over `fields` of struct `type`: `definite` when one field holds floats, `possible` when one may."""
-function fields_float(type::Type, fields::AbstractSet{Symbol})::Union{Nothing, Confidence.T}
+function fields_float(type::Type, fields::AbstractSet{Symbol})::Union{Nothing,Confidence.T}
     body = Base.unwrap_unionall(type)
-    found = [float_confidence(fieldtype(body, field)) for field in intersect(fields, struct_fields(type))]
+    found = [
+        float_confidence(fieldtype(body, field)) for
+        field in intersect(fields, struct_fields(type))
+    ]
     Confidence.definite in found && return Confidence.definite
     return Confidence.possible in found ? Confidence.possible : nothing
 end
@@ -205,34 +235,56 @@ function identity_compared(type::Type)::Bool
     body = Base.unwrap_unionall(type)
     isstructtype(body) || return false
     ismutabletype(body) && return true
-    return any(field -> field isa DataType && ismutabletype(field) && field !== String, fieldtypes(body))
+    return any(
+        field -> field isa DataType && ismutabletype(field) && field !== String,
+        fieldtypes(body),
+    )
 end
 
 """Fields `method` compares as text: `` `a`, `b` ``."""
-field_list(fields::AbstractSet{Symbol})::String = join(("`$field`" for field in sort!(collect(fields))), ", ")
+field_list(fields::AbstractSet{Symbol})::String =
+    join(("`$field`" for field in sort!(collect(fields))), ", ")
 
 """Site of `method` among package `sites`; `nothing` for method package code does not define."""
-site_of(method::Method, sites::AbstractVector{MethodSite})::Union{Nothing, MethodSite} = (index = findfirst(site -> site.method === method, sites); isnothing(index) ? nothing : sites[index])
+site_of(method::Method, sites::AbstractVector{MethodSite})::Union{Nothing,MethodSite} = (
+    index=findfirst(site -> site.method === method, sites);
+    isnothing(index) ? nothing : sites[index]
+)
 
 """Finding for method `site` on derived operator `derived`."""
 function derived_finding(site::MethodSite, derived::NamedTuple)::Finding
     operator = nameof(derived.operator)
     return Finding(
-        NAME, :derived_operator, Confidence.definite, "method on `$operator`, which Base derives from `$(derived.source)`",
-        Label(name_span(site), "can disagree with `$(derived.source)`"), Label[],
+        NAME,
+        :derived_operator,
+        Confidence.definite,
+        "method on `$operator`, which Base derives from `$(derived.source)`",
+        Label(name_span(site), "can disagree with `$(derived.source)`"),
+        Label[],
         "Base defines `a $operator b` as `$(derived.definition)`; own method can drift from it",
         manual_fix("delete method; define `$(derived.source)` only"),
     )
 end
 
 """Finding for equality `sites` on package `type` that `hash` does not cover; fix adds `isequal` when compared fields hold floats."""
-function unhashed_finding(type::Type, sites::AbstractVector{MethodSite}, floats::Bool)::Finding
+function unhashed_finding(
+    type::Type, sites::AbstractVector{MethodSite}, floats::Bool
+)::Finding
     name = nameof(Base.unwrap_unionall(type))
-    fix = floats ? "define `Base.isequal` and `Base.hash(x::$name, h::UInt)` that apply `isequal` and `hash` to fields `==` compares" :
+    fix =
+        floats ?
+        "define `Base.isequal` and `Base.hash(x::$name, h::UInt)` that apply `isequal` and `hash` to fields `==` compares" :
         "define `Base.hash(x::$name, h::UInt)` over fields equality compares"
     return Finding(
-        NAME, :eq_without_hash, Confidence.definite, "`$(first(sites).method.name)` defined for `$name` without `hash`",
-        Label(name_span(first(sites)), "equality without matching `hash`"), [Label(name_span(site), "also defines equality") for site in Iterators.drop(sites, 1)],
+        NAME,
+        :eq_without_hash,
+        Confidence.definite,
+        "`$(first(sites).method.name)` defined for `$name` without `hash`",
+        Label(name_span(first(sites)), "equality without matching `hash`"),
+        [
+            Label(name_span(site), "also defines equality") for
+            site in Iterators.drop(sites, 1)
+        ],
         "`Dict` and `Set` need `isequal(x, y)` to imply equal hashes; Base default `hash` follows `===`, so equal values miss",
         manual_fix(fix),
     )
@@ -242,19 +294,31 @@ end
 function float_finding(type::Type, site::MethodSite, confidence::Confidence.T)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :float_without_isequal, confidence, "`==` defined for `$name` without `isequal`; compared fields hold floats",
-        Label(name_span(site), "`isequal` falls back to this `==`"), Label[],
+        NAME,
+        :float_without_isequal,
+        confidence,
+        "`==` defined for `$name` without `isequal`; compared fields hold floats",
+        Label(name_span(site), "`isequal` falls back to this `==`"),
+        Label[],
         "`0.0 == -0.0` holds, but their hashes differ; `isequal` must tell them apart, as it does for `Float64`",
-        manual_fix("define `Base.isequal(a::$name, b::$name)` that applies `isequal` to fields `==` compares"),
+        manual_fix(
+            "define `Base.isequal(a::$name, b::$name)` that applies `isequal` to fields `==` compares",
+        ),
     )
 end
 
 """Finding for `hash` at `site` that reads `extra` fields equality at `compared` ignores."""
-function extra_field_finding(type::Type, site::MethodSite, extra::AbstractSet{Symbol}, compared::MethodSite)::Finding
+function extra_field_finding(
+    type::Type, site::MethodSite, extra::AbstractSet{Symbol}, compared::MethodSite
+)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :hash_extra_field, Confidence.definite, "`hash` for `$name` reads $(field_list(extra)), which equality ignores",
-        Label(name_span(site), "hashes more than equality compares"), [Label(name_span(compared), "equality")],
+        NAME,
+        :hash_extra_field,
+        Confidence.definite,
+        "`hash` for `$name` reads $(field_list(extra)), which equality ignores",
+        Label(name_span(site), "hashes more than equality compares"),
+        [Label(name_span(compared), "equality")],
         "values `isequal` calls equal can differ in $(field_list(extra)), so their hashes differ and `Dict` keys miss",
         manual_fix("hash only fields equality compares"),
     )
@@ -264,10 +328,16 @@ end
 function identity_finding(type::Type, site::MethodSite)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :hash_without_eq, Confidence.possible, "`hash` defined for `$name` without `==`",
-        Label(name_span(site), "`isequal` still compares by `===`"), Label[],
+        NAME,
+        :hash_without_eq,
+        Confidence.possible,
+        "`hash` defined for `$name` without `==`",
+        Label(name_span(site), "`isequal` still compares by `===`"),
+        Label[],
         "`Dict` and `Set` compare `$name` keys by identity; values with equal fields stay separate keys",
-        manual_fix("define `==` over fields `hash` reads; delete `hash` when identity is intended"),
+        manual_fix(
+            "define `==` over fields `hash` reads; delete `hash` when identity is intended"
+        ),
     )
 end
 
@@ -275,26 +345,48 @@ end
 function seed_finding(type::Type, site::MethodSite)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :hash_one_argument, Confidence.definite, "1-argument `hash` method for `$name`",
-        Label(name_span(site), "replaces Base seed"), Label[],
+        NAME,
+        :hash_one_argument,
+        Confidence.definite,
+        "1-argument `hash` method for `$name`",
+        Label(name_span(site), "replaces Base seed"),
+        Label[],
         "Base `hash(x)` calls `hash(x, HASH_SEED)`; this method uses other seed, so `isequal` values of other types can hash differently",
         manual_fix("define 2-argument form only; delete default of `h`"),
     )
 end
 
 """Finding for `isless` at `site` that compares `ordered` fields where equality at `compared` compares `equal` fields."""
-function order_finding(type::Type, site::MethodSite, ordered::AbstractSet{Symbol}, compared::MethodSite, equal::AbstractSet{Symbol})::Finding
+function order_finding(
+    type::Type,
+    site::MethodSite,
+    ordered::AbstractSet{Symbol},
+    compared::MethodSite,
+    equal::AbstractSet{Symbol},
+)::Finding
     name = nameof(Base.unwrap_unionall(type))
     return Finding(
-        NAME, :isless_mismatch, Confidence.possible, "`isless` for `$name` compares $(field_list(ordered)); equality compares $(field_list(equal))",
-        Label(name_span(site), "orders by other fields than equality"), [Label(name_span(compared), "equality")],
+        NAME,
+        :isless_mismatch,
+        Confidence.possible,
+        "`isless` for `$name` compares $(field_list(ordered)); equality compares $(field_list(equal))",
+        Label(name_span(site), "orders by other fields than equality"),
+        [Label(name_span(compared), "equality")],
         "exactly one of `isequal(x, y)`, `isless(x, y)` and `isless(y, x)` must hold for every `x` and `y`",
-        manual_fix("compare fields equality compares; for sort key, sort with `by` instead"),
+        manual_fix(
+            "compare fields equality compares; for sort key, sort with `by` instead"
+        ),
     )
 end
 
 """Findings for package type `type` from its methods `sites` on `CONTRACT` functions, by function."""
-function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{MethodSite}, skipped::NTuple{3, Method}, world::UInt)::Vector{Finding}
+function contract_findings(
+    type::Type,
+    sites::Sites,
+    all_sites::AbstractVector{MethodSite},
+    skipped::NTuple{3,Method},
+    world::UInt,
+)::Vector{Finding}
     found = Finding[]
     for site in get(sites, :hash, MethodSite[])
         site.method.nargs == 2 && push!(found, seed_finding(type, site))
@@ -330,7 +422,10 @@ function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{M
         Facts.@match (hashed_fields, equal) begin
             (FieldReads.Known(hash_fields), FieldReads.Known(equality_fields)) => begin
                 extra = setdiff(hash_fields, equality_fields)
-                isempty(extra) || push!(found, extra_field_finding(type, hash_site, extra, compared_site))
+                isempty(extra) || push!(
+                    found,
+                    extra_field_finding(type, hash_site, extra, compared_site),
+                )
             end
             _ => nothing
         end
@@ -341,7 +436,10 @@ function contract_findings(type::Type, sites::Sites, all_sites::AbstractVector{M
     end
     for site in get(sites, :isless, MethodSite[])
         Facts.@match read_fields(site.method, type) begin
-            FieldReads.Known(fields) => fields == compared_fields || push!(found, order_finding(type, site, fields, compared_site, compared_fields))
+            FieldReads.Known(fields) =>
+                fields == compared_fields || push!(
+                    found, order_finding(type, site, fields, compared_site, compared_fields)
+                )
             FieldReads.Unknown() => nothing
         end
     end
@@ -354,7 +452,7 @@ function findings(facts::FactSet)::Vector{Finding}
     modules = Set(package.modules)
     skipped = fallbacks(package.world)
     found = Finding[]
-    types = Dict{Core.TypeName, Tuple{Type, Sites}}()
+    types = Dict{Core.TypeName,Tuple{Type,Sites}}()
     for site in package.methods
         type = function_type(site.method)
         derived = findfirst(entry -> type === typeof(entry.operator), DERIVED)
@@ -367,7 +465,9 @@ function findings(facts::FactSet)::Vector{Finding}
         push!(get!(last(entry), nameof(CONTRACT[contract]), MethodSite[]), site)
     end
     for (type, sites) in values(types)
-        append!(found, contract_findings(type, sites, package.methods, skipped, package.world))
+        append!(
+            found, contract_findings(type, sites, package.methods, skipped, package.world)
+        )
     end
     return found
 end

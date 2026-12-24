@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `unwritten-element`: reads of elements no write covers, and partly written filled arrays."""
 module UnwrittenElementPositive
 

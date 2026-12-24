@@ -18,7 +18,7 @@ Writing function name and confidence of `!` call at statement `index` of `walk` 
 (same object) or shares its memory through view. Same object to `ALIAS_BREAKS` function gives `definite`; shared memory
 to warned function (`aliasing_warned`) gives `possible`. `nothing` for other statement and `UNALIAS_FUNCTIONS` callee.
 """
-function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Confidence.T}}
+function self_alias(walk::Walk, index::Integer)::Union{Nothing,Tuple{String,Confidence.T}}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
@@ -47,7 +47,7 @@ function self_alias(walk::Walk, index::Integer)::Union{Nothing, Tuple{String, Co
 end
 
 """`ALIAS_BREAKS` entry of `callee`: input position (`nothing`: any input), and whether table holds `callee`."""
-function alias_entry(@nospecialize(callee::Any))::Tuple{Union{Nothing, Int}, Bool}
+function alias_entry(@nospecialize(callee::Any))::Tuple{Union{Nothing,Int},Bool}
     owner = library_owner(callee)
     isnothing(owner) && return (nothing, false)
     key = (owner, nameof(callee))
@@ -58,7 +58,9 @@ end
 Whether IR operands `first` and `second` are one object: one `underlying` value, or one place (`same_place`). View
 result takes place of its parent, yet two views of one place can differ, so view result needs one value.
 """
-function same_object(walk::Walk, @nospecialize(first::Any), @nospecialize(second::Any))::Bool
+function same_object(
+    walk::Walk, @nospecialize(first::Any), @nospecialize(second::Any)
+)::Bool
     underlying(walk, first) === underlying(walk, second) && return true
     (view_result(walk, first) || view_result(walk, second)) && return false
     return same_place(walk, first, second)
@@ -94,7 +96,9 @@ function underlying(walk::Walk, @nospecialize(operand::Any))::Any
 end
 
 """Whether `operand` shares memory with value of `sources` (its `origins`): common origin, or origins at one place."""
-function shares_memory(walk::Walk, sources::Base.IdSet{Any}, @nospecialize(operand::Any))::Bool
+function shares_memory(
+    walk::Walk, sources::Base.IdSet{Any}, @nospecialize(operand::Any)
+)::Bool
     # Loops: closure over origin compiled once per origin type, and constants of each package bring new types.
     for origin in origins(walk, operand)
         origin in sources && return true
@@ -109,10 +113,12 @@ end
 Whether docstring of method of `callee` that `operands` match carries Base aliasing warning (`Base._DOCS_ALIASING_WARNING`):
 "Behavior can be unexpected when any mutated argument shares memory with any other argument."
 """
-function aliasing_warned(walk::Walk, @nospecialize(callee::Function), operands::AbstractVector{Any})::Bool
+function aliasing_warned(
+    walk::Walk, @nospecialize(callee::Function), operands::AbstractVector{Any}
+)::Bool
     owner = parentmodule(callee)
     # Default `meta` call defines docstring table in module that lacks one.
-    table = Docs.meta(owner; autoinit = false)
+    table = Docs.meta(owner; autoinit=false)
     isnothing(table) && return false
     docs = get(table, Docs.Binding(owner, nameof(callee)), nothing)
     isnothing(docs) && return false

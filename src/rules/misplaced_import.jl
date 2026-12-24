@@ -43,21 +43,44 @@ Statement must own its lines, and that first statement must start its line; trai
 function move_fix(file::SyntaxFile, statement::Span, target::SyntaxFile, use::Span)::Fix
     destination = basename(target.path)
     lines = owned_lines(file, statement)
-    inserted = isnothing(lines) ? nothing : module_top_insertion(target, use.first_byte, rstrip(file.text[statement.first_byte:prevind(file.text, last(lines) + 1)]))
-    isnothing(inserted) && return manual_fix("move import to own line at top of `$destination`")
-    return Fix("move to top of `$destination`", [line_deletion(file, something(lines)), inserted], Tier.likely)
+    inserted =
+        isnothing(lines) ? nothing :
+        module_top_insertion(
+            target,
+            use.first_byte,
+            rstrip(file.text[statement.first_byte:prevind(file.text, last(lines) + 1)]),
+        )
+    isnothing(inserted) &&
+        return manual_fix("move import to own line at top of `$destination`")
+    return Fix(
+        "move to top of `$destination`",
+        [line_deletion(file, something(lines)), inserted],
+        Tier.likely,
+    )
 end
 
 """Finding for `imported` when only one file other than its own uses its names; `nothing` otherwise."""
-function misplaced_finding(files::AbstractDict{String, SyntaxFile}, imported::ExplicitImport)::Union{Nothing, Finding}
+function misplaced_finding(
+    files::AbstractDict{String,SyntaxFile}, imported::ExplicitImport
+)::Union{Nothing,Finding}
     users = unique(use.file for (_, use) in imported.uses)
     length(users) == 1 && only(users) != imported.statement.file || return nothing
     target = files[only(users)]
-    firsts = [(name, first(use for (used, use) in imported.uses if used == name)) for name in unique(first.(imported.uses))]
+    firsts = [
+        (name, first(use for (used, use) in imported.uses if used == name)) for
+        name in unique(first.(imported.uses))
+    ]
     return Finding(
-        NAME, :misplaced_import, Confidence.definite, "import is used only in `$(basename(target.path))`",
-        Label(imported.statement, "this file uses none of its names"), [Label(use, "uses `$name`") for (name, use) in firsts],
-        "reader of using file cannot see where names come from", move_fix(files[imported.statement.file], imported.statement, target, last(first(firsts))),
+        NAME,
+        :misplaced_import,
+        Confidence.definite,
+        "import is used only in `$(basename(target.path))`",
+        Label(imported.statement, "this file uses none of its names"),
+        [Label(use, "uses `$name`") for (name, use) in firsts],
+        "reader of using file cannot see where names come from",
+        move_fix(
+            files[imported.statement.file], imported.statement, target, last(first(firsts))
+        ),
     )
 end
 
@@ -65,7 +88,11 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
     files = Dict(file.path => file for file in facts.files)
-    return Finding[found for found in (misplaced_finding(files, imported) for imported in external.explicit_imports) if !isnothing(found)]
+    return Finding[
+        found for found in
+        (misplaced_finding(files, imported) for imported in external.explicit_imports) if
+        !isnothing(found)
+    ]
 end
 
 const ENTRY = RuleEntry(NAME, Group.readability, [67], Stage.external, findings)

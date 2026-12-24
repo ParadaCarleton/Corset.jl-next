@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function gather(parts)
     result = Int[]
     for part in parts

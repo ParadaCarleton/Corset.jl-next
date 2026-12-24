@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 missing_value(x) = isnan(x)
 same(x) = isequal(x, NaN)
 ordered(x) = isless(x, NaN)

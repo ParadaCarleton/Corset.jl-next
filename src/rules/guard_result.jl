@@ -41,13 +41,21 @@ function findings(facts::FactSet)::Vector{Finding}
         isnothing(owner) && continue
         value = operator == "||" ? "true" : "false"
         push!(
-            found, finding(
-                NAME, file, node; kind = :guard_value, confidence = Confidence.definite,
-                message = "function returns `$value` when guard passes", label = "guard value is function result",
-                why = "reader cannot tell whether `Bool` result is API",
-                fix = manual_fix("add `nothing` after guard when callers ignore result; `return $value` when they use it"),
-                causes = [Label(span(file, definition_name(owner)), "function")],
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                node;
+                kind=:guard_value,
+                confidence=Confidence.definite,
+                message="function returns `$value` when guard passes",
+                label="guard value is function result",
+                why="reader cannot tell whether `Bool` result is API",
+                fix=manual_fix(
+                    "add `nothing` after guard when callers ignore result; `return $value` when they use it",
+                ),
+                causes=[Label(span(file, definition_name(owner)), "function")],
+            ),
         )
     end
     return found

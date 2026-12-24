@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 struct Settings
     field0::Int
     field1::Int

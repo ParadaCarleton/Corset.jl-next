@@ -7,7 +7,7 @@ name starts on method line; `nothing` otherwise (`@eval` loops, macro output), a
 struct MethodSite
     method::Method
     file::SyntaxFile
-    node::Union{Nothing, SyntaxNode}
+    node::Union{Nothing,SyntaxNode}
     span::Span
 end
 
@@ -42,7 +42,7 @@ struct FieldIssue
 end
 
 """Field selector by name or position."""
-const FieldName = Union{Symbol, Int}
+const FieldName = Union{Symbol,Int}
 
 """
 Field writes after construction (`written_fields`). `selectors`: field names and positions of writes
@@ -57,7 +57,12 @@ Structs that struct fix gives new type parameters, and their field issues once i
 `written` holds field writes after construction (`written_fields`). `blocked` holds manual fix reasons for structs
 excluded by opt-outs or alias conflicts (`opted_out`, `alias_conflicts`).
 """
-const Growth = @NamedTuple{grown::Base.IdSet{Core.TypeName}, issues::Vector{FieldIssue}, written::FieldWrites, blocked::IdDict{Core.TypeName, String}}
+const Growth = @NamedTuple{
+    grown::Base.IdSet{Core.TypeName},
+    issues::Vector{FieldIssue},
+    written::FieldWrites,
+    blocked::IdDict{Core.TypeName,String},
+}
 
 """
 Use of package method argument that needs declared type (`package` stage fact): body stores argument into struct
@@ -81,8 +86,28 @@ end
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
 const RESIZE_FUNCTIONS = Base.IdSet{Any}(
     Any[
-        push!, pushfirst!, pop!, popfirst!, popat!, insert!, deleteat!, delete!, empty!, append!, prepend!, resize!,
-        splice!, filter!, keepat!, unique!, merge!, mergewith!, union!, intersect!, setdiff!, symdiff!,
+        push!,
+        pushfirst!,
+        pop!,
+        popfirst!,
+        popat!,
+        insert!,
+        deleteat!,
+        delete!,
+        empty!,
+        append!,
+        prepend!,
+        resize!,
+        splice!,
+        filter!,
+        keepat!,
+        unique!,
+        merge!,
+        mergewith!,
+        union!,
+        intersect!,
+        setdiff!,
+        symdiff!,
     ],
 )
 
@@ -115,12 +140,12 @@ struct PackageFacts
     public::Base.IdSet{Any}
     methods::Vector{MethodSite}
     keyword_bodies::Vector{MethodSite}
-    overwrites::Vector{Tuple{MethodSite, MethodSite}}
+    overwrites::Vector{Tuple{MethodSite,MethodSite}}
     structs::Vector{StructSite}
     fields::Vector{FieldIssue}
     growth::Growth
     probed::Probes
-    uses::IdDict{Method, Dict{Int, ArgumentUse}}
+    uses::IdDict{Method,Dict{Int,ArgumentUse}}
 end
 
 """
@@ -128,9 +153,22 @@ Package facts of run without loaded package: no modules, methods or structs. Wor
 up Base methods before they walk package code still find them.
 """
 PackageFacts()::PackageFacts = PackageFacts(
-    Base.get_world_counter(), Module[], Base.IdSet{Any}(), MethodSite[], MethodSite[], Tuple{MethodSite, MethodSite}[], StructSite[], FieldIssue[],
-    (grown = Base.IdSet{Core.TypeName}(), issues = FieldIssue[], written = (selectors = Set{FieldName}(), computed = false), blocked = IdDict{Core.TypeName, String}()),
-    (values = Base.IdSet{Any}(), calls = GuardedCall[]), IdDict{Method, Dict{Int, ArgumentUse}}(),
+    Base.get_world_counter(),
+    Module[],
+    Base.IdSet{Any}(),
+    MethodSite[],
+    MethodSite[],
+    Tuple{MethodSite,MethodSite}[],
+    StructSite[],
+    FieldIssue[],
+    (
+        grown=Base.IdSet{Core.TypeName}(),
+        issues=FieldIssue[],
+        written=(selectors=Set{FieldName}(), computed=false),
+        blocked=IdDict{Core.TypeName,String}(),
+    ),
+    (values=Base.IdSet{Any}(), calls=GuardedCall[]),
+    IdDict{Method,Dict{Int,ArgumentUse}}(),
 )
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""
@@ -141,7 +179,8 @@ function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{M
 end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
-invoked_method(@nospecialize(signature::Type), world::UInt)::Method = Base._which(signature; world).method
+invoked_method(@nospecialize(signature::Type), world::UInt)::Method =
+    Base._which(signature; world).method
 
 """Property `name` of `object`, as `x.name` reads it: `property_kept` infers it with constant name."""
 function property_read(object::Any, ::Val{name})::Any where {name}
@@ -157,10 +196,19 @@ end
 Whether `read` (`property_read` or `field_read`) of `name` cannot throw for values of type `wide` outside `declared`, in
 `world`. Inference answers for each `Union` member outside `declared`. Code reads values of `declared` already.
 """
-function property_kept(read::Union{typeof(property_read), typeof(field_read)}, @nospecialize(declared::Type), @nospecialize(wide::Type), name::FieldName, world::UInt)::Bool
+function property_kept(
+    read::Union{typeof(property_read),typeof(field_read)},
+    @nospecialize(declared::Type),
+    @nospecialize(wide::Type),
+    name::FieldName,
+    world::UInt,
+)::Bool
     interp = Interpreter(world)
     for member in Base.uniontypes(wide)
-        member <: declared || Base.infer_exception_type(read, Tuple{member, Val{name}}; world, interp) === Union{} || return false
+        member <: declared ||
+            Base.infer_exception_type(read, Tuple{member,Val{name}}; world, interp) ===
+            Union{} ||
+            return false
     end
     return true
 end
@@ -169,4 +217,5 @@ end
 Module that creates binding `name` of `mod`, as `which(mod, name)` gives; `nothing` when `name` is undefined. Reads latest
 world: Julia backdates constants, so package world shows later constants too.
 """
-binding_owner(mod::Module, name::Symbol)::Union{Nothing, Module} = isdefined(mod, name) ? Base.binding_module(mod, name) : nothing
+binding_owner(mod::Module, name::Symbol)::Union{Nothing,Module} =
+    isdefined(mod, name) ? Base.binding_module(mod, name) : nothing

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function setup!(state)
     state.ready = true
     state.ready = true

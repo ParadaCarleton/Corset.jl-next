@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 struct State
     governor::Governor
     budget_total::Float64

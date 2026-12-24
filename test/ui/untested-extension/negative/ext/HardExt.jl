@@ -1,3 +1,3 @@
-# runic: off
+#! format: off
 module HardExt
 end

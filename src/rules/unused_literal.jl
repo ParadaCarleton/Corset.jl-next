@@ -34,7 +34,9 @@ using ...Facts
 
 const NAME = Symbol("unused-literal")
 """Definition kinds docstring documents; assignment counts when it binds name."""
-const DEFINITIONS = ("function", "macro", "struct", "abstract", "primitive", "module", "const", "global")
+const DEFINITIONS = (
+    "function", "macro", "struct", "abstract", "primitive", "module", "const", "global"
+)
 """Bytes of blank text."""
 const BLANK = (UInt8(' '), UInt8('\t'), UInt8('\r'), UInt8('\n'))
 
@@ -48,28 +50,47 @@ function defines(node::SyntaxNode)::Bool
 end
 
 """Whether `node` sits inside macro call, which may give literal meaning."""
-in_macro(node::SyntaxNode)::Bool = any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
+in_macro(node::SyntaxNode)::Bool =
+    any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
 
 """Fix for detached docstring with `gap` bytes before definition: join when gap is blank, else manual."""
 function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
     notes, bytes = comments_in(file, gap), codeunits(file.text)
     any(byte -> bytes[byte] == UInt8(';') && !any(note -> byte in note, notes), gap) &&
-        return manual_fix("replace `;` with line break, so definition starts on line below docstring")
-    isempty(notes) || return manual_fix("move comment above docstring, then delete lines between docstring and definition")
+        return manual_fix(
+            "replace `;` with line break, so definition starts on line below docstring"
+        )
+    isempty(notes) || return manual_fix(
+        "move comment above docstring, then delete lines between docstring and definition",
+    )
     space = String(bytes[gap])
     indent = space[(findlast('\n', space) + 1):end]
-    return Fix("delete blank lines between docstring and definition", [Edit(Span(file.path, first(gap), last(gap), Precision.exact), "\n" * indent)], Tier.safe)
+    return Fix(
+        "delete blank lines between docstring and definition",
+        [Edit(Span(file.path, first(gap), last(gap), Precision.exact), "\n" * indent)],
+        Tier.safe,
+    )
 end
 
 """Finding for string `node` where docstring attaches, when blank line, comment or `;` splits it from definition `next`."""
-function detached(file::SyntaxFile, node::SyntaxNode, next::SyntaxNode)::Union{Nothing, Finding}
-    (kind_name(node) == "string" && defines(next) && takes_docstring(file, next)) || return nothing
+function detached(
+    file::SyntaxFile, node::SyntaxNode, next::SyntaxNode
+)::Union{Nothing,Finding}
+    (kind_name(node) == "string" && defines(next) && takes_docstring(file, next)) ||
+        return nothing
     return finding(
-        NAME, file, node; kind = :detached_docstring, confidence = Confidence.definite,
-        message = "docstring is detached from definition", label = "string dropped",
-        why = "blank line, comment or `;` ends docstring; Julia drops string, so help shows nothing",
-        fix = join_fix(file, (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)),
-        causes = [Label(span(file, next), "definition without docstring")],
+        NAME,
+        file,
+        node;
+        kind=:detached_docstring,
+        confidence=Confidence.definite,
+        message="docstring is detached from definition",
+        label="string dropped",
+        why="blank line, comment or `;` ends docstring; Julia drops string, so help shows nothing",
+        fix=join_fix(
+            file, (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)
+        ),
+        causes=[Label(span(file, next), "definition without docstring")],
     )
 end
 
@@ -81,17 +102,27 @@ function drop_fix(file::SyntaxFile, node::SyntaxNode)::Fix
     bytes, bounds = codeunits(file.text), span(file, node)
     start = something(findprev(==(UInt8('\n')), bytes, bounds.first_byte - 1), 0) + 1
     stop = something(findnext(==(UInt8('\n')), bytes, bounds.last_byte + 1), length(bytes))
-    alone = all(in(BLANK), view(bytes, start:(bounds.first_byte - 1))) && all(in(BLANK), view(bytes, (bounds.last_byte + 1):stop))
+    alone =
+        all(in(BLANK), view(bytes, start:(bounds.first_byte - 1))) &&
+        all(in(BLANK), view(bytes, (bounds.last_byte + 1):stop))
     alone || return manual_fix("delete statement")
     if kind_name(node) == "string"
         indent = String(bytes[start:(bounds.first_byte - 1)])
         # Typed pieces keep `text` a `String`: annotated string branch would compile against later string methods.
         text = join(String[something(leaf_value(piece)) for piece in children_of(node)])
         note = join((rstrip(indent * "# " * line) for line in split(text, '\n')), "\n")
-        return Fix("turn string into comment", [Edit(Span(file.path, start, bounds.last_byte, Precision.exact), note)], Tier.safe)
+        return Fix(
+            "turn string into comment",
+            [Edit(Span(file.path, start, bounds.last_byte, Precision.exact), note)],
+            Tier.safe,
+        )
     end
     isempty(comment_lines_above(file.text, start)) || return manual_fix("delete statement")
-    return Fix("delete statement", [Edit(Span(file.path, start, stop, Precision.exact), "")], Tier.likely)
+    return Fix(
+        "delete statement",
+        [Edit(Span(file.path, start, stop, Precision.exact), "")],
+        Tier.likely,
+    )
 end
 
 """Findings for detached docstrings and literal statements whose value Julia drops."""
@@ -100,18 +131,27 @@ function findings(facts::FactSet)::Vector{Finding}
     for file in facts.files, block in [forms(file, "block"); forms(file, "toplevel")]
         statements = children_of(block)
         for (index, statement) in enumerate(statements)
-            (kind_name(statement) == "string" || literal(statement)) && !in_macro(statement) || continue
-            lost = index < length(statements) ? detached(file, statement, statements[index + 1]) : nothing
+            (kind_name(statement) == "string" || literal(statement)) &&
+            !in_macro(statement) || continue
+            lost =
+                index < length(statements) ?
+                detached(file, statement, statements[index + 1]) : nothing
             if !isnothing(lost)
                 push!(found, lost)
             elseif literal(statement) && discarded(statement)
                 push!(
-                    found, finding(
-                        NAME, file, statement; kind = :no_effect, confidence = Confidence.definite,
-                        message = "literal statement has no effect", label = "value dropped",
-                        why = "Julia evaluates literal and drops its value; statement does nothing",
-                        fix = drop_fix(file, statement),
-                    )
+                    found,
+                    finding(
+                        NAME,
+                        file,
+                        statement;
+                        kind=:no_effect,
+                        confidence=Confidence.definite,
+                        message="literal statement has no effect",
+                        label="value dropped",
+                        why="Julia evaluates literal and drops its value; statement does nothing",
+                        fix=drop_fix(file, statement),
+                    ),
                 )
             end
         end

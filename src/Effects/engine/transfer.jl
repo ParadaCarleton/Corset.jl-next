@@ -2,9 +2,25 @@ using ..Effects: IO_FUNCTIONS, stream_positions
 
 """Builtins that move no object: tests, type queries, throws and no-op markers."""
 const INERT_BUILTINS = (
-    Core.isa, Core.:(===), Core.typeof, Core.:(<:), Core.nfields, Core.sizeof, Core.fieldtype, Core.apply_type,
-    Core.isdefined, Core.throw, Core.throw_methoderror, Core.donotdelete, Core.applicable, Core._typevar, Core._svec_len,
-    Core._compute_sparams, Core.get_binding_type, Core.isdefinedglobal, Core.memoryrefoffset,
+    Core.isa,
+    Core.:(===),
+    Core.typeof,
+    Core.:(<:),
+    Core.nfields,
+    Core.sizeof,
+    Core.fieldtype,
+    Core.apply_type,
+    Core.isdefined,
+    Core.throw,
+    Core.throw_methoderror,
+    Core.donotdelete,
+    Core.applicable,
+    Core._typevar,
+    Core._svec_len,
+    Core._compute_sparams,
+    Core.get_binding_type,
+    Core.isdefinedglobal,
+    Core.memoryrefoffset,
 )
 
 """
@@ -21,26 +37,34 @@ struct Shape
 end
 
 """Builtins that write object field."""
-const FIELD_WRITES = IdDict{Any, Shape}(
-    Core.setfield! => Shape(3, 0, Returns.stored), Core.setfieldonce! => Shape(3, 0, Returns.flag),
-    Core.swapfield! => Shape(3, 0, Returns.old), Core.modifyfield! => Shape(4, 3, Returns.pair),
+const FIELD_WRITES = IdDict{Any,Shape}(
+    Core.setfield! => Shape(3, 0, Returns.stored),
+    Core.setfieldonce! => Shape(3, 0, Returns.flag),
+    Core.swapfield! => Shape(3, 0, Returns.old),
+    Core.modifyfield! => Shape(4, 3, Returns.pair),
     Core.replacefield! => Shape(4, 0, Returns.replaced),
 )
 
 """Builtins that write global binding."""
-const GLOBAL_WRITES = IdDict{Any, Shape}(
-    Core.setglobal! => Shape(3, 0, Returns.stored), Core.setglobalonce! => Shape(3, 0, Returns.flag),
-    Core.swapglobal! => Shape(3, 0, Returns.old), Core.modifyglobal! => Shape(4, 3, Returns.pair),
+const GLOBAL_WRITES = IdDict{Any,Shape}(
+    Core.setglobal! => Shape(3, 0, Returns.stored),
+    Core.setglobalonce! => Shape(3, 0, Returns.flag),
+    Core.swapglobal! => Shape(3, 0, Returns.old),
+    Core.modifyglobal! => Shape(4, 3, Returns.pair),
     Core.replaceglobal! => Shape(4, 0, Returns.replaced),
 )
 
 """Builtins and intrinsics that write memory element or pointer target."""
-const ELEMENT_WRITES = IdDict{Any, Shape}(
-    Core.memoryrefset! => Shape(2, 0, Returns.stored), Core.memoryrefsetonce! => Shape(2, 0, Returns.flag),
-    Core.memoryrefswap! => Shape(2, 0, Returns.old), Core.memoryrefmodify! => Shape(3, 2, Returns.pair),
+const ELEMENT_WRITES = IdDict{Any,Shape}(
+    Core.memoryrefset! => Shape(2, 0, Returns.stored),
+    Core.memoryrefsetonce! => Shape(2, 0, Returns.flag),
+    Core.memoryrefswap! => Shape(2, 0, Returns.old),
+    Core.memoryrefmodify! => Shape(3, 2, Returns.pair),
     Core.memoryrefreplace! => Shape(3, 0, Returns.replaced),
-    Core.Intrinsics.pointerset => Shape(2, 0, Returns.object), Core.Intrinsics.atomic_pointerset => Shape(2, 0, Returns.object),
-    Core.Intrinsics.atomic_pointerswap => Shape(2, 0, Returns.old), Core.Intrinsics.atomic_pointermodify => Shape(3, 2, Returns.pair),
+    Core.Intrinsics.pointerset => Shape(2, 0, Returns.object),
+    Core.Intrinsics.atomic_pointerset => Shape(2, 0, Returns.object),
+    Core.Intrinsics.atomic_pointerswap => Shape(2, 0, Returns.old),
+    Core.Intrinsics.atomic_pointermodify => Shape(3, 2, Returns.pair),
     Core.Intrinsics.atomic_pointerreplace => Shape(3, 0, Returns.replaced),
 )
 
@@ -63,18 +87,40 @@ function call!(flow::Flow, index::Integer, outcome::Outcome.Type, callees::Calle
     message = flow.message[index]
     writes = message || flow.record ? OriginAccesses() : flow.writes
     @match outcome begin
-        Outcome.Builtin(builtin, operands) => builtin!(flow, writes, index, builtin, operands)
-        Outcome.Intrinsic(intrinsic, operands) => intrinsic!(flow, writes, index, intrinsic, operands)
-        Outcome.Foreign(effects, operands) => table!(flow, writes, index, effects, operands, false)
-        Outcome.Dispatch(_, operands) => dispatch!(flow, writes, flow.reads, index, operands, callees, !flow.flush && !message, false)
+        Outcome.Builtin(builtin, operands) =>
+            builtin!(flow, writes, index, builtin, operands)
+        Outcome.Intrinsic(intrinsic, operands) =>
+            intrinsic!(flow, writes, index, intrinsic, operands)
+        Outcome.Foreign(effects, operands) =>
+            table!(flow, writes, index, effects, operands, false)
+        Outcome.Dispatch(_, operands) => dispatch!(
+            flow,
+            writes,
+            flow.reads,
+            index,
+            operands,
+            callees,
+            !flow.flush && !message,
+            false,
+        )
         Outcome.Spawn(_, operands) => spawn!(flow, writes, index, operands, callees)
-        Outcome.Contract(effects, operands, breached) => contract!(flow, writes, index, effects, operands, breached)
+        Outcome.Contract(effects, operands, breached) =>
+            contract!(flow, writes, index, effects, operands, breached)
         Outcome.Open(operands) => open_call!(flow, writes, index, operands)
-        Outcome.Unresolved(operands) => (open!(flow, writes, index, operands, CODE_DOUBT); foreign_task_build(flow.ir, index) && split_rng!(writes, index))
+        Outcome.Unresolved(operands) => (
+            open!(flow, writes, index, operands, CODE_DOUBT);
+            foreign_task_build(flow.ir, index) && split_rng!(writes, index)
+        )
         Outcome.Dead() => nothing
     end
     start = started(flow.ir, index, outcome)
-    isnothing(start) || access!(flow.reads, value_targets!(flow, something(start)), false, start_effect(flow.ir, index, outcome), EffectKind.iteration)
+    isnothing(start) || access!(
+        flow.reads,
+        value_targets!(flow, something(start)),
+        false,
+        start_effect(flow.ir, index, outcome),
+        EffectKind.iteration,
+    )
     flow.record && (flow.call_kinds[index] = call_kinds(outcome, writes, callees, index))
     (message || flow.record) && merge_accesses!(flow.writes, writes, message)
     return nothing
@@ -84,7 +130,9 @@ end
 Functions whose call starts iteration of first argument (`engine.md`, Facts), by argument count without state:
 `iterate(x)`, destructuring `indexed_iterate(x, i)`, `first(x)`, `only(x)` and `isempty(x)`.
 """
-const STARTS = IdDict{Any, Int}(iterate => 1, Base.indexed_iterate => 2, first => 1, only => 1, isempty => 1)
+const STARTS = IdDict{Any,Int}(
+    iterate => 1, Base.indexed_iterate => 2, first => 1, only => 1, isempty => 1
+)
 
 """Contract functions whose call may start iteration: `isempty` docstring says it may consume stateful iterator."""
 const MAY_START = (isempty,)
@@ -96,7 +144,8 @@ function start_effect(ir::CC.IRCode, index::Integer, outcome::Outcome.Type)::Eff
         _ => false
     end
     callee = constant(ir, (ir.stmts[index][:stmt]::Expr).args[1])
-    return contract && something(callee) in MAY_START ? Effect(CODE_DOUBT, index, "") : definite(index)
+    return contract && something(callee) in MAY_START ? Effect(CODE_DOUBT, index, "") :
+           definite(index)
 end
 
 """
@@ -104,7 +153,9 @@ IR value whose iteration call statement `index` of `ir` with `outcome` starts (`
 `iterate` without state starts at every resolution: its method continues with state. Other function starts through
 Base contract only; static call shows start through callee summary, and own method of type may start nothing.
 """
-function started(ir::CC.IRCode, index::Integer, outcome::Outcome.Type)::Union{Nothing, Some{Any}}
+function started(
+    ir::CC.IRCode, index::Integer, outcome::Outcome.Type
+)::Union{Nothing,Some{Any}}
     statement = ir.stmts[index][:stmt]::Expr
     statement.head === :call || return nothing
     callee = constant(ir, statement.args[1])
@@ -116,11 +167,14 @@ function started(ir::CC.IRCode, index::Integer, outcome::Outcome.Type)::Union{No
         Outcome.Dead() => return nothing
         _ => false
     end
-    return contract || something(callee) === iterate ? Some{Any}(statement.args[2]) : nothing
+    return contract || something(callee) === iterate ? Some{Any}(statement.args[2]) :
+           nothing
 end
 
 """Add effects of `scratch` to `table`; `only_definite` skips effects with doubt."""
-function merge_accesses!(table::OriginAccesses, scratch::OriginAccesses, only_definite::Bool)::Nothing
+function merge_accesses!(
+    table::OriginAccesses, scratch::OriginAccesses, only_definite::Bool
+)::Nothing
     for (key, effect) in scratch
         only_definite && level_of(effect.doubt) != Level.none && continue
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
@@ -132,7 +186,9 @@ end
 Kinds of `writes` of call statement `index` with `outcome`, at any certainty, and of holds its callees from `callees`
 leave at normal exit: lock gives synchronization, file gives IO.
 """
-function call_kinds(outcome::Outcome.Type, writes::OriginAccesses, callees::Callees, index::Integer)::Set{EffectKind.T}
+function call_kinds(
+    outcome::Outcome.Type, writes::OriginAccesses, callees::Callees, index::Integer
+)::Set{EffectKind.T}
     kinds = Set{EffectKind.T}(kind for (_, _, kind) in keys(writes))
     dispatched = @match outcome begin
         Outcome.Dispatch(_, _) => true
@@ -140,14 +196,22 @@ function call_kinds(outcome::Outcome.Type, writes::OriginAccesses, callees::Call
     end
     dispatched || return kinds
     # Held counts keep no exact 0 (`set_hold!`).
-    for variant in callees.variants[index], (_, resource) in keys(held_summary(callees.slots, variant).balance.held)
+    for variant in callees.variants[index],
+        (_, resource) in keys(held_summary(callees.slots, variant).balance.held)
+
         push!(kinds, resource == Resource.lock ? EffectKind.synchronization : EffectKind.io)
     end
     return kinds
 end
 
 """Call statement summary before span (`CallSummary`): callee, write kinds, may throw, terminates, result used."""
-const CallRecord = @NamedTuple{callee::Callee.Type, kinds::Vector{EffectKind.T}, throws::Bool, terminates::Bool, used::Bool}
+const CallRecord = @NamedTuple{
+    callee::Callee.Type,
+    kinds::Vector{EffectKind.T},
+    throws::Bool,
+    terminates::Bool,
+    used::Bool,
+}
 
 """
 Facts of call statement `index` of `flow` that records call kinds, whose result code `used`: callee, write kinds, and
@@ -156,7 +220,13 @@ compiler `nothrow` and `terminates` flags.
 function call_record(flow::Flow, index::Integer, used::Bool)::CallRecord
     kinds = sort!(collect(get(flow.call_kinds, index, Set{EffectKind.T}())))
     terminates = flow.ir.stmts[index][:flag] & CC.IR_FLAG_TERMINATES != 0
-    return (callee = outcome_callee(flow.ir.stmts[index][:stmt], something(flow.outcomes[index])), kinds = kinds, throws = may_throw(flow.ir, index), terminates = terminates, used = used)
+    return (
+        callee=outcome_callee(flow.ir.stmts[index][:stmt], something(flow.outcomes[index])),
+        kinds=kinds,
+        throws=may_throw(flow.ir, index),
+        terminates=terminates,
+        used=used,
+    )
 end
 
 """Callee of call `statement` with `outcome` (`Callee`): foreign call names C function."""
@@ -165,7 +235,8 @@ function outcome_callee(statement::Expr, outcome::Outcome.Type)::Callee.Type
     return @match outcome begin
         Outcome.Builtin(builtin, _) => Callee.Builtin(builtin)
         Outcome.Intrinsic(intrinsic, _) => Callee.Builtin(intrinsic)
-        Outcome.Dispatch(instances, _) => methods_callee(Method[instance.def for instance in instances])
+        Outcome.Dispatch(instances, _) =>
+            methods_callee(Method[instance.def for instance in instances])
         Outcome.Dead() => Callee.Methods(Method[])
         _ => Callee.Open()
     end
@@ -188,9 +259,15 @@ end
 Derive type sources of call `index` with open result type from its `operands` (`engine.md`, Provenance): sources of
 each operand with open type. Type value and computed number carry no object, so their sources travel here.
 """
-function derive_call!(flow::Flow, index::Integer, operands::AbstractVector{Operand.Type})::Nothing
+function derive_call!(
+    flow::Flow, index::Integer, operands::AbstractVector{Operand.Type}
+)::Nothing
     Base.isdispatchelem(CC.widenconst(flow.ir.stmts[index][:type])) && return nothing
-    derive!(flow, index, reduce(|, (open_sources!(flow, operand) for operand in operands); init = Sources(0)))
+    derive!(
+        flow,
+        index,
+        reduce(|, (open_sources!(flow, operand) for operand in operands); init=Sources(0)),
+    )
     return nothing
 end
 
@@ -200,43 +277,102 @@ Base contract. With `typed`, store or copy into argument whose `eltype` points t
 converts stored value (`Vector{UInt8}`). C arguments are untyped pointers. Access to argument reaches its memory
 backing too (`with_backing!`), as callee access does. Writes go into `writes`.
 """
-function table!(flow::Flow, writes::OriginAccesses, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, typed::Bool)::Nothing
+function table!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    effects::CallEffects,
+    arguments::AbstractVector{Operand.Type},
+    typed::Bool,
+)::Nothing
     Base.require_one_based_indexing(arguments)
-    targets(position::Integer)::Targets = union_targets(operand_targets!(flow, arguments[at]) for at in role(effects, position, length(arguments)))
-    holders(position::Integer)::Targets = union_targets(operand_targets!(flow, arguments[at]) for at in role(effects, position, length(arguments)) if !typed || holds_objects!(flow, operand_type(flow.ir, arguments[at])))
+    targets(position::Integer)::Targets = union_targets(
+        operand_targets!(flow, arguments[at]) for
+        at in role(effects, position, length(arguments))
+    )
+    holders(position::Integer)::Targets = union_targets(
+        operand_targets!(flow, arguments[at]) for
+        at in role(effects, position, length(arguments)) if
+        !typed || holds_objects!(flow, operand_type(flow.ir, arguments[at]))
+    )
     for position in effects.writes, at in role(effects, position, length(arguments))
         found = operand_targets!(flow, arguments[at])
-        alternative_access!(writes, found, with_backing!(flow, found), false, definite(index), effects.write_kind)
+        alternative_access!(
+            writes,
+            found,
+            with_backing!(flow, found),
+            false,
+            definite(index),
+            effects.write_kind,
+        )
     end
-    foreach(position -> access!(flow.reads, with_backing!(flow, targets(position)), false, definite(index), EffectKind.memory), effects.reads)
+    foreach(
+        position -> access!(
+            flow.reads,
+            with_backing!(flow, targets(position)),
+            false,
+            definite(index),
+            EffectKind.memory,
+        ),
+        effects.reads,
+    )
     for (destination, source) in effects.copies
-        store!(flow, holders(destination), Step.Element(), load!(flow, targets(source), Step.Element()))
+        store!(
+            flow,
+            holders(destination),
+            Step.Element(),
+            load!(flow, targets(source), Step.Element()),
+        )
     end
-    foreach(((destination, source),) -> store!(flow, holders(destination), Step.Element(), targets(source)), effects.stores)
+    foreach(
+        ((destination, source),) ->
+            store!(flow, holders(destination), Step.Element(), targets(source)),
+        effects.stores,
+    )
     # Result that holds no reference (`==`, `length`) skips alias walks.
     points!(flow, flow.ir.stmts[index][:type]) || return nothing
     foreach(position -> assign!(flow, index, targets(position)), effects.result)
-    foreach(position -> assign!(flow, index, load!(flow, targets(position), Step.Element())), effects.elements)
-    foreach(position -> assign!(flow, index, beneath(flow, targets(position)), CODE_DOUBT), effects.aliases)
+    foreach(
+        position -> assign!(flow, index, load!(flow, targets(position), Step.Element())),
+        effects.elements,
+    )
+    foreach(
+        position -> assign!(flow, index, beneath(flow, targets(position)), CODE_DOUBT),
+        effects.aliases,
+    )
     effects.outside && assign!(flow, index, unknown(NO_DOUBT))
     return nothing
 end
 
 """Whether element of collection of `type` can point to object; dead operand (`Union{}`) holds none."""
-holds_objects!(flow::Flow, @nospecialize(type::Any))::Bool = type !== Union{} && points!(flow, eltype(type))
+holds_objects!(flow::Flow, @nospecialize(type::Any))::Bool =
+    type !== Union{} && points!(flow, eltype(type))
 
 """
 Transfer call by Base contract `effects` on `arguments` (`engine.md`, Calls, step 6); `breached` positions hold type
 that writes where contract reads: `possible` write. Argument types decide breach, so write takes their dispatch doubt.
 Contract holds for methods loaded now, so verdict is closed-world. Writes go into `writes`.
 """
-function contract!(flow::Flow, writes::OriginAccesses, index::Integer, effects::CallEffects, arguments::AbstractVector{Operand.Type}, breached::AbstractVector{<:Integer})::Nothing
+function contract!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    effects::CallEffects,
+    arguments::AbstractVector{Operand.Type},
+    breached::AbstractVector{<:Integer},
+)::Nothing
     Base.require_one_based_indexing(arguments)
     flow.progress.closed_world = true
     table!(flow, writes, index, effects, arguments, true)
     for position in breached
         holders = arguments[role(effects, position, length(arguments))]
-        access!(writes, union_targets(operand_targets!(flow, holder) for holder in holders), false, Effect(open_doubt(flow, holders), index, ""), EffectKind.memory)
+        access!(
+            writes,
+            union_targets(operand_targets!(flow, holder) for holder in holders),
+            false,
+            Effect(open_doubt(flow, holders), index, ""),
+            EffectKind.memory,
+        )
     end
     return nothing
 end
@@ -250,17 +386,49 @@ Member that never returns ends caller outside catching `try` and task body: acce
 whenever call returns.
 Accesses go into `writes` and `reads`. `task`: call runs body of new task (`apply!`).
 """
-function dispatch!(flow::Flow, writes::OriginAccesses, reads::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees, defers::Bool, task::Bool)::Nothing
+function dispatch!(
+    flow::Flow,
+    writes::OriginAccesses,
+    reads::OriginAccesses,
+    index::Integer,
+    operands::AbstractVector{Operand.Type},
+    callees::Callees,
+    defers::Bool,
+    task::Bool,
+)::Nothing
     variants = callees.variants[index]
     if length(variants) == 1
         variant = only(variants)
-        apply!(flow, writes, reads, index, summary!(callees, variant), variant, operands, defers, callees, task)
+        apply!(
+            flow,
+            writes,
+            reads,
+            index,
+            summary!(callees, variant),
+            variant,
+            operands,
+            defers,
+            callees,
+            task,
+        )
         return nothing
     end
     flow.progress.closed_world = true
-    member_writes, member_reads = [OriginAccesses() for _ in variants], [OriginAccesses() for _ in variants]
+    member_writes, member_reads = [OriginAccesses() for _ in variants],
+    [OriginAccesses() for _ in variants]
     for (member, variant) in enumerate(variants)
-        apply!(flow, member_writes[member], member_reads[member], index, summary!(callees, variant), variant, operands, false, callees, task)
+        apply!(
+            flow,
+            member_writes[member],
+            member_reads[member],
+            index,
+            summary!(callees, variant),
+            variant,
+            operands,
+            false,
+            callees,
+            task,
+        )
     end
     partial = open_doubt(flow, operands)
     ends = !task && !(index in flow.caught)
@@ -276,9 +444,14 @@ end
 Origins `instance` cannot access when it runs call with `operands`: exact target of operand whose argument type holds
 no object (`isbitstype`). Union split gives such instance: `Nothing` member of `Union{Nothing, T}`.
 """
-function vacant_origins!(flow::Flow, operands::AbstractVector{Operand.Type}, instance::Core.MethodInstance)::Set{Origin.Type}
+function vacant_origins!(
+    flow::Flow, operands::AbstractVector{Operand.Type}, instance::Core.MethodInstance
+)::Set{Origin.Type}
     types = (Base.unwrap_unionall(instance.specTypes)::DataType).parameters
-    aligned = !(instance.def::Method).isva && !any(is_rest, operands) && length(types) == length(operands)
+    aligned =
+        !(instance.def::Method).isva &&
+        !any(is_rest, operands) &&
+        length(types) == length(operands)
     vacant = Set{Origin.Type}()
     aligned || return vacant
     # Loop: generator would capture `type` value and compile once per argument type.
@@ -298,7 +471,10 @@ task-local storage. New task takes scope of caller, so scoped reads stay.
 const TASK_STATE = (EffectKind.default_rng, EffectKind.task_local)
 
 """Record task build of statement `index` in `writes`: build advances caller RNG to seed new task (`jl_rng_split`)."""
-split_rng!(writes::OriginAccesses, index::Integer)::Nothing = (access!(writes, unknown(NO_DOUBT), false, definite(index), EffectKind.default_rng); nothing)
+split_rng!(writes::OriginAccesses, index::Integer)::Nothing = (
+    access!(writes, unknown(NO_DOUBT), false, definite(index), EffectKind.default_rng);
+    nothing
+)
 
 """Slot of `Task` that holds result of its body: `fetch` loads it."""
 const TASK_RESULT = Step.Field(:result)
@@ -310,12 +486,29 @@ Transfer call statement `index` that starts new task running body variants of `c
 its RNG from it; other reads of task state drop. Derivation advances caller RNG (`split_rng!`). Result: new task,
 which holds body result (`TASK_RESULT`). Callable holds caller objects, so no callback record waits for caller.
 """
-function spawn!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, callees::Callees)::Nothing
+function spawn!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    operands::AbstractVector{Operand.Type},
+    callees::Callees,
+)::Nothing
     body_writes, body_reads = OriginAccesses(), OriginAccesses()
     dispatch!(flow, body_writes, body_reads, index, operands, callees, false, true)
     draws = any(variant -> summary!(callees, variant).rng.draws, callees.variants[index])
-    merge_accesses!(writes, filter(((key, _),) -> !(last(key) in TASK_STATE), body_writes), false)
-    merge_accesses!(flow.reads, filter(((key, _),) -> !(last(key) in TASK_STATE) || (draws && last(key) == EffectKind.default_rng), body_reads), false)
+    merge_accesses!(
+        writes, filter(((key, _),) -> !(last(key) in TASK_STATE), body_writes), false
+    )
+    merge_accesses!(
+        flow.reads,
+        filter(
+            ((key, _),) ->
+                !(last(key) in TASK_STATE) ||
+                (draws && last(key) == EffectKind.default_rng),
+            body_reads,
+        ),
+        false,
+    )
     split_rng!(writes, index)
     assign!(flow, index, Targets(Origin.Allocation(index) => NO_DOUBT))
     return nothing
@@ -328,18 +521,39 @@ member runs. Members that never return count when none returns. Member whose `va
 by type: other instance of its method that makes access covers it.
 Blind access counts as absent beside exact one: blind spot of one member leaves write of other `possible`.
 """
-function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAccesses}, methods::AbstractVector{Method}, vacant::AbstractVector{<:AbstractSet{Origin.Type}}, returns::AbstractVector{Bool}, partial::Doubt)::Nothing
+function join_accesses!(
+    table::OriginAccesses,
+    members::AbstractVector{OriginAccesses},
+    methods::AbstractVector{Method},
+    vacant::AbstractVector{<:AbstractSet{Origin.Type}},
+    returns::AbstractVector{Bool},
+    partial::Doubt,
+)::Nothing
     counted = any(returns) ? returns : fill(true, length(members))
     for key in union(keys.(members)...)
         present = [member[key] for member in members if haskey(member, key)]
         exact = [effect for effect in present if level_of(effect.doubt) != Level.blind]
         found = isempty(exact) ? present : exact
-        first_worst = reduce((first, second) -> level_of(second.doubt) > level_of(first.doubt) ? second : first, found)
+        first_worst = reduce(
+            (first, second) ->
+                level_of(second.doubt) > level_of(first.doubt) ? second : first,
+            found,
+        )
         doubt = reduce(most, (effect.doubt for effect in found))
-        makes(member::OriginAccesses)::Bool = haskey(member, key) && (isempty(exact) || level_of(member[key].doubt) != Level.blind)
-        made = Base.IdSet{Method}(method for (member, method) in zip(members, methods) if makes(member))
-        covered(member::OriginAccesses, method::Method, lacks::AbstractSet{Origin.Type})::Bool = makes(member) || (first(key) in lacks && method in made)
-        all(covered(member, method, lacks) for (member, method, lacks, count) in zip(members, methods, vacant, counted) if count) || (doubt = most(doubt, partial))
+        makes(member::OriginAccesses)::Bool =
+            haskey(member, key) &&
+            (isempty(exact) || level_of(member[key].doubt) != Level.blind)
+        made = Base.IdSet{Method}(
+            method for (member, method) in zip(members, methods) if makes(member)
+        )
+        covered(
+            member::OriginAccesses, method::Method, lacks::AbstractSet{Origin.Type}
+        )::Bool = makes(member) || (first(key) in lacks && method in made)
+        all(
+            covered(member, method, lacks) for
+            (member, method, lacks, count) in zip(members, methods, vacant, counted) if
+            count
+        ) || (doubt = most(doubt, partial))
         effect = Effect(doubt, first_worst.cause, first_worst.reason)
         table[key] = haskey(table, key) ? stronger(table[key], effect) : effect
     end
@@ -347,7 +561,13 @@ function join_accesses!(table::OriginAccesses, members::AbstractVector{OriginAcc
 end
 
 """Transfer builtin call (`engine.md`, Calls, step 1); writes go into `writes`."""
-function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecialize(builtin::Any), operands::AbstractVector{Operand.Type})::Nothing
+function builtin!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    @nospecialize(builtin::Any),
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     Base.require_one_based_indexing(operands)
     targets(position::Integer)::Targets = operand_targets!(flow, operands[position])
     if builtin === Core.getfield
@@ -355,7 +575,9 @@ function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecial
         if isnothing(binding)
             # Own name: closure of field write branch captures `field`; second assignment boxes it.
             read_field = operand_constant(flow.ir, operands[2])
-            kind = field_kind(operand_type(flow.ir, operands[1]), read_field, flow.scheduler)
+            kind = field_kind(
+                operand_type(flow.ir, operands[1]), read_field, flow.scheduler
+            )
             access!(flow.reads, targets(1), false, definite(index), kind)
             draw!(flow, index, kind)
             assign!(flow, index, load_field!(flow, operands[1], read_field))
@@ -366,7 +588,18 @@ function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecial
         field = operand_constant(flow.ir, operands[2])
         slot = slot_type(operand_type(flow.ir, operands[1]), field)
         kind = field_kind(operand_type(flow.ir, operands[1]), field, flow.scheduler)
-        write!(flow, writes, index, FIELD_WRITES[builtin], operands, targets(1), load_field!(flow, operands[1], field), values -> store_field!(flow, operands[1], field, values), slot, kind)
+        write!(
+            flow,
+            writes,
+            index,
+            FIELD_WRITES[builtin],
+            operands,
+            targets(1),
+            load_field!(flow, operands[1], field),
+            values -> store_field!(flow, operands[1], field, values),
+            slot,
+            kind,
+        )
     elseif builtin === Core.getglobal
         binding = module_global(flow, operands)
         if isnothing(binding)
@@ -389,11 +622,21 @@ function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecial
         allocate!(flow, index)
         # `Rest` elements have unknown positions: unknown slot.
         for position in eachindex(operands)
-            store!(flow, flow.values[index], is_rest(operands[position]) ? nothing : Step.Position(position), targets(position))
+            store!(
+                flow,
+                flow.values[index],
+                is_rest(operands[position]) ? nothing : Step.Position(position),
+                targets(position),
+            )
         end
     elseif builtin === Core._expr
         allocate!(flow, index)
-        store!(flow, flow.values[index], nothing, union_targets(targets(position) for position in eachindex(operands)))
+        store!(
+            flow,
+            flow.values[index],
+            nothing,
+            union_targets(targets(position) for position in eachindex(operands)),
+        )
     elseif builtin === Core.memoryrefnew || builtin === Core.typeassert
         assign!(flow, index, targets(1))
     elseif builtin === Core.compilerbarrier
@@ -403,7 +646,9 @@ function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecial
     elseif builtin === Core._svec_ref
         assign!(flow, index, load_any(flow, targets(1)))
     elseif builtin === Core.current_scope
-        access!(flow.reads, unknown(NO_DOUBT), false, definite(index), EffectKind.scoped_read)
+        access!(
+            flow.reads, unknown(NO_DOUBT), false, definite(index), EffectKind.scoped_read
+        )
         assign!(flow, index, unknown(CODE_DOUBT))
     elseif !(builtin in INERT_BUILTINS)
         # Definition builtins (`_structtype`, `declare_global`) change global state; outside call resolution they stay open.
@@ -413,20 +658,26 @@ function builtin!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecial
 end
 
 """Place of global `binding` as targets: write to binding writes it."""
-global_place(binding::GlobalRef)::Targets = Targets(Origin.Caller(Place.At(Root.Global(binding), NO_STEPS)) => NO_DOUBT)
+global_place(binding::GlobalRef)::Targets =
+    Targets(Origin.Caller(Place.At(Root.Global(binding), NO_STEPS)) => NO_DOUBT)
 
 """Read of global `binding` at statement `index`: mutable binding counts as read."""
 function read_global!(flow::Flow, index::Integer, binding::GlobalRef)::Nothing
-    isconst(binding) || access!(flow.reads, global_place(binding), false, definite(index), EffectKind.memory)
+    isconst(binding) || access!(
+        flow.reads, global_place(binding), false, definite(index), EffectKind.memory
+    )
     assign!(flow, index, global_targets(flow, binding))
     return nothing
 end
 
 """Global binding that call with constant module and symbol operands names; `nothing` otherwise."""
-function module_global(flow::Flow, operands::AbstractVector{Operand.Type})::Union{Nothing, Some{GlobalRef}}
+function module_global(
+    flow::Flow, operands::AbstractVector{Operand.Type}
+)::Union{Nothing,Some{GlobalRef}}
     Base.require_one_based_indexing(operands)
     length(operands) >= 2 || return nothing
-    owner, name = operand_constant(flow.ir, operands[1]), operand_constant(flow.ir, operands[2])
+    owner, name = operand_constant(flow.ir, operands[1]),
+    operand_constant(flow.ir, operands[2])
     (isnothing(owner) || isnothing(name)) && return nothing
     something(owner) isa Module && something(name) isa Symbol || return nothing
     return Some(GlobalRef(something(owner), something(name)))
@@ -437,10 +688,24 @@ Transfer write of slot of `objects` with `shape` and call `operands`: record wri
 `old` holds slot content before write; `store` puts targets into slot of declared type `slot`. Slot of type that
 points to no object holds no targets. `modify` operator call stays open. Writes of `kind` go into `writes`.
 """
-function write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type}, objects::Targets, old::Targets, store::Function, @nospecialize(slot::Any), kind::EffectKind.T)::Nothing
+function write!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    shape::Shape,
+    operands::AbstractVector{Operand.Type},
+    objects::Targets,
+    old::Targets,
+    store::Function,
+    @nospecialize(slot::Any),
+    kind::EffectKind.T,
+)::Nothing
     Base.require_one_based_indexing(operands)
     alternative_access!(writes, objects, objects, false, definite(index), kind)
-    shape.returns in (Returns.stored, Returns.object) || (access!(flow.reads, objects, false, definite(index), kind); draw!(flow, index, kind))
+    shape.returns in (Returns.stored, Returns.object) || (
+        access!(flow.reads, objects, false, definite(index), kind);
+        draw!(flow, index, kind)
+    )
     holds = points!(flow, slot)
     old = holds ? old : Targets()
     given = holds ? operand_targets!(flow, operands[shape.stored]) : Targets()
@@ -456,7 +721,8 @@ function write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape
         Returns.stored => assign!(flow, index, given)
         Returns.object => assign!(flow, index, objects)
         Returns.old => assign!(flow, index, old)
-        Returns.pair => pack!(flow, index, Step.Field(:first) => old, Step.Field(:second) => stored)
+        Returns.pair =>
+            pack!(flow, index, Step.Field(:first) => old, Step.Field(:second) => stored)
         Returns.replaced => pack!(flow, index, Step.Field(:old) => old)
         Returns.flag => nothing
     end
@@ -466,40 +732,87 @@ end
 """
 Transfer write of global binding `operands` name, into `writes`; binding that is not constant writes unknown object.
 """
-function global_write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
+function global_write!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    shape::Shape,
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     found = module_global(flow, operands)
     if isnothing(found)
-        write!(flow, writes, index, shape, operands, unknown(CODE_DOUBT), unknown(CODE_DOUBT), values -> store!(flow, unknown(CODE_DOUBT), nothing, values), Any, EffectKind.memory)
+        write!(
+            flow,
+            writes,
+            index,
+            shape,
+            operands,
+            unknown(CODE_DOUBT),
+            unknown(CODE_DOUBT),
+            values -> store!(flow, unknown(CODE_DOUBT), nothing, values),
+            Any,
+            EffectKind.memory,
+        )
         return nothing
     end
     binding = something(found)
     slot = Core.get_binding_type(binding.mod, binding.name)
-    write!(flow, writes, index, shape, operands, global_place(binding), global_targets(flow, binding), values -> bind!(flow, binding, values), slot, EffectKind.memory)
+    write!(
+        flow,
+        writes,
+        index,
+        shape,
+        operands,
+        global_place(binding),
+        global_targets(flow, binding),
+        values -> bind!(flow, binding, values),
+        slot,
+        EffectKind.memory,
+    )
     return nothing
 end
 
 """Result of statement `index` is fresh immutable object holding `fields` (`Pair`, named tuple)."""
-function pack!(flow::Flow, index::Integer, fields::Pair{<:Step.Type, Targets}...)::Nothing
+function pack!(flow::Flow, index::Integer, fields::Pair{<:Step.Type,Targets}...)::Nothing
     allocate!(flow, index)
     foreach(((step, targets),) -> store!(flow, flow.values[index], step, targets), fields)
     return nothing
 end
 
 """Transfer write of memory element or pointer target, into `writes`: first operand holds memory or pointer."""
-function element_write!(flow::Flow, writes::OriginAccesses, index::Integer, shape::Shape, operands::AbstractVector{Operand.Type})::Nothing
+function element_write!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    shape::Shape,
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     Base.require_one_based_indexing(operands)
     objects = operand_targets!(flow, operands[1])
     slot = element_type(operand_type(flow.ir, operands[1]))
-    write!(flow, writes, index, shape, operands, objects, load!(flow, objects, Step.Element()), values -> store!(flow, objects, Step.Element(), values), slot, EffectKind.memory)
+    write!(
+        flow,
+        writes,
+        index,
+        shape,
+        operands,
+        objects,
+        load!(flow, objects, Step.Element()),
+        values -> store!(flow, objects, Step.Element(), values),
+        slot,
+        EffectKind.memory,
+    )
     return nothing
 end
 
 """Declared type of constant `field` (`Some`; `nothing` when not constant) of object of `type`; `Any` when unknown."""
-function slot_type(@nospecialize(type::Any), field::Union{Nothing, Some{Any}})::Any
+function slot_type(@nospecialize(type::Any), field::Union{Nothing,Some{Any}})::Any
     isnothing(field) && return Any
     name, fields = something(field), layout(type)
     isnothing(fields) && return Any
-    known = name isa Symbol ? hasfield(fields, name) : name isa Int && 1 <= name <= fieldcount(fields)
+    known =
+        name isa Symbol ? hasfield(fields, name) :
+        name isa Int && 1 <= name <= fieldcount(fields)
     # Field type of family body names its variables; rewrap keeps them bound.
     return known ? Base.rewrap_unionall(fieldtype(fields, name), type) : Any
 end
@@ -517,7 +830,9 @@ Targets of loading constant `field` (`Some` of it; `nothing` when not constant) 
 adds no step; `MemoryRef` stands for its memory, so its `mem` field gives same targets. Data pointer of memory (`ptr`)
 stands for memory too: write through it writes memory, as write to `Vector` elements writes `Vector`.
 """
-function load_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Some{Any}})::Targets
+function load_field!(
+    flow::Flow, object::Operand.Type, field::Union{Nothing,Some{Any}}
+)::Targets
     objects = operand_targets!(flow, object)
     isnothing(field) && return load_any(flow, objects)
     type, name = operand_type(flow.ir, object), something(field)
@@ -528,15 +843,22 @@ function load_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Som
     found = Targets()
     for (origin, doubt) in objects
         fresh_origin(origin) || add!(found, origin, doubt)
-        foreach(((memory, flag),) -> add!(found, memory, most(flag, doubt)), get(flow.backing, origin, Targets()))
+        foreach(
+            ((memory, flag),) -> add!(found, memory, most(flag, doubt)),
+            get(flow.backing, origin, Targets()),
+        )
     end
     return found
 end
 
 """Store `values` into constant `field` of `object` (`Some`; `nothing` when not constant: unknown slot)."""
-function store_field!(flow::Flow, object::Operand.Type, field::Union{Nothing, Some{Any}}, values::Targets)::Nothing
+function store_field!(
+    flow::Flow, object::Operand.Type, field::Union{Nothing,Some{Any}}, values::Targets
+)::Nothing
     objects = operand_targets!(flow, object)
-    step = isnothing(field) ? nothing : field_step(operand_type(flow.ir, object), something(field))
+    step =
+        isnothing(field) ? nothing :
+        field_step(operand_type(flow.ir, object), something(field))
     if !isnothing(step) && backing_field(operand_type(flow.ir, object), something(field))
         store_backing!(flow, objects, values)
     else
@@ -548,7 +870,13 @@ end
 """
 Transfer intrinsic call: pointer writes into `writes`, and reads; other intrinsics pass pointer operands to result.
 """
-function intrinsic!(flow::Flow, writes::OriginAccesses, index::Integer, @nospecialize(intrinsic::Any), operands::AbstractVector{Operand.Type})::Nothing
+function intrinsic!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    @nospecialize(intrinsic::Any),
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     Base.require_one_based_indexing(operands)
     intrinsics = Core.Intrinsics
     if haskey(ELEMENT_WRITES, intrinsic)
@@ -563,7 +891,11 @@ function intrinsic!(flow::Flow, writes::OriginAccesses, index::Integer, @nospeci
         assign!(flow, index, unknown(CODE_DOUBT))
     else
         # Pointer arithmetic and `bitcast` keep pointer into same object.
-        assign!(flow, index, union_targets(operand_targets!(flow, operand) for operand in operands))
+        assign!(
+            flow,
+            index,
+            union_targets(operand_targets!(flow, operand) for operand in operands),
+        )
     end
     return nothing
 end
@@ -571,7 +903,9 @@ end
 """
 Write into `writes` and read with `doubt` below every origin of `objects` that open call at statement `index` reaches.
 """
-function open_effects!(flow::Flow, writes::OriginAccesses, index::Integer, objects::Targets, doubt::Doubt)::Nothing
+function open_effects!(
+    flow::Flow, writes::OriginAccesses, index::Integer, objects::Targets, doubt::Doubt
+)::Nothing
     effect, reached = Effect(doubt, index, ""), beneath(flow, objects)
     access!(writes, reached, true, effect, EffectKind.memory)
     access!(flow.reads, reached, true, effect, EffectKind.memory)
@@ -598,12 +932,33 @@ Transfer open call (`engine.md`, Calls, step 7) with `code` `doubt`: write into 
 result may point into operands, one direction, and to unknown object. `TaskLocalRNG` holds no object, so operand that
 is or holds one (`holds_task_rng_type`) lets call draw from default RNG of current task.
 """
-function open!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type}, doubt::Doubt)::Nothing
+function open!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    operands::AbstractVector{Operand.Type},
+    doubt::Doubt,
+)::Nothing
     objects = union_targets(operand_targets!(flow, operand) for operand in operands)
     open_effects!(flow, writes, index, objects, doubt)
-    if any(@nospecialize(operand) -> holds_task_rng_type(operand_type(flow.ir, operand), 3), operands)
-        access!(writes, unknown(NO_DOUBT), false, Effect(doubt, index, ""), EffectKind.default_rng)
-        access!(flow.reads, unknown(NO_DOUBT), false, Effect(doubt, index, ""), EffectKind.default_rng)
+    if any(
+        @nospecialize(operand) -> holds_task_rng_type(operand_type(flow.ir, operand), 3),
+        operands,
+    )
+        access!(
+            writes,
+            unknown(NO_DOUBT),
+            false,
+            Effect(doubt, index, ""),
+            EffectKind.default_rng,
+        )
+        access!(
+            flow.reads,
+            unknown(NO_DOUBT),
+            false,
+            Effect(doubt, index, ""),
+            EffectKind.default_rng,
+        )
         draw!(flow, index, EffectKind.default_rng)
     end
     assign!(flow, index, union_targets((objects, unknown(doubt))), doubt)
@@ -616,7 +971,12 @@ doubt. Whatever method runs, IO function (`IO_FUNCTIONS`) writes each `IO` strea
 random function (`RNG_DRAWS`) draws from its `AbstractRNG` first argument. `TaskLocalRNG` holds no state: draw from it
 changes default RNG state of current task, on `unknown`.
 """
-function open_call!(flow::Flow, writes::OriginAccesses, index::Integer, operands::AbstractVector{Operand.Type})::Nothing
+function open_call!(
+    flow::Flow,
+    writes::OriginAccesses,
+    index::Integer,
+    operands::AbstractVector{Operand.Type},
+)::Nothing
     Base.require_one_based_indexing(operands)
     open!(flow, writes, index, operands, open_doubt(flow, operands))
     callee = operand_constant(flow.ir, operands[1])
@@ -627,12 +987,20 @@ function open_call!(flow::Flow, writes::OriginAccesses, index::Integer, operands
             operand = arguments[position]
             special_kind(operand_type(flow.ir, operand)) == EffectKind.io || continue
             streams = operand_targets!(flow, operand)
-            alternative_access!(writes, streams, streams, true, definite(index), EffectKind.io)
+            alternative_access!(
+                writes, streams, streams, true, definite(index), EffectKind.io
+            )
         end
     end
-    (length(operands) >= 2 && operand_type(flow.ir, operands[2]) <: AbstractRNG && something(callee) in RNG_DRAWS) || return nothing
+    (
+        length(operands) >= 2 &&
+        operand_type(flow.ir, operands[2]) <: AbstractRNG &&
+        something(callee) in RNG_DRAWS
+    ) || return nothing
     task_rng = operand_type(flow.ir, operands[2]) <: Random.TaskLocalRNG
-    rng, kind = task_rng ? (unknown(NO_DOUBT), EffectKind.default_rng) : (operand_targets!(flow, operands[2]), EffectKind.rng_argument)
+    rng, kind =
+        task_rng ? (unknown(NO_DOUBT), EffectKind.default_rng) :
+        (operand_targets!(flow, operands[2]), EffectKind.rng_argument)
     access!(writes, rng, false, definite(index), kind)
     access!(flow.reads, rng, false, definite(index), kind)
     draw!(flow, index, kind)
@@ -644,7 +1012,9 @@ Doubt of open dispatch with `operands` (`engine.md`, Provenance): sources of eac
 open. Call open without open operand type: doubt in code.
 """
 function open_doubt(flow::Flow, operands::AbstractVector{Operand.Type})::Doubt
-    sources = reduce(|, (open_sources!(flow, operand) for operand in operands); init = Sources(0))
+    sources = reduce(
+        |, (open_sources!(flow, operand) for operand in operands); init=Sources(0)
+    )
     return Doubt(Level.code, sources == 0 ? INHERENT : sources)
 end
 
@@ -691,11 +1061,21 @@ end
 Targets of callee place `place` from argument targets `arguments` (`engine.md`, Calls, step 3). Global places map to
 same global; `Elsewhere` to objects outside caller places (`outside_targets!`); `Deep` to every object below root, blind.
 """
-function map_place!(flow::Flow, place::Place.Type, arguments::AbstractVector{Targets})::Targets
+function map_place!(
+    flow::Flow, place::Place.Type, arguments::AbstractVector{Targets}
+)::Targets
     Base.require_one_based_indexing(arguments)
     return @match place begin
-        Place.At(Root.Parameter(position), steps) => foldl((objects, step) -> load!(flow, objects, step), steps; init = arguments[position])
-        Place.At(Root.Global(binding), steps) => foldl((objects, step) -> load!(flow, objects, step), steps; init = global_targets(flow, binding))
+        Place.At(Root.Parameter(position), steps) => foldl(
+            (objects, step) -> load!(flow, objects, step),
+            steps;
+            init=arguments[position],
+        )
+        Place.At(Root.Global(binding), steps) => foldl(
+            (objects, step) -> load!(flow, objects, step),
+            steps;
+            init=global_targets(flow, binding),
+        )
         Place.Deep(Root.Parameter(position)) => deep(flow, arguments[position])
         Place.Deep(Root.Global(binding)) => deep(flow, global_targets(flow, binding))
         _ => outside_targets!(flow)
@@ -708,7 +1088,9 @@ Origins of `objects` keep their doubt: write below callee `Deep` place changes t
 callee may leave them unchanged.
 """
 function deep(flow::Flow, objects::Targets)::Targets
-    found, seen, pending = Targets(), Set{Origin.Type}(keys(objects)), collect(keys(objects))
+    found, seen, pending = Targets(),
+    Set{Origin.Type}(keys(objects)),
+    collect(keys(objects))
     foreach(((origin, doubt),) -> add!(found, collapsed(origin), doubt), objects)
     while !isempty(pending)
         foreach_content(flow, pop!(pending)) do targets
@@ -742,7 +1124,8 @@ function outside_targets!(flow::Flow)::Targets
         foreach_content(flow, origin) do targets
             flow.progress.work += length(targets)
             for (target, doubt) in targets
-                add!(reached, target, most(most(doubt, CODE_DOUBT), reached[origin])) && push!(pending, target)
+                add!(reached, target, most(most(doubt, CODE_DOUBT), reached[origin])) &&
+                    push!(pending, target)
             end
         end
     end

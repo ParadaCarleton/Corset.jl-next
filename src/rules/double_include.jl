@@ -28,14 +28,15 @@ using ...Facts
 const NAME = Symbol("double-include")
 
 """Label at first code of entry file `file`; `nothing` for file without code."""
-function entry_label(file::SyntaxFile)::Union{Nothing, Label}
+function entry_label(file::SyntaxFile)::Union{Nothing,Label}
     statements = children_of(file.tree)
-    return isempty(statements) ? nothing : Label(span(file, statements[1]), "Julia loads entry file directly")
+    return isempty(statements) ? nothing :
+           Label(span(file, statements[1]), "Julia loads entry file directly")
 end
 
 """Findings for second and later `include` of same file across run; entry files count as loaded once."""
 function findings(facts::FactSet)::Vector{Finding}
-    first_seen = Dict{String, Label}()
+    first_seen = Dict{String,Label}()
     for file in facts.files
         label = file.path in facts.entries ? entry_label(file) : nothing
         isnothing(label) || (first_seen[file.path] = label)
@@ -49,12 +50,19 @@ function findings(facts::FactSet)::Vector{Finding}
             continue
         end
         push!(
-            found, finding(
-                NAME, file, call; kind = :repeated_include, confidence = Confidence.definite,
-                message = "`$(source(file, call))` includes file again", label = "second copy of every definition",
-                why = "methods are redefined and structs error or shadow; load order then decides behavior",
-                fix = manual_fix("include each file once, from package entry file"), causes = [first_seen[path]],
-            )
+            found,
+            finding(
+                NAME,
+                file,
+                call;
+                kind=:repeated_include,
+                confidence=Confidence.definite,
+                message="`$(source(file, call))` includes file again",
+                label="second copy of every definition",
+                why="methods are redefined and structs error or shadow; load order then decides behavior",
+                fix=manual_fix("include each file once, from package entry file"),
+                causes=[first_seen[path]],
+            ),
         )
     end
     return found

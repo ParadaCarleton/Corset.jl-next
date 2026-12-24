@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module OneBasedRangeNegative
 
 function total(xs::AbstractVector{Float64})

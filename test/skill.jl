@@ -4,7 +4,8 @@ include("helpers.jl")
 
 using Test: @test, @testset, @test_throws
 using Corset: Corset
-using Corset.Skill: Skill, SOURCE, MARK, config_directory, skill_target, install_skill, message
+using Corset.Skill:
+    Skill, SOURCE, MARK, config_directory, skill_target, install_skill, message
 
 """Value of `f()` under process umask `mask`; old umask comes back after."""
 function with_umask(f::Function, mask::UInt32)::Any
@@ -17,33 +18,40 @@ function with_umask(f::Function, mask::UInt32)::Any
 end
 
 @testset "skill" begin
-    @test startswith(read(SOURCE, String), "---\nname: corset\n") && occursin(MARK, read(SOURCE, String))
-    @test config_directory(Dict("CLAUDE_CONFIG_DIR" => "/c")) == "/c" && config_directory(Dict{String, String}()) == joinpath(homedir(), ".claude")
-    mktempdir(@__DIR__; prefix = ".jl_") do scratch
+    @test startswith(read(SOURCE, String), "---\nname: corset\n") &&
+        occursin(MARK, read(SOURCE, String))
+    @test config_directory(Dict("CLAUDE_CONFIG_DIR" => "/c")) == "/c" &&
+        config_directory(Dict{String,String}()) == joinpath(homedir(), ".claude")
+    mktempdir(@__DIR__; prefix=".jl_") do scratch
         config = joinpath(scratch, "claude")
         target = skill_target(config)
         @test install_skill(SOURCE, config) == Skill.no_claude && !ispath(config)
         mkdir(config)
         # New file gets mode that umask gives.
-        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o077)) == Skill.installed
+        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o077)) ==
+            Skill.installed
         @test read(target, String) == read(SOURCE, String)
         @test filemode(target) & 0o777 == 0o600
         rm(target)
-        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o022)) == Skill.installed
+        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o022)) ==
+            Skill.installed
         @test filemode(target) & 0o777 == 0o644
         # Copy that Corset wrote: update replaces it and keeps its mode.
         write(target, MARK * "\nold text")
         chmod(target, 0o640)
-        @test install_skill(SOURCE, config) == Skill.installed && read(target, String) == read(SOURCE, String)
+        @test install_skill(SOURCE, config) == Skill.installed &&
+            read(target, String) == read(SOURCE, String)
         @test filemode(target) & 0o777 == 0o640
         chmod(target, 0o644)
         # Umask without owner read: write handle reads file back.
         write(target, MARK * "\nold text")
-        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o400)) == Skill.installed
+        @test with_umask(() -> install_skill(SOURCE, config), UInt32(0o400)) ==
+            Skill.installed
         @test read(target, String) == read(SOURCE, String)
         # File that user wrote stays.
         write(target, "own skill")
-        @test install_skill(SOURCE, config) == Skill.kept && read(target, String) == "own skill"
+        @test install_skill(SOURCE, config) == Skill.kept &&
+            read(target, String) == "own skill"
         # Source without mark fails before it writes.
         unmarked = joinpath(scratch, "SKILL.md")
         write(unmarked, "no mark")
@@ -68,7 +76,7 @@ end
         mkpath(joinpath(target, "inner"))
         @test_throws Base.IOError install_skill(SOURCE, config)
         @test readdir(dirname(target)) == ["SKILL.md"]
-        rm(target; recursive = true)
+        rm(target; recursive=true)
         # Read-only parent refuses directory of skill: `mkpath` throws `IOError`.
         rm(dirname(target))
         chmod(dirname(dirname(target)), 0o555)
@@ -108,35 +116,58 @@ end
         rm(target)
         @test message(Skill.installed, config) == "installed Claude Code skill at $target"
         @test message(Skill.current, config) == "Claude Code skill at $target is current"
-        @test message(Skill.unwritable, config) == "could not write $target; Corset skill not installed"
-        @test startswith(message(Skill.kept, config), "kept $target:") && message(Skill.no_claude, config) == "no Claude Code configuration at $config; Corset skill not installed"
+        @test message(Skill.unwritable, config) ==
+            "could not write $target; Corset skill not installed"
+        @test startswith(message(Skill.kept, config), "kept $target:") &&
+            message(Skill.no_claude, config) ==
+              "no Claude Code configuration at $config; Corset skill not installed"
     end
     # `corset skill` installs into directory of `CLAUDE_CONFIG_DIR`; kept file and missing directory fail.
-    mktempdir(@__DIR__; prefix = ".jl_") do config
+    mktempdir(@__DIR__; prefix=".jl_") do config
         installed = withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config)
-        @test installed == (0, "corset: $(message(Skill.installed, config))\n", "") && read(skill_target(config), String) == read(SOURCE, String)
-        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) == (0, "corset: $(message(Skill.current, config))\n", "")
+        @test installed == (0, "corset: $(message(Skill.installed, config))\n", "") &&
+            read(skill_target(config), String) == read(SOURCE, String)
+        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) ==
+            (0, "corset: $(message(Skill.current, config))\n", "")
         write(skill_target(config), MARK * "\nold text")
         chmod(dirname(skill_target(config)), 0o555)
-        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) == (1, "", "corset: $(message(Skill.unwritable, config))\n")
+        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) ==
+            (1, "", "corset: $(message(Skill.unwritable, config))\n")
         chmod(dirname(skill_target(config)), 0o755)
         write(skill_target(config), "own skill")
-        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) == (1, "", "corset: $(message(Skill.kept, config))\n")
+        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => config) ==
+            (1, "", "corset: $(message(Skill.kept, config))\n")
         absent = joinpath(config, "absent")
-        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => absent) == (1, "", "corset: $(message(Skill.no_claude, absent))\n")
+        @test withenv(() -> corset("skill"), "CLAUDE_CONFIG_DIR" => absent) ==
+            (1, "", "corset: $(message(Skill.no_claude, absent))\n")
     end
     # Build script that Pkg runs on install copies skill into directory of `CLAUDE_CONFIG_DIR`.
-    mktempdir(@__DIR__; prefix = ".jl_") do config
+    mktempdir(@__DIR__; prefix=".jl_") do config
         build = joinpath(pkgdir(Corset), "deps", "build.jl")
-        @test success(addenv(`$(Base.julia_cmd()) --startup-file=no $build`, "CLAUDE_CONFIG_DIR" => config))
+        @test success(
+            addenv(
+                `$(Base.julia_cmd()) --startup-file=no $build`,
+                "CLAUDE_CONFIG_DIR" => config,
+            ),
+        )
         @test read(skill_target(config), String) == read(SOURCE, String)
         # Read-only target with stale copy: build warns and passes, so Pkg install of Corset goes on.
         write(skill_target(config), MARK * "\nold text")
         chmod(dirname(skill_target(config)), 0o555)
         build_log = joinpath(config, "build.log")
         # Color codes split log line: CI runs Julia with `--color=yes`, and `julia_cmd` passes it on.
-        @test success(pipeline(addenv(`$(Base.julia_cmd()) --color=no --startup-file=no $build`, "CLAUDE_CONFIG_DIR" => config); stderr = build_log))
-        @test occursin("Warning: $(message(Skill.unwritable, config))", read(build_log, String))
+        @test success(
+            pipeline(
+                addenv(
+                    `$(Base.julia_cmd()) --color=no --startup-file=no $build`,
+                    "CLAUDE_CONFIG_DIR" => config,
+                );
+                stderr=build_log,
+            ),
+        )
+        @test occursin(
+            "Warning: $(message(Skill.unwritable, config))", read(build_log, String)
+        )
         chmod(dirname(skill_target(config)), 0o755)
     end
 end

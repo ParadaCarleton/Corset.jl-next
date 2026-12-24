@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module NeverSucceedsPositive
 
 struct Point

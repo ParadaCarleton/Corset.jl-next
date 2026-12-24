@@ -71,10 +71,15 @@ function findings(facts::FactSet)::Vector{Finding}
     fixes = struct_fixes(package, facts.files, concrete_structs(facts.project))
     return Finding[
         finding(
-            NAME, issue.site.file, issue.node; kind = :concrete, confidence = Confidence.definite,
-            message = "field `$(issue.field)` of `$(source(issue.site.file, definition_name(issue.site.node)))` has concrete type `$(written_type(issue))`",
-            label = "stores only this type", why = "constructor converts or rejects other values; type parameter keeps each value as given, still concrete",
-            fix = fixes[issue.site.node],
+            NAME,
+            issue.site.file,
+            issue.node;
+            kind=:concrete,
+            confidence=Confidence.definite,
+            message="field `$(issue.field)` of `$(source(issue.site.file, definition_name(issue.site.node)))` has concrete type `$(written_type(issue))`",
+            label="stores only this type",
+            why="constructor converts or rejects other values; type parameter keeps each value as given, still concrete",
+            fix=fixes[issue.site.node],
         ) for issue in package.fields if isa_variant(issue.problem, FieldProblem.Concrete)
     ]
 end

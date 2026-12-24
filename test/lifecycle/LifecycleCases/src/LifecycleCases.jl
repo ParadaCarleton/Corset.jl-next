@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture package of `lifecycle` stage: method per allocation kind, event kind, path, fill-loop form and rebind pair."""
 module LifecycleCases
 

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 # Function bodies, `__init__` and closures run when called.
 function workers()
     return Threads.nthreads()

@@ -46,7 +46,7 @@ const COLLECTIONS = (AbstractArray, AbstractDict, AbstractSet)
 const POSITIONS = (AbstractRange,)
 
 """Binding named by identifier or qualified `node` in `mod`."""
-function annotation_binding(mod::Module, node::SyntaxNode)::Union{Nothing, GlobalRef}
+function annotation_binding(mod::Module, node::SyntaxNode)::Union{Nothing,GlobalRef}
     path = Facts.module_path(node)
     isnothing(path) && return nothing
     parts = split(path, '.')
@@ -64,12 +64,16 @@ function annotation_binding(mod::Module, node::SyntaxNode)::Union{Nothing, Globa
 end
 
 """Add union members that `node` names to `members`; false when member does not resolve."""
-function union_members!(members::AbstractVector{<:Type}, mod::Module, file::SyntaxFile, node::SyntaxNode)::Bool
+function union_members!(
+    members::AbstractVector{<:Type}, mod::Module, file::SyntaxFile, node::SyntaxNode
+)::Bool
     if kind_name(node) == "curly"
         parts = children_of(node)
         type = resolve_type(mod, file, first(parts))
         if type === Union
-            return all(part -> union_members!(members, mod, file, part), @view(parts[2:end]))
+            return all(
+                part -> union_members!(members, mod, file, part), @view(parts[2:end])
+            )
         end
     else
         type = resolve_type(mod, file, node)
@@ -84,7 +88,8 @@ function union_members!(members::AbstractVector{<:Type}, mod::Module, file::Synt
 end
 
 """Whether `type` is collection type of `COLLECTIONS`."""
-collection(type::Type)::Bool = !any(kind -> type <: kind, POSITIONS) && any(kind -> type <: kind, COLLECTIONS)
+collection(type::Type)::Bool =
+    !any(kind -> type <: kind, POSITIONS) && any(kind -> type <: kind, COLLECTIONS)
 
 """
 Whether union `members` contains `Nothing` and at least one collection. All other members must be collections.
@@ -109,25 +114,29 @@ function optional_annotation(mod::Module, file::SyntaxFile, node::SyntaxNode)::B
         parts = children_of(node)
         resolve_type(mod, file, parts[1]) === Union || return false
         members = Type[]
-        return all(part -> union_members!(members, mod, file, part), @view(parts[2:end])) && optional(members)
+        return all(part -> union_members!(members, mod, file, part), @view(parts[2:end])) &&
+               optional(members)
     end
     type = resolve_type(mod, file, node)
     return type isa Union && optional(Base.uniontypes(type))
 end
 
 """Result annotation node of method definition `definition`: `T` of `f(x)::T`, under `where`; `nothing` when absent."""
-function result_annotation(definition::SyntaxNode)::Union{Nothing, SyntaxNode}
+function result_annotation(definition::SyntaxNode)::Union{Nothing,SyntaxNode}
     head = children_of(definition)[1]
     while kind_name(head) == "where" && length(children_of(head)) == 2
         head = children_of(head)[1]
     end
-    return kind_name(head) == "::" && length(children_of(head)) == 2 ? children_of(head)[2] : nothing
+    return kind_name(head) == "::" && length(children_of(head)) == 2 ?
+           children_of(head)[2] : nothing
 end
 
 """Annotation nodes of method `definition`: argument annotations, keyword ones included, then result annotation."""
 function method_annotations(definition::SyntaxNode)::Vector{SyntaxNode}
     found = signature(definition)
-    annotations = isnothing(found) ? SyntaxNode[] : reduce(vcat, map(argument_annotations, found.arguments); init = SyntaxNode[])
+    annotations =
+        isnothing(found) ? SyntaxNode[] :
+        reduce(vcat, map(argument_annotations, found.arguments); init=SyntaxNode[])
     result = result_annotation(definition)
     isnothing(result) || push!(annotations, result)
     return annotations
@@ -141,7 +150,9 @@ function field_annotations(definition::SyntaxNode)::Vector{SyntaxNode}
         while kind_name(holder) in ("const", "=")
             holder = first(children_of(holder))
         end
-        kind_name(holder) == "::" && length(children_of(holder)) == 2 && push!(annotations, children_of(holder)[2])
+        kind_name(holder) == "::" &&
+            length(children_of(holder)) == 2 &&
+            push!(annotations, children_of(holder)[2])
     end
     return annotations
 end
@@ -153,10 +164,16 @@ const FIX = "use empty collection where `nothing` means none; use sum type with 
 function optional_finding(file::SyntaxFile, node::SyntaxNode, alias::Bool)::Finding
     text = source(file, node)
     return finding(
-        NAME, file, node; kind = :optional_collection, confidence = Confidence.definite,
-        message = "`$text` holds `nothing` beside collection",
-        label = alias ? "alias of `nothing` beside collection: change its definition" : "`nothing` beside collection",
-        why = "readers must tell `nothing` from empty collection; missed check throws on `nothing` only", fix = manual_fix(FIX),
+        NAME,
+        file,
+        node;
+        kind=:optional_collection,
+        confidence=Confidence.definite,
+        message="`$text` holds `nothing` beside collection",
+        label=alias ? "alias of `nothing` beside collection: change its definition" :
+              "`nothing` beside collection",
+        why="readers must tell `nothing` from empty collection; missed check throws on `nothing` only",
+        fix=manual_fix(FIX),
     )
 end
 
@@ -167,13 +184,16 @@ const AnnotationSite = @NamedTuple{mod::Module, file::SyntaxFile, node::SyntaxNo
 function annotation_sites(package::PackageFacts)::Vector{AnnotationSite}
     sites = AnnotationSite[]
     for site in package.structs, node in field_annotations(site.node)
-        push!(sites, (; mod = parentmodule(Base.unwrap_unionall(site.type)), file = site.file, node))
+        push!(
+            sites,
+            (; mod=parentmodule(Base.unwrap_unionall(site.type)), file=site.file, node),
+        )
     end
     for site in package.methods
         definition = site.node
         isnothing(definition) && continue
         for node in method_annotations(definition)
-            push!(sites, (; mod = site.method.module, file = site.file, node))
+            push!(sites, (; mod=site.method.module, file=site.file, node))
         end
     end
     return sites

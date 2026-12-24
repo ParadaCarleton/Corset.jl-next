@@ -66,20 +66,50 @@ function workload(directory::String)::Nothing
     write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nkind = \"library\"\n")
     script = joinpath(directory, "sample.jl")
     write(script, SAMPLE)
-    commands = [["check", script, "--format", format] for format in ("text", "json", "sarif")]
-    for args in [commands; [["fix", script], ["baseline", script], ["check", script], ["explain", "approx-zero"]]]
+    commands = [
+        ["check", script, "--format", format] for format in ("text", "json", "sarif")
+    ]
+    for args in [
+        commands;
+        [
+            ["fix", script],
+            ["baseline", script],
+            ["check", script],
+            ["explain", "approx-zero"],
+        ]
+    ]
         err = IOBuffer()
-        code = CLI.execute(args, IOBuffer(), err; launch = false, cache = joinpath(directory, "cache"))
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: `corset $(join(args, ' '))` exited with $code:\n$(String(take!(err)))")
+        code = CLI.execute(
+            args, IOBuffer(), err; launch=false, cache=joinpath(directory, "cache")
+        )
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error(
+            "precompile workload: `corset $(join(args, ' '))` exited with $code:\n$(String(take!(err)))",
+        )
     end
-    isnothing(Engine.cached(script, Config.Flags(), joinpath(directory, "cache"), Base.load_path())) && error("precompile workload: cache missed sample analysis")
+    isnothing(
+        Engine.cached(
+            script, Config.Flags(), joinpath(directory, "cache"), Base.load_path()
+        ),
+    ) && error("precompile workload: cache missed sample analysis")
     # Fresh cache outside sample project: hit of first cache skips analysis, and files in project change its inputs.
     mktempdir() do outside
         loading, err = Timings.timing("load Corset", @timed(nothing), 0.0), IOBuffer()
-        code = CLI.execute(["check", script, "--timings"], IOBuffer(), err; launch = false, cache = joinpath(outside, "cache"), journal = mkpath(joinpath(outside, "journal")), loading)
+        code = CLI.execute(
+            ["check", script, "--timings"],
+            IOBuffer(),
+            err;
+            launch=false,
+            cache=joinpath(outside, "cache"),
+            journal=mkpath(joinpath(outside, "journal")),
+            loading,
+        )
         printed = String(take!(err))
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error("precompile workload: relaunched `corset check` exited with $code:\n$printed")
-        (occursin("load Corset", printed) && occursin("stage rules", printed)) || error("precompile workload: relaunched `corset check` printed no analysis timings")
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error(
+            "precompile workload: relaunched `corset check` exited with $code:\n$printed",
+        )
+        (occursin("load Corset", printed) && occursin("stage rules", printed)) || error(
+            "precompile workload: relaunched `corset check` printed no analysis timings"
+        )
     end
     return nothing
 end
@@ -88,8 +118,29 @@ end
 Run `external` stage and every rule on `package`, `inference`, `effects` and `lifecycle` facts of analyzed `files`,
 their `entries`, module file `entry` and `project`.
 """
-function package_rules(package::Facts.PackageFacts, inference::Union{Nothing, Facts.InferenceFacts}, effects::Union{Nothing, Facts.EffectsFacts}, lifecycle::Union{Nothing, Facts.LifecycleFacts}, files::AbstractVector{Facts.SyntaxFile}, entries::AbstractVector{String}, entry::String, project::Union{Nothing, Facts.ProjectFacts})::Nothing
-    Engine.run_rules(Facts.FactSet(files, entries, Facts.Ban[], project, package, inference, effects, lifecycle, External.external_facts(package, entry, files)))
+function package_rules(
+    package::Facts.PackageFacts,
+    inference::Union{Nothing,Facts.InferenceFacts},
+    effects::Union{Nothing,Facts.EffectsFacts},
+    lifecycle::Union{Nothing,Facts.LifecycleFacts},
+    files::AbstractVector{Facts.SyntaxFile},
+    entries::AbstractVector{String},
+    entry::String,
+    project::Union{Nothing,Facts.ProjectFacts},
+)::Nothing
+    Engine.run_rules(
+        Facts.FactSet(
+            files,
+            entries,
+            Facts.Ban[],
+            project,
+            package,
+            inference,
+            effects,
+            lifecycle,
+            External.external_facts(package, entry, files),
+        ),
+    )
     return nothing
 end
 
@@ -101,24 +152,54 @@ goes through package analysis with crash journal, as relaunched process runs it.
 """
 function package_workload()::Nothing
     root = dirname(@__DIR__)
-    own = Discovery.discover(root; environment = joinpath(root, "Project.toml"))
-    package_rules(Package.package_facts(Package.module_tree(Corset), own.files), nothing, nothing, nothing, own.files, own.entries, own.project.entry, own.project)
+    own = Discovery.discover(root; environment=joinpath(root, "Project.toml"))
+    package_rules(
+        Package.package_facts(Package.module_tree(Corset), own.files),
+        nothing,
+        nothing,
+        nothing,
+        own.files,
+        own.entries,
+        own.project.entry,
+        own.project,
+    )
     Launch.cache_key(own.project)
     path = joinpath(@__DIR__, "PackageSample.jl")
     files = [Syntax.parse_file(path, read(path, String), Facts.Role.package)]
     package = Package.package_facts([PackageSample], files)
     # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off by default.
     mktempdir() do cache
-        Engine.stage_facts(path, package, files, true, false, false, cache, nothing, nothing, nothing)
+        Engine.stage_facts(
+            path, package, files, true, false, false, cache, nothing, nothing, nothing
+        )
         saved = Engine.read_store(path, package, files, cache).saved
-        isempty(Inference.stored_keys(saved, Inference.unit_summary!)) && error("precompile workload: inference stage stored no sample method")
+        isempty(Inference.stored_keys(saved, Inference.unit_summary!)) &&
+            error("precompile workload: inference stage stored no sample method")
         # Sample project has no Project.toml; relaunched run always has project, and `external` stage reads its entry.
-        project = Facts.ProjectFacts("PackageSample", nothing, @__DIR__, path, Base.PkgId[], Facts.Extension[], Facts.TestDeps.none, Base.PkgId[], Facts.TestLoads.Unresolved())
+        project = Facts.ProjectFacts(
+            "PackageSample",
+            nothing,
+            @__DIR__,
+            path,
+            Base.PkgId[],
+            Facts.Extension[],
+            Facts.TestDeps.none,
+            Base.PkgId[],
+            Facts.TestLoads.Unresolved(),
+        )
         sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
-        settings = Config.settings(nothing, Config.Flags(; kind = Config.Kind.library), Rules.REGISTRY)
-        loaded = Package.Loaded(sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[])
-        facts, _ = Engine.analyze_loaded(path, settings, cache, mktempdir(), nothing, loaded)
-        Facts.built(facts, Facts.Stage.effects) && error("precompile workload: package analysis ran effects stage, which is off by default")
+        settings = Config.settings(
+            nothing, Config.Flags(; kind=Config.Kind.library), Rules.REGISTRY
+        )
+        loaded = Package.Loaded(
+            sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[]
+        )
+        facts, _ = Engine.analyze_loaded(
+            path, settings, cache, mktempdir(), nothing, loaded
+        )
+        Facts.built(facts, Facts.Stage.effects) && error(
+            "precompile workload: package analysis ran effects stage, which is off by default",
+        )
     end
     return nothing
 end
@@ -127,7 +208,7 @@ end
 
 """Command-line entry point for `corset` app and `julia -m Corset`; package runs relaunch in temporary environment."""
 function (@main)(args::Vector{String})::Int
-    return CLI.execute(args, stdout, stderr; launch = true, cache = Cache.directory())
+    return CLI.execute(args, stdout, stderr; launch=true, cache=Cache.directory())
 end
 
 end

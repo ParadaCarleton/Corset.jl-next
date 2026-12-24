@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Uses of other modules' internal names."""
 module InternalAccessPositive
 

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose struct fields are type parameters, leaf types, `Any` written out, or concrete (other rule)."""
 module VagueFieldNegative
 

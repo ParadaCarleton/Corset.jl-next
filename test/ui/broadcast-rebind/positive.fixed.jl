@@ -1,5 +1,5 @@
 # ==> src/BroadcastRebindPositive.jl
-# runic: off
+#! format: off
 """Fixture of `broadcast-rebind`: loops that replace buffer with new broadcast array."""
 module BroadcastRebindPositive
 

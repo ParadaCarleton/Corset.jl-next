@@ -64,10 +64,18 @@ function findings(facts::FactSet)::Vector{Finding}
     fixes = struct_fixes(package, facts.files, concrete_structs(facts.project))
     return Finding[
         finding(
-            NAME, issue.site.file, issue.node; kind = :vague, confidence = Confidence.definite,
-            message = "field `$(issue.field)` of `$(source(issue.site.file, definition_name(issue.site.node)))` has " * (issue.annotated ? "abstract type `$(written_type(issue))`" : "no type"),
-            label = "reads of field have unknown type", why = "each read dispatches at run time; type parameter keeps field concrete per instance",
-            fix = fixes[issue.site.node],
+            NAME,
+            issue.site.file,
+            issue.node;
+            kind=:vague,
+            confidence=Confidence.definite,
+            message="field `$(issue.field)` of `$(source(issue.site.file, definition_name(issue.site.node)))` has " *
+                    (
+                issue.annotated ? "abstract type `$(written_type(issue))`" : "no type"
+            ),
+            label="reads of field have unknown type",
+            why="each read dispatches at run time; type parameter keeps field concrete per instance",
+            fix=fixes[issue.site.node],
         ) for issue in package.fields if isa_variant(issue.problem, FieldProblem.Vague)
     ]
 end

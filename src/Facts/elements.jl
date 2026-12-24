@@ -1,9 +1,12 @@
 # Facts of `inference` stage on containers built with element type that is not concrete (`types.md`, Element types from values).
 
 """Container type names, each with count of leading parameters that name what it holds: element, or key and value."""
-const HELD = Dict{Core.TypeName, Int}(
-    Base.unwrap_unionall(Array).name => 1, Base.unwrap_unionall(Set).name => 1, Base.unwrap_unionall(Base.IdSet).name => 1,
-    Base.unwrap_unionall(Dict).name => 2, Base.unwrap_unionall(IdDict).name => 2,
+const HELD = Dict{Core.TypeName,Int}(
+    Base.unwrap_unionall(Array).name => 1,
+    Base.unwrap_unionall(Set).name => 1,
+    Base.unwrap_unionall(Base.IdSet).name => 1,
+    Base.unwrap_unionall(Dict).name => 2,
+    Base.unwrap_unionall(IdDict).name => 2,
 )
 
 """
@@ -18,9 +21,12 @@ Empty union, concrete types, `OWN_TYPED` types and unions of such types qualify.
 Tuple qualifies when all its parameters qualify.
 """
 function settled(type::Type)::Bool
-    (type === Union{} || isconcretetype(type) || any(own -> type === own, OWN_TYPED)) && return true
+    (type === Union{} || isconcretetype(type) || any(own -> type === own, OWN_TYPED)) &&
+        return true
     type isa Union && return all(settled, Base.uniontypes(type))
-    return type isa DataType && type.name === Tuple.name && all(parameter -> parameter isa Type && settled(parameter), type.parameters)
+    return type isa DataType &&
+           type.name === Tuple.name &&
+           all(parameter -> parameter isa Type && settled(parameter), type.parameters)
 end
 
 """

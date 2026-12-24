@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Fixture of `temporary-array`: arrays that method reads more than once, returns, never builds, or concatenates."""
 module TemporaryArrayNegative
 

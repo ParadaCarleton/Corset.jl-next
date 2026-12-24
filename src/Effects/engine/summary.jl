@@ -1,5 +1,5 @@
 """Place of access to `origin` that caller can see; `nothing` for fresh object (its accesses stay local)."""
-function access_place(origin::Origin.Type)::Union{Nothing, Place.Type}
+function access_place(origin::Origin.Type)::Union{Nothing,Place.Type}
     return @match origin begin
         Origin.Caller(place) => place
         Origin.Unknown() => Place.At(Root.Elsewhere(), NO_STEPS)
@@ -30,7 +30,8 @@ node_of(origin::Origin.Type)::Node.Type = @match origin begin
 end
 
 """Nodes of `targets`."""
-nodes_of(targets::Targets)::Nodes = Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
+nodes_of(targets::Targets)::Nodes =
+    Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
 
 """
 Fresh objects caller can reach after call: from result, from stores into caller objects and globals, and from slots of
@@ -39,7 +40,8 @@ fresh objects so reached.
 function escaping(flow::Flow)::Set{Origin.Type}
     pending = collect(keys(flow.result))
     for holder in union(keys(flow.heap), keys(flow.backing), keys(flow.spread))
-        fresh_origin(holder) || foreach_content(targets -> append!(pending, keys(targets)), flow, holder)
+        fresh_origin(holder) ||
+            foreach_content(targets -> append!(pending, keys(targets)), flow, holder)
     end
     foreach(targets -> append!(pending, keys(targets)), values(flow.bound))
     found = Set{Origin.Type}()
@@ -76,19 +78,23 @@ Reseed facts of instance with `flow` at fixpoint, from callee summaries of `call
 whether every normal exit follows reseed (`reseed_call!`), and whether draw (`Flow`) can come before reseed. Reseed
 holds at block start when it holds at end of every predecessor; entry block and predecessor 0 (entry edge) carry none.
 """
-function seed_facts!(flow::Flow, callees::Callees)::Tuple{Bool, Bool}
-    reseed = BitSet(index for index in 1:length(flow.ir.stmts) if reseed_call!(flow, callees, index))
+function seed_facts!(flow::Flow, callees::Callees)::Tuple{Bool,Bool}
+    reseed = BitSet(
+        index for index in 1:length(flow.ir.stmts) if reseed_call!(flow, callees, index)
+    )
     isempty(reseed) && return false, !isempty(flow.draws)
     blocks = flow.ir.cfg.blocks
     # Must analysis starts from all blocks seeded: values only fall, so loop ends.
     at_end = trues(length(blocks))
-    at_start(block::Integer)::Bool = block != 1 && all(predecessor -> predecessor != 0 && at_end[predecessor], blocks[block].preds)
+    at_start(block::Integer)::Bool =
+        block != 1 &&
+        all(predecessor -> predecessor != 0 && at_end[predecessor], blocks[block].preds)
     changed = true
     while changed
         changed = false
         for (block, info) in enumerate(blocks)
             seeded = at_start(block) || any(in(reseed), info.stmts)
-            seeded == at_end[block] || (at_end[block] = seeded; changed = true)
+            seeded == at_end[block] || (at_end[block]=seeded; changed=true)
         end
     end
     seeds, draws, returns = true, false, false
@@ -98,7 +104,9 @@ function seed_facts!(flow::Flow, callees::Callees)::Tuple{Bool, Bool}
             index in flow.draws && !seeded && (draws = true)
             index in reseed && (seeded = true)
             statement = flow.ir.stmts[index][:stmt]
-            statement isa Core.ReturnNode && isdefined(statement, :val) && (returns = true; seeds &= seeded)
+            statement isa Core.ReturnNode &&
+                isdefined(statement, :val) &&
+                (returns=true; seeds &= seeded)
         end
     end
     return seeds && returns, draws
@@ -110,7 +118,14 @@ stores of exported objects, result, release balance (`balance!`) and default RNG
 `site` from `draw_site!`, package methods draws go through from `draw_paths!`). `seed!` with seed it takes (`reseeds`)
 reseeds, and draws nothing first.
 """
-function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool, site::Union{Nothing, LineNumberNode}, paths::DrawPaths)::Summary
+function summarize!(
+    flow::Flow,
+    method::Method,
+    callees::Callees,
+    returns::Bool,
+    site::Union{Nothing,LineNumberNode},
+    paths::DrawPaths,
+)::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
     rng = DefaultRng(seeds, draws, site, paths.through, paths.direct)
@@ -119,17 +134,48 @@ function summarize!(flow::Flow, method::Method, callees::Callees, returns::Bool,
     # Loop: nested generator infers `Dict{Any, Any}`, whose conversion to `Edges` stores through `convert(::Type{<:Tuple}, ::Any)`.
     edges = Edges()
     for (holder, slots) in flow.heap, (step, targets) in slots
-        shown(holder) && !isempty(targets) && (edges[(node_of(holder), step)] = nodes_of(targets))
+        shown(holder) &&
+            !isempty(targets) &&
+            (edges[(node_of(holder), step)] = nodes_of(targets))
     end
-    backing = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.backing if shown(holder) && !isempty(targets))
-    spread = Dict(node_of(holder) => nodes_of(targets) for (holder, targets) in flow.spread if shown(holder) && !isempty(targets))
-    bound = Dict(binding => nodes_of(targets) for (binding, targets) in flow.bound if !isempty(targets))
+    backing = Dict(
+        node_of(holder) => nodes_of(targets) for
+        (holder, targets) in flow.backing if shown(holder) && !isempty(targets)
+    )
+    spread = Dict(
+        node_of(holder) => nodes_of(targets) for
+        (holder, targets) in flow.spread if shown(holder) && !isempty(targets)
+    )
+    bound = Dict(
+        binding => nodes_of(targets) for
+        (binding, targets) in flow.bound if !isempty(targets)
+    )
     # Records hold no fresh object (`deferred`), so they add no escaping object.
-    callbacks = Set{Callback}((variant = record.variant, parameters = map(nodes_of, record.arguments)) for records in values(flow.callbacks) for record in records)
-    unguarded_nodes = Dict{Tuple{Node.Type, Resource.T}, Unguarded}((node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded)
+    callbacks = Set{Callback}(
+        (variant=record.variant, parameters=map(nodes_of, record.arguments)) for
+        records in values(flow.callbacks) for record in records
+    )
+    unguarded_nodes = Dict{Tuple{Node.Type,Resource.T},Unguarded}(
+        (node_of(origin), resource) => hold for ((origin, resource), hold) in unguarded
+    )
     return Summary(
-        exported_effects(flow.ir, method, flow.writes), exported_effects(flow.ir, method, flow.reads), edges, backing, spread, bound, callbacks, nodes_of(flow.result), length(exported), flow.progress.closed_world, flow.progress.cut,
+        exported_effects(flow.ir, method, flow.writes),
+        exported_effects(flow.ir, method, flow.reads),
+        edges,
+        backing,
+        spread,
+        bound,
+        callbacks,
+        nodes_of(flow.result),
+        length(exported),
+        flow.progress.closed_world,
+        flow.progress.cut,
         returns,
-        Balance(exported_holds(held, exported), exported_holds(thrown, exported), unguarded_nodes), rng,
+        Balance(
+            exported_holds(held, exported),
+            exported_holds(thrown, exported),
+            unguarded_nodes,
+        ),
+        rng,
     )
 end

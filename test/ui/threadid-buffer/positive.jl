@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 using Base.Threads: @threads, threadid
 
 function count_all(xs)

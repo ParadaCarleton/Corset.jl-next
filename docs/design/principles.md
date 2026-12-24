@@ -19,7 +19,7 @@ Principles behind every design choice, and what Corset does not do.
 
 ## Non-goals
 
-- Formatting: Runic or JuliaFormatter own it.
+- Formatting: JuliaFormatter owns it, Blue style, config in `.JuliaFormatter.toml`.
 - Relying on package tests or precompile workloads. Facts come from source, type annotations, loaded module and inference. Package without tests or workloads gets full analysis. Code that ran before Corset changes speed only, never findings.
 - Findings in dependency code, Base included. Analysis reads dependency code freely (callee summaries, inference); only findings stay inside package. Code that package macros write counts as package code; code that other packages' macros write does not.
 - Julia versions older than latest release.

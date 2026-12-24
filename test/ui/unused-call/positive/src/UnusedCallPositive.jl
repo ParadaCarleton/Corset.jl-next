@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module UnusedCallPositive
 
 function cap!(levels::Vector{Float64}, high::Float64)

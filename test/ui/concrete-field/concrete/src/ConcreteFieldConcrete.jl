@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package that depends on ConcreteStructs.jl: struct fix writes `@concrete` where macro can take struct."""
 module ConcreteFieldConcrete
 

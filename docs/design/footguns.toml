@@ -785,7 +785,7 @@ area = "readability"
 text = "Explicit `return` mixed with implicit last value"
 group = "readability"
 stage = "syntax"
-note = "Narrow by design. Requiring `return` everywhere forces `return nothing`, which fights formatters (Runic) and creates dead code."
+note = "Narrow by design. Requiring `return` everywhere forces `return nothing`, which fights formatters (JuliaFormatter) and creates dead code."
 
 [[footgun]]
 id = 74

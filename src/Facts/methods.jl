@@ -31,10 +31,16 @@ function lowered_value(code::AbstractVector, operand::Any)::Any
     operand isa Core.SSAValue && (operand = code[operand.id])
     operand isa Core.SlotNumber && (operand = assigned_once(code, operand))
     operand isa Core.SSAValue && (operand = code[operand.id])
-    operand isa GlobalRef && return isdefined(operand.mod, operand.name) ? getglobal(operand.mod, operand.name) : nothing
+    operand isa GlobalRef &&
+        return isdefined(operand.mod, operand.name) ? getglobal(operand.mod, operand.name) :
+               nothing
     # Lowering turns `Base.f` into `getproperty(Base, :f)`.
     operand isa Expr || return nothing
-    (operand.head === :call && length(operand.args) == 3 && lowered_value(code, operand.args[1]) isa typeof(getproperty)) || return nothing
+    (
+        operand.head === :call &&
+        length(operand.args) == 3 &&
+        lowered_value(code, operand.args[1]) isa typeof(getproperty)
+    ) || return nothing
     owner, name = lowered_value(code, operand.args[2]), operand.args[3]
     owner isa Module || return nothing
     name isa QuoteNode || return nothing
@@ -48,14 +54,18 @@ Type of argument `position` of `method`, wrapped in signature `where`: element t
 `nothing` when method has no such argument. Julia reduces `T where T <: Walk` to `Walk`, and drops type variables
 argument does not use. One line: inlined calls leave `function` line of longer form uncovered.
 """
-argument_type(method::Method, position::Integer)::Union{Nothing, Type} = (parameters = tuple_parameters(method.sig); length(parameters) > position ? Base.rewrap_unionall(Base.unwrapva(parameters[position + 1]), method.sig) : nothing)
+argument_type(method::Method, position::Integer)::Union{Nothing,Type} = (
+    parameters=tuple_parameters(method.sig);
+    length(parameters) > position ?
+    Base.rewrap_unionall(Base.unwrapva(parameters[position + 1]), method.sig) : nothing
+)
 
 """
 Argument position name trust lets `method` write (`effects.md`, Writes, source 3).
 Choose first argument whose declared type can hold non-callable values, such as streams and locks.
 Positions start at 1 after callee. Return `nothing` when every argument is callable.
 """
-function subject_position(method::Method)::Union{Nothing, Int}
+function subject_position(method::Method)::Union{Nothing,Int}
     for position in 1:(length(tuple_parameters(method.sig)) - 1)
         something(argument_type(method, position)) <: Base.Callable || return position
     end

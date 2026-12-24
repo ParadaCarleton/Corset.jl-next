@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose public structs have no abstract supertype."""
 module ClosedStructPositive
 

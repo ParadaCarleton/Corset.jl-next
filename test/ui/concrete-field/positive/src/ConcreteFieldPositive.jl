@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose struct fields have concrete types."""
 module ConcreteFieldPositive
 

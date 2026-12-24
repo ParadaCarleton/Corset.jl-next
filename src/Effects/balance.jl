@@ -4,31 +4,34 @@
 Resource of hold: caller place that holds it, or IR statement of value that names it (`open` result, local lock); and
 its kind: lock or `Semaphore` slot (`synchronization`), or file (`io`).
 """
-const Resource = Tuple{Union{Place.Type, Int}, EffectKind.T}
+const Resource = Tuple{Union{Place.Type,Int},EffectKind.T}
 
 """
 Hold count of resource on one path: `count`, `nothing` when unknown; upper bound `most` (`count` when exact, `nothing`
 when unbounded); IR statement of acquire that started hold.
 """
 struct Hold
-    count::Union{Nothing, Int}
-    most::Union{Nothing, Int}
+    count::Union{Nothing,Int}
+    most::Union{Nothing,Int}
     acquire::Int
 end
 
 """Hold counts by resource on one path; absent resource holds exact 0."""
-const Counts = Dict{Resource, Hold}
+const Counts = Dict{Resource,Hold}
 
 """Change of call to hold of `resource`: `step` of count, or `nothing` when count becomes unknown."""
 struct HoldChange
     resource::Resource
-    step::Union{Nothing, Int}
+    step::Union{Nothing,Int}
 end
 
 """Acquire and release functions of one operand, by function: kind of resource, then step of count."""
-const PRIMITIVES = IdDict{Any, Tuple{EffectKind.T, Int}}(
-    lock => (EffectKind.synchronization, 1), unlock => (EffectKind.synchronization, -1),
-    Base.acquire => (EffectKind.synchronization, 1), Base.release => (EffectKind.synchronization, -1), close => (EffectKind.io, -1),
+const PRIMITIVES = IdDict{Any,Tuple{EffectKind.T,Int}}(
+    lock => (EffectKind.synchronization, 1),
+    unlock => (EffectKind.synchronization, -1),
+    Base.acquire => (EffectKind.synchronization, 1),
+    Base.release => (EffectKind.synchronization, -1),
+    close => (EffectKind.io, -1),
 )
 
 """Paths per block entry before they join into one: count that grows round loop collapses there."""
@@ -42,22 +45,28 @@ facts are `possible`.
 """
 struct Path
     counts::Counts
-    conditions::Dict{Any, Bool}
+    conditions::Dict{Any,Bool}
     dropped::Set{Any}
     blurred::Bool
 end
 
 """Copy of `path` that edits leave `path` unchanged."""
-copy_path(path::Path)::Path = Path(copy(path.counts), copy(path.conditions), copy(path.dropped), path.blurred)
+copy_path(path::Path)::Path =
+    Path(copy(path.counts), copy(path.conditions), copy(path.dropped), path.blurred)
 
 """
 Identity of resource that IR `operand` of `walk` names: its one caller place, else IR statement of its value
 (`resource_root`); `nothing` for literal object. Place that summarizes several objects (`summarized`) names none of
 them: each load is its own resource.
 """
-function resource_identity(walk::Walk, @nospecialize(operand::Any))::Union{Nothing, Place.Type, Int}
+function resource_identity(
+    walk::Walk, @nospecialize(operand::Any)
+)::Union{Nothing,Place.Type,Int}
     value = operand_value(walk, operand)
-    !value.fresh && length(value.places) == 1 && !summarized(only(value.places)) && return only(value.places)
+    !value.fresh &&
+        length(value.places) == 1 &&
+        !summarized(only(value.places)) &&
+        return only(value.places)
     root = resource_root(walk, operand)
     return root isa Core.SSAValue ? root.id : nothing
 end
@@ -86,7 +95,7 @@ end
 Hold change of statement `index` of `walk`: acquire or release of one operand (`PRIMITIVES`), or `open` that gives file.
 Function form (`lock(f, l)`, `open(f, path)`) releases inside callee. `trylock` forks path (`unguarded_holds`).
 """
-function hold_change(walk::Walk, index::Integer)::Union{Nothing, HoldChange}
+function hold_change(walk::Walk, index::Integer)::Union{Nothing,HoldChange}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
@@ -94,18 +103,22 @@ function hold_change(walk::Walk, index::Integer)::Union{Nothing, HoldChange}
     isnothing(parts) && return nothing
     (; callee, operands) = parts
     (isempty(operands) || callable(walk, operands[1])) && return nothing
-    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ? HoldChange((index, EffectKind.io), 1) : nothing
+    callee === open && return operand_type(walk, Core.SSAValue(index)) <: IOStream ?
+           HoldChange((index, EffectKind.io), 1) : nothing
     entry = get(PRIMITIVES, callee, nothing)
     (isnothing(entry) || length(operands) != 1) && return nothing
     kind, step = entry
-    kind === EffectKind.io && !(operand_type(walk, operands[1]) <: IOStream) && return nothing
+    kind === EffectKind.io &&
+        !(operand_type(walk, operands[1]) <: IOStream) &&
+        return nothing
     identity = resource_identity(walk, operands[1])
     # Acquire of literal object starts hold of unknown count; its release ends hold of no tracked resource.
-    return isnothing(identity) ? HoldChange((index, kind), step > 0 ? nothing : step) : HoldChange((identity, kind), step)
+    return isnothing(identity) ? HoldChange((index, kind), step > 0 ? nothing : step) :
+           HoldChange((identity, kind), step)
 end
 
 """Resource that `trylock` statement `index` of `walk` tries; `nothing` for other statement or literal lock."""
-function try_resource(walk::Walk, index::Integer)::Union{Nothing, Resource}
+function try_resource(walk::Walk, index::Integer)::Union{Nothing,Resource}
     operand = only_operand(walk, index, trylock)
     isnothing(operand) && return nothing
     identity = resource_identity(walk, something(operand))
@@ -113,7 +126,9 @@ function try_resource(walk::Walk, index::Integer)::Union{Nothing, Resource}
 end
 
 """Operand of call statement `index` of `walk` to `callee` with one operand; `nothing` for other statement."""
-function only_operand(walk::Walk, index::Integer, @nospecialize(callee::Any))::Union{Nothing, Some{Any}}
+function only_operand(
+    walk::Walk, index::Integer, @nospecialize(callee::Any)
+)::Union{Nothing,Some{Any}}
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
@@ -126,14 +141,10 @@ end
 """Whether `place` can name several objects: summary of elements (`Element` step) or whole subtree (`Deep`)."""
 summarized(place::Place.Type)::Bool = @match place begin
     Place.Deep(_) => true
-    Place.At(_, steps) => any(
-        step -> (
-            @match step begin
-                Step.Element() => true
-                _ => false
-            end
-        ), steps
-    )
+    Place.At(_, steps) => any(step -> (@match step begin
+        Step.Element() => true
+        _ => false
+    end), steps)
 end
 
 """
@@ -148,37 +159,42 @@ end
 """Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
 @data RootUsers begin
     Unbuilt()
-    Built(Dict{Any, Vector{Int}})
+    Built(Dict{Any,Vector{Int}})
 end
 
 """Reach of fresh resource values of `walk`, kept per value; `users` of each root serve all."""
 mutable struct Reaches
     const walk::Walk
     users::RootUsers.Type
-    values::Dict{Int, ValueReach}
+    values::Dict{Int,ValueReach}
 end
 
 """Reaches of `walk` before any value asks."""
-Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int, ValueReach}())
+Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int,ValueReach}())
 
 """Reach of resource value `identity` of walk of `reaches`; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, identity::Integer)::ValueReach
     haskey(reaches.values, identity) && return reaches.values[identity]
-    return reaches.values[identity] = value_reach(reaches.walk, identity, built_users!(reaches))
+    return reaches.values[identity] = value_reach(
+        reaches.walk, identity, built_users!(reaches)
+    )
 end
 
 """Statement users of each root of walk of `reaches`; builds them on first call."""
-function built_users!(reaches::Reaches)::Dict{Any, Vector{Int}}
+function built_users!(reaches::Reaches)::Dict{Any,Vector{Int}}
     return @match reaches.users begin
         RootUsers.Built(users) => users
-        RootUsers.Unbuilt() => (built = root_users(reaches.walk); reaches.users = RootUsers.Built(built); built)
+        RootUsers.Unbuilt() =>
+            (built=root_users(reaches.walk); reaches.users=RootUsers.Built(built); built)
     end
 end
 
 """Statements of `walk` that use each root (`resource_root`) as operand."""
-function root_users(walk::Walk)::Dict{Any, Vector{Int}}
-    users = Dict{Any, Vector{Int}}()
-    for index in 1:length(walk.ir.stmts), reference in CC.userefs(walk.ir.stmts[index][:stmt])
+function root_users(walk::Walk)::Dict{Any,Vector{Int}}
+    users = Dict{Any,Vector{Int}}()
+    for index in 1:length(walk.ir.stmts),
+        reference in CC.userefs(walk.ir.stmts[index][:stmt])
+
         push!(get!(Vector{Int}, users, resource_root(walk, reference[])), index)
     end
     return users
@@ -189,12 +205,18 @@ Reach of resource value `identity` of `walk` with statement `users` of each root
 holding call (`held_operands`) or `φ` node that takes holder, and result and mutable operands of call that takes holder:
 call can store holder there. Stream and lock calls (`IO_FUNCTIONS`, `SYNC_FUNCTIONS`) store their operands nowhere.
 """
-function value_reach(walk::Walk, identity::Integer, users::AbstractDict{Any, <:AbstractVector{<:Integer}})::ValueReach
-    holders, pending, escapes = Set{Any}(Any[Core.SSAValue(identity)]), Any[Core.SSAValue(identity)], BitSet()
+function value_reach(
+    walk::Walk, identity::Integer, users::AbstractDict{Any,<:AbstractVector{<:Integer}}
+)::ValueReach
+    holders, pending, escapes = Set{Any}(Any[Core.SSAValue(identity)]),
+    Any[Core.SSAValue(identity)],
+    BitSet()
     while !isempty(pending)
-        for index in get(users, pop!(pending), Int[]), root in holder_roots(walk, index, holders)
+        for index in get(users, pop!(pending), Int[]),
+            root in holder_roots(walk, index, holders)
             # Each store escapes on own path, even into root earlier store already reached.
-            (root isa Core.SSAValue && isempty(walk.values[root.id].places)) || push!(escapes, index)
+            (root isa Core.SSAValue && isempty(walk.values[root.id].places)) ||
+                push!(escapes, index)
             root in holders && continue
             push!(holders, root)
             push!(pending, root)
@@ -226,10 +248,15 @@ Whether IR `operand` of walk of `reach` can reach `resource`: root that can hold
 function reaches(reach::Reaches, @nospecialize(operand::Any), resource::Resource)::Bool
     walk = reach.walk
     identity = first(resource)
-    identity isa Int && resource_root(walk, operand) in value_reach!(reach, identity).holders && return true
+    identity isa Int &&
+        resource_root(walk, operand) in value_reach!(reach, identity).holders &&
+        return true
     targets = identity isa Int ? walk.values[identity].places : Set{Place.Type}([identity])
     value = operand_value(walk, operand)
-    return any(place -> any(target -> covers(place, target), targets), Iterators.flatten((value.places, value.inner)))
+    return any(
+        place -> any(target -> covers(place, target), targets),
+        Iterators.flatten((value.places, value.inner)),
+    )
 end
 
 """Roots that statement `index` of `walk` makes hold value that one of `holders` holds (`value_reach`)."""
@@ -237,7 +264,11 @@ function holder_roots(walk::Walk, index::Integer, holders::AbstractSet)::Vector{
     statement = walk.ir.stmts[index][:stmt]
     holds(@nospecialize(operand::Any))::Bool = resource_root(walk, operand) in holders
     if statement isa Core.PhiNode
-        return any(position -> isassigned(statement.values, position) && holds(statement.values[position]), eachindex(statement.values)) ? Any[Core.SSAValue(index)] : Any[]
+        return any(
+            position ->
+                isassigned(statement.values, position) && holds(statement.values[position]),
+            eachindex(statement.values),
+        ) ? Any[Core.SSAValue(index)] : Any[]
     end
     statement isa Expr || return Any[]
     any(holds, held_operands(walk, statement)) && return Any[Core.SSAValue(index)]
@@ -247,14 +278,21 @@ function holder_roots(walk::Walk, index::Integer, holders::AbstractSet)::Vector{
     (; callee, operands) = parts
     any(holds, operands) || return Any[]
     (callee in IO_FUNCTIONS || callee in SYNC_FUNCTIONS) && return Any[]
-    roots = Any[resource_root(walk, operand) for operand in operands if may_hold(operand_type(walk, operand))]
+    roots = Any[
+        resource_root(walk, operand) for
+        operand in operands if may_hold(operand_type(walk, operand))
+    ]
     may_hold(operand_type(walk, Core.SSAValue(index))) && push!(roots, Core.SSAValue(index))
     # Literal mutable object (constant global inferred into code) is caller-visible too.
-    return Any[root for root in roots if root isa Union{Core.SSAValue, Core.Argument, GlobalRef} || ismutable(root isa QuoteNode ? root.value : root)]
+    return Any[
+        root for root in roots if root isa Union{Core.SSAValue,Core.Argument,GlobalRef} ||
+            ismutable(root isa QuoteNode ? root.value : root)
+    ]
 end
 
 """Whether value of `type` can hold other object: neither plain (`PLAIN`) nor concrete bits type."""
-may_hold(@nospecialize(type::Any))::Bool = !(type <: PLAIN) && !(isconcretetype(type) && isbitstype(type))
+may_hold(@nospecialize(type::Any))::Bool =
+    !(type <: PLAIN) && !(isconcretetype(type) && isbitstype(type))
 
 """Whether object at `place` holds object at `other`: same place, `Deep` of its root, or exact path that `other` extends."""
 function covers(place::Place.Type, other::Place.Type)::Bool
@@ -262,16 +300,29 @@ function covers(place::Place.Type, other::Place.Type)::Bool
     return @match (place, other) begin
         (Place.Deep(root), Place.At(other_root, _)) => root == other_root
         (Place.Deep(root), Place.Deep(other_root)) => root == other_root
-        (Place.At(root, steps), Place.At(other_root, other_steps)) => root == other_root && length(steps) <= length(other_steps) && steps == @view(other_steps[1:length(steps)])
+        (Place.At(root, steps), Place.At(other_root, other_steps)) =>
+            root == other_root &&
+            length(steps) <= length(other_steps) &&
+            steps == @view(other_steps[1:length(steps)])
         _ => false
     end
 end
 
 """Whether call of `callee` on `operands` in `walk` runs builtin, or one `Base` or `Core` method: neither releases resource."""
-function trusted_call(walk::Walk, @nospecialize(callee::Any), operands::AbstractVector{Any})::Bool
+function trusted_call(
+    walk::Walk, @nospecialize(callee::Any), operands::AbstractVector{Any}
+)::Bool
     callee isa Core.Builtin && return true
-    matches = Base._methods_by_ftype(Tuple{Core.Typeof(callee), Any[operand_type(walk, operand) for operand in operands]...}, 1, walk.world)
-    return matches isa Vector && length(matches) == 1 && Base.moduleroot(only(matches).method.module) in (Base, Core)
+    matches = Base._methods_by_ftype(
+        Tuple{
+            Core.Typeof(callee),Any[operand_type(walk, operand) for operand in operands]...
+        },
+        1,
+        walk.world,
+    )
+    return matches isa Vector &&
+           length(matches) == 1 &&
+           Base.moduleroot(only(matches).method.module) in (Base, Core)
 end
 
 """
@@ -282,11 +333,13 @@ function runs_code(walk::Walk, @nospecialize(operand::Any))::Bool
     type = present_type(walk, operand)
     type <: Function && return true
     type <: Type || return false
-    built = type isa DataType && type.name.wrapper === Type ? only(type.parameters) : nothing
+    built =
+        type isa DataType && type.name.wrapper === Type ? only(type.parameters) : nothing
     built isa DataType || return true
     Base.moduleroot(parentmodule(built)) in (Base, Core) || return true
-    constructors = Base._methods_by_ftype(Tuple{Type{built}, Vararg{Any}}, -1, walk.world)
-    return !(constructors isa Vector) || any(found -> found.method.module in walk.modules, constructors)
+    constructors = Base._methods_by_ftype(Tuple{Type{built},Vararg{Any}}, -1, walk.world)
+    return !(constructors isa Vector) ||
+           any(found -> found.method.module in walk.modules, constructors)
 end
 
 """
@@ -295,27 +348,38 @@ call (`trusted_call`) hands on only what operands that run code reach (`runs_cod
 holders per resource value. Call that can run package code hands on resource value that escaped before it (`ValueReach`),
 and global resource: package code reaches global without operand.
 """
-function handed(reach::Reaches, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer, Bool})::Vector{Resource}
+function handed(
+    reach::Reaches, index::Integer, counts::Counts, trusted::AbstractDict{<:Integer,Bool}
+)::Vector{Resource}
     walk = reach.walk
     isempty(counts) && return Resource[]
     statement = walk.ir.stmts[index][:stmt]
     statement isa Expr || return Resource[]
     statement.head in (:call, :new) || return Resource[]
-    operands, runs = statement.head === :new ? statement.args[2:end] : statement.args, statement.head === :call
+    operands, runs = statement.head === :new ? statement.args[2:end] : statement.args,
+    statement.head === :call
     parts = statement.head === :call ? call_parts(walk, statement) : nothing
-    if !isnothing(parts) && !isnothing(parts.callee) && get!(() -> trusted_call(walk, parts.callee, parts.operands), trusted, index)
+    if !isnothing(parts) &&
+        !isnothing(parts.callee) &&
+        get!(() -> trusted_call(walk, parts.callee, parts.operands), trusted, index)
         operands = Any[operand for operand in parts.operands if runs_code(walk, operand)]
         runs = !isempty(operands)
     end
     function escaped(resource::Resource)::Bool
         identity = first(resource)
         identity isa Int || return !isnothing(root_global(identity))
-        return any(escape -> may_run_before(walk.ir.cfg, escape, index), value_reach!(reach, identity).escapes)
+        return any(
+            escape -> may_run_before(walk.ir.cfg, escape, index),
+            value_reach!(reach, identity).escapes,
+        )
     end
     # Loop, not comprehension: comprehension would capture `operands` and `runs`, which code above assigns twice.
     found = Resource[]
     for resource in keys(counts)
-        ((runs && escaped(resource)) || any(@nospecialize(operand) -> reaches(reach, operand, resource), operands)) && push!(found, resource)
+        (
+            (runs && escaped(resource)) ||
+            any(@nospecialize(operand) -> reaches(reach, operand, resource), operands)
+        ) && push!(found, resource)
     end
     return found
 end
@@ -336,12 +400,17 @@ function apply_change!(counts::Counts, change::HoldChange, index::Integer)::Noth
     (; resource, step) = change
     old = get(counts, resource, nothing)
     if isnothing(old) && something(step, 0) < 0
-        foreach(key -> last(key) == last(resource) && forget!(counts, key), collect(keys(counts)))
+        foreach(
+            key -> last(key) == last(resource) && forget!(counts, key),
+            collect(keys(counts)),
+        )
         return nothing
     end
     old = something(old, Hold(0, 0, index))
     count = isnothing(old.count) || isnothing(step) ? nothing : old.count + something(step)
-    most = isnothing(old.most) || isnothing(step) ? nothing : max(something(old.most) + something(step), 0)
+    most =
+        isnothing(old.most) || isnothing(step) ? nothing :
+        max(something(old.most) + something(step), 0)
     if count == 0 || most == 0
         delete!(counts, resource)
     else
@@ -359,30 +428,47 @@ function join_counts(first::Counts, second::Counts)::Counts
     for resource in union(keys(first), keys(second))
         left, right = get(first, resource, nothing), get(second, resource, nothing)
         acquire = minimum(hold.acquire for hold in (left, right) if !isnothing(hold))
-        count = !isnothing(left) && !isnothing(right) && left.count == right.count ? left.count : nothing
-        bounds = Union{Nothing, Int}[isnothing(hold) ? 0 : hold.most for hold in (left, right)]
+        count =
+            !isnothing(left) && !isnothing(right) && left.count == right.count ?
+            left.count : nothing
+        bounds = Union{Nothing,Int}[
+            isnothing(hold) ? 0 : hold.most for hold in (left, right)
+        ]
         most = any(isnothing, bounds) ? nothing : maximum(something, bounds)
-        grown = any(hold -> !isnothing(hold) && isnothing(hold.count) && hold.most != most, (left, right))
+        grown = any(
+            hold -> !isnothing(hold) && isnothing(hold.count) && hold.most != most,
+            (left, right),
+        )
         found[resource] = Hold(count, grown ? nothing : most, acquire)
     end
     return found
 end
 
 """Conditions both `first` and `second` paths agree on."""
-agreed(first::AbstractDict{Any, Bool}, second::AbstractDict{Any, Bool})::Dict{Any, Bool} = Dict{Any, Bool}(key => value for (key, value) in first if get(second, key, !value) == value)
+agreed(first::AbstractDict{Any,Bool}, second::AbstractDict{Any,Bool})::Dict{Any,Bool} =
+    Dict{Any,Bool}(
+        key => value for (key, value) in first if get(second, key, !value) == value
+    )
 
 """
 Join `path` into `paths`: path with equal counts and blur keeps conditions both agree on, and drops others (`Path`);
 past `PATH_LIMIT` paths, all join into one (`joined_path`). Return whether `paths` changed.
 """
 function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
-    at = findfirst(existing -> existing.counts == path.counts && existing.blurred == path.blurred, paths)
+    at = findfirst(
+        existing -> existing.counts == path.counts && existing.blurred == path.blurred,
+        paths,
+    )
     if isnothing(at)
         push!(paths, copy_path(path))
     else
         existing = paths[at]
         kept = agreed(existing.conditions, path.conditions)
-        dropped = union(existing.dropped, path.dropped, setdiff(union(keys(existing.conditions), keys(path.conditions)), keys(kept)))
+        dropped = union(
+            existing.dropped,
+            path.dropped,
+            setdiff(union(keys(existing.conditions), keys(path.conditions)), keys(kept)),
+        )
         kept == existing.conditions && dropped == existing.dropped && return false
         paths[at] = Path(existing.counts, kept, dropped, existing.blurred)
     end
@@ -401,26 +487,41 @@ function joined_path(paths::AbstractVector{Path})::Path
     for path in paths, known in (keys(path.conditions), path.dropped), condition in known
         haskey(conditions, condition) || push!(dropped, condition)
     end
-    return Path(mapreduce(path -> path.counts, join_counts, paths), conditions, dropped, any(path -> path.blurred, paths))
+    return Path(
+        mapreduce(path -> path.counts, join_counts, paths),
+        conditions,
+        dropped,
+        any(path -> path.blurred, paths),
+    )
 end
 
 """
 Successors of `block` of `ir` that `path` reaches, each with path state there. Branch on known condition takes one
 side; branch on condition that can depend on condition join dropped (`may_depend!`) blurs path (`Path`). Catch block of `enter` takes states of statements that throw only.
 """
-function path_successors(ir::CC.IRCode, block::Integer, path::Path)::Vector{Pair{Int, Path}}
+function path_successors(ir::CC.IRCode, block::Integer, path::Path)::Vector{Pair{Int,Path}}
     terminator = ir.stmts[last(ir.cfg.blocks[block].stmts)][:stmt]
     successors = ir.cfg.blocks[block].succs
     if terminator isa Core.GotoIfNot && terminator.dest != block + 1
         condition = terminator.cond
         value = condition isa Bool ? condition : get(path.conditions, condition, nothing)
-        isnothing(value) || return [(something(value) ? block + 1 : terminator.dest) => copy_path(path)]
-        blurred = path.blurred || may_depend!(Set{Int}(), ir, condition, path.dropped, DEPEND_DEPTH)
-        taken(side::Bool)::Path = Path(copy(path.counts), merge(path.conditions, Dict{Any, Bool}(condition => side)), setdiff(path.dropped, (condition,)), blurred)
+        isnothing(value) ||
+            return [(something(value) ? block + 1 : terminator.dest) => copy_path(path)]
+        blurred =
+            path.blurred ||
+            may_depend!(Set{Int}(), ir, condition, path.dropped, DEPEND_DEPTH)
+        taken(side::Bool)::Path = Path(
+            copy(path.counts),
+            merge(path.conditions, Dict{Any,Bool}(condition => side)),
+            setdiff(path.dropped, (condition,)),
+            blurred,
+        )
         return [block + 1 => taken(true), terminator.dest => taken(false)]
     end
     skipped = terminator isa Core.EnterNode ? terminator.catch_dest : 0
-    return [successor => copy_path(path) for successor in successors if successor != skipped]
+    return [
+        successor => copy_path(path) for successor in successors if successor != skipped
+    ]
 end
 
 """Statements `may_depend!` follows back from branch condition before it assumes dependence."""
@@ -432,7 +533,13 @@ Whether branch `condition` of `ir` can depend on conditions in `dropped`, within
 non-constant global, or operand that can depend. Adds each SSA value it walks to `visited`; walked value adds nothing,
 so shared operands cost one visit.
 """
-function may_depend!(visited::AbstractSet{<:Integer}, ir::CC.IRCode, @nospecialize(condition::Any), dropped::AbstractSet, depth::Integer)::Bool
+function may_depend!(
+    visited::AbstractSet{<:Integer},
+    ir::CC.IRCode,
+    @nospecialize(condition::Any),
+    dropped::AbstractSet,
+    depth::Integer,
+)::Bool
     isempty(dropped) && return false
     condition in dropped && return true
     condition isa GlobalRef && return !isconst(condition)
@@ -442,10 +549,13 @@ function may_depend!(visited::AbstractSet{<:Integer}, ir::CC.IRCode, @nospeciali
     push!(visited, condition.id)
     depth > 0 || return true
     statement = ir.stmts[condition.id][:stmt]
-    statement isa Union{Core.PhiNode, Core.PhiCNode, Core.UpsilonNode} && return true
+    statement isa Union{Core.PhiNode,Core.PhiCNode,Core.UpsilonNode} && return true
     calls = statement isa Expr && statement.head in (:call, :invoke, :foreigncall)
     calls && ir.stmts[condition.id][:flag] & CC.IR_FLAG_CONSISTENT == 0 && return true
-    return any(reference -> may_depend!(visited, ir, reference[], dropped, depth - 1), CC.userefs(statement))
+    return any(
+        reference -> may_depend!(visited, ir, reference[], dropped, depth - 1),
+        CC.userefs(statement),
+    )
 end
 
 """Heads of IR expressions that can throw: calls and allocations. Flag `nothrow` decides whether each one does."""
@@ -454,7 +564,9 @@ const THROWING_HEADS = (:call, :invoke, :foreigncall, :new, :splatnew, :throw_un
 """Whether statement `index` of `ir` may throw: call or global read without compiler `nothrow` flag."""
 function may_throw(ir::CC.IRCode, index::Integer)::Bool
     statement = ir.stmts[index][:stmt]
-    statement isa GlobalRef || (statement isa Expr && statement.head in THROWING_HEADS) || return false
+    statement isa GlobalRef ||
+        (statement isa Expr && statement.head in THROWING_HEADS) ||
+        return false
     return ir.stmts[index][:flag] & CC.IR_FLAG_NOTHROW == 0
 end
 
@@ -462,14 +574,17 @@ end
 Catch block of statement `index` of `ir` with `handlers` (`CC.compute_trycatch`): block of innermost `try` or scope
 that catches; 0 outside every one.
 """
-function catch_block(ir::CC.IRCode, handlers::Union{Nothing, CC.HandlerInfo}, index::Integer)::Int
+function catch_block(
+    ir::CC.IRCode, handlers::Union{Nothing,CC.HandlerInfo}, index::Integer
+)::Int
     isnothing(handlers) && return 0
     handler = handlers.handler_at[index][1]
     handler == 0 && return 0
     enter = CC.get_enter_idx(handlers.handlers[handler])
     destination = (ir.stmts[enter][:stmt]::Core.EnterNode).catch_dest
     # Lowering gives each `enter` catch block, scope `enter` too; optimizer, which walk stops before, drops it.
-    destination > 0 || error("`enter` without catch block at statement $enter of unoptimized code")
+    destination > 0 ||
+        error("`enter` without catch block at statement $enter of unoptimized code")
     return destination
 end
 
@@ -483,9 +598,9 @@ per resource, `definite` first, stays.
 function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{UnguardedHold}
     ir = walk.ir
     blocks, handlers = ir.cfg.blocks, CC.compute_trycatch(ir)
-    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int, Bool}(), Reaches(walk)
-    push!(entries[1], Path(Counts(), Dict{Any, Bool}(), Set{Any}(), false))
-    pending, found = BitSet(1), Dict{Resource, Tuple{Confidence.T, Int, Int}}()
+    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int,Bool}(), Reaches(walk)
+    push!(entries[1], Path(Counts(), Dict{Any,Bool}(), Set{Any}(), false))
+    pending, found = BitSet(1), Dict{Resource,Tuple{Confidence.T,Int,Int}}()
     while !isempty(pending)
         block = popfirst!(pending)
         for entry in copy(entries[block])
@@ -499,17 +614,31 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                     delete!(path.dropped, Core.SSAValue(index))
                     change = hold_change(walk, index)
                     target = isnothing(change) ? nothing : change.resource
-                    untracked = !isnothing(change) && something(change.step, 0) < 0 && !haskey(state, target)
-                    foreach(resource -> resource == target || forget!(state, resource), handed(reach, index, state, trusted))
+                    untracked =
+                        !isnothing(change) &&
+                        something(change.step, 0) < 0 &&
+                        !haskey(state, target)
+                    foreach(
+                        resource -> resource == target || forget!(state, resource),
+                        handed(reach, index, state, trusted),
+                    )
                     if may_throw(ir, index) && !isempty(state)
                         destination = catch_block(ir, handlers, index)
                         if destination == 0
                             for (resource, hold) in state
                                 resource == target && continue
-                                sure = !isnothing(hold.count) && !path.blurred && !(untracked && last(resource) == last(target))
-                                fact = (sure ? Confidence.definite : Confidence.possible, index, hold.acquire)
+                                sure =
+                                    !isnothing(hold.count) &&
+                                    !path.blurred &&
+                                    !(untracked && last(resource) == last(target))
+                                fact = (
+                                    sure ? Confidence.definite : Confidence.possible,
+                                    index,
+                                    hold.acquire,
+                                )
                                 old = get(found, resource, nothing)
-                                (isnothing(old) || fact[1:2] < old[1:2]) && (found[resource] = fact)
+                                (isnothing(old) || fact[1:2] < old[1:2]) &&
+                                    (found[resource] = fact)
                             end
                         else
                             # Release that throws leaves its resource free: catch block sees it released.
@@ -518,7 +647,8 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                                 thrown = copy_path(path)
                                 apply_change!(thrown.counts, change, index)
                             end
-                            add_path!(entries[destination], thrown) && push!(pending, destination)
+                            add_path!(entries[destination], thrown) &&
+                                push!(pending, destination)
                         end
                     end
                     isnothing(change) || apply_change!(state, change, index)
@@ -529,7 +659,20 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                     tried = try_resource(walk, index)
                     if !isnothing(tried) && forked < PATH_LIMIT
                         forked += 1
-                        push!(forks, (Path(copy(state), merge(known, Dict{Any, Bool}(Core.SSAValue(index) => false)), copy(path.dropped), path.blurred), index + 1))
+                        push!(
+                            forks,
+                            (
+                                Path(
+                                    copy(state),
+                                    merge(
+                                        known, Dict{Any,Bool}(Core.SSAValue(index) => false)
+                                    ),
+                                    copy(path.dropped),
+                                    path.blurred,
+                                ),
+                                index + 1,
+                            ),
+                        )
                         known[Core.SSAValue(index)] = true
                         apply_change!(state, HoldChange(something(tried), 1), index)
                     elseif !isnothing(tried)
@@ -543,5 +686,8 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
             end
         end
     end
-    return UnguardedHold[UnguardedHold(spans[acquire], spans[throws], confidence, last(resource)) for (resource, (confidence, throws, acquire)) in found]
+    return UnguardedHold[
+        UnguardedHold(spans[acquire], spans[throws], confidence, last(resource)) for
+        (resource, (confidence, throws, acquire)) in found
+    ]
 end

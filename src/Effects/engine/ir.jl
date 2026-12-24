@@ -4,7 +4,9 @@ whether value of each source statement has use (`engine.md`, IR). Passes run on 
 stage left it. Line of each statement carries its index through passes. Compaction keeps statements `kept` marks,
 though compiler effects let it delete them.
 """
-function frame_ir(frame::CC.InferenceState, interpreter::Interpreter, kept::AbstractVector{Bool})::Tuple{CC.IRCode, Vector{Int}, Vector{Bool}}
+function frame_ir(
+    frame::CC.InferenceState, interpreter::Interpreter, kept::AbstractVector{Bool}
+)::Tuple{CC.IRCode,Vector{Int},Vector{Bool}}
     Base.require_one_based_indexing(kept)
     source = copy(frame.src)
     count = length(source.code)
@@ -16,8 +18,18 @@ function frame_ir(frame::CC.InferenceState, interpreter::Interpreter, kept::Abst
     source.debuginfo = Core.DebugInfo(stream, count)
     # Conversion edits control flow and statement info in place and empties unreachable set; `slot2reg` truncates slot types.
     optimization = CC.OptimizationState(
-        frame.linfo, source, nothing, copy(frame.stmt_info), frame.mod, frame.sptypes, copy(frame.slottypes),
-        CC.InliningState(frame, interpreter), deepcopy(frame.cfg), copy(frame.unreachable), frame.bb_vartables, frame.insert_coverage,
+        frame.linfo,
+        source,
+        nothing,
+        copy(frame.stmt_info),
+        frame.mod,
+        frame.sptypes,
+        copy(frame.slottypes),
+        CC.InliningState(frame, interpreter),
+        deepcopy(frame.cfg),
+        copy(frame.unreachable),
+        frame.bb_vartables,
+        frame.insert_coverage,
     )
     renamed = CC.run_passes_ipo_safe(source, optimization, "CC: SLOT2REG")
     # Compaction turns each use of constant result into literal (`Compiler` `ssair/ir.jl`), so uses come first.
@@ -33,15 +45,20 @@ statement_line(ir::CC.IRCode, index::Integer)::Int = Int(ir.stmts[index][:line][
 File line of source statement `index` in inference code of `instance` with `debuginfo`: outermost scope, as
 `Inference.spans` reads it. `nothing` when debuginfo gives statement no line.
 """
-function statement_site(debuginfo::Core.DebugInfo, instance::Core.MethodInstance, index::Integer)::Union{Nothing, LineNumberNode}
+function statement_site(
+    debuginfo::Core.DebugInfo, instance::Core.MethodInstance, index::Integer
+)::Union{Nothing,LineNumberNode}
     scopes = Base.IRShow.buildLineInfoNode(debuginfo, instance, index)
-    return isempty(scopes) ? nothing : LineNumberNode(Int(first(scopes).line), first(scopes).file)
+    return isempty(scopes) ? nothing :
+           LineNumberNode(Int(first(scopes).line), first(scopes).file)
 end
 
 """Whether value of each of `count` source statements has use in `ir` before compaction: in statement or in new node."""
 function source_used(ir::CC.IRCode, count::Integer)::Vector{Bool}
     used = fill(false, count)
-    for statement in Iterators.flatten((ir.stmts.stmt, ir.new_nodes.stmts.stmt)), reference in CC.userefs(statement)
+    for statement in Iterators.flatten((ir.stmts.stmt, ir.new_nodes.stmts.stmt)),
+        reference in CC.userefs(statement)
+
         value = reference[]
         value isa Core.SSAValue || continue
         value.id <= length(ir.stmts) || continue
@@ -55,19 +72,31 @@ end
 IR `ir` with argument types of `constants` (position and value) set to constant. Statements stay shared, unless
 constant fixes branch (`branch_flag`, `drop_unreached`).
 """
-function specialize(ir::CC.IRCode, constants::AbstractVector{<:Pair{<:Integer, Any}})::CC.IRCode
+function specialize(
+    ir::CC.IRCode, constants::AbstractVector{<:Pair{<:Integer,Any}}
+)::CC.IRCode
     isempty(constants) && return ir
     argtypes = copy(ir.argtypes)
     foreach(((position, value),) -> argtypes[position] = Core.Const(value), constants)
-    specialized = CC.IRCode(ir.stmts, ir.cfg, ir.debuginfo, argtypes, ir.meta, ir.sptypes, ir.valid_worlds)
-    return CC.IRCode(drop_unreached(specialized), ir.cfg, ir.debuginfo, argtypes, ir.meta, ir.sptypes, ir.valid_worlds)
+    specialized = CC.IRCode(
+        ir.stmts, ir.cfg, ir.debuginfo, argtypes, ir.meta, ir.sptypes, ir.valid_worlds
+    )
+    return CC.IRCode(
+        drop_unreached(specialized),
+        ir.cfg,
+        ir.debuginfo,
+        argtypes,
+        ir.meta,
+        ir.sptypes,
+        ir.valid_worlds,
+    )
 end
 
 """
 Value that branch condition `condition` of `ir` takes on every run: constant `Bool`, or `===` of two constant operands
 (`getproperty(x, :a)` variant skips `name === :b` branch). `nothing` when condition can take both values.
 """
-function branch_flag(ir::CC.IRCode, @nospecialize(condition::Any))::Union{Nothing, Bool}
+function branch_flag(ir::CC.IRCode, @nospecialize(condition::Any))::Union{Nothing,Bool}
     found = constant(ir, condition)
     isnothing(found) || return something(found) isa Bool ? something(found)::Bool : nothing
     condition isa Core.SSAValue || return nothing
@@ -80,10 +109,12 @@ function branch_flag(ir::CC.IRCode, @nospecialize(condition::Any))::Union{Nothin
 end
 
 """Statements that move no value: flow skips them, and release balance walks blocks through them."""
-const CONTROL = Union{Core.GotoNode, Core.GotoIfNot, Core.EnterNode, Core.UpsilonNode}
+const CONTROL = Union{Core.GotoNode,Core.GotoIfNot,Core.EnterNode,Core.UpsilonNode}
 
 """Whether `statement` is control statement, or `leave` or `pop_exception`: try region needs each to meet its `enter`."""
-structural(@nospecialize(statement::Any))::Bool = statement isa CONTROL || (statement isa Expr && statement.head in (:leave, :pop_exception))
+structural(@nospecialize(statement::Any))::Bool =
+    statement isa CONTROL ||
+    (statement isa Expr && statement.head in (:leave, :pop_exception))
 
 """
 Statements of `ir` where each branch with known condition (`branch_flag`) takes that value. Each statement of block no
@@ -113,13 +144,13 @@ function drop_unreached(ir::CC.IRCode)::CC.InstructionStream
 end
 
 """Types whose values point to no object Corset tracks: type objects, modules, symbols and strings."""
-const PLAIN = Union{Type, Core.TypeName, Module, Symbol, String, Core.MethodInstance, Method}
+const PLAIN = Union{Type,Core.TypeName,Module,Symbol,String,Core.MethodInstance,Method}
 
 """Whether value of `type` can point to object (`referent!`), with fresh answer cache."""
-referent(@nospecialize(type::Any))::Bool = referent!(IdDict{Any, Bool}(), type)
+referent(@nospecialize(type::Any))::Bool = referent!(IdDict{Any,Bool}(), type)
 
 """Whether value of any of `types` can point to object (`referent!`); stops at first that can."""
-function any_referent!(cache::IdDict{Any, Bool}, types::Core.SimpleVector)::Bool
+function any_referent!(cache::IdDict{Any,Bool}, types::Core.SimpleVector)::Bool
     for type in types
         referent!(cache, Base.unwrapva(type)) && return true
     end
@@ -131,7 +162,7 @@ Whether value of `type` can point to object effects can reach: mutable, abstract
 type of unknown length points when its element type does (`Tuple{Vararg{Int}}` does not). `cache` keeps answers;
 recursive struct counts as pointing.
 """
-function referent!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
+function referent!(cache::IdDict{Any,Bool}, @nospecialize(type::Any))::Bool
     haskey(cache, type) && return cache[type]
     cache[type] = true
     answer = if type === Union{}
@@ -154,7 +185,7 @@ function referent!(cache::IdDict{Any, Bool}, @nospecialize(type::Any))::Bool
 end
 
 """Whether some field of concrete `type` can point to object (`referent!`); fields after first such field stay unchecked."""
-function fields_refer!(cache::IdDict{Any, Bool}, type::DataType)::Bool
+function fields_refer!(cache::IdDict{Any,Bool}, type::DataType)::Bool
     for index in 1:fieldcount(type)
         referent!(cache, fieldtype(type, index)) && return true
     end
@@ -166,7 +197,8 @@ Type of IR value `value` in `ir`, widened to plain type. Library tuple of `cglob
 which `argextype` rejects: it gives tuple of its element types.
 """
 function value_type(ir::CC.IRCode, @nospecialize(value::Any))::Any
-    nested_tuple(ir, value) && return Tuple{(value_type(ir, element) for element in value.args[2:end])...}
+    nested_tuple(ir, value) &&
+        return Tuple{(value_type(ir, element) for element in value.args[2:end])...}
     return CC.widenconst(value_lattice(ir, value))
 end
 
@@ -175,7 +207,9 @@ Lattice type of IR `value` in `ir` (`argextype`). Constant binding takes its val
 `Any` when IR world range starts before binding exists (`@invokelatest` reads binding in latest world).
 """
 function value_lattice(ir::CC.IRCode, @nospecialize(value::Any))::Any
-    value isa GlobalRef && isconst(value) && return Core.Const(getglobal(value.mod, value.name))
+    value isa GlobalRef &&
+        isconst(value) &&
+        return Core.Const(getglobal(value.mod, value.name))
     return CC.argextype(value, ir)
 end
 
@@ -188,11 +222,13 @@ function nested_tuple(ir::CC.IRCode, @nospecialize(value::Any))::Bool
 end
 
 """Constant `value` holds in `ir`: literal, constant global or singleton type instance; `nothing` when not constant."""
-function constant(ir::CC.IRCode, @nospecialize(value::Any))::Union{Nothing, Some{Any}}
+function constant(ir::CC.IRCode, @nospecialize(value::Any))::Union{Nothing,Some{Any}}
     type = value_lattice(ir, value)
     type isa Core.Const && return Some{Any}(type.val)
     widened = CC.widenconst(type)
-    widened isa DataType && isdefined(widened, :instance) && return Some{Any}(widened.instance)
+    widened isa DataType &&
+        isdefined(widened, :instance) &&
+        return Some{Any}(widened.instance)
     return nothing
 end
 
@@ -216,7 +252,9 @@ end
 Whether each statement of `ir` with `users` (`statement_users`) builds thrown value only (`engine.md`, Effect kinds):
 it has use, and each use is `sinks` statement (throw) or other such statement. Use cycle never counts: least fixpoint.
 """
-function message_statements(users::AbstractVector{<:AbstractVector{<:Integer}}, sinks::AbstractVector{Bool})::Vector{Bool}
+function message_statements(
+    users::AbstractVector{<:AbstractVector{<:Integer}}, sinks::AbstractVector{Bool}
+)::Vector{Bool}
     Base.require_one_based_indexing(users, sinks)
     message, changed = fill(false, length(users)), true
     while changed
@@ -231,4 +269,7 @@ function message_statements(users::AbstractVector{<:AbstractVector{<:Integer}}, 
 end
 
 """Whether `type` is tuple type with definite field count: no `Vararg` parameter."""
-definite_tuple(@nospecialize(type::Any))::Bool = type isa DataType && type <: Tuple && (isempty(type.parameters) || !Base.isvarargtype(type.parameters[end]))
+definite_tuple(@nospecialize(type::Any))::Bool =
+    type isa DataType &&
+    type <: Tuple &&
+    (isempty(type.parameters) || !Base.isvarargtype(type.parameters[end]))

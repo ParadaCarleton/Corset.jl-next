@@ -7,8 +7,8 @@ const ADDRESSED = r"^#\s*corset:"
 const FILE_WIDE = r"^#\s*corset:\s*allow-file\b"
 
 """Comment of `file` that holds byte `index`, or `nothing`."""
-function comment_at(file::SyntaxFile, index::Integer)::Union{Nothing, UnitRange{Int}}
-    slot = searchsortedlast(file.comments, index:index; by = first)
+function comment_at(file::SyntaxFile, index::Integer)::Union{Nothing,UnitRange{Int}}
+    slot = searchsortedlast(file.comments, index:index; by=first)
     return slot > 0 && index in file.comments[slot] ? file.comments[slot] : nothing
 end
 
@@ -30,6 +30,8 @@ end
 
 """Whether no code comes before `comment` of `file` on its line."""
 function own_line(file::SyntaxFile, comment::UnitRange{<:Integer})::Bool
-    line = something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) + 1
+    line =
+        something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) +
+        1
     return next_code(file, line, first(comment) - 1) == first(comment)
 end

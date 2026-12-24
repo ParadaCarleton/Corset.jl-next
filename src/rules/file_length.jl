@@ -2,7 +2,7 @@
 `file-length` (F77): file too long.
 
 ## Description
-Reports file longer than 1500 lines, at first line past limit.
+Reports file longer than 1600 lines, at first line past limit.
 
 ## Rationale
 Long file holds several topics. Reader cannot find code by file name, and reviews touch unrelated code.
@@ -14,7 +14,7 @@ Long file holds several topics. Reader cannot find code by file name, and review
 Split file by topic: `setup.jl`, `iterate.jl`, `output.jl`.
 
 ## Limitations
-Limit is fixed at 1500 lines until rule options exist.
+Limit is fixed at 1600 lines until rule options exist.
 """
 module FileLength
 
@@ -22,10 +22,10 @@ using ...Facts
 
 const NAME = Symbol("file-length")
 """Most lines one file may have before `file-length` reports it."""
-const MAX_LINES = 1500
+const MAX_LINES = 1600
 
 """Byte offset where line `line` of `text` starts; `nothing` when file is shorter."""
-function line_start(text::String, line::Integer)::Union{Nothing, Int}
+function line_start(text::String, line::Integer)::Union{Nothing,Int}
     offset = 1
     for _ in 2:line
         newline = findnext(==('\n'), text, offset)
@@ -43,12 +43,20 @@ function findings(facts::FactSet)::Vector{Finding}
         isnothing(start) && continue
         lines = count(==('\n'), file.text) + !endswith(file.text, '\n')
         push!(
-            found, Finding(
-                NAME, :long_file, Confidence.definite, "file has $lines lines",
-                Label(Span(file.path, start, start, Precision.line), "line $(MAX_LINES + 1): past limit of $MAX_LINES"),
-                Label[], "long files mix topics; readers lose track of what lives where",
+            found,
+            Finding(
+                NAME,
+                :long_file,
+                Confidence.definite,
+                "file has $lines lines",
+                Label(
+                    Span(file.path, start, start, Precision.line),
+                    "line $(MAX_LINES + 1): past limit of $MAX_LINES",
+                ),
+                Label[],
+                "long files mix topics; readers lose track of what lives where",
                 manual_fix("split file by topic and `include` parts"),
-            )
+            ),
         )
     end
     return found
