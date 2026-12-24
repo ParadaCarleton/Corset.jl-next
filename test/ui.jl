@@ -381,6 +381,25 @@ end
     @test AbstractElement.typed_by_values(table)
 end
 
+@testset "abstract-element preserves result annotation conversions" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    for (annotation, compatible) in ((Vector{Real}, false), (AbstractVector{<:Real}, true))
+        fact = ElementValues(
+            span,
+            Vector{Real},
+            Contents.Untyped(Vector{Int}),
+            Type[],
+            Type[],
+            ResultAnnotation(annotation, Type[Vector{Real}]),
+            false,
+            false,
+        )
+        @test rule.typed_by_values(fact) == compatible
+    end
+end
+
 @testset "abstract-element indexes constructions by file and line" begin
     rule = Corset.Rules.AbstractElement
     (; Precision, Span, children_of) = Corset.Facts
