@@ -476,6 +476,29 @@ end
     @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing}, locals)
 end
 
+@testset "type spelling reads dotted names, unions and tuples" begin
+    for (text, type, spelled) in (
+        ("Base.Vector{Core.Int}", Vector{Int}, true),
+        ("Core.Int", Float64, false),
+        ("Union{Nothing, Real}", Union{Nothing,Real}, true),
+        ("Union{Real, Nothing}", Union{Nothing,Real}, true),
+        ("Union{Nothing, Real}", Union{Nothing,Integer}, false),
+        ("Union{Nothing, Real}", Real, false),
+        ("Tuple{Int, Real}", Tuple{Int,Real}, true),
+        ("Tuple{Int, Real}", Tuple{Real,Int}, false),
+        ("Tuple{Int, Real}", Tuple{Int}, false),
+        ("Tuple{Int, Real}", Union{Nothing,Real}, false),
+    )
+        file = Corset.Syntax.parse_file("spelled.jl", text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        @test Corset.Inference.spells_type(Main, file, node, type, Set{String}()) == spelled
+    end
+    # Local named as module hides it.
+    file = Corset.Syntax.parse_file("spelled.jl", "Core.Int", Role.package)
+    node = only(Corset.Facts.children_of(file.tree))
+    @test !Corset.Inference.spells_type(Main, file, node, Int, Set(["Core"]))
+end
+
 @testset "construction placement follows alias binder order" begin
     file = Corset.Syntax.parse_file(
         "placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package
