@@ -4233,7 +4233,7 @@ end
         text, Corset.Fixes.applicable_edits(found, Tier.breaking)
     )
     @test occursin(
-        "struct Mixed{R <: Real, C}\n        rate::R\n        callback::C\n    end", fixed
+        "struct Mixed{R <: Real, C}\n    rate::R\n    callback::C\nend", fixed
     )
 end
 
