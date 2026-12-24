@@ -166,10 +166,13 @@ function constructions!(
             written_container(construction.declared, written) : nothing
         if !isnothing(filled_type)
             # Writes give type of container, so uses need second look at that type.
-            contents = Contents.Filled(filled_type)
+            stored = first(written)
             (; written, converted, result, escapes, overloaded) = writes!(
                 edges, code, parameters, index, uses, filled_type, own
             )
+            if !isempty(written) && all(isequal(stored), written)
+                contents = Contents.Filled(filled_type)
+            end
         end
         # Use that reaches package method at narrowed type would change behavior after fix.
         overloaded && (contents = Contents.Overloaded())
