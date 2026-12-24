@@ -28,38 +28,43 @@ tuple of such types pass. Code outside method bodies passes.
 ## Fix
 Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
-`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `breaking`
-for returned one: callers see narrowed element type. Container that result annotation converts to other type stays
-`manual`: fix would add copy. Unknown call or alias can write unseen, so it keeps fix `manual` too.
+`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `likely`
+when Corset chose argument types, and `breaking` for returned container: callers see narrowed element type. A breaking fix can also open result annotation.
+Fix stays `manual` if opening would remove conversion from another return or inference can miss a return.
+Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
-Empty container, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
+Fill loop is exception: comprehension takes types that each caller gives.
+Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`):
+`out = Real[]; for x in xs; y = f(x); isnothing(y) && continue; push!(out, y); end` becomes
+`out = [y for x in xs for y in (f(x),) if !isnothing(y)]`. Every write must store one concrete type.
+Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
 
-using ConcreteStructs: @concrete
 using ...Facts
+
+const Fills = Facts.Fills
 
 const NAME = Symbol("abstract-element")
 
 """Syntax kinds of typed literal and comprehension: `T[a b]`, `T[a; b]`, `T[x for x in xs]`. `T[a, b]` is `ref`."""
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
-"""Module of method and names bound inside it."""
-@concrete struct Scope
+"""Module of method, names bound inside it, and its `result` annotation."""
+struct Scope
     mod::Module
-    variables <: AbstractSet{Symbol}
+    variables::Set{Symbol}
+    result::Union{Nothing,SyntaxNode}
 end
 
 """Whether leftmost name of `node` is bound inside method."""
-function locally_bound(scope::Scope, file::SyntaxFile, node::JS.AbstractSyntaxNode)::Bool
+function locally_bound(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("Identifier", ".") || return false
     return Symbol(first(split(source(file, node), '.'; limit=2))) in scope.variables
 end
 
 """Type of name `node` when method has no local binding of its leftmost name."""
-scoped_type(
-    scope::Scope, file::SyntaxFile, node::JS.AbstractSyntaxNode
-)::Union{Nothing,Type} =
+scoped_type(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Type} =
     locally_bound(scope, file, node) ? nothing : resolve_type(scope.mod, file, node)
 
 """Add type parameter names of `method` to `names`."""
@@ -83,7 +88,7 @@ end
 
 """Union of resolved member types, or `nothing` when any member is unresolved."""
 function resolved_union(
-    scope::Scope, file::SyntaxFile, members::AbstractVector{<:JS.AbstractSyntaxNode}
+    scope::Scope, file::SyntaxFile, members::AbstractVector{SyntaxNode}
 )::Union{Nothing,Type}
     types = Type[]
     for member in members
@@ -121,12 +126,16 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     return !isnothing(type) && !Facts.settled(type)
 end
 
+"""Whether each method that call with `signature` can reach in `world` belongs to Base."""
+reaches_base(signature::Type, world::UInt)::Bool =
+    all(method -> method.module === Base, matching_methods(signature, world))
+
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
 function literal_type(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
-    items::AbstractVector{<:JS.AbstractSyntaxNode},
+    items::AbstractVector{SyntaxNode},
     world::UInt,
 )::Bool
     head = kind_name(node) == "curly" ? children_of(node)[1] : node
@@ -146,10 +155,7 @@ function literal_type(
     indices =
         any(item -> kind_name(item) == "...", items) ? Vararg{Any} :
         Vararg{Any,length(items)}
-    return all(
-        method -> method.module === Base,
-        matching_methods(Tuple{typeof(getindex),selector,indices}, world),
-    )
+    return reaches_base(Tuple{typeof(getindex),selector,indices}, world)
 end
 
 """Whether call head resolves to Base `similar` in method scope."""
@@ -200,7 +206,7 @@ end
 const MANUAL = "name concrete element type, or type parameter of method; write `Any` where elements share no type"
 
 """Finding for element type `node` of construction in `file`, with `fix` of construction."""
-function element_finding(file::SyntaxFile, node::JS.AbstractSyntaxNode, fix::Fix)::Finding
+function element_finding(file::SyntaxFile, node::SyntaxNode, fix::Fix)::Finding
     text = source(file, node)
     return finding(
         NAME,
@@ -231,6 +237,7 @@ end
 typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
     Contents.Untyped(untyped) => fits(untyped, fact)
     Contents.Empty() => false
+    Contents.Filled(_) => false
     Contents.Promoting() => false
     Contents.Overloaded() => false
 end
@@ -287,25 +294,240 @@ function drop_edit(
     return Edit(span(file, callee), source(file, head))
 end
 
+"""Local that `assignment` binds to empty container, and `loop` that fills it."""
+const Filling = @NamedTuple{target::String, assignment::SyntaxNode, loop::SyntaxNode}
+
+"""
+Statements that bind local to container `node` and fill it: `for` loop must be first statement after assignment, in same
+block, that names local. `nothing` for other use.
+"""
+function filling(node::SyntaxNode)::Union{Nothing,Filling}
+    assignment = parent_of(node)
+    kind_name(assignment) == "=" || return nothing
+    target, block = identifier_name(first(children_of(assignment))), parent_of(assignment)
+    (isnothing(target) || kind_name(block) != "block") && return nothing
+    statements = children_of(block)
+    start = something(findfirst(statement -> statement === assignment, statements))
+    reader = findnext(
+        statement -> target in Fills.names_in([statement]), statements, start + 1
+    )
+    (isnothing(reader) || kind_name(statements[reader]) != "for") && return nothing
+    return (target=target, assignment=assignment, loop=statements[reader])
+end
+
+"""
+Edits that replace `loop` with `statement` and delete the original assignment's lines.
+Move comments on those lines above the replacement. Return `nothing` when other code shares those lines.
+"""
+function moved_assignment(
+    file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
+)::Union{Nothing,Vector{Edit}}
+    whole, place = span(file, assignment), span(file, loop)
+    lines = owned_lines(file, whole)
+    isnothing(lines) && return nothing
+    start = line_start(file, place.first_byte)
+    indent = file.text[start:prevind(file.text, place.first_byte)]
+    notes = [
+        Fills.text_at(file, comment) * "\n" * indent for comment in comments_in(file, lines)
+    ]
+    return [line_deletion(file, lines), Edit(place, join(notes) * statement)]
+end
+
+"""
+Text of container that `fill` states in place of empty container `node`: comprehension for `Vector`, generator call for
+`Set`. `nothing` for other container, for constructor with arguments (`Vector{T}(undef, n)` holds `n` elements), and for
+`Set` when package method takes generator.
+"""
+function filled_text(
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    declared::DataType,
+    fill::Fills.Fill,
+    world::UInt,
+)::Union{Nothing,String}
+    comprehension = "[$(fill.text)]"
+    kind_name(node) == "ref" && return comprehension
+    kind_name(node) == "call" && isempty(call_arguments(node)) || return nothing
+    head = first(children_of(callee_node(node)))
+    constructor = scoped_type(scope, file, head)
+    constructor === Vector && return comprehension
+    constructor === Set || return nothing
+    return declared <: Set && reaches_base(Tuple{Type{Set},Base.Generator}, world) ?
+           "$(source(file, head))($(fill.text))" : nothing
+end
+
+"""Container type that writes in unit of `fact` give; `nothing` for other contents."""
+written_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents begin
+    Contents.Filled(type) => type
+    _ => nothing
+end
+
+"""
+Whether fill loop can narrow its container without new conversion. Unit with chosen argument types takes one write only:
+other callers can give second write value of other type.
+"""
+function filled_by_writes(fact::ElementValues)::Bool
+    type = written_type(fact)
+    return !isnothing(type) &&
+           !(fact.chosen && length(fact.written) > 1) &&
+           all(target -> type <: target, fact.converted)
+end
+
+"""
+Edits that state fill loop of empty container `node` as comprehension; `nothing` when loop does other work
+(`Fills.fill_of`), or comprehension has hazard (`Fills.hazard`). Loop that takes source step by step only: other
+comprehension takes length of source first, and `push-loop` reports such loop.
+"""
+function fill_edits(
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    declared::DataType,
+    index::Fills.FileIndex,
+    world::UInt,
+)::Union{Nothing,Vector{Edit}}
+    found = filling(node)
+    isnothing(found) && return nothing
+    (; target, assignment, loop) = found
+    fill = Fills.fill_of(file, loop, target, index.bound)
+    isnothing(fill) && return nothing
+    fill.stepwise || return nothing
+    captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
+    Fills.captures_per_value(loop, captured, index.bound) && return nothing
+    isnothing(Fills.hazard(file, index, target, loop, captured)) || return nothing
+    text = filled_text(scope, file, node, declared, fill, world)
+    isnothing(text) && return nothing
+    return moved_assignment(file, assignment, loop, "$target = $text")
+end
+
+"""Type that fix gives container of `fact`: its values, or what writes store."""
+given_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents begin
+    Contents.Untyped(type) => type
+    _ => written_type(fact)
+end
+
+"""
+Type that annotation `node` names. When `opens`, element type of container that is not settled takes `<:`: `Vector{<:Real}`
+for `Vector{Real}`. Adds first byte of each such element type to `starts`. Types inside tuple stay as written.
+`nothing` when part of annotation has no known type.
+"""
+function opened_type!(
+    starts::AbstractVector{<:Integer},
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    opens::Bool,
+)::Union{Nothing,Type}
+    kind_name(node) == "curly" || return scoped_type(scope, file, node)
+    head, parts... = children_of(node)
+    constructor = scoped_type(scope, file, head)
+    isnothing(constructor) && return nothing
+    if constructor === Union
+        members = [opened_type!(starts, scope, file, part, opens) for part in parts]
+        return any(isnothing, members) ? nothing : Union{members...}
+    end
+    container = opens && constructor <: Union{AbstractArray,AbstractDict,AbstractSet}
+    variables, arguments = TypeVar[], Any[]
+    for part in parts
+        if kind_name(part) in Facts.LITERAL_LEAVES
+            push!(arguments, part.val)
+            continue
+        end
+        bounded = kind_name(part) == "<:"
+        named = bounded ? only(children_of(part)) : part
+        held = opened_type!(starts, scope, file, named, container)
+        isnothing(held) && return nothing
+        if bounded || (container && !Facts.settled(held))
+            bounded || push!(starts, span(file, part).first_byte)
+            held = TypeVar(:T, held)
+            push!(variables, held)
+        end
+        push!(arguments, held)
+    end
+    return foldr(UnionAll, variables; init=constructor{arguments...})
+end
+
+"""
+Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
+Return `nothing` if an existing return needs conversion or if the opened annotation needs conversion.
+Return that chosen argument types skip counts as `Any`, which needs conversion.
+"""
+function annotation_edits(
+    scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
+)::Union{Nothing,Vector{Edit}}
+    returned = [fact for fact in facts if !isnothing(fact.result)]
+    all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
+    annotation, starts = scope.result, Int[]
+    isnothing(annotation) && return nothing
+    opened = opened_type!(starts, scope, file, annotation, true)
+    isnothing(opened) && return nothing
+    all(
+        fact ->
+            given_type(fact) <: opened &&
+            !isempty(fact.result.returned) &&
+            all(type -> type <: fact.result.type && type <: opened, fact.result.returned),
+        returned,
+    ) || return nothing
+    place = span(file, annotation)
+    text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
+    pieces, start = String[], 1
+    for position in sort!(starts)
+        stop = position - place.first_byte + 1
+        push!(pieces, text[start:prevind(text, stop)])
+        start = stop
+    end
+    push!(pieces, text[start:end])
+    return [Edit(place, join(pieces, "<:"))]
+end
+
+"""
+Tier of fix that narrows container of `facts`: `breaking` when container escapes, since callers see it. `likely` when
+other callers can give argument types that no unit shows: package method for their narrowed type can take over.
+"""
+function element_tier(facts::AbstractVector{ElementValues})::Tier.T
+    any(fact -> fact.escapes, facts) && return Tier.breaking
+    return any(fact -> fact.chosen, facts) ? Tier.likely : Tier.safe
+end
+
 """
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
 unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
-other callers can write values that narrowed type rejects. `safe` when container stays in method; `breaking` when it
-escapes (return), since callers see narrowed element type and can no longer store other types.
+other callers can write values that narrowed type rejects. `element_tier` gives tier.
+Container that starts empty takes values of its fill loop (`fill_edits`); `indexes` holds index of each file with one.
 """
 function construction_fix(
-    scope::Scope, file::SyntaxFile, node::SyntaxNode, facts::AbstractVector{<:ElementValues}
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    facts::AbstractVector{ElementValues},
+    indexes::AbstractDict{String,Fills.FileIndex},
+    world::UInt,
 )::Fix
-    (
-        isempty(facts) ||
-        !all(typed_by_values, facts) ||
-        !allequal(fact.declared for fact in facts)
-    ) && return manual_fix(MANUAL)
-    any(fact -> fact.chosen && !isempty(fact.written), facts) && return manual_fix(MANUAL)
-    edit = drop_edit(scope, file, node, first(facts).declared::DataType)
-    isnothing(edit) && return manual_fix(MANUAL)
-    tier = any(fact -> fact.escapes, facts) ? Tier.breaking : Tier.safe
-    return Fix("drop element type: values give concrete one", [edit], tier)
+    (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
+        return manual_fix(MANUAL)
+    declared = first(facts).declared::DataType
+    if all(filled_by_writes, facts)
+        text = "replace fill loop with comprehension"
+        edits = fill_edits(scope, file, node, declared, indexes[file.path], world)
+    elseif all(typed_by_values, facts) &&
+        !any(fact -> fact.chosen && !isempty(fact.written), facts)
+        text = "drop element type"
+        dropped = drop_edit(scope, file, node, declared)
+        edits = isnothing(dropped) ? nothing : [dropped]
+    else
+        return manual_fix(MANUAL)
+    end
+    opened = annotation_edits(scope, file, facts)
+    isnothing(edits) && return manual_fix(MANUAL)
+    isnothing(opened) && return manual_fix(MANUAL)
+    # Callers of opened annotation see narrower element type.
+    isempty(opened) || return Fix(
+        "$text and open result annotation: values give element type",
+        [edits; opened],
+        Tier.breaking,
+    )
+    return Fix("$text: values give element type", edits, element_tier(facts))
 end
 
 """
@@ -317,7 +539,7 @@ function construction_facts(
     exact::Span,
     line::Span,
     head::Union{Nothing,Core.TypeName},
-    by_span::AbstractDict{Span,<:AbstractVector{<:ElementValues}},
+    by_span::AbstractDict{Span,<:AbstractVector{ElementValues}},
     alone::Bool,
 )::AbstractVector{ElementValues}
     on_line = get(by_span, line, ElementValues[])
@@ -347,7 +569,9 @@ function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode,Scope}
     for site in package.methods
         definition = site.node
         isnothing(definition) && continue
-        scope = get!(() -> Scope(site.method.module, Set{Symbol}()), scopes, definition)
+        scope = get!(scopes, definition) do
+            Scope(site.method.module, Set{Symbol}(), result_annotation(definition))
+        end
         parameter_names!(scope.variables, site.method)
     end
     return scopes
@@ -355,7 +579,7 @@ end
 
 """Innermost loaded method definition around `node` and its child on path to `node`."""
 function enclosing_definition(
-    scopes::AbstractDict{<:JS.AbstractSyntaxNode,<:Scope}, node::JS.AbstractSyntaxNode
+    scopes::IdDict{SyntaxNode,Scope}, node::SyntaxNode
 )::Union{Nothing,@NamedTuple{definition::SyntaxNode,child::SyntaxNode}}
     child, around = node, parent_of(node)
     while !isnothing(around)
@@ -367,7 +591,7 @@ end
 
 """Add names of local bindings to method scopes."""
 function bind_locals!(
-    scopes::IdDict{SyntaxNode,<:Scope}, files::AbstractVector{<:SyntaxFile}
+    scopes::IdDict{SyntaxNode,Scope}, files::AbstractVector{SyntaxFile}
 )::Nothing
     for file in files, binding in file.bindings
         binding.kind == BindingKind.field && continue
@@ -380,39 +604,40 @@ function bind_locals!(
 end
 
 """Construction node in method body, its source line, scope, and unsettled element type nodes."""
-const Construction = NamedTuple{
-    (:file, :node, :line, :scope, :elements),
-    <:Tuple{
-        SyntaxFile,JS.TreeNode{JS.SyntaxData},Span,Scope,Array{JS.TreeNode{JS.SyntaxData},1}
-    },
-}
-
-(::Type{Construction})(arguments::Any...; keywords...)::Construction = (@NamedTuple{
+const Construction = @NamedTuple{
     file::SyntaxFile,
-    node::JS.TreeNode{JS.SyntaxData},
+    node::SyntaxNode,
     line::Span,
     scope::Scope,
-    elements::Array{JS.TreeNode{JS.SyntaxData},1},
-})(
-    arguments...; keywords...
-)
-
-"""Wide form of `Construction` for argument annotations."""
-const AbstractConstruction = NamedTuple{
-    (:file, :node, :line, :scope, :elements),
-    <:Tuple{
-        SyntaxFile,JS.AbstractSyntaxNode,Span,Scope,AbstractVector{<:JS.AbstractSyntaxNode}
-    },
+    elements::Vector{SyntaxNode},
 }
 
 """Count vague constructions at each source line once."""
-function line_counts(constructions::AbstractVector{<:AbstractConstruction})::Dict{Span,Int}
+function line_counts(constructions::AbstractVector{Construction})::Dict{Span,Int}
     counts = Dict{Span,Int}()
     for construction in constructions
         line = construction.line
         counts[line] = get(counts, line, 0) + 1
     end
     return counts
+end
+
+"""Index of each file that holds container its writes type (`Contents.Filled`), by path."""
+function fill_indexes(facts::FactSet)::Dict{String,Fills.FileIndex}
+    paths = Set(
+        fact.span.file for
+        fact in facts.inference.element_values if !isnothing(written_type(fact))
+    )
+    isempty(paths) && return Dict{String,Fills.FileIndex}()
+    bound = Fills.bound_names(facts.files)
+    return Dict(
+        file.path => Fills.FileIndex(
+            Fills.binding_positions(file),
+            Fills.deferred_names(file),
+            Fills.declared_globals(file),
+            bound,
+        ) for file in facts.files if file.path in paths
+    )
 end
 
 """
@@ -440,7 +665,7 @@ function findings(facts::FactSet)::Vector{Finding}
         )
     end
     lines = line_counts(constructions)
-    by_span, found = facts_by_span(facts.inference), Finding[]
+    by_span, indexes, found = facts_by_span(facts.inference), fill_indexes(facts), Finding[]
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),
@@ -449,7 +674,7 @@ function findings(facts::FactSet)::Vector{Finding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, matched)
+        fix = construction_fix(scope, file, node, matched, indexes, package.world)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

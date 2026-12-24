@@ -1,4 +1,5 @@
 using Test: @test, @testset, @test_throws
+using Moshi.Data: isa_variant
 using Corset: Corset
 using Corset.Facts:
     InferenceFacts,
@@ -314,7 +315,7 @@ translate(::Val{Core.Intrinsics.add_int}) = 1
 end
 
 """Typed code of method named `name` (source name for keyword body) on signature with argument types `arguments`."""
-function typed(name::String, arguments::Type...)::TypedCode
+function typed(name::AbstractString, arguments::Type...)::TypedCode
     return only(
         code for code in TYPED if source_name(code.site.method) == name &&
             collect(Base.unwrap_unionall(code.signature).parameters[2:end]) ==
@@ -361,7 +362,167 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
     code.code.code,
 ),]
 
+module PlacementCases
+abstract type Marker end
+Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
+const Flipped{Value,Key} = Dict{Key,Value}
+const Different = Float64
+anchor(x) = x
+end
+
+"""Place synthetic units in parsed fixture to isolate fallback from TypedSyntax.jl."""
+function placed_fixture(
+    source::AbstractString,
+    constructions::AbstractVector{Corset.Elements.Built},
+    lines::AbstractVector{<:Integer};
+    locals::AbstractSet{String}=Set{String}(),
+)::@NamedTuple{nodes::Dict{Int,Corset.Facts.SyntaxNode}, unsure::Set{Int}}
+    file = Corset.Syntax.parse_file("placement.jl", String(source), Role.package)
+    definition = only(Corset.Facts.forms(file, "function"))
+    site = MethodSite(
+        only(methods(PlacementCases.anchor)),
+        file,
+        definition,
+        Corset.Facts.span(file, definition),
+    )
+    spans = [
+        Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line)
+        for line in lines
+    ]
+    return Corset.Inference.construction_nodes(site, constructions, spans, locals)
+end
+
+"""Empty construction fixture at statement `position`."""
+empty_construction(position::Integer)::Corset.Elements.Built = (
+    index=position,
+    declared=Vector{Real},
+    contents=Corset.Facts.Contents.Empty(),
+    written=Type[],
+    converted=Type[],
+    result=nothing,
+    escapes=false,
+)
+
+@testset "statement that overlaps macro call places no construction" begin
+    built = [empty_construction(1), empty_construction(2)]
+    # Literals inside macro call alone keep line span.
+    reversed = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
+    @test placed_fixture(reversed, built, [2, 2]) == (nodes=Dict(), unsure=Set())
+    # Macro can drop its literal, or emit construction that source does not show.
+    # Rule matches line fact by `Array` alone, so literal of other element type counts too.
+    for statement in (
+        "(Real[], @dropped(Real[]))",
+        "x ? (@emitted()) : Real[]",
+        "x ? (@emitted()) : Integer[x]",
+        "x ? (@emitted()) : Union{Real,T}[x]",
+        "x ? (@emitted()) : Integer[y for y in x]",
+        "x ? (@emitted()) : Matrix{Integer}(undef, 1, 1)",
+    )
+        beside = "function anchor(x)\n    $statement\nend"
+        @test placed_fixture(beside, built[1:1], [2]) == (nodes=Dict(), unsure=Set(1))
+    end
+    # Indexing and other containers take no list fact.
+    for statement in ("x ? (@emitted()) : x[1]", "x ? (@emitted()) : Set{Real}()")
+        beside = "function anchor(x)\n    $statement\nend"
+        @test placed_fixture(beside, built[1:1], [2]; locals=Set(["x"])) ==
+            (nodes=Dict(), unsure=Set())
+    end
+    apart = "function anchor(x)\n    @checked(x)\n    Real[]\nend"
+    @test only(keys(placed_fixture(apart, built[2:2], [2, 3]).nodes)) == 2
+    # Literal after macro call that spans lines starts no statement of its own.
+    after = "function anchor(x)\n    tuple(@checked(begin\n        Real[]\n    end), Real[])\nend"
+    @test placed_fixture(after, built, [2, 3]) == (nodes=Dict(), unsure=Set(2))
+end
+
+@testset "construction placement respects local type shadowing" begin
+    source = """
+    function anchor(x)
+        Real = Float64
+        Different = Base.Real
+        (Real[x], Different[x])
+    end
+    """
+    @test isempty(
+        placed_fixture(
+            source, [empty_construction(1)], [4]; locals=Set(["Real", "Different"])
+        ).nodes,
+    )
+end
+
+@testset "construction placement groups independent statements by line" begin
+    lines = 2:41
+    source = "function anchor(x)\n" * join(("    Real[$line]\n" for line in lines)) * "end"
+    matches = placed_fixture(source, empty_construction.(eachindex(lines)), lines).nodes
+    @test length(matches) == length(lines)
+    file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
+    @test [Corset.Facts.source(file, matches[index]) for index in eachindex(lines)] == ["Real[$line]" for line in lines]
+end
+
+@testset "construction placement reads array type parameters" begin
+    file = Corset.Syntax.parse_file("placement.jl", "Marker[]", Role.package)
+    node = only(Corset.Facts.forms(file, "ref"))
+    @test Corset.Inference.spells_construction(
+        PlacementCases, file, node, Vector{PlacementCases.Marker}, Set{String}()
+    )
+end
+
+@testset "construction placement checks literal parameters" begin
+    file = Corset.Syntax.parse_file(
+        "placement.jl", "Array{Real,1}(); Val{Unbound}()[]", Role.package
+    )
+    array, unknown = Corset.Facts.forms(file, "curly")
+    locals = Set{String}()
+    @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real}, locals)
+    @test !Corset.Inference.spells_type(PlacementCases, file, array, Matrix{Real}, locals)
+    @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing}, locals)
+end
+
+@testset "type spelling reads dotted names, unions and tuples" begin
+    for (text, type, spelled) in (
+        ("Base.Vector{Core.Int}", Vector{Int}, true),
+        ("Core.Int", Float64, false),
+        ("Union{Nothing, Real}", Union{Nothing,Real}, true),
+        ("Union{Real, Nothing}", Union{Nothing,Real}, true),
+        ("Union{Nothing, Real}", Union{Nothing,Integer}, false),
+        ("Union{Nothing, Real}", Real, false),
+        ("Tuple{Int, Real}", Tuple{Int,Real}, true),
+        ("Tuple{Int, Real}", Tuple{Real,Int}, false),
+        ("Tuple{Int, Real}", Tuple{Int}, false),
+        ("Tuple{Int, Real}", Union{Nothing,Real}, false),
+    )
+        file = Corset.Syntax.parse_file("spelled.jl", text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        @test Corset.Inference.spells_type(Main, file, node, type, Set{String}()) == spelled
+    end
+    # Local named as module hides it.
+    file = Corset.Syntax.parse_file("spelled.jl", "Core.Int", Role.package)
+    node = only(Corset.Facts.children_of(file.tree))
+    @test !Corset.Inference.spells_type(Main, file, node, Int, Set(["Core"]))
+end
+
+@testset "construction placement follows alias binder order" begin
+    file = Corset.Syntax.parse_file(
+        "placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package
+    )
+    node, abstract_call = Corset.Facts.forms(file, "call")
+    locals = Set{String}()
+    @test Corset.Inference.spells_construction(
+        PlacementCases, file, node, Dict{Int,Real}, locals
+    )
+    @test !Corset.Inference.spells_construction(
+        PlacementCases, file, node, Dict{Real,Int}, locals
+    )
+    @test !Corset.Inference.spells_construction(
+        PlacementCases, file, abstract_call, Vector{Real}, locals
+    )
+end
+
 @testset "inference stage" begin
+    @testset "unit without constructions needs no placement" begin
+        unit = typed("literal", Int)
+        instance = something(Corset.Inference.instance(unit.site.method, unit.signature))
+        @test isempty(Corset.Inference.element_values!(Any[], unit, instance))
+    end
     @testset "call-reached element facts exclude other callers" begin
         unit = typed("partial_elements", Float64)
         definition = unit.site.span
@@ -371,6 +532,68 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
         )
         @test fact.chosen
         @test fact.written == [Float64]
+    end
+    @testset "constructions that share statement take exact spans" begin
+        """Source text, known element type and writes of element facts with exact span in fixture `name`, in source order."""
+        function placed(
+            name::AbstractString
+        )::Vector{
+            @NamedTuple{text::String,untyped::Union{Nothing,Type},written::Vector{Type}}
+        }
+            definition = typed(name, Int).site.span
+            facts = sort!(
+                filter(
+                    fact ->
+                        fact.span.file == definition.file &&
+                        fact.span.precision == Corset.Facts.Precision.exact &&
+                        definition.first_byte <=
+                        fact.span.first_byte <=
+                        definition.last_byte,
+                    FACTS.element_values,
+                );
+                by=fact -> fact.span.first_byte,
+            )
+            return [
+                (
+                    text=text(fact.span),
+                    untyped=isa_variant(fact.contents, Corset.Facts.Contents.Untyped) ?
+                            fact.contents.type : nothing,
+                    written=fact.written,
+                ) for fact in facts
+            ]
+        end
+        @test placed("tuple_bound") == [
+            (text="Real[]", untyped=nothing, written=[Int]),
+            (text="Integer[]", untyped=nothing, written=[Int]),
+        ]
+        same_type = placed("same_type")
+        @test placed(SubString("same_type")) == same_type
+        @test [fact.text for fact in same_type] == ["Real[x]", "Real[0.5x]"]
+        @test [fact.untyped for fact in same_type] == [Vector{Int}, Vector{Float64}]
+        @test [fact.text for fact in placed("argument_lines")] == [
+            "Real[]",
+            "Dict{Int,Real}()",
+            "Set{Union{Nothing,Real}}()",
+            "Vector{Tuple{Int,Real}}()",
+        ]
+        @test isempty(placed("keyword_first"))
+        @test isempty(placed("target_last"))
+        @test [fact.text for fact in placed("closure_beside")] == ["Real[]"]
+        @test [fact.text for fact in placed("lowered_once")] == ["Real[]", "Integer[]"]
+        # Each copy of `finally` body takes places of its literals.
+        @test [fact.text for fact in placed("lowered_twice")] == ["Real[]", "Real[]", "Integer[]", "Integer[]"]
+        @test isempty(placed("lowered_alike"))
+        # Inference drops branch that holds only literal in source.
+        for name in ("emitted_beside", "applied_beside")
+            definition = typed(name, Int).site.span
+            @test !any(
+                fact ->
+                    fact.span.file == definition.file &&
+                    definition.first_byte <= fact.span.first_byte <= definition.last_byte,
+                FACTS.element_values,
+            )
+        end
+        @test [fact.text for fact in placed("other_names")] == ["Array{Real,1}()", "Tuple{Int,Real}[]"]
     end
     @testset "native code cache leaves results alone" begin
         # Fixture still shows native dependence: cached `g` of `Primed` gives other result.
