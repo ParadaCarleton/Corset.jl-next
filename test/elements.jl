@@ -176,6 +176,38 @@ struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
+annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
+annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
+# Unit for `Int` never reaches branch that floats take.
+function reassigned_by_type(x)::Vector{Real}
+    out = Real[x]
+    x isa AbstractFloat && (out = [1])
+    return out
+end
+function written_by_type(x)
+    out = Real[x]
+    x isa AbstractFloat && push!(out, 1)
+    return length(out)
+end
+function filled_by_type(x)
+    out = Real[]
+    push!(out, x)
+    x isa AbstractFloat && push!(out, 1)
+    return length(out)
+end
+annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
+annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
+    out=Real[];
+    foreach(identity, xs);
+    for x in xs
+        push!(out, x)
+    end;
+    out
+)
+function annotated_local(x::Integer)::Vector{Real}
+    y::Vector{Real} = Real[x]
+    return y
+end
 function converted_copy(x::Int)
     out = Real[x]
     copied = convert(Vector{Int}, out)
@@ -272,6 +304,13 @@ exact_total(items::Vector{Real}) = sum(items)
 forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
+# Lists that start empty: type of container comes from writes.
+filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
+filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
+filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
+filled_checked(x) = (out=Real[]; push!(out, x); out isa Vector{Real} ? length(out) : 0)
+filled_vaguely(xs::AbstractVector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
+filled_converted(x::Integer) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
 inspects(x::Int) = inspected(Real[x])
 forwarded(x::Int) = forwarded_total(Real[x])
@@ -326,7 +365,8 @@ end
 @testset "empty constructions collect later writes" begin
     holder = ElementCases.Holder{Int}
     filled = only(built(ElementCases.filled, Tuple{Vector{Int}}))
-    @test isa_variant(filled.contents, Contents.Empty)
+    @test isa_variant(filled.contents, Contents.Filled)
+    @test filled.contents.type == Vector{holder}
     @test filled.written == [holder]
     @test filled.escapes
     square = only(built(ElementCases.square, Tuple{Int}))
@@ -337,12 +377,14 @@ end
     @test scalar.declared == Array{ElementCases.Holder,0}
     counted = only(built(ElementCases.counted, Tuple{Vector{Int}}))
     @test counted.written == [holder, holder]
+    @test counted.contents.type == Vector{holder}
     @test !counted.escapes
     keyed = only(built(ElementCases.keyed, Tuple{Vector{Int}}))
     @test keyed.written == [Pair{Int,holder}]
+    @test keyed.contents.type == Dict{Int,holder}
     @test !keyed.escapes
     placed = filter(
-        found -> isa_variant(found.contents, Contents.Empty),
+        found -> isa_variant(found.contents, Contents.Filled),
         built(ElementCases.placed, Tuple{Vector{Int}}),
     )
     @test only(placed).written == [holder, holder]
@@ -391,7 +433,7 @@ end
     @test topped.written == [holder{Float64}, holder{UInt8}]
     @test !topped.escapes
     code = first(only(code_typed(ElementCases.topped, Tuple{Vector{Int}}; optimize=false)))
-    uses = Corset.Elements.use_index(code)
+    uses = Corset.Elements.use_index(code, false)
     built_at = only(built(ElementCases.topped, Tuple{Vector{Int}})).index
     own = Corset.Elements.fills(code, Core.Compiler.VarState[], built_at, uses)
     @test length(own) == 1
@@ -458,8 +500,11 @@ end
 @testset "use index tracks local reads and assignments separately" begin
     code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize=false)))
     slot = something(findfirst(isequal(:out), code.slotnames))
-    uses = Corset.Elements.use_index(code)
-    @test uses.assignments[slot] == 1
+    uses = Corset.Elements.use_index(code, false)
+    assignments = uses.assignments[slot]
+    @test assignments.count == 1
+    @test assignments.first == assignments.last
+    @test code.code[assignments.first].args[1] === Core.SlotNumber(slot)
     @test !isempty(uses.slot_users[slot])
     @test all(
         position -> !(
@@ -468,6 +513,20 @@ end
             code.code[position].args[1] === Core.SlotNumber(slot)
         ),
         uses.slot_users[slot],
+    )
+end
+
+@testset "branch that chosen argument types skip is unknown use" begin
+    for f in (ElementCases.reassigned_by_type, ElementCases.written_by_type)
+        @test isempty(only(built(f, Tuple{Int})).written)
+        @test only(built(f, Tuple{Int}; chosen=true)).written == [Any]
+    end
+    @test isa_variant(
+        only(built(ElementCases.filled_by_type, Tuple{Int})).contents, Contents.Filled
+    )
+    @test isa_variant(
+        only(built(ElementCases.filled_by_type, Tuple{Int}; chosen=true)).contents,
+        Contents.Empty,
     )
 end
 
@@ -517,7 +576,9 @@ end
 
 @testset "result annotation records conversion target" begin
     annotated = only(built(ElementCases.annotated, Tuple{Int}))
-    @test annotated.converted == [Vector{Integer}]
+    @test isempty(annotated.converted)
+    @test annotated.result.type == Vector{Integer}
+    @test annotated.result.returned == [Vector{Integer}]
     # Concrete target fixes result type, so conversion alone is no escape.
     @test !annotated.escapes
     kept = only(built(ElementCases.converted_copy, Tuple{Int}))
@@ -526,19 +587,24 @@ end
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
     # Abstract target passes narrowed type on to caller.
     widened = only(built(ElementCases.widened, Tuple{Int}))
-    @test widened.converted == [AbstractVector]
+    @test isempty(widened.converted)
+    @test widened.result.type == AbstractVector
     @test widened.escapes
     # Annotation that converts: result leaves through temporary and return only.
     narrowed = only(built(ElementCases.narrowed, Tuple{Float64}))
-    @test narrowed.converted == [Vector{Float64}]
+    @test isempty(narrowed.converted)
+    @test narrowed.result.type == Vector{Float64}
+    @test narrowed.result.returned == [Vector{Real}]
     @test isempty(narrowed.written)
     @test !narrowed.escapes
     halved = only(built(ElementCases.halved, Tuple{Vector{Int}}))
-    @test halved.converted == [Dict{Int,Float64}]
+    @test isempty(halved.converted)
+    @test halved.result.type == Dict{Int,Float64}
     @test !halved.escapes
     # Declared variable keeps conversion result: fix could turn that copy into alias.
     declared_local = only(built(ElementCases.declared_local, Tuple{Float64}))
     @test declared_local.converted == [Vector{Float64}]
+    @test isnothing(declared_local.result)
     @test declared_local.written == [Any]
     @test declared_local.escapes
     # Asserted conversion result only leaves through return; length of result keeps nothing.
@@ -560,11 +626,12 @@ end
     @test isempty(stable.written)
     @test !stable.escapes
     # Target with bound on its parameter has no constant in inferred code, but its type is known.
-    for f in (ElementCases.converted_abstract, ElementCases.annotated_abstract)
-        bounded = only(built(f, Tuple{Int}))
-        @test bounded.converted == [AbstractVector{<:Real}]
-        @test bounded.escapes
-    end
+    called = only(built(ElementCases.converted_abstract, Tuple{Int}))
+    @test called.converted == [AbstractVector{<:Real}]
+    @test called.escapes
+    bounded = only(built(ElementCases.annotated_abstract, Tuple{Int}))
+    @test bounded.result.type == AbstractVector{<:Real}
+    @test bounded.escapes
     @test only(built(ElementCases.unknown_target, Tuple{Int,Type})).converted == [Any]
 end
 
@@ -619,7 +686,33 @@ function narrows(f::Function)::Bool
     found = only(built(f, Tuple{Int}))
     return isa_variant(found.contents, Contents.Untyped) &&
            isempty(found.written) &&
-           all(target -> found.contents.type <: target, found.converted)
+           all(target -> found.contents.type <: target, found.converted) &&
+           (isnothing(found.result) || found.contents.type <: found.result.type)
+end
+
+@testset "result annotation lists types of all returned values" begin
+    early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
+    @test early.result.type == Vector{Real}
+    @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
+    # Float argument reaches range that annotation converts; unit for `Int` never sees it.
+    for (chosen, returned) in ((false, [Vector{Real}]), (true, [Any, Vector{Real}]))
+        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen))
+        @test skipped.result.returned == returned
+    end
+    @test Any ∉
+        only(built(ElementCases.annotated_early, Tuple{Int,Bool}; chosen=true)).result.returned
+    first_return, second_return = built(
+        ElementCases.annotated_alternatives, Tuple{Int,Bool}
+    )
+    @test first_return.result.returned === second_return.result.returned
+    @test Set(first_return.result.returned) == Set([Vector{Integer}, Vector{Real}])
+    filled = only(built(ElementCases.annotated_filled, Tuple{Vector{Int}}))
+    @test filled.contents.type == Vector{Int}
+    @test filled.result.type == Vector{Real}
+    # Typed local converts apart from result.
+    kept = only(built(ElementCases.annotated_local, Tuple{Int}))
+    @test kept.converted == [Vector{Real}]
+    @test kept.result.type == Vector{Real}
 end
 
 @testset "container inside returned tuple or struct escapes without unknown write" begin
@@ -685,4 +778,35 @@ end
         only(built(ElementCases.annotated, Tuple{Int}; chosen=true)).contents,
         Contents.Untyped,
     )
+end
+
+@testset "element fixtures accept integer and vector subtypes" begin
+    @test applicable(ElementCases.filled_sum, Int16(1))
+    @test applicable(ElementCases.annotated_filled, view([1], :))
+    @test applicable(ElementCases.filled_vaguely, view(Real[1], :))
+end
+
+@testset "writes of empty container give its type" begin
+    summed = only(built(ElementCases.filled_sum, Tuple{Int}))
+    @test isa_variant(summed.contents, Contents.Filled)
+    @test summed.contents.type == Vector{Int}
+    @test summed.written == [Int]
+    @test summed.escapes
+    # Method for `Vector{Real}` alone takes no `Vector{Int}`.
+    @test isa_variant(
+        only(built(ElementCases.filled_exactly, Tuple{Int})).contents, Contents.Overloaded
+    )
+    checked = only(built(ElementCases.filled_checked, Tuple{Int}))
+    @test isa_variant(checked.contents, Contents.Empty)
+    @test Set(checked.written) == Set([Int, Any])
+    # Two types, abstract type, and value that `push!` converts give no container type.
+    for (f, types, written) in (
+        (ElementCases.filled_twice, Tuple{Int}, [Int, Float64]),
+        (ElementCases.filled_vaguely, Tuple{Vector{Real}}, [Real]),
+        (ElementCases.filled_converted, Tuple{Int}, [Int]),
+    )
+        open = only(built(f, types))
+        @test isa_variant(open.contents, Contents.Empty)
+        @test open.written == written
+    end
 end
