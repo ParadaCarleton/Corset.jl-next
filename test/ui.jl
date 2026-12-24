@@ -458,6 +458,21 @@ end
     end
 end
 
+@testset "abstract-element distinguishes fill types from literal types" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for (contents, given, written) in (
+        (Contents.Filled(Vector{Int}), Vector{Int}, Vector{Int}),
+        (Contents.Untyped(Vector{Int}), Vector{Int}, nothing),
+        (Contents.Promoting(), nothing, nothing),
+    )
+        fact = ElementValues(span, Vector{Real}, contents, Type[], Type[], nothing, false, false)
+        @test rule.given_type(fact) === given
+        @test rule.written_type(fact) === written
+    end
+end
+
 @testset "abstract-element indexes constructions by file and line" begin
     rule = Corset.Rules.AbstractElement
     (; Precision, Span, children_of) = Corset.Facts

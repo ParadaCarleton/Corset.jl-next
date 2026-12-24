@@ -351,10 +351,7 @@ end
 """Container type that writes in unit of `fact` give; `nothing` for other contents."""
 written_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents begin
     Contents.Filled(type) => type
-    Contents.Untyped(_) => nothing
-    Contents.Empty() => nothing
-    Contents.Promoting() => nothing
-    Contents.Overloaded() => nothing
+    _ => nothing
 end
 
 """
@@ -396,10 +393,7 @@ end
 """Type that fix gives container of `fact`: its values, or what writes store."""
 given_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents begin
     Contents.Untyped(type) => type
-    Contents.Filled(type) => type
-    Contents.Empty() => nothing
-    Contents.Promoting() => nothing
-    Contents.Overloaded() => nothing
+    _ => written_type(fact)
 end
 
 """
