@@ -284,6 +284,7 @@ exactly_summed(x::Int) = exact_total(Real[x])
 filled_sum(x::Int) = (out=Real[]; push!(out, x); total(out))
 filled_exactly(x::Int) = (out=Real[]; push!(out, x); exact_total(out))
 filled_twice(x::Int) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
+filled_checked(x) = (out=Real[]; push!(out, x); out isa Vector{Real} ? length(out) : 0)
 filled_vaguely(xs::Vector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
 filled_converted(x::Int) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
@@ -720,6 +721,9 @@ end
     @test isa_variant(
         only(built(ElementCases.filled_exactly, Tuple{Int})).contents, Contents.Overloaded
     )
+    checked = only(built(ElementCases.filled_checked, Tuple{Int}))
+    @test isa_variant(checked.contents, Contents.Empty)
+    @test Set(checked.written) == Set([Int, Any])
     # Two types, abstract type, and value that `push!` converts give no container type.
     for (f, types, written) in (
         (ElementCases.filled_twice, Tuple{Int}, [Int, Float64]),
