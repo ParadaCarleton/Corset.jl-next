@@ -556,7 +556,9 @@ end
         @test isempty(placed("target_last"))
         @test [fact.text for fact in placed("closure_beside")] == ["Real[]"]
         @test [fact.text for fact in placed("lowered_once")] == ["Real[]", "Integer[]"]
-        @test isempty(placed("lowered_twice"))
+        # Each copy of `finally` body takes places of its literals.
+        @test [fact.text for fact in placed("lowered_twice")] == ["Real[]", "Real[]", "Integer[]", "Integer[]"]
+        @test isempty(placed("lowered_alike"))
         # Inference drops branch that holds only literal in source.
         for name in ("emitted_beside", "applied_beside")
             definition = typed(name, Int).site.span

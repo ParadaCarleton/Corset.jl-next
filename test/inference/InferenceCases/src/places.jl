@@ -41,6 +41,14 @@ function lowered_twice(x::Int)
         length(Real[]); length(Integer[])
     end
 end
+# Statement mapping cannot tell literals of one type apart, and four constructions share two literals.
+function lowered_alike(x::Int)
+    try
+        return div(10, x)
+    finally
+        length(Real[]); length(Real[])
+    end
+end
 other_names(x::Int) = (Array{Real,1}(), Tuple{Int,Real}[], x)
 # Inference drops branch with literal: construction of other branch has no literal in source.
 const EMITS = true
