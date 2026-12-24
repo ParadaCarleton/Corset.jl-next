@@ -191,8 +191,8 @@ function guarded(loop::SyntaxNode, root::SyntaxNode)::Bool
 end
 
 """
-Per-file indexes: binding first bytes by name (`binding_positions`), names deferred code reads (`deferred_names`), names
-`global` declarations name (`declared_globals`). Package-wide: names any file binds (`bound_names`).
+File indexes for bindings, deferred reads, and global declarations.
+`bound` records names in use across package files.
 """
 struct FileIndex
     positions::Dict{String,Vector{Int}}
@@ -582,8 +582,8 @@ function clauses(file::SyntaxFile, steps::AbstractVector{Step.Type})::Vector{Cla
 end
 
 """
-Fill loop as comprehension: `text` between brackets, `nodes` it reads, names it binds (`bound`), and whether it takes
-source step by step (`stepwise`), as loop does. Comprehension with one clause takes length of source first.
+Fill loop as comprehension. `text` goes between brackets. `nodes` records reads, and `bound` records local names.
+`stepwise` means comprehension advances source like loop. Comprehension with one clause takes source length first.
 """
 struct Fill
     text::String
@@ -621,9 +621,9 @@ text_at(file::SyntaxFile, bytes::UnitRange{<:Integer})::String =
     file.text[first(bytes):thisind(file.text, last(bytes))]
 
 """
-Comments inside `loop` by part of comprehension that takes them: position in `parts`, or 0 for value. Comment goes with
-step on its line, else with next step; after last step, with value. `rest` and `pushed` make value. Comment inside one
-of `nodes` stays in text of that node.
+Comments inside `loop` by comprehension part. Use 0 for value made by `rest` and `pushed`.
+Attach comment to step on its line, or next step. Attach trailing comment to value.
+Comments already in preserved node or binding text stay there.
 """
 function part_comments(
     file::SyntaxFile,

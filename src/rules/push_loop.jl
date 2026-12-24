@@ -36,9 +36,9 @@ of source first, so method that loop runs (call, `getindex`, `convert` in `push!
 Fix is `safe` when no code can change length of source: parameter typed `String` or tuple, or range over bits numbers
 (`1:n` with `n::Int`, `span::UnitRange{Int}`). Method must never rebind parameter. Range over `BigInt` changes length
 when its bound changes in place. Other source gets manual fix; comprehension over matrix also gives matrix.
-Fix is manual when comment sits in replaced code, or when comprehension captures local that function binds twice:
-closure boxes it. Comprehension runs before its assignment, so fix is manual when closure or generator in same scope
-names array (top-level method of any analyzed file for global array), or `try` around loop can read partial array after throw.
+Fix stays manual when replaced code has comments or comprehension would box a local with several bindings.
+Comprehension runs before assigning result. Fix stays manual when closure or generator in same scope names array.
+Code can read global array through its name. A handler around loop can see partially filled array after throw.
 """
 module PushLoop
 
@@ -196,10 +196,9 @@ function fixed_length(
 end
 
 """
-Fix replacing empty array `empty` through `loop` with comprehension `text` that fills `target`: `safe` for filter or
-source of `fixed_length`, else manual. Filter iterates source step by step, as loop does; other comprehension takes
-length of source first, and any call, `getindex` or `convert` in loop can change it. Manual when comment sits in
-replaced code, or comprehension has `hazard`.
+Fix replacing `empty` through `loop` with comprehension `text` that fills `target`.
+Filter advances source like loop. Other comprehensions read length first, so loop calls can change result by resizing source.
+Use `safe` for filters or fixed-length sources. Keep fix manual for comments and other hazards.
 """
 function comprehension_fix(
     file::SyntaxFile,
