@@ -171,7 +171,10 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
 - Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
-- `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
+- `convert` of container to type that new type does not subtype keeps fix `manual`: it would copy container back.
+- Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.
+- Every value that method returns must pass opened annotation without conversion. Early return of `1:0` keeps fix `manual`.
+- Annotation through alias (`::Reals`) spells no element type, so fix stays `manual`.
 - Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
 - Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Other callers of chosen unit can write other types, so chosen unit takes one write only.
 - Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
