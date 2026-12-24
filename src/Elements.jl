@@ -168,6 +168,21 @@ function constant(
     return found isa Core.Const ? found.val : nothing
 end
 
+"""
+Type that `argument` of `isa` or `convert` names in typed `code`; `nothing` when inference does not know it. Inference has
+no constant for `Vector{<:Real}`: it gives `Type{Vector{<:Real}}`.
+"""
+function target_type(
+    @nospecialize(argument::Any),
+    code::Core.CodeInfo,
+    parameters::AbstractVector{CC.VarState},
+)::Union{Nothing,Type}
+    found = code_argextype(argument, code, parameters)
+    found isa Core.Const && return found.val isa Type ? found.val : nothing
+    return Base.isType(found) && !Base.has_free_typevars(found) ? found.parameters[1] :
+           nothing
+end
+
 """Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`."""
 function vague_type(
     @nospecialize(argument::Any),
@@ -719,8 +734,8 @@ function only_returned!(
             end
             callee = called(call, code, parameters).callee
             if callee in (isa, convert) && length(call.args) == 3
-                target = constant(call.args[callee === isa ? 3 : 2], code, parameters)
-                target isa Type || return false
+                target = target_type(call.args[callee === isa ? 3 : 2], code, parameters)
+                isnothing(target) && return false
                 isnothing(current.after) ||
                     current.after <: target ||
                     push!(trace.converted, target)
@@ -754,10 +769,10 @@ end
 
 """Conversion of container at statement `position`: `convert(T, container)`."""
 function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
-    target = constant(call.args[2], trace.code, trace.parameters)
-    push!(trace.converted, target isa Type ? target : Any)
+    target = target_type(call.args[2], trace.code, trace.parameters)
+    push!(trace.converted, something(target, Any))
     # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
-    fixed = target isa Type && isconcretetype(target)
+    fixed = !isnothing(target) && isconcretetype(target)
     fixed || (trace.escapes = true)
     # Fix can turn copy into alias: result that code keeps can write into container.
     only_returned!(trace, position, fixed ? nothing : trace.narrowed) || lose!(trace)
@@ -838,17 +853,17 @@ function use!(trace::Trace, position::Integer)::Nothing
         length(call.args) == 3 &&
         call.args[2] in trace.kept &&
         code.ssavaluetypes[position] == Core.Const(true)
-        target = constant(call.args[3], code, parameters)
-        push!(trace.converted, target isa Type ? target : Any)
-        (target isa Type && isconcretetype(target)) || (trace.escapes = true)
+        target = target_type(call.args[3], code, parameters)
+        push!(trace.converted, something(target, Any))
+        (!isnothing(target) && isconcretetype(target)) || (trace.escapes = true)
         trace.annotated = true
     elseif callee === isa &&
         length(call.args) == 3 &&
         !isnothing(trace.narrowed) &&
         !(call.args[2] in trace.kept)
-        target = constant(call.args[3], code, parameters)
+        target = target_type(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
-        target isa Type && before isa Core.Const || return lose!(trace)
+        !isnothing(target) && before isa Core.Const || return lose!(trace)
         after = trace.narrowed
         stable =
             before.val === true ? after <: target : typeintersect(after, target) === Union{}

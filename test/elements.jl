@@ -161,6 +161,9 @@ function guarded(flag::Bool)
 end
 checked(x::Int) = (out=Integer[x]; out isa Vector{Integer} ? length(out) : 0)
 checked_abstract(x::Int) = Real[x] isa AbstractVector{<:Real}
+converted_abstract(x::Int) = convert(AbstractVector{<:Real}, Real[x])
+annotated_abstract(x::Int)::AbstractVector{<:Real} = Real[x]
+unknown_target(x::Int, type::Type) = convert(type, Real[x])
 # No construction: element type settled, or bare constructor names none.
 concrete(xs) = Int[x for x in xs]
 owned(xs) = Any[x for x in xs]
@@ -535,6 +538,13 @@ end
     stable = only(built(ElementCases.checked_abstract, Tuple{Int}))
     @test isempty(stable.written)
     @test !stable.escapes
+    # Target with bound on its parameter has no constant in inferred code, but its type is known.
+    for f in (ElementCases.converted_abstract, ElementCases.annotated_abstract)
+        bounded = only(built(f, Tuple{Int}))
+        @test bounded.converted == [AbstractVector{<:Real}]
+        @test bounded.escapes
+    end
+    @test only(built(ElementCases.unknown_target, Tuple{Int,Type})).converted == [Any]
 end
 
 @testset "conversion that package overloads on narrowed type gives overloaded contents" begin
