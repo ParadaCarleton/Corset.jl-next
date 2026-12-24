@@ -29,8 +29,9 @@ tuple of such types pass. Code outside method bodies passes.
 Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
 `Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `breaking`
-for returned one: callers see narrowed element type. Container that result annotation converts to other type stays
-`manual`: fix would add copy. Call to function with `!` name or closure can write unseen, so it keeps fix `manual` too.
+for returned one because callers see narrowed element type. A breaking fix can also open result annotation.
+Fix stays `manual` if opening would remove conversion from another return or inference can miss a return.
+Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
 Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`):
 `out = Real[]; for x in xs; y = f(x); isnothing(y) && continue; push!(out, y); end` becomes
