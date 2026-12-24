@@ -176,9 +176,9 @@ struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
-annotated_early(x::Int, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
-annotated_pair(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
-annotated_filled(xs::Vector{Int})::Vector{Real} = (
+annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
+annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
+annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
     out=Real[];
     foreach(identity, xs);
     for x in xs
@@ -186,7 +186,7 @@ annotated_filled(xs::Vector{Int})::Vector{Real} = (
     end;
     out
 )
-function annotated_local(x::Int)::Vector{Real}
+function annotated_local(x::Integer)::Vector{Real}
     y::Vector{Real} = Real[x]
     return y
 end
@@ -282,12 +282,12 @@ forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
 # Lists that start empty: type of container comes from writes.
-filled_sum(x::Int) = (out=Real[]; push!(out, x); total(out))
-filled_exactly(x::Int) = (out=Real[]; push!(out, x); exact_total(out))
-filled_twice(x::Int) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
+filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
+filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
+filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
 filled_checked(x) = (out=Real[]; push!(out, x); out isa Vector{Real} ? length(out) : 0)
-filled_vaguely(xs::Vector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
-filled_converted(x::Int) = (out=AbstractFloat[]; push!(out, x); length(out))
+filled_vaguely(xs::AbstractVector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
+filled_converted(x::Integer) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
 inspects(x::Int) = inspected(Real[x])
 forwarded(x::Int) = forwarded_total(Real[x])
@@ -641,7 +641,7 @@ end
     early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
-    first_return, second_return = built(ElementCases.annotated_pair, Tuple{Int,Bool})
+    first_return, second_return = built(ElementCases.annotated_alternatives, Tuple{Int,Bool})
     @test first_return.result.returned === second_return.result.returned
     @test Set(first_return.result.returned) == Set([Vector{Integer}, Vector{Real}])
     filled = only(built(ElementCases.annotated_filled, Tuple{Vector{Int}}))
@@ -716,6 +716,12 @@ end
         only(built(ElementCases.annotated, Tuple{Int}; chosen=true)).contents,
         Contents.Untyped,
     )
+end
+
+@testset "element fixtures accept integer and vector subtypes" begin
+    @test applicable(ElementCases.filled_sum, Int16(1))
+    @test applicable(ElementCases.annotated_filled, view([1], :))
+    @test applicable(ElementCases.filled_vaguely, view(Real[1], :))
 end
 
 @testset "writes of empty container give its type" begin
