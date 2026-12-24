@@ -40,27 +40,37 @@ base_type(name::AbstractString)::Bool = (
 const MACRO_MODULES = ("Base", "Printf")
 
 """
-Macro names that `file` binds, with `@`: definitions, and imports. Import from `MACRO_MODULES` binds other macro only
-where it renames one (`@goto as @view`).
+Macro names bound in `file`, with leading `@`.
+Trust unrenamed macros from `MACRO_MODULES`. Renamed imports bind their alias.
 """
 function bound_macros(file::SyntaxFile)::Set{String}
     found = Set("@" * source(file, definition_name(node)) for node in forms(file, "macro"))
     for statement in [forms(file, "using"); forms(file, "import")],
         entry in children_of(statement)
 
-        kind = kind_name(entry)
-        origin =
-            kind == ":" ? source(file, first(children_of(entry))) :
-            first(rsplit(source(file, entry), '.'; limit=2))
-        renamed = filter(node -> kind_name(node) == "as", children_of(entry))
-        names = kind != "as" && origin in MACRO_MODULES ? renamed : [entry]
-        union!(
-            found,
-            (
-                "@" * source(file, leaf) for name in names for
-                leaf in descendants(name) if kind_name(leaf) == "MacroName"
-            ),
-        )
+        kind, parts = kind_name(entry), children_of(entry)
+        known = if kind == ":"
+            source(file, first(parts)) in MACRO_MODULES
+        else
+            kind == "importpath" && length(parts) == 2 &&
+                identifier_name(first(parts)) in MACRO_MODULES
+        end
+        imports = kind == ":" ? Iterators.drop(parts, 1) : (entry,)
+        for imported in imports
+            if kind_name(imported) == "as"
+                local_name = last(children_of(imported))
+            else
+                known && continue
+                local_name = imported
+            end
+            union!(
+                found,
+                (
+                    "@" * source(file, leaf) for leaf in descendants(local_name) if
+                    kind_name(leaf) == "MacroName"
+                ),
+            )
+        end
     end
     return found
 end

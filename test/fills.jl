@@ -201,9 +201,9 @@ isodd(x) = Flag()
     )
     bound = bound_names([file])
     @test filter(startswith('@'), bound) == Set([
-        "@view", "@other", "@coalesce", "@goto", "@views", "@inbounds", "@assert", "@r_str"
+        "@view", "@coalesce", "@views", "@inbounds", "@assert", "@r_str"
     ])
-    for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)")
+    for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)", "@inbounds(done)")
         loop = "for x in xs\n    push!(out, $value)\nend"
         @test !isnothing(fill_text(loop))
         @test isnothing(fill_text(loop; bound))
@@ -216,6 +216,18 @@ isodd(x) = Flag()
     @test isnothing(fill_text(guarded; bound=Set(["!"])))
     argument = Corset.Syntax.parse_file("not.jl", "f(!, x) = !x\n", Role.package)
     @test "!" in bound_names([argument])
+end
+
+@testset "renamed macro import binds its alias" begin
+    file = Corset.Syntax.parse_file(
+        "macros.jl",
+        "import Base.@view as @inspect\nusing Base: @inbounds as @unchecked",
+        Role.package,
+    )
+    bound = bound_names([file])
+    @test filter(startswith('@'), bound) == Set(["@inspect", "@unchecked"])
+    loop = "for x in xs\n    push!(out, @view(xs[1:1]))\nend"
+    @test !isnothing(fill_text(loop; bound))
 end
 
 @testset "keyword argument is no assignment" begin
