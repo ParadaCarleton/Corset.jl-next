@@ -445,16 +445,16 @@ end
 
 """Nodes that `step` reads, in source order."""
 read_nodes(step::Step.Type)::Vector{SyntaxNode} = @match step begin
-    Step.Loop(_, specs) => specs
-    Step.Binding(_, _, given) => [given]
-    Step.Guard(_, _, tests) => tests
+    Step.Loop(; specs) => specs
+    Step.Binding(; given) => [given]
+    Step.Guard(; tests) => tests
 end
 
 """Names that `step` binds."""
 bound_by(step::Step.Type)::Set{String} = @match step begin
-    Step.Loop(_, specs) => names_in([children_of(spec)[1] for spec in specs])
-    Step.Binding(_, target, _) => names_in([target])
-    Step.Guard(_, _, _) => Set{String}()
+    Step.Loop(; specs) => names_in([children_of(spec)[1] for spec in specs])
+    Step.Binding(; target) => names_in([target])
+    Step.Guard(; tests) => Set{String}()
 end
 
 """Whether code in `nodes` can leave loop through explicit control flow or macro expansion."""
