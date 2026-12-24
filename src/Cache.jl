@@ -54,10 +54,10 @@ file name: process writes it at exit, so it can change key between store write a
 """
 const TOOL_OUTPUT = r"^(.+\.jl)\.\d+\.(?:cov|mem)$"
 
-"""Whether file `name` among directory file `names` is `TOOL_OUTPUT` of source file in `names`."""
-function tool_output(name::String, names::AbstractVector{String})::Bool
+"""Whether `name` matches `TOOL_OUTPUT` and has a source file beside it in `directory`."""
+function tool_output(directory::String, name::String)::Bool
     found = match(TOOL_OUTPUT, name)
-    return !isnothing(found) && something(found.captures[1]) in names
+    return !isnothing(found) && isfile(joinpath(directory, something(found.captures[1])))
 end
 
 """
@@ -78,7 +78,7 @@ function tree_files(root::String, cache::String)::Vector{String}
         # Symbolic link to directory arrives in `names`; `isfile` drops it.
         kept = [
             joinpath(directory, name) for
-            name in names if !startswith(name, '.') && !tool_output(name, names)
+            name in names if !startswith(name, '.') && !tool_output(directory, name)
         ]
         append!(files, filter(isfile, kept))
     end

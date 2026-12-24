@@ -53,11 +53,19 @@ end))
                 "b.jl.17.mem" => "",
                 "d.2024.cov" => "",
                 "e.jl.5.cov" => "",
+                "f.jl.8.mem" => "",
             )
             symlink(joinpath(root, "a"), joinpath(root, "directory link"))
             symlink(joinpath(root, "b.jl"), joinpath(root, "file link"))
+            symlink(joinpath(root, "a"), joinpath(root, "e.jl"))
             listed = [
-                "a/c.jl", "b.jl", "cached/entry", "d.2024.cov", "e.jl.5.cov", "file link"
+                "a/c.jl",
+                "b.jl",
+                "cached/entry",
+                "d.2024.cov",
+                "e.jl.5.cov",
+                "f.jl.8.mem",
+                "file link",
             ]
             @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, listed)
             # Cache named through link to root (macOS `/var` is `/private/var`) stays out of real tree too.
