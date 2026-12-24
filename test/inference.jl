@@ -366,6 +366,27 @@ module PlacementCases
     abstract type Marker end
     Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
     const Flipped{Value,Key} = Dict{Key,Value}
+    anchor(x) = x
+end
+
+"""Place synthetic units in parsed fixture to isolate fallback from TypedSyntax.jl."""
+function placed_fixture(source::String, constructions::AbstractVector{Corset.Elements.Built}, lines::AbstractVector{<:Integer})::Dict{Int,Corset.Facts.SyntaxNode}
+    file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
+    definition = only(Corset.Facts.forms(file, "function"))
+    site = MethodSite(only(methods(PlacementCases.anchor)), file, definition, Corset.Facts.span(file, definition))
+    spans = [Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line) for line in lines]
+    return Corset.Inference.construction_nodes(site, constructions, spans)
+end
+
+"""Empty construction fixture at statement `position`."""
+empty_construction(position::Integer)::Corset.Elements.Built = (
+    index=position, declared=Vector{Real}, contents=Corset.Facts.Contents.Empty(),
+    written=Type[], converted=Type[], escapes=false,
+)
+
+@testset "construction placement cannot infer macro expansion order" begin
+    source = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
+    @test isempty(placed_fixture(source, [empty_construction(1), empty_construction(2)], [2, 2]))
 end
 
 @testset "construction placement reads array type parameters" begin

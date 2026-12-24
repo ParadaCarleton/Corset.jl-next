@@ -5,19 +5,24 @@ const APART = (
     "function", "->", "do", "macro", "generator", "comprehension", "typed_comprehension"
 )
 
-"""Add nodes below `node` that spell typed literal, typed comprehension or parametric constructor call, outside `APART` scopes."""
+"""
+Add construction nodes at or below `node` outside `APART` scopes.
+Return false when macro expansion can reorder or replace constructions.
+"""
 function spelled_constructions!(
     found::AbstractVector{SyntaxNode}, node::SyntaxNode
-)::Nothing
+)::Bool
+    kind = kind_name(node)
+    kind == "macrocall" && return false
+    (
+        kind in ("ref", "typed_comprehension") ||
+        kind == "call" && kind_name(callee_node(node)) == "curly"
+    ) && push!(found, node)
+    kind in APART && return true
     for child in children_of(node)
-        kind = kind_name(child)
-        (
-            kind in ("ref", "typed_comprehension") ||
-            kind == "call" && kind_name(callee_node(child)) == "curly"
-        ) && push!(found, child)
-        kind in APART || spelled_constructions!(found, child)
+        spelled_constructions!(found, child) || return false
     end
-    return nothing
+    return true
 end
 
 """Whether `node` of `file` spells `type` in `mod`: name, dotted name, or type application with parameters that spell its own."""
@@ -109,7 +114,7 @@ function construction_nodes(
         unique(span.first_byte for span in spans if span.precision == Precision.line)
     )
     candidates = SyntaxNode[]
-    spelled_constructions!(candidates, last(children_of(site.node)))
+    spelled_constructions!(candidates, last(children_of(site.node))) || return found
     filter!(node -> !(Facts.span(file, node) in taken), candidates)
     statement_of(node::SyntaxNode)::Int =
         searchsortedlast(statements, Facts.span(file, node).first_byte)
