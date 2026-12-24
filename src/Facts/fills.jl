@@ -457,12 +457,9 @@ bound_by(step::Step.Type)::Set{String} = @match step begin
     Step.Guard(_, _, _) => Set{String}()
 end
 
-"""Whether code in `nodes` leaves loop or jumps: `return`, `break`, `continue`, `@goto`, `@label`."""
-jumps(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::Bool = any(
-    node ->
-        kind_name(node) in EXITS || (
-            kind_name(node) == "macrocall" && macro_name(file, node) in ("@goto", "@label")
-        ),
+"""Whether code in `nodes` can leave loop through explicit control flow or macro expansion."""
+jumps(nodes::AbstractVector{SyntaxNode})::Bool = any(
+    node -> kind_name(node) in (EXITS..., "macrocall"),
     (inner for node in nodes for inner in descendants(node)),
 )
 
@@ -672,7 +669,7 @@ function fill_of(file::SyntaxFile, loop::SyntaxNode, target::String)::Union{Noth
     pushed = loop_steps!(steps, file, loop, target)
     isnothing(pushed) && return nothing
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
-    (jumps(file, nodes) || target in names_in(nodes)) && return nothing
+    (jumps(nodes) || target in names_in(nodes)) && return nothing
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps

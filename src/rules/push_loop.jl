@@ -254,7 +254,7 @@ function push_finding(
     identifier_name(target) in
     Fills.names_in(isnothing(condition) ? [value, spec] : [value, spec, condition]) &&
         return nothing
-    Fills.jumps(file, [children_of(loop)[2]]) && return nothing
+    Fills.jumps(isnothing(condition) ? [value, spec] : [value, spec, condition]) && return nothing
     filter_text = isnothing(condition) ? "" : " if $(operand(file, condition, CONDITION))"
     text = "$element[$(operand(file, value, :(=>))) for $(source(file, spec))$filter_text]"
     loop_names = Fills.names_in([children_of(spec)[1]])
