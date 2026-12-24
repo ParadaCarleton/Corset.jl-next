@@ -52,7 +52,7 @@ directory()::String = get_scratch!(Base.moduleroot(@__MODULE__), "analyses")
 Name of coverage or allocation output Julia writes beside source file (`a.jl.4242.cov`, `a.jl.4242.mem`), with source
 file name: process writes it at exit, so it can change key between store write and read of other process.
 """
-const TOOL_OUTPUT = r"^(.+\.jl)\.\d+\.(?:cov|mem)$"
+const TOOL_OUTPUT = r"\A(.+\.jl)\.[0-9]+\.(?:cov|mem)\z"s
 
 """Whether `name` matches `TOOL_OUTPUT` and has a source file beside it in `directory`."""
 function tool_output(directory::String, name::String)::Bool
