@@ -473,6 +473,18 @@ end
     end
 end
 
+@testset "abstract-element keeps comments inside the empty initializer" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        "out = Vector{#= stored type =# Real}() # fill below\nfor x in xs\n    push!(out, x)\nend",
+        Role.package,
+    )
+    assignment, loop = Corset.Facts.children_of(file.tree)
+    edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
+    @test last(edits).replacement == "#= stored type =#\n# fill below\nout = [x for x in xs]"
+end
+
 @testset "abstract-element indexes constructions by file and line" begin
     rule = Corset.Rules.AbstractElement
     (; Precision, Span, children_of) = Corset.Facts

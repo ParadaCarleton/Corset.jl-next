@@ -313,8 +313,8 @@ function filling(node::SyntaxNode)::Union{Nothing,Filling}
 end
 
 """
-Edits that delete `assignment` of `file` with its lines, and put `statement` in place of `loop`. Comments after
-assignment go above `statement`. `nothing` when other code shares lines of assignment.
+Edits that replace `loop` with `statement` and delete the original assignment's lines.
+Move comments on those lines above the replacement. Return `nothing` when other code shares those lines.
 """
 function moved_assignment(
     file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
@@ -326,7 +326,7 @@ function moved_assignment(
     indent = file.text[start:prevind(file.text, place.first_byte)]
     notes = [
         Fills.text_at(file, comment) * "\n" * indent for
-        comment in comments_in(file, whole.last_byte:last(lines))
+        comment in comments_in(file, lines)
     ]
     return [line_deletion(file, lines), Edit(place, join(notes) * statement)]
 end
