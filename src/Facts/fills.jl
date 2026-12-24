@@ -666,6 +666,19 @@ function fill_of(file::SyntaxFile, loop::SyntaxNode, target::String)::Union{Noth
     isnothing(pushed) && return nothing
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
     (jumps(file, nodes) || target in names_in(nodes)) && return nothing
+    # A filter and its value can run in different scopes. Extra bindings can change which local they see.
+    expressions = SyntaxNode[pushed.node]
+    for step in steps
+        if isa_variant(step, Step.Loop)
+            append!(expressions, (children_of(spec)[2] for spec in step.specs))
+        else
+            append!(expressions, read_nodes(step))
+        end
+    end
+    any(
+        node -> kind_name(node) in ("=", "op=", "local", "global", "const"),
+        (inner for expression in expressions for inner in descendants(expression)),
+    ) && return nothing
     # `for outer i in xs` assigns local of code around loop.
     any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes))) &&
         return nothing

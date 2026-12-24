@@ -27,6 +27,7 @@ const OTHER = [
     "for x in xs\n    x > 2 && return out\n    push!(out, x)\nend",
     "for x in xs\n    push!(out, length(out))\nend",
     "for x in xs\n    length(out) > 2 && continue\n    push!(out, x)\nend",
+    "for x in xs\n    (picked = x) < 0 && continue\n    push!(out, picked)\nend",
     "for x in xs\n    println(x)\n    push!(out, x)\nend",
     "for x in xs\n    push!(out, x, x)\nend",
     "for x in xs\n    push!(other, x)\nend",
