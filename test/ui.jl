@@ -446,6 +446,18 @@ end
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
 end
 
+@testset "abstract-element requires complete inference for a fill rewrite" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for chosen in (false, true)
+        fact = ElementValues(
+            span, Vector{Real}, Contents.Filled(Vector{Int}), Type[Int], Type[], nothing, false, chosen
+        )
+        @test rule.filled_by_writes(fact) == !chosen
+    end
+end
+
 @testset "abstract-element indexes constructions by file and line" begin
     rule = Corset.Rules.AbstractElement
     (; Precision, Span, children_of) = Corset.Facts
