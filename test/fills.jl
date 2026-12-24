@@ -222,11 +222,15 @@ end
     for value in (
         "g(x; k=1)",
         "g(k=x)",
+        "g(#= keyword =# k=x)",
+        "(g)(k=x)",
+        "factory()(k=x)",
         "g(x, k=1)",
         "A.g(k=x)",
         "T{Int}(k=x)",
         "g.(k=x)",
         "(k=x, l=1)",
+        "(#= field =# k=x, l=1)",
         "(; k=x)",
     )
         body = "for x in xs\n    push!(out, $value)\nend"
@@ -234,6 +238,8 @@ end
     end
     for value in (
         "g((k = x))",
+        "g((#= assignment =# k = x))",
+        "(k = x)(1)",
         "g(x, (k = 1))",
         "[k = x]",
         "((k = x), 1)",

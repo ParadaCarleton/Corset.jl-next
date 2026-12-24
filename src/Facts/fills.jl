@@ -779,25 +779,23 @@ function part_comments(
 end
 
 """
-Whether `node` (`k=1`) gives keyword argument or field of named tuple. Tree drops parentheses, so character before `node`
-tells it from assignment that is argument (`f((k = 1))`).
+Whether assignment syntax of `node` gives keyword argument or named tuple field.
+Ignore grouped expressions, which can represent assignments.
 """
 function passes_keyword(file::SyntaxFile, node::SyntaxNode)::Bool
+    kind_name(node) == "=" || return false
+    haskey(file.groups, node) && return false
     around = parent_of(node)
-    (kind_name(node) == "=" && !isnothing(around)) || return false
+    isnothing(around) && return false
     kind = kind_name(around)
-    kind in ("call", "dotcall", "tuple", "parameters") || return false
-    start = span(file, node).first_byte
-    before = findprev(!isspace, file.text, prevind(file.text, start))
-    isnothing(before) && return false
-    file.text[before] in (',', ';') && return true
-    file.text[before] == '(' || return false
-    kind == "tuple" && return before == span(file, around).first_byte
-    callee = first(children_of(around))
-    # Operator before parenthesis takes assignment as operand: `!(k = 1)`.
-    return kind_name(callee) in ("Identifier", ".", "curly") &&
-           !Base.isoperator(Symbol(source(file, callee))) &&
-           before == span(file, callee).last_byte + (kind == "dotcall" ? 2 : 1)
+    if kind == "parameters"
+        owner = parent_of(around)
+        return !isnothing(owner) && kind_name(owner) in ("call", "dotcall", "tuple")
+    end
+    kind == "tuple" && return true
+    return kind in ("call", "dotcall") &&
+           Facts.JS.is_prefix_call(around) &&
+           node !== first(children_of(around))
 end
 
 """
