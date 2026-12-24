@@ -141,6 +141,7 @@ end
 function thirds(values::Vector{Int})::Vector{Real}
     found = Real[]
     for value in values
+        value > 3 || continue
         push!(found, value / 3)
     end
     return found
