@@ -2,7 +2,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -136,5 +136,38 @@ function reset(groups::Vector{Vector{Int}})::Int
     end
     return total
 end
+
+"""Loop fills returned list: result annotation opens together with it."""
+function thirds(values::Vector{Int})::Vector{Real}
+    found = Real[]
+    for value in values
+        push!(found, value / 3)
+    end
+    return found
+end
+
+"""Annotation opens inside union."""
+function sixths(values::Vector{Int})::Union{Nothing, Dict{Int, Real}}
+    isempty(values) && return nothing
+    return Dict{Int, Real}(value => value / 6 for value in values)
+end
+
+"""Two lists cross one annotation: later round fixes second."""
+function chosen(values::Vector{Int}, halve::Bool)::Vector{Real}
+    halve && return Real[value / 2 for value in values]
+    return Real[2value for value in values]
+end
+
+"""Early return needs conversion that annotation makes: fix stays manual."""
+function counted(values::Vector{Int})::Vector{Real}
+    isempty(values) && return 1:0
+    return Real[value / 5 for value in values]
+end
+
+"""Name of list type."""
+const Reals = Vector{Real}
+
+"""Annotation spells no element type: fix stays manual."""
+named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
 
 end
