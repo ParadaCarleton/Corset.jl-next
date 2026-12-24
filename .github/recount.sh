@@ -57,7 +57,7 @@ function main()
         matched = AE.construction_facts(here, line, AE.declared_head(scope, file, node), by_span, lines[line] == 1)
         row = count(==('\n'), file.text[1:prevind(file.text, here.first_byte + 1) - 1]) + 1
         text = first(replace(Facts.source(file, node), r"\s+" => " "), 60)
-        fix = AE.construction_fix(scope, file, node, matched, indexes)
+        fix = AE.construction_fix(scope, file, node, matched, indexes, package.world)
         held = !isempty(matched) && all(f -> !isnothing(AE.written_type(f)), matched)
         println("FIX\t", relpath(file.path, root), ":", row, "\t", text, "\t", fix.tier, "\t", first(fix.text, 40), "\t", fix.tier == Facts.Tier.manual && held ? refused(scope, file, node, matched, indexes) : "")
         if isempty(matched)
