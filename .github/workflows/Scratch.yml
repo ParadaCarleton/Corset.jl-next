@@ -1,0 +1,58 @@
+# Throwaway runs on `scratch/*` branches: `.github/scratch.sh JOB` writes logs to `out/`. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  OMP_NUM_THREADS: "4"
+  JULIA_NUM_THREADS: "4"
+jobs:
+  first:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [tests, lint, fix]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: bash .github/scratch.sh ${{ matrix.job }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.job }}
+          path: out/
+  fixed:
+    name: ${{ matrix.job }}
+    needs: first
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [fixed-tests, fixed-again, fixed-lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fix
+          path: fixed/
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: bash .github/scratch.sh ${{ matrix.job }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.job }}
+          path: out/
