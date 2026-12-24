@@ -717,7 +717,8 @@ function only_returned!(
         if Meta.isexpr(statement, :(=))
             slot = statement.args[1]
             # Variable (`copied = convert(T, x)`) keeps value for later writes.
-            slot isa Core.SlotNumber && temporary(code, slot) || return false
+            slot isa Core.SlotNumber || return false
+            temporary(code, slot) || return false
             users = uses.slot_users[slot.id]
         end
         for user in users
@@ -727,7 +728,7 @@ function only_returned!(
             if isnothing(call)
                 # Read of temporary, or temporary that takes value.
                 follower isa Core.SlotNumber ||
-                    Meta.isexpr(follower, :(=)) && follower.args[2] isa Core.SSAValue ||
+                    (Meta.isexpr(follower, :(=)) && follower.args[2] isa Core.SSAValue) ||
                     return false
                 push!(pending, (position=user, after=current.after))
                 continue
@@ -743,7 +744,7 @@ function only_returned!(
             holds =
                 operand ->
                     operand == Core.SSAValue(current.position) ||
-                    Meta.isexpr(statement, :(=)) && operand == statement.args[1]
+                    (Meta.isexpr(statement, :(=)) && operand == statement.args[1])
             if callee in READERS
                 holds_none(statement_type(code, user)) || return false
                 if !(callee isa Core.Builtin)
