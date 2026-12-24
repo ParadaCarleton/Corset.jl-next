@@ -43,6 +43,7 @@ const OTHER = [
     "for x in xs\n    if x > 1\n    end\nend",
     # Assignment changes local of function around loop.
     "for x in xs\n    last_seen = x\n    push!(out, last_seen)\nend",
+    "for x in xs\n    getx = () -> x\n    x = x + 1\n    isodd(x) || continue\n    push!(out, getx())\nend",
     # Three nested bindings: inference gives up on element type.
     "for x in xs\n    a = half(x)\n    isnothing(a) && continue\n    b = half(a)\n    isnothing(b) && continue\n    c = half(b)\n    isnothing(c) && continue\n    push!(out, c)\nend",
 ]

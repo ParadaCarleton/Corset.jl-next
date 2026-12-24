@@ -690,6 +690,13 @@ function fill_of(file::SyntaxFile, loop::SyntaxNode, target::String)::Union{Noth
         isa_variant(step, Step.Binding) && union!(assigned, names)
     end
     (target in bound || bound_around(file, loop, assigned)) && return nothing
+    # Moving assignment to a later generator can rebind a name instead of updating its captured local.
+    if !isempty(assigned)
+        deferred = SyntaxNode[
+            inner for node in nodes for inner in descendants(node) if kind_name(inner) in DEFERRED
+        ]
+        isdisjoint(assigned, names_in(deferred)) || return nothing
+    end
     settled = something(findlast(step -> !isa_variant(step, Step.Binding), steps))
     parts, rest = clauses(file, @view(steps[1:settled])), @view(steps[(settled + 1):end])
     count(part -> startswith(part.text, "for "), parts) - 1 <= NESTED || return nothing
