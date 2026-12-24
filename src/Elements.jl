@@ -144,6 +144,7 @@ function constructions!(
 )::Vector{Built}
     found = Built[]
     uses = nothing
+    returned = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
@@ -187,7 +188,8 @@ function constructions!(
                 result=if isnothing(result)
                     nothing
                 else
-                    ResultAnnotation(result, returned_types(code, parameters, uses))
+                    isnothing(returned) && (returned = returned_types(code, parameters, uses))
+                    ResultAnnotation(result, returned)
                 end,
                 escapes=escapes,
             ),
@@ -347,17 +349,20 @@ function contents!(
     )
 end
 
-"""Statements reading each SSA value or slot, and assignment count of each slot."""
+"""Assignment count and first and last assignment positions of a slot."""
+const SlotAssignments = @NamedTuple{count::Int, first::Int, last::Int}
+
+"""Statements reading each SSA value or slot, and assignments of each slot."""
 struct UseIndex
     value_users::Vector{Vector{Int}}
     slot_users::Vector{Vector{Int}}
-    assignments::Vector{Int}
+    assignments::Vector{SlotAssignments}
 end
 
 """Index reads and assignments in unoptimized `code` once per unit."""
 function use_index(code::Core.CodeInfo)::UseIndex
     value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
-    assignments = zeros(Int, length(code.slotnames))
+    assignments = fill((count=0, first=0, last=0), length(code.slotnames))
     values, slots, lengths = Int[], Int[], BitSet()
     for (position, statement) in enumerate(code.code)
         empty!(values)
@@ -369,7 +374,12 @@ function use_index(code::Core.CodeInfo)::UseIndex
         else
             if statement isa Expr && statement.head === :(=)
                 target = statement.args[1]
-                target isa Core.SlotNumber && (assignments[target.id] += 1)
+                if target isa Core.SlotNumber
+                    (; count, first) = assignments[target.id]
+                    assignments[target.id] = (
+                        count=count + 1, first=iszero(count) ? position : first, last=position,
+                    )
+                end
             end
             reads!(values, slots, statement, lengths)
         end
@@ -577,16 +587,10 @@ function reconverted(
     parameters::AbstractVector{CC.VarState},
     slot::Core.SlotNumber,
     bound::Integer,
+    assignments::SlotAssignments,
 )::Union{Nothing,Int}
-    position = something(
-        findfirst(
-            index ->
-                index != bound &&
-                Meta.isexpr(code.code[index], :(=)) &&
-                code.code[index].args[1] == slot,
-            eachindex(code.code),
-        ),
-    )
+    assignments.count == 2 || return nothing
+    position = bound == assignments.first ? assignments.last : assignments.first
     assert = statement_call(code.code[position])
     (
         !isnothing(assert) &&
@@ -609,12 +613,16 @@ Whether lowering temporary `slot` takes result of `f(x)::T`: code returns its re
 read of its temporary to variable.
 """
 function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber)::Bool
-    readers = [
-        code.code[user] for read in uses.slot_users[slot.id] if code.code[read] === slot for
-        user in uses.value_users[read]
-    ]
-    return any(reader -> reader isa Core.ReturnNode, readers) &&
-           !any(reader -> Meta.isexpr(reader, :(=)), readers)
+    returned = false
+    for read in uses.slot_users[slot.id]
+        code.code[read] === slot || continue
+        for user in uses.value_users[read]
+            reader = code.code[user]
+            Meta.isexpr(reader, :(=)) && return false
+            returned |= reader isa Core.ReturnNode
+        end
+    end
+    return returned
 end
 
 """Types of values that `code` returns through result annotation, before conversion."""
@@ -628,9 +636,10 @@ function returned_types(
         slot isa Core.SlotNumber || continue
         (temporary(code, slot) && takes_result(code, uses, slot)) || continue
         # Second assignment stores conversion of first.
+        assignments = uses.assignments[slot.id]
         (
-            uses.assignments[slot.id] == 1 ||
-            !isnothing(reconverted(code, parameters, slot, position))
+            assignments.count == 1 ||
+            !isnothing(reconverted(code, parameters, slot, position, assignments))
         ) && push!(found, argument_type(code, bound, parameters))
     end
     return unique!(found)
@@ -700,12 +709,12 @@ conversion (`reconverted`). Other slot can hold other value: container is lost.
 """
 function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
     assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
-    if assignments == 1
+    if assignments.count == 1
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
     end
     last =
-        assignments == 2 && short ?
-        reconverted(trace.code, trace.parameters, slot, position) : nothing
+        short ? reconverted(trace.code, trace.parameters, slot, position, assignments) :
+        nothing
     isnothing(last) && return lose!(trace)
     return follow!(trace, slot, trace.kept, last)
 end

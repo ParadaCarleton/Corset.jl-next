@@ -177,6 +177,7 @@ Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
 annotated_early(x::Int, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
+annotated_pair(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
 annotated_filled(xs::Vector{Int})::Vector{Real} = (
     out=Real[];
     foreach(identity, xs);
@@ -461,7 +462,10 @@ end
     code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize=false)))
     slot = something(findfirst(isequal(:out), code.slotnames))
     uses = Corset.Elements.use_index(code)
-    @test uses.assignments[slot] == 1
+    assignments = uses.assignments[slot]
+    @test assignments.count == 1
+    @test assignments.first == assignments.last
+    @test code.code[assignments.first].args[1] === Core.SlotNumber(slot)
     @test !isempty(uses.slot_users[slot])
     @test all(
         position -> !(
@@ -637,6 +641,9 @@ end
     early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
+    first_return, second_return = built(ElementCases.annotated_pair, Tuple{Int,Bool})
+    @test first_return.result.returned === second_return.result.returned
+    @test Set(first_return.result.returned) == Set([Vector{Integer}, Vector{Real}])
     filled = only(built(ElementCases.annotated_filled, Tuple{Vector{Int}}))
     @test filled.contents.type == Vector{Int}
     @test filled.result.type == Vector{Real}
