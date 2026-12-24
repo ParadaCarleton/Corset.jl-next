@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Role, forms
-using Corset.Fills: fill_of
+using Corset.Facts.Fills: fill_of
 
 """Loops that fill `out`, each with comprehension that states same values."""
 const FITTING = [
@@ -56,7 +56,7 @@ end
 """
 
 """Fill of first loop in function around `body`."""
-function fill_text(body::String)::Union{Nothing,Corset.Fills.Fill}
+function fill_text(body::String)::Union{Nothing,Corset.Facts.Fills.Fill}
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
     return fill_of(file, first(forms(file, "for")), "out")
 end

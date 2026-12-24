@@ -43,24 +43,8 @@ names array (top-level method of any analyzed file for global array), or `try` a
 module PushLoop
 
 using ...Facts
-using ...Fills:
-    BITS,
-    FileIndex,
-    ONE_BASED,
-    annotation_head,
-    base_type,
-    binding_count,
-    binding_positions,
-    bound_names,
-    captures_per_value,
-    declared_globals,
-    deferred_names,
-    hazard,
-    jumps,
-    names_in,
-    parameter_annotation,
-    trusted_name,
-    where_names
+
+const Fills = Facts.Fills
 
 const NAME = Symbol("push-loop")
 
@@ -78,10 +62,10 @@ function type_name(
     any(
         ancestor ->
             kind_name(ancestor) == "function" &&
-            name in where_names(children_of(ancestor)[1]),
+            name in Fills.where_names(children_of(ancestor)[1]),
         ancestors(node),
     ) && return true
-    return !(name in bound) && base_type(name)
+    return !(name in bound) && Fills.base_type(name)
 end
 
 """
@@ -110,10 +94,10 @@ function element_text(
         )
     ) || return nothing
     callee = callee_node(node)
-    trusted_name(callee, bound) == "Vector" && return "Any"
+    Fills.trusted_name(callee, bound) == "Vector" && return "Any"
     kind_name(callee) == "curly" &&
     length(children_of(callee)) == 2 &&
-    trusted_name(children_of(callee)[1], bound) == "Vector" || return nothing
+    Fills.trusted_name(children_of(callee)[1], bound) == "Vector" || return nothing
     return source(file, children_of(callee)[2])
 end
 
@@ -157,21 +141,21 @@ function stable_annotation(
     (isnothing(name) || isnothing(method)) && return nothing
     definition = ancestors(loop)[method]
     parts = signature(definition)
-    annotation = isnothing(parts) ? nothing : parameter_annotation(parts, name)
-    return !isnothing(annotation) && binding_count(file, positions, definition, name) == 1 ?
+    annotation = isnothing(parts) ? nothing : Fills.parameter_annotation(parts, name)
+    return !isnothing(annotation) && Fills.binding_count(file, positions, definition, name) == 1 ?
            annotation : nothing
 end
 
 """Whether `annotation` names `BITS` type without parameters (`trusted_name`): `MutableInteger{Int}` is not."""
 bits_type(annotation::SyntaxNode, bound::AbstractSet{String})::Bool =
-    kind_name(annotation) != "curly" && trusted_name(annotation, bound) in BITS
+    kind_name(annotation) != "curly" && Fills.trusted_name(annotation, bound) in Fills.BITS
 
 """
 Whether `node` is number or character literal of bits type, or parameter typed `BITS` that method around `loop` never
 rebinds. Integer literal past `Int128` parses as mutable `BigInt`.
 """
 function bits_value(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, node::SyntaxNode
+    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, node::SyntaxNode
 )::Bool
     kind_name(node) == "char" && return true
     kind_name(node) in Facts.LITERAL_LEAVES && return isbits(node.val)
@@ -181,12 +165,12 @@ end
 
 """`ONE_BASED` head that tells how loop `source` iterates: `UnitRange` for range literal, or head of `stable_annotation`."""
 function source_head(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, source::SyntaxNode
 )::Union{Nothing,String}
     call_head(source) == ":" && return "UnitRange"
     annotation = stable_annotation(file, index.positions, loop, source)
-    head = isnothing(annotation) ? nothing : annotation_head(annotation, index.bound)
-    return head in ONE_BASED ? head : nothing
+    head = isnothing(annotation) ? nothing : Fills.annotation_head(annotation, index.bound)
+    return head in Fills.ONE_BASED ? head : nothing
 end
 
 """
@@ -194,13 +178,13 @@ Whether no code can change length of loop `source`: `FIXED` parameter, range par
 literal whose bounds are each `bits_value`. Range over `BigInt` or mutable `Integer` changes length when bound changes.
 """
 function fixed_length(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, source::SyntaxNode
 )::Bool
     call_head(source) == ":" &&
         return all(limit -> bits_value(file, index, loop, limit), call_arguments(source))
     annotation = stable_annotation(file, index.positions, loop, source)
     isnothing(annotation) && return false
-    head = annotation_head(annotation, index.bound)
+    head = Fills.annotation_head(annotation, index.bound)
     return head in FIXED || (
         head in RANGES &&
         kind_name(annotation) == "curly" &&
@@ -219,7 +203,7 @@ replaced code, or comprehension has `hazard`.
 """
 function comprehension_fix(
     file::SyntaxFile,
-    index::FileIndex,
+    index::Fills.FileIndex,
     target::String,
     empty::SyntaxNode,
     loop::SyntaxNode,
@@ -233,7 +217,7 @@ function comprehension_fix(
     )
     isempty(comments_in(file, replaced.first_byte:replaced.last_byte)) ||
         return manual_fix("replace loop with `$text`; keep its comments by hand")
-    danger = hazard(file, index, target, loop, captured)
+    danger = Fills.hazard(file, index, target, loop, captured)
     isnothing(danger) || return manual_fix("replace loop with `$text`$danger")
     (filtered || fixed_length(file, index, loop, source_node)) &&
         return Fix("replace loop with comprehension", [Edit(replaced, text)], Tier.safe)
@@ -248,7 +232,7 @@ end
 """Finding for `loop` when `assignment` before it assigns empty array that loop fills; `index` of `file`."""
 function push_finding(
     file::SyntaxFile,
-    index::FileIndex,
+    index::Fills.FileIndex,
     assignment::SyntaxNode,
     loop::SyntaxNode,
     defined::AbstractSet{String},
@@ -268,16 +252,16 @@ function push_finding(
     kind_name(arguments[2]) ∉ ("...", "=", "parameters") || return nothing
     value, spec = arguments[2], only(specs)
     identifier_name(target) in
-    names_in(isnothing(condition) ? [value, spec] : [value, spec, condition]) &&
+    Fills.names_in(isnothing(condition) ? [value, spec] : [value, spec, condition]) &&
         return nothing
-    jumps(file, [children_of(loop)[2]]) && return nothing
+    Fills.jumps(file, [children_of(loop)[2]]) && return nothing
     filter_text = isnothing(condition) ? "" : " if $(operand(file, condition, CONDITION))"
     text = "$element[$(operand(file, value, :(=>))) for $(source(file, spec))$filter_text]"
-    loop_names = names_in([children_of(spec)[1]])
+    loop_names = Fills.names_in([children_of(spec)[1]])
     captured = setdiff(
-        names_in(isnothing(condition) ? [value] : [value, condition]), loop_names
+        Fills.names_in(isnothing(condition) ? [value] : [value, condition]), loop_names
     )
-    captures_per_value(loop, captured, index.bound) && return nothing
+    Fills.captures_per_value(loop, captured, index.bound) && return nothing
     name = identifier_name(target)
     return finding(
         NAME,
@@ -312,10 +296,10 @@ function findings(facts::FactSet)::Vector{Finding}
         something(identifier_name(definition_name(node)), "") for file in facts.files for
         kind in ("struct", "abstract", "primitive") for node in forms(file, kind)
     )
-    found, bound = Finding[], bound_names(facts.files)
+    found, bound = Finding[], Fills.bound_names(facts.files)
     for file in facts.files
-        index = FileIndex(
-            binding_positions(file), deferred_names(file), declared_globals(file), bound
+        index = Fills.FileIndex(
+            Fills.binding_positions(file), Fills.deferred_names(file), Fills.declared_globals(file), bound
         )
         for block in [file.tree; forms(file, "block")],
             (assignment, loop) in zip(children_of(block), children_of(block)[2:end])
