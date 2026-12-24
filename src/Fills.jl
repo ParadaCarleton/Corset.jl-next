@@ -1,0 +1,697 @@
+"""
+Comprehension that states what fill loop builds (`push-loop` and `abstract-element` fixes): loop body as clauses, and
+hazards that keep fix manual.
+"""
+module Fills
+
+using ..Facts
+using ..Facts: CONDITION, negated, operand, terms
+using Moshi.Data: @data, isa_variant
+
+"""Kinds whose nodes leave loop early."""
+const EXITS = ("return", "break", "continue")
+
+"""Kinds that open scope whose captured locals closure can box."""
+const SCOPES = ("function", "->", "do", "let", "macro")
+
+"""Names that `where` clauses of signature `node` bind: `T` of `where T`, `where {T <: Real, S}`."""
+function where_names(node::SyntaxNode)::Vector{String}
+    kind_name(node) in ("where", "::") || return String[]
+    found = where_names(children_of(node)[1])
+    kind_name(node) == "where" || return found
+    for clause in children_of(node)[2:end],
+        parameter in (kind_name(clause) == "braces" ? children_of(clause) : [clause])
+
+        name = kind_name(parameter) in ("<:", ">:") ? children_of(parameter)[1] : parameter
+        isnothing(identifier_name(name)) || push!(found, identifier_name(name))
+    end
+    return found
+end
+
+"""Whether Base binds `name` to type."""
+base_type(name::String)::Bool = (
+    symbol=Symbol(name);
+    isdefined(Base, symbol) &&
+        !Base.isdeprecated(Base, symbol) &&
+        getglobal(Base, symbol) isa Type
+)
+
+"""
+Names that any file of package binds: binding sites other than struct fields, `where` parameters, and names in `using`
+and `import` statements. With `baremodule`, also each `TYPE_NAMES` name Core does not export: no implicit `using Base`
+clashes with name that `using` supplies.
+"""
+function bound_names(files::AbstractVector{SyntaxFile})::Set{String}
+    found = Set{String}()
+    for file in files
+        union!(
+            found,
+            (
+                identifier_name(site.name) for site in file.bindings if
+                site.kind != BindingKind.field && !isnothing(identifier_name(site.name))
+            ),
+        )
+        union!(found, names_in([forms(file, "using"); forms(file, "import")]))
+        foreach(
+            definition -> union!(found, where_names(children_of(definition)[1])),
+            forms(file, "function"),
+        )
+    end
+    bare = any(
+        node -> Facts.JS.has_flags(node, Facts.JS.BARE_MODULE_FLAG),
+        (node for file in files for node in forms(file, "module")),
+    )
+    bare &&
+        union!(found, (name for name in TYPE_NAMES if !Base.isexported(Core, Symbol(name))))
+    return found
+end
+
+"""Leftmost name of dotted path `node`: `Base` of `Base.Iterators.Stateful`, `Int` of `Int`."""
+root_name(node::SyntaxNode)::Union{Nothing,String} =
+    kind_name(node) == "." ? root_name(children_of(node)[1]) : identifier_name(node)
+
+"""Base name that `node` names (`base_name`) when `bound` lacks its leftmost name: package can define own `Base`."""
+trusted_name(node::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
+    root_name(node) in bound ? nothing : base_name(node)
+
+"""Identifier names in `nodes` and their descendants."""
+names_in(nodes::AbstractVector{SyntaxNode})::Set{String} = Set(
+    identifier_name(leaf) for node in nodes for
+    leaf in descendants(node) if !isnothing(identifier_name(leaf))
+)
+
+"""
+First byte of each binding of each name in `file`, sorted: parameters and assignments once, updates (`x += 1`) twice,
+since update rebinds name it reads.
+"""
+function binding_positions(file::SyntaxFile)::Dict{String,Vector{Int}}
+    positions = Dict{String,Vector{Int}}()
+    for site in file.bindings
+        site.kind in (BindingKind.parameter, BindingKind.assignment) || continue
+        push!(
+            get!(Vector{Int}, positions, identifier_name(site.name)),
+            span(file, site.name).first_byte,
+        )
+    end
+    for update in forms(file, "op=")
+        name, first_byte = identifier_name(children_of(update)[1]),
+        span(file, update).first_byte
+        isnothing(name) ||
+            append!(get!(Vector{Int}, positions, name), (first_byte, first_byte))
+    end
+    foreach(sort!, values(positions))
+    return positions
+end
+
+"""Bindings of `name` inside `root`, from `binding_positions`."""
+function binding_count(
+    file::SyntaxFile,
+    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
+    root::SyntaxNode,
+    name::String,
+)::Int
+    found, whole = get(positions, name, Int[]), span(file, root)
+    return max(
+        0,
+        searchsortedlast(found, whole.last_byte) -
+        searchsortedfirst(found, whole.first_byte) + 1,
+    )
+end
+
+"""Outermost scope around `node` whose locals closure can capture; `nothing` at top level, where names are globals."""
+scope_root(node::SyntaxNode)::Union{Nothing,SyntaxNode} = (
+    scopes=filter(ancestor -> kind_name(ancestor) in SCOPES, ancestors(node));
+    isempty(scopes) ? nothing : last(scopes)
+)
+
+"""Captured `names` that scope `root` binds twice: comprehension closure boxes them. Closure never boxes global."""
+boxed(
+    file::SyntaxFile,
+    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
+    root::Union{Nothing,SyntaxNode},
+    names::AbstractSet{String},
+)::Vector{String} =
+    isnothing(root) ? String[] :
+    sort!([name for name in names if binding_count(file, positions, root, name) > 1])
+
+"""Kinds of code that can run after it is defined: closure and generator bodies."""
+const DEFERRED = ("function", "->", "do", "generator")
+
+"""Deferred code nodes (`DEFERRED`) inside function by scope root (`scope_root`), then by name they read."""
+const Deferred = IdDict{SyntaxNode,Dict{String,Vector{SyntaxNode}}}
+
+"""Deferred code of `file` by scope root and name it reads."""
+function deferred_names(file::SyntaxFile)::Deferred
+    found = Deferred()
+    for kind in DEFERRED, node in forms(file, kind)
+        root = scope_root(node)
+        # Global target always gets manual fix (`comprehension_fix`): top-level code needs no index.
+        isnothing(root) && continue
+        readers = get!(Dict{String,Vector{SyntaxNode}}, found, root)
+        foreach(
+            name -> push!(get!(Vector{SyntaxNode}, readers, name), node), names_in([node])
+        )
+    end
+    return found
+end
+
+"""Whether deferred code in scope `root` outside `loop` names `target`; code around loop runs loop and is no reader."""
+function read_elsewhere(
+    index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::String
+)::Bool
+    around = ancestors(loop)
+    return any(
+        reader -> !any(ancestor -> ancestor === reader, around),
+        get(get(index, root, Dict{String,Vector{SyntaxNode}}()), target, SyntaxNode[]),
+    )
+end
+
+"""Names that `global` declarations of `file` name, by scope root (`scope_root`) of declaration."""
+function declared_globals(file::SyntaxFile)::IdDict{SyntaxNode,Set{String}}
+    found = IdDict{SyntaxNode,Set{String}}()
+    for node in forms(file, "global")
+        root = scope_root(node)
+        isnothing(root) || union!(get!(Set{String}, found, root), names_in([node]))
+    end
+    return found
+end
+
+"""Whether `target` names global in scope `root` of loop: loop at top level, or `global` declaration in scope names it."""
+global_target(
+    globals::IdDict{SyntaxNode,<:AbstractSet{String}},
+    root::Union{Nothing,SyntaxNode},
+    target::String,
+)::Bool = isnothing(root) || target in get(globals, root, Set{String}())
+
+"""Whether `try` between `loop` and its scope `root` can catch throw inside loop."""
+function guarded(loop::SyntaxNode, root::SyntaxNode)::Bool
+    around = ancestors(loop)
+    inside = something(findfirst(ancestor -> ancestor === root, around)) - 1
+    return any(ancestor -> kind_name(ancestor) == "try", @view(around[1:inside]))
+end
+
+"""
+Per-file indexes: binding first bytes by name (`binding_positions`), names deferred code reads (`deferred_names`), names
+`global` declarations name (`declared_globals`). Package-wide: names any file binds (`bound_names`).
+"""
+struct FileIndex
+    positions::Dict{String,Vector{Int}}
+    deferred::Deferred
+    globals::IdDict{SyntaxNode,Set{String}}
+    bound::Set{String}
+end
+
+"""Annotation heads whose values iterate as 1-based vector or without shape: comprehension over them gives `Vector`."""
+const ONE_BASED = (
+    "Vector",
+    "String",
+    "AbstractString",
+    "Set",
+    "Dict",
+    "UnitRange",
+    "StepRange",
+    "Tuple",
+    "NTuple",
+)
+
+"""Names of bits number types: no code changes their values in place."""
+const BITS = (
+    "Bool",
+    "Char",
+    "Int",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "Int128",
+    "UInt",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "UInt128",
+    "Float16",
+    "Float32",
+    "Float64",
+)
+
+"""Annotation of parameter `name` in signature `parts` of method; `nothing` when none binds `name` with type."""
+function parameter_annotation(parts::NamedTuple, name::String)::Union{Nothing,SyntaxNode}
+    for argument in parts.arguments,
+        parameter in
+        (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
+
+        node = kind_name(parameter) in ("=", "kw") ? children_of(parameter)[1] : parameter
+        kind_name(node) == "::" &&
+            length(children_of(node)) == 2 &&
+            identifier_name(children_of(node)[1]) == name &&
+            return children_of(node)[2]
+    end
+    return nothing
+end
+
+"""Annotation heads of values closure type records exactly (`Type{Int}`, `typeof(sin)`)."""
+const PER_VALUE = ("Type", "DataType", "UnionAll", "Function")
+
+"""Names `trusted_name` resolves to Base or Core: type names this rule reads, and `Base` itself."""
+const TYPE_NAMES = (ONE_BASED..., BITS..., PER_VALUE..., "Base")
+
+"""
+Whether one of `names` is parameter of method around `loop` with `PER_VALUE` annotation. Method compiles once for all
+such values; comprehension closure capturing one compiles once per value.
+"""
+function captures_per_value(
+    loop::SyntaxNode, names::AbstractSet{String}, bound::AbstractSet{String}
+)::Bool
+    for ancestor in ancestors(loop)
+        parts = kind_name(ancestor) == "function" ? signature(ancestor) : nothing
+        isnothing(parts) && continue
+        for name in names
+            annotation = parameter_annotation(parts, name)
+            isnothing(annotation) && continue
+            annotation_head(annotation, bound) in PER_VALUE && return true
+        end
+    end
+    return false
+end
+
+"""Head name of `annotation` (`trusted_name`): `Vector` for `Vector{Int}`."""
+annotation_head(annotation::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
+    trusted_name(
+        kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound
+    )
+
+"""
+Hazard of comprehension in place of `loop` that fills `target`, as end of manual fix text; `nothing` when it has none.
+Closure names `target` (comprehension runs before assignment, so closure would see old value), `try` can see partial
+`target`, or closure boxes one of `captured` locals. Global `target` (`global_target`) is hazard: code can read global by
+computed name, as `getglobal(@__MODULE__, Symbol("out"))` does, which no name index sees.
+"""
+function hazard(
+    file::SyntaxFile,
+    index::FileIndex,
+    target::String,
+    loop::SyntaxNode,
+    captured::AbstractSet{String},
+)::Union{Nothing,String}
+    root = scope_root(loop)
+    global_target(index.globals, root, target) &&
+        return " unless code that runs in loop reads global `$target`; it would see old `$target`"
+    read_elsewhere(index.deferred, root, loop, target) &&
+        return " unless function that names `$target` runs in loop; it would see old `$target`"
+    guarded(loop, root) &&
+        return " unless `try` around loop reads `$target`; it would see old `$target` after throw"
+    names = boxed(file, index.positions, root, captured)
+    isempty(names) && return nothing
+    return " once $(join(("`$name`" for name in names), ", ")) gets one binding; closure boxes local bound twice"
+end
+
+"""
+Step of fill loop in source order, with bytes it takes in source (`extent`). `Loop`: iteration specs of `for`.
+`Binding`: `target = given`. `Guard`: iteration goes on when `condition` holds; `tests` are nodes it reads.
+"""
+@data Step begin
+    struct Loop
+        extent::UnitRange{Int}
+        specs::Vector{SyntaxNode}
+    end
+    struct Binding
+        extent::UnitRange{Int}
+        target::SyntaxNode
+        given::SyntaxNode
+    end
+    struct Guard
+        extent::UnitRange{Int}
+        condition::String
+        tests::Vector{SyntaxNode}
+    end
+end
+
+"""Bytes from start of `head` to end of `tail` in `file`."""
+extent(file::SyntaxFile, head::SyntaxNode, tail::SyntaxNode=head)::UnitRange{Int} =
+    span(file, head).first_byte:span(file, tail).last_byte
+
+"""Condition text that holds when each of `nodes` holds, as operand of `&&`."""
+all_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String =
+    join((operand(file, node, :&&) for node in nodes), " && ")
+
+"""Condition text that holds when none of `nodes` holds, as operand of `&&`: `a || b` gives `!a && !b`."""
+none_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String = join(
+    (
+        negated(file, term, :&&) for node in nodes for
+        term in (kind_name(node) == "||" ? terms(node) : [node])
+    ),
+    " && ",
+)
+
+"""Whether `node` is `continue`, alone or as only statement of block."""
+continues(node::SyntaxNode)::Bool =
+    kind_name(node) == "continue" || (
+        kind_name(node) == "block" &&
+        length(children_of(node)) == 1 &&
+        continues(only(children_of(node)))
+    )
+
+"""Whether assignment target `node` binds names only: `x`, `a, b`, `(; a, b)`; no field, index or annotation."""
+binds_names(node::SyntaxNode)::Bool =
+    kind_name(node) in ("Identifier", "Placeholder") || (
+        kind_name(node) in ("tuple", "parameters", "...") &&
+        all(binds_names, children_of(node))
+    )
+
+"""Step that `statement` before push gives: binding or `continue` guard; `nothing` for other work."""
+function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step.Type}
+    kind, children = kind_name(statement), children_of(statement)
+    whole = extent(file, statement)
+    if kind == "="
+        return binds_names(children[1]) ? Step.Binding(whole, children[1], children[2]) :
+               nothing
+    end
+    if kind == "if"
+        length(children) == 2 && continues(children[2]) || return nothing
+        return Step.Guard(whole, none_hold(file, [children[1]]), [children[1]])
+    end
+    kind in ("&&", "||") || return nothing
+    tests..., exit = terms(statement)
+    continues(exit) || return nothing
+    single = length(tests) == 1
+    condition = if kind == "||"
+        single ? operand(file, only(tests), :&&) :
+        "(" * join((operand(file, test, :||) for test in tests), " || ") * ")"
+    else
+        single ? none_hold(file, tests) : "!(" * all_hold(file, tests) * ")"
+    end
+    return Step.Guard(whole, condition, tests)
+end
+
+"""Value node of `push!(target, value)`; `nothing` for other call."""
+function pushed_value(call::SyntaxNode, target::String)::Union{Nothing,SyntaxNode}
+    call_head(call) == "push!" || return nothing
+    arguments = call_arguments(call)
+    return length(arguments) == 2 &&
+           identifier_name(arguments[1]) == target &&
+           kind_name(arguments[2]) ∉ ("...", "=", "parameters") ? arguments[2] : nothing
+end
+
+"""Pushed value of fill loop, and bytes of its push statement."""
+const Pushed = @NamedTuple{node::SyntaxNode, extent::UnitRange{Int}}
+
+"""
+Add steps of loop body `statements` to `steps`; result is value that last statement pushes onto `target`. Push can sit
+under `if` without `else`, after `&&` or `||`, or in inner `for`. `nothing` when body does other work.
+"""
+function fill_steps!(
+    steps::AbstractVector{Step.Type},
+    file::SyntaxFile,
+    statements::AbstractVector{SyntaxNode},
+    target::String,
+)::Union{Nothing,Pushed}
+    isempty(statements) && return nothing
+    for statement in @view(statements[1:(end - 1)])
+        step = plain_step(file, statement)
+        isnothing(step) && return nothing
+        push!(steps, step)
+    end
+    final = last(statements)
+    kind, children, call = kind_name(final), children_of(final), final
+    if kind == "for"
+        return loop_steps!(steps, file, final, target)
+    elseif kind == "if"
+        length(children) == 2 || return nothing
+        push!(
+            steps,
+            Step.Guard(
+                extent(file, final, children[1]),
+                all_hold(file, [children[1]]),
+                [children[1]],
+            ),
+        )
+        return fill_steps!(steps, file, children_of(children[2]), target)
+    elseif kind in ("&&", "||")
+        tests..., call = terms(final)
+        condition = kind == "&&" ? all_hold(file, tests) : none_hold(file, tests)
+        push!(steps, Step.Guard(extent(file, final, last(tests)), condition, tests))
+    end
+    node = pushed_value(call, target)
+    return isnothing(node) ? nothing : (node=node, extent=extent(file, call))
+end
+
+"""Add steps of `for` statement `loop` to `steps`, as `fill_steps!` does for its body."""
+function loop_steps!(
+    steps::AbstractVector{Step.Type}, file::SyntaxFile, loop::SyntaxNode, target::String
+)::Union{Nothing,Pushed}
+    iteration, body = children_of(loop)
+    push!(steps, Step.Loop(extent(file, loop, iteration), collect(children_of(iteration))))
+    return fill_steps!(steps, file, children_of(body), target)
+end
+
+"""Nodes that `step` reads, in source order."""
+read_nodes(step::Step.Type)::Vector{SyntaxNode} = @match step begin
+    Step.Loop(_, specs) => specs
+    Step.Binding(_, _, given) => [given]
+    Step.Guard(_, _, tests) => tests
+end
+
+"""Names that `step` binds."""
+bound_by(step::Step.Type)::Set{String} = @match step begin
+    Step.Loop(_, specs) => names_in([children_of(spec)[1] for spec in specs])
+    Step.Binding(_, target, _) => names_in([target])
+    Step.Guard(_, _, _) => Set{String}()
+end
+
+"""Whether code in `nodes` leaves loop or jumps: `return`, `break`, `continue`, `@goto`, `@label`."""
+jumps(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::Bool = any(
+    node ->
+        kind_name(node) in EXITS || (
+            kind_name(node) == "macrocall" && macro_name(file, node) in ("@goto", "@label")
+        ),
+    (inner for node in nodes for inner in descendants(node)),
+)
+
+"""Kinds that open scope of local names."""
+const LOCAL_SCOPES = ("for", "while", "let", "try", "generator", SCOPES...)
+
+"""
+Whether scope around `loop` binds one of `names` too. Assignment in loop then changes that local; clause of
+comprehension would bind new one.
+"""
+function bound_around(file::SyntaxFile, loop::SyntaxNode, names::AbstractSet{String})::Bool
+    around, inside = ancestors(loop), extent(file, loop)
+    return any(file.bindings) do site
+        (site.kind == BindingKind.field || !(identifier_name(site.name) in names)) &&
+            return false
+        span(file, site.name).first_byte in inside && return false
+        outer = ancestors(site.name)
+        home = findfirst(ancestor -> kind_name(ancestor) in LOCAL_SCOPES, outer)
+        return !isnothing(home) && any(ancestor -> ancestor === outer[home], around)
+    end
+end
+
+"""Clause of comprehension: `for` or `if` part, and steps it states."""
+const Clause = @NamedTuple{text::String, steps::Vector{Step.Type}}
+
+"""
+Count of nested generators that inference follows: `[v for x in xs for y in (f(x),) for z in (g(y),)]` nests two.
+With three, inferred element type is lost.
+"""
+const NESTED = 2
+
+"""Text of tuple `node` with parentheses: `a, b` of assignment has none."""
+tuple_text(file::SyntaxFile, node::SyntaxNode)::String =
+    (text=source(file, node); startswith(text, '(') ? text : "($text)")
+
+"""Text of assignment target `node` as loop variable."""
+variable(file::SyntaxFile, node::SyntaxNode)::String =
+    kind_name(node) == "tuple" ? tuple_text(file, node) : source(file, node)
+
+"""Text of value `node` as element of array or tuple."""
+function element(file::SyntaxFile, node::SyntaxNode)::String
+    kind_name(node) == "tuple" && return tuple_text(file, node)
+    return kind_name(node) == "juxtapose" ? source(file, node) : operand(file, node, :(=>))
+end
+
+"""
+`for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`. Bindings share clause when none reads
+name of other one and no guard tests them (`tested`): guard narrows name of clause with one name only.
+"""
+function binding_clauses(
+    file::SyntaxFile, bindings::AbstractVector{Step.Type}, tested::AbstractSet{String}
+)::Vector{Clause}
+    groups, open = Vector{Step.Type}[], Set{String}()
+    for binding in bindings
+        names = bound_by(binding)
+        alone = !isdisjoint(names, tested)
+        if alone ||
+            isempty(open) ||
+            !isdisjoint(union(names, names_in(read_nodes(binding))), open)
+            push!(groups, [binding])
+            open = alone ? Set{String}() : names
+        else
+            push!(last(groups), binding)
+            union!(open, names)
+        end
+    end
+    return Clause[
+        (
+            text=if length(group) == 1
+                "for $(variable(file, only(group).target)) in ($(element(file, only(group).given)),)"
+            else
+                "for ($(join((variable(file, step.target) for step in group), ", "))) in (($(join((element(file, step.given) for step in group), ", "))),)"
+            end,
+            steps=group,
+        ) for group in groups
+    ]
+end
+
+"""Clauses of comprehension that `steps` give, first `for` first. Guards in row share one `if`."""
+function clauses(file::SyntaxFile, steps::AbstractVector{Step.Type})::Vector{Clause}
+    found, bindings = Clause[], Step.Type[]
+    for (position, step) in enumerate(steps)
+        if isa_variant(step, Step.Binding)
+            push!(bindings, step)
+            continue
+        end
+        tested = names_in(
+            SyntaxNode[
+                node for
+                later in @view(steps[position:end]) if isa_variant(later, Step.Guard) for
+                node in later.tests
+            ],
+        )
+        append!(found, binding_clauses(file, bindings, tested))
+        empty!(bindings)
+        if isa_variant(step, Step.Loop)
+            append!(
+                found,
+                (text="for " * source(file, spec), steps=[step]) for spec in step.specs
+            )
+        elseif startswith(last(found).text, "if ")
+            joined = pop!(found)
+            push!(
+                found,
+                (text="$(joined.text) && $(step.condition)", steps=[joined.steps; step]),
+            )
+        else
+            push!(found, (text="if " * step.condition, steps=[step]))
+        end
+    end
+    return found
+end
+
+"""
+Fill loop as comprehension: `text` between brackets, `nodes` it reads, names it binds (`bound`), and whether it takes
+source step by step (`stepwise`), as loop does. Comprehension with one clause takes length of source first.
+"""
+struct Fill
+    text::String
+    nodes::Vector{SyntaxNode}
+    bound::Set{String}
+    stepwise::Bool
+end
+
+"""Longest comprehension that takes one line."""
+const ONE_LINE = 80
+
+"""
+Text of comprehension with `value` and `parts` (`clauses`), with `comments` above part they belong to: part 0 is value.
+Text without comment and line break takes one line when it fits.
+"""
+function layout(
+    value::String,
+    parts::AbstractVector{Clause},
+    comments::AbstractDict{Int,<:AbstractVector{<:AbstractString}},
+    indent::String,
+)::String
+    texts = [value; [part.text for part in parts]]
+    line = join(texts, " ")
+    isempty(comments) && !contains(line, '\n') && length(line) <= ONE_LINE && return line
+    inner = indent * "    "
+    lines = String[
+        inner * text for (part, own) in enumerate(texts) for
+        text in [get(comments, part - 1, String[]); own]
+    ]
+    return "\n" * join(lines, "\n") * "\n" * indent
+end
+
+"""Source text of `bytes` in `file`."""
+text_at(file::SyntaxFile, bytes::UnitRange{Int})::String =
+    file.text[first(bytes):thisind(file.text, last(bytes))]
+
+"""
+Comments inside `loop` by part of comprehension that takes them: position in `parts`, or 0 for value. Comment goes with
+step on its line, else with next step; after last step, with value. `rest` and `pushed` make value. Comment inside one
+of `nodes` stays in text of that node.
+"""
+function part_comments(
+    file::SyntaxFile,
+    loop::SyntaxNode,
+    nodes::AbstractVector{SyntaxNode},
+    parts::AbstractVector{Clause},
+    rest::AbstractVector{Step.Type},
+    pushed::UnitRange{Int},
+)::Dict{Int,Vector{String}}
+    owners = @NamedTuple{bytes::UnitRange{Int}, part::Int}[
+        (bytes=step.extent, part=part) for (part, clause) in enumerate(parts) for
+        step in clause.steps
+    ]
+    append!(owners, ((bytes=step.extent, part=0) for step in rest))
+    push!(owners, (bytes=pushed, part=0))
+    kept, found = [extent(file, node) for node in nodes], Dict{Int,Vector{String}}()
+    for comment in comments_in(file, extent(file, loop))
+        start = first(comment)
+        any(bytes -> start in bytes, kept) && continue
+        line = line_start(file, start)
+        holder = findlast(
+            owner ->
+                start in owner.bytes ||
+                (last(owner.bytes) < start && line_start(file, last(owner.bytes)) == line),
+            owners,
+        )
+        isnothing(holder) &&
+            (holder = findfirst(owner -> first(owner.bytes) > start, owners))
+        part = isnothing(holder) ? 0 : owners[holder].part
+        push!(get!(Vector{String}, found, part), text_at(file, comment))
+    end
+    return found
+end
+
+"""
+Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
+`continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
+`nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
+"""
+function fill_of(file::SyntaxFile, loop::SyntaxNode, target::String)::Union{Nothing,Fill}
+    steps = Step.Type[]
+    pushed = loop_steps!(steps, file, loop, target)
+    isnothing(pushed) && return nothing
+    nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
+    (jumps(file, nodes) || target in names_in(nodes)) && return nothing
+    # `for outer i in xs` assigns local of code around loop.
+    any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes))) &&
+        return nothing
+    assigned, bound = Set{String}(), Set{String}()
+    for step in steps
+        names = bound_by(step)
+        union!(bound, names)
+        isa_variant(step, Step.Binding) && union!(assigned, names)
+    end
+    (target in bound || bound_around(file, loop, assigned)) && return nothing
+    settled = something(findlast(step -> !isa_variant(step, Step.Binding), steps))
+    parts, rest = clauses(file, @view(steps[1:settled])), @view(steps[(settled + 1):end])
+    count(part -> startswith(part.text, "for "), parts) - 1 <= NESTED || return nothing
+    start = span(file, loop).first_byte
+    indent =
+        match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
+    comments = part_comments(file, loop, nodes, parts, rest, pushed.extent)
+    value = element(file, pushed.node)
+    if !isempty(rest)
+        deeper = "\n" * indent * "        "
+        lines = [[text_at(file, step.extent) for step in rest]; value]
+        value = "begin" * deeper * join(lines, deeper) * "\n" * indent * "    end"
+    end
+    return Fill(
+        layout(value, parts, comments, String(indent)), nodes, bound, length(parts) > 1
+    )
+end
+
+end
