@@ -3687,11 +3687,9 @@ end
     cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
     gaps(f::Function, signature::Type)::Vector{Facts.CallGap} = [
         gap for body in values(
-            something(
-                Corset.Facts.call_gaps!(
-                    cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
-                ),
-            ),
+            Corset.Facts.call_gaps!(
+                cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
+            ).bodies,
         ) for gap in body.gaps
     ]
     @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader),Vector{UInt8}}))

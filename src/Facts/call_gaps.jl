@@ -243,8 +243,19 @@ function body_gaps!(cache::GapCache, key::BodyKey)::Union{Nothing,BodyGaps}
 end
 
 """
-Gaps (`BodyGaps`) of `method` body on `signature`, and of each package callee body it reaches, by body. Walk skips
-bodies in `known`: caller has their gaps. `nothing` when one body gives no frame.
+Answer of `call_gaps!`. `Walked`: gaps of each body that walk reached, without bodies caller knows.
+`Unframed`: inference gave no frame for one body, so gaps are unknown.
+"""
+@data GapWalk begin
+    struct Walked
+        bodies::Dict{BodyKey,BodyGaps}
+    end
+    Unframed()
+end
+
+"""
+Gaps (`BodyGaps`) of `method` body on `signature`, and of each package callee body it reaches, by body (`GapWalk`).
+Walk skips bodies in `known`: caller has their gaps.
 Blind spot: package closure that Base code calls (`map(f, xs)`); call with more matching methods than inference
 follows counts as covered.
 """
@@ -253,7 +264,7 @@ function call_gaps!(
     method::Method,
     @nospecialize(signature::Type),
     known::AbstractDict{BodyKey,BodyGaps},
-)::Union{Nothing,Dict{BodyKey,BodyGaps}}
+)::GapWalk.Type
     found = Dict{BodyKey,BodyGaps}()
     # Root body runs on signature fix plans.
     pending = [BodyKey(method, signature, signature)]
@@ -261,9 +272,9 @@ function call_gaps!(
         key = pop!(pending)
         (haskey(found, key) || haskey(known, key)) && continue
         body = body_gaps!(cache, key)
-        isnothing(body) && return nothing
+        isnothing(body) && return GapWalk.Unframed()
         found[key] = body
         append!(pending, BodyKey[call.key for call in body.callees])
     end
-    return found
+    return GapWalk.Walked(found)
 end

@@ -773,7 +773,7 @@ function alias_units(
             (node in seen || !defines_alias(mod, file, node, name, aliased_type)) &&
                 continue
             key = load_key(places, mod, file, node, false)
-            isnothing(key) && continue
+            isempty(key) && continue
             push!(seen, node)
             push!(
                 sites,
@@ -781,7 +781,7 @@ function alias_units(
                     candidate=index,
                     file=file,
                     node=node,
-                    order=something(key),
+                    order=key,
                     text=text,
                     builder=builder_text(name, closed, type_word, any_word),
                 ),

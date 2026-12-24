@@ -550,8 +550,14 @@ const Baseline = @NamedTuple{
 
 """`Baseline` of `method`, inferred through `cache`; `nothing` when Corset cannot infer it."""
 function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing,Baseline}
-    bodies = Facts.call_gaps!(cache, method, method.sig, Facts.NO_BODIES)
-    isnothing(bodies) && return nothing
+    return @match Facts.call_gaps!(cache, method, method.sig, Facts.NO_BODIES) begin
+        Facts.GapWalk.Walked(bodies) => baseline(bodies)
+        Facts.GapWalk.Unframed() => nothing
+    end
+end
+
+"""`Baseline` from gaps of each declared body."""
+function baseline(bodies::Dict{Facts.BodyKey,Facts.BodyGaps})::Baseline
     gaps, lengths = Dict{GapKey,Vector{Type}}(), IdDict{Method,Int}()
     for (key, body) in bodies
         lengths[key.method] = body.length
@@ -587,8 +593,24 @@ function calls_kept!(
     isempty(edits) && return true
     before = get!(() -> baseline!(cache, method), baselines, method)
     isnothing(before) && return nothing
-    after = Facts.call_gaps!(cache, method, edited(method.sig, edits), before.bodies)
-    isnothing(after) && return nothing
+    walk = Facts.call_gaps!(cache, method, edited(method.sig, edits), before.bodies)
+    return @match walk begin
+        Facts.GapWalk.Walked(after) => gaps_covered!(cache, before, after, planned, credits)
+        Facts.GapWalk.Unframed() => nothing
+    end
+end
+
+"""
+Check whether methods that `planned` widens cover each new gap of bodies `after` fix (see `calls_kept!`).
+Record these methods in `credits`. Return `nothing` for changed generated statements or `invoke`.
+"""
+function gaps_covered!(
+    cache::Facts.GapCache,
+    before::Baseline,
+    after::AbstractDict{Facts.BodyKey,Facts.BodyGaps},
+    planned::Planned,
+    credits::Base.IdSet{Method},
+)::Union{Nothing,Bool}
     for (key, body) in after
         (body.invokes || get(before.lengths, key.method, body.length) != body.length) &&
             return nothing

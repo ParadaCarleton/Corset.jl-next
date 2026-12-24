@@ -605,32 +605,32 @@ end
 
 """
 `@concrete` edits of struct fix. `bounds` follow order of `chosen`. Macro gives each untyped field its parameter.
-Import macro above module code when needed. Return `nothing` for wrapped structs, `@atomic` fields, or foreign
+Import macro above module code when needed. Return no edit for wrapped structs, `@atomic` fields, or foreign
 `@concrete` bindings.
 """
 function concrete_edits(
     chosen::AbstractVector{FieldIssue},
     site::StructSite,
     bounds::AbstractVector{<:Union{Nothing,String}},
-)::Union{Nothing,Vector{Edit}}
+)::Vector{Edit}
     holder = parent_of(site.node)
-    (isnothing(holder) || kind_name(holder) != "macrocall") || return nothing
+    (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit[]
     body_fields = children_of(children_of(site.node)[end])
     # Macro leaves `@atomic` declaration as is, so its new bound would not parse.
-    any(atomic_field, body_fields) && return nothing
+    any(atomic_field, body_fields) && return Edit[]
     body = Base.unwrap_unionall(site.type)
     whole = span(site.file, site.node)
     edits = Edit[]
     owner = binding_owner(body.name.module, Symbol("@concrete"))
     if !isnothing(owner) &&
         (nameof(owner) !== :ConcreteStructs || Base.PkgId(owner).uuid != CONCRETE_STRUCTS)
-        return nothing
+        return Edit[]
     end
     if isnothing(owner) || !earlier_concrete_import(site.file, whole.first_byte)
         imported = module_top_insertion(
             site.file, whole.first_byte, "using ConcreteStructs: @concrete"
         )
-        isnothing(imported) && return nothing
+        isnothing(imported) && return Edit[]
         # An opt-out on the import's anchor can cover code outside the struct.
         anchor = imported.span.first_byte
         any(
@@ -639,7 +639,7 @@ function concrete_edits(
                 anchor in read.scope &&
                 !isdisjoint(read.rules, FIELD_RULES),
             site.file.opt_outs,
-        ) && return nothing
+        ) && return Edit[]
         push!(edits, imported)
     end
     push!(
@@ -706,8 +706,8 @@ function struct_fix(
     text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
     reason = manual_reason(chosen, site, grown, written)
     isnothing(reason) || return manual_fix("$text, $reason")
-    macro_edits = concrete ? concrete_edits(chosen, site, bounds) : nothing
-    if !isnothing(macro_edits)
+    macro_edits = concrete ? concrete_edits(chosen, site, bounds) : Edit[]
+    if !isempty(macro_edits)
         fields = join(
             (
                 "`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`"
@@ -940,7 +940,7 @@ const STRAIGHT_FORMS = ("block", "toplevel", "doc")
 
 """
 Load key of `node` in `file` within body of `mod`: start byte of each include call from `module` form of `mod`
-down, then of `node`. Keys of code in one module body sort in load order. `nothing` when Corset cannot place `node`
+down, then of `node`. Keys of code in one module body sort in load order. Empty when Corset cannot place `node`
 in `mod`: other module form, file with no plain include or several, include cycle, `include` of own (`includes_into`).
 With `unconditional`, also when `if`, loop, function or macro around `node` or its includes can skip it.
 """
@@ -950,7 +950,7 @@ function load_key(
     file::SyntaxFile,
     node::JS.TreeNode{<:JS.AbstractSyntaxData},
     unconditional::Bool,
-)::Union{Nothing,Vector{Int}}
+)::Vector{Int}
     key, holder, at = Int[], file, node
     # Include path longer than file count repeats file: cycle.
     for _ in 0:length(aliases.files)
@@ -958,14 +958,14 @@ function load_key(
         for owner in ancestors(at)
             kind = kind_name(owner)
             kind == "module" && return makes_module(mod, holder, owner) &&
-                   (length(key) == 1 || includes_into(mod)) ? key : nothing
-            unconditional && !(kind in STRAIGHT_FORMS) && return nothing
+                   (length(key) == 1 || includes_into(mod)) ? key : Int[]
+            unconditional && !(kind in STRAIGHT_FORMS) && return Int[]
         end
         sites = get(aliases.includes, holder.path, IncludeSite[])
-        length(sites) == 1 || return nothing
+        length(sites) == 1 || return Int[]
         holder, at = only(sites).file, only(sites).call
     end
-    return nothing
+    return Int[]
 end
 
 """
@@ -1044,7 +1044,7 @@ function sibling_places(
         for file in aliases.files, node in forms(file, "const")
             (
                 defines_alias(owner, file, node, name, wider) &&
-                !isnothing(load_key(aliases, owner, file, node, true))
+                !isempty(load_key(aliases, owner, file, node, true))
             ) || continue
             place = package_key(aliases, file, node)
             isnothing(place) || push!(places, place)
@@ -1097,7 +1097,7 @@ function alias_names!(
         end
         wide = wide_alias!(aliases, mod, name)
         !isnothing(wide) &&
-            !isnothing(used) &&
+            !isempty(used) &&
             wide.loaded < used &&
             push!(found, (text=String(wide.wider), type=wide.type, wide=wide))
     end
@@ -1201,7 +1201,7 @@ function wide_alias!(
     for file in aliases.files, node in forms(file, "const")
         defines_alias(mod, file, node, name, type) || continue
         loaded = load_key(aliases, mod, file, node, true)
-        isnothing(loaded) || push!(sites, (file=file, definition=node, loaded=loaded))
+        isempty(loaded) || push!(sites, (file=file, definition=node, loaded=loaded))
     end
     length(sites) == 1 || return nothing
     site = only(sites)
