@@ -46,15 +46,38 @@ end))
                 "a/.d/e.jl" => "",
             )
             write_files(root, "cache/entry" => "", "cached/entry" => "")
+            # Coverage and allocation output beside its source stays out; other file with such suffix stays in.
+            write_files(
+                root,
+                "a/c.jl.4242.cov" => "",
+                "b.jl.17.mem" => "",
+                "d.2024.cov" => "",
+                "e.jl.5.cov" => "",
+                "f.jl.8.mem" => "",
+            )
             symlink(joinpath(root, "a"), joinpath(root, "directory link"))
             symlink(joinpath(root, "b.jl"), joinpath(root, "file link"))
-            @test Cache.tree_files(root, joinpath(root, "cache")) ==
-                joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "file link"])
+            symlink(joinpath(root, "a"), joinpath(root, "e.jl"))
+            listed = [
+                "a/c.jl",
+                "b.jl",
+                "cached/entry",
+                "d.2024.cov",
+                "e.jl.5.cov",
+                "f.jl.8.mem",
+                "file link",
+            ]
+            @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, listed)
+            @test Cache.tree_files(SubString(root), SubString(joinpath(root, "cache"))) ==
+                joinpath.(root, listed)
+            @test Cache.tool_output(SubString(root), SubString("b.jl.17.mem"))
+            @test !Cache.tool_output(root, "b.jl.17.mem\n")
+            @test !Cache.tool_output(root, "b.jl.١٧.mem")
             # Cache named through link to root (macOS `/var` is `/private/var`) stays out of real tree too.
             mktempdir(@__DIR__; prefix=".jl_") do links
                 symlink(root, joinpath(links, "root"))
                 @test Cache.tree_files(root, joinpath(links, "root", "cache")) ==
-                    joinpath.(root, ["a/c.jl", "b.jl", "cached/entry", "file link"])
+                    joinpath.(root, listed)
             end
         end
     end
