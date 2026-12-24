@@ -51,7 +51,7 @@ const OTHER = [
 ]
 
 """Source of function that runs `body` between start and return of `out`."""
-wrapped(body::String)::String = """
+wrapped(body::AbstractString)::String = """
 function run(xs, other)
     last_seen = 0
     out = Any[]
@@ -61,13 +61,13 @@ end
 """
 
 """Fill of first loop in function around `body`."""
-function fill_text(body::String)::Union{Nothing,Corset.Facts.Fills.Fill}
+function fill_text(body::AbstractString)::Union{Nothing,Corset.Facts.Fills.Fill}
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
     return fill_of(file, first(forms(file, "for")), "out")
 end
 
 """Value of function around `body` for five numbers."""
-function run_loop(body::String)::Vector
+function run_loop(body::AbstractString)::Vector
     mod = Module()
     Core.eval(mod, :(half(x) = iseven(x) ? x ÷ 2 : nothing))
     Core.eval(mod, :(struct Flag end))
@@ -166,4 +166,12 @@ end
     expected = join(("x != $limit" for limit in 1:40), " && ")
     @test occursin("if $expected", fill.text)
     @test run_loop("out = [$(fill.text)]") == run_loop(loop)
+end
+
+@testset "fill inputs accept string views and integer bounds" begin
+    body = SubString("for x in xs\n    push!(out, x)\nend")
+    file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
+    fill = fill_of(file, only(forms(file, "for")), SubString("out"))
+    @test fill.text == "x for x in xs"
+    @test Corset.Facts.Fills.text_at(file, UInt16(1):UInt16(8)) == "function"
 end

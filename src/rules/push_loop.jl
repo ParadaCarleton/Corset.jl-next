@@ -204,10 +204,10 @@ replaced code, or comprehension has `hazard`.
 function comprehension_fix(
     file::SyntaxFile,
     index::Fills.FileIndex,
-    target::String,
+    target::AbstractString,
     empty::SyntaxNode,
     loop::SyntaxNode,
-    text::String,
+    text::AbstractString,
     filtered::Bool,
     source_node::SyntaxNode,
     captured::AbstractSet{String},

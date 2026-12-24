@@ -29,7 +29,7 @@ function where_names(node::SyntaxNode)::Vector{String}
 end
 
 """Whether Base binds `name` to type."""
-base_type(name::String)::Bool = (
+base_type(name::AbstractString)::Bool = (
     symbol=Symbol(name);
     isdefined(Base, symbol) &&
         !Base.isdeprecated(Base, symbol) &&
@@ -108,7 +108,7 @@ function binding_count(
     file::SyntaxFile,
     positions::AbstractDict{String,<:AbstractVector{<:Integer}},
     root::SyntaxNode,
-    name::String,
+    name::AbstractString,
 )::Int
     found, whole = get(positions, name, Int[]), span(file, root)
     return max(
@@ -157,7 +157,7 @@ end
 
 """Whether deferred code in scope `root` outside `loop` names `target`; code around loop runs loop and is no reader."""
 function read_elsewhere(
-    index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::String
+    index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::AbstractString
 )::Bool
     around = ancestors(loop)
     return any(
@@ -180,7 +180,7 @@ end
 global_target(
     globals::IdDict{SyntaxNode,<:AbstractSet{String}},
     root::Union{Nothing,SyntaxNode},
-    target::String,
+    target::AbstractString,
 )::Bool = isnothing(root) || target in get(globals, root, Set{String}())
 
 """Whether `try` between `loop` and its scope `root` can catch throw inside loop."""
@@ -236,7 +236,7 @@ const BITS = (
 )
 
 """Annotation of parameter `name` in signature `parts` of method; `nothing` when none binds `name` with type."""
-function parameter_annotation(parts::NamedTuple, name::String)::Union{Nothing,SyntaxNode}
+function parameter_annotation(parts::NamedTuple, name::AbstractString)::Union{Nothing,SyntaxNode}
     for argument in parts.arguments,
         parameter in
         (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
@@ -290,7 +290,7 @@ computed name, as `getglobal(@__MODULE__, Symbol("out"))` does, which no name in
 function hazard(
     file::SyntaxFile,
     index::FileIndex,
-    target::String,
+    target::AbstractString,
     loop::SyntaxNode,
     captured::AbstractSet{String},
 )::Union{Nothing,String}
@@ -383,7 +383,7 @@ function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step
 end
 
 """Value node of `push!(target, value)`; `nothing` for other call."""
-function pushed_value(call::SyntaxNode, target::String)::Union{Nothing,SyntaxNode}
+function pushed_value(call::SyntaxNode, target::AbstractString)::Union{Nothing,SyntaxNode}
     call_head(call) == "push!" || return nothing
     arguments = call_arguments(call)
     return length(arguments) == 2 &&
@@ -402,7 +402,7 @@ function fill_steps!(
     steps::AbstractVector{Step.Type},
     file::SyntaxFile,
     statements::AbstractVector{SyntaxNode},
-    target::String,
+    target::AbstractString,
 )::Union{Nothing,Pushed}
     isempty(statements) && return nothing
     for statement in @view(statements[1:(end - 1)])
@@ -436,7 +436,7 @@ end
 
 """Add steps of `for` statement `loop` to `steps`, as `fill_steps!` does for its body."""
 function loop_steps!(
-    steps::AbstractVector{Step.Type}, file::SyntaxFile, loop::SyntaxNode, target::String
+    steps::AbstractVector{Step.Type}, file::SyntaxFile, loop::SyntaxNode, target::AbstractString
 )::Union{Nothing,Pushed}
     iteration, body = children_of(loop)
     push!(steps, Step.Loop(extent(file, loop, iteration), collect(children_of(iteration))))
@@ -600,10 +600,10 @@ Text of comprehension with `value` and `parts` (`clauses`), with `comments` abov
 Text without comment and line break takes one line when it fits.
 """
 function layout(
-    value::String,
+    value::AbstractString,
     parts::AbstractVector{Clause},
     comments::AbstractDict{Int,<:AbstractVector{<:AbstractString}},
-    indent::String,
+    indent::AbstractString,
 )::String
     texts = [value; [part.text for part in parts]]
     line = join(texts, " ")
@@ -617,7 +617,7 @@ function layout(
 end
 
 """Source text of `bytes` in `file`."""
-text_at(file::SyntaxFile, bytes::UnitRange{Int})::String =
+text_at(file::SyntaxFile, bytes::UnitRange{<:Integer})::String =
     file.text[first(bytes):thisind(file.text, last(bytes))]
 
 """
@@ -631,7 +631,7 @@ function part_comments(
     nodes::AbstractVector{SyntaxNode},
     parts::AbstractVector{Clause},
     rest::AbstractVector{Step.Type},
-    pushed::UnitRange{Int},
+    pushed::UnitRange{<:Integer},
 )::Dict{Int,Vector{String}}
     owners = @NamedTuple{bytes::UnitRange{Int}, part::Int}[
         (bytes=step.extent, part=part) for (part, clause) in enumerate(parts) for
@@ -664,7 +664,7 @@ Fill that `for` statement `loop` of `file` states, when it only builds values fo
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
 """
-function fill_of(file::SyntaxFile, loop::SyntaxNode, target::String)::Union{Nothing,Fill}
+function fill_of(file::SyntaxFile, loop::SyntaxNode, target::AbstractString)::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target)
     isnothing(pushed) && return nothing
