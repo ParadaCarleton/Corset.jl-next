@@ -39,18 +39,22 @@ base_type(name::AbstractString)::Bool = (
 """Modules whose macros `VALUE_MACROS` lists."""
 const MACRO_MODULES = ("Base", "Printf")
 
-"""Macro names that `file` binds, with `@`: definitions, and imports from modules outside `MACRO_MODULES`."""
+"""
+Macro names that `file` binds, with `@`: definitions, and imports. Import from `MACRO_MODULES` binds other macro only
+where it renames one (`@goto as @view`).
+"""
 function bound_macros(file::SyntaxFile)::Set{String}
     found = Set("@" * source(file, definition_name(node)) for node in forms(file, "macro"))
     for statement in [forms(file, "using"); forms(file, "import")],
         list in filter(node -> kind_name(node) == ":", children_of(statement))
 
-        source(file, first(children_of(list))) in MACRO_MODULES && continue
+        known = source(file, first(children_of(list))) in MACRO_MODULES
+        names = known ? filter(node -> kind_name(node) == "as", children_of(list)) : [list]
         union!(
             found,
             (
-                "@" * source(file, leaf) for
-                leaf in descendants(list) if kind_name(leaf) == "MacroName"
+                "@" * source(file, leaf) for name in names for
+                leaf in descendants(name) if kind_name(leaf) == "MacroName"
             ),
         )
     end
@@ -784,6 +788,8 @@ function fill_of(
     isnothing(pushed) && return nothing
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
     (jumps(file, nodes, bound) || target in names_in(nodes)) && return nothing
+    # Guards state their tests with `!` of Base.
+    "!" in bound && return nothing
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps

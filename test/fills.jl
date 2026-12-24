@@ -187,6 +187,7 @@ end
         "names.jl",
         """
 using Printf: @sprintf
+using Base: @goto as @views
 using Tools: @view, @other as @coalesce
 macro r_str(text)
     return :(return 0)
@@ -196,7 +197,8 @@ isodd(x) = Flag()
         Role.package,
     )
     bound = bound_names([file])
-    @test filter(startswith('@'), bound) == Set(["@view", "@other", "@coalesce", "@r_str"])
+    @test filter(startswith('@'), bound) ==
+        Set(["@view", "@other", "@coalesce", "@goto", "@views", "@r_str"])
     for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)")
         loop = "for x in xs\n    push!(out, $value)\nend"
         @test !isnothing(fill_text(loop))
@@ -207,4 +209,7 @@ isodd(x) = Flag()
     )
     guarded = "for x in xs\n    !isodd(x) && continue\n    push!(out, x)\nend"
     @test fill_text(guarded; bound).text == "x for x in xs if !(!isodd(x))"
+    @test isnothing(fill_text(guarded; bound=Set(["!"])))
+    argument = Corset.Syntax.parse_file("not.jl", "f(!, x) = !x\n", Role.package)
+    @test "!" in bound_names([argument])
 end
