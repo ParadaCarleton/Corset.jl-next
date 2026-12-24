@@ -30,7 +30,7 @@ Drops element type where values give concrete one in every inferred unit (`types
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
 `Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `breaking`
 for returned one: callers see narrowed element type. Container that result annotation converts to other type stays
-`manual`: fix would add copy. Unknown call or alias can write unseen, so it keeps fix `manual` too.
+`manual`: fix would add copy. Call to function with `!` name or closure can write unseen, so it keeps fix `manual` too.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
 Empty container, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """

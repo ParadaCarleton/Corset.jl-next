@@ -157,7 +157,12 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
 - Fact marks unit whose signature is narrower than method signature (`chosen`): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as `Promoting`: `f(1, 2.0)` would promote `Real[x, y]` once type goes.
 - Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
-- Escape: return, array-valued read (`out[:]`), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
+- Scan follows container through variable bound once, result of writer (`push!`) and result of call that moves elements (`sort!`, `filter!`).
+- Call keeps its arguments unwritten when its name says so (`bang-convention`): `tuple`, constructor, named function without `!`. Container escapes there: callee can store it.
+- Function argument takes that proof away when it is closure or has `!` name: `out |> f`, `foldl(push!, xs; init=out)`. Callee that gives it elements only (`map`, `sum`) keeps proof.
+- Result of such call can hold container (`(out, n)`, `Report(out)`). It must only reach `return`; else later write can reach container unseen.
+- Such call must reach same methods with narrowed container, and must return. Callee for `Vector{Real}` alone would throw after fix: `Overloaded`.
+- Escape: return, array-valued read (`out[:]`), call that keeps its arguments, or unknown use. Unknown use (other call, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
 - One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
 - Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
 - Rule keeps `package` stage; `fix_stage = inference`.
