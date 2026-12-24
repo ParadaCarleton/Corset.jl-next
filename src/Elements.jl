@@ -482,9 +482,9 @@ function can_write(@nospecialize(type::Type))::Bool
 end
 
 """
-Whether `call` keeps its arguments unwritten by its name (`bang-convention`): `tuple`, constructor, or named function
-without `!`. Function argument that `can_write` takes proof away, unless callee gives it elements only (`ELEMENTWISE`).
-Builtin (`setfield!`, splat) gives no proof.
+Whether call qualifies under naming convention for arguments without writes (`bang-convention`).
+Tuple, constructor, and named function without `!` qualify. Builtins such as `setfield!` and splat do not qualify.
+Potentially writing function arguments disqualify call unless positional `ELEMENTWISE` callee gives them only elements.
 """
 function keeps_arguments(
     call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
@@ -515,10 +515,9 @@ function holds_none(@nospecialize(type::Type))::Bool
 end
 
 """
-Statement where lowering temporary `slot` takes declared conversion of its own value:
-`slot = Core.typeassert(convert(T, slot), T)`, as result annotation lowers when value is no `T`.
-`slot` has two assignments: `bound` and one other. `nothing` when that other one is no such conversion, as for value
-of `flag ? a : b`.
+Statement where lowering temporary `slot` takes declared conversion of its own value.
+Result annotation can lower to `slot = Core.typeassert(convert(T, slot), T)`.
+`slot` has two assignments, including `bound`. Return `nothing` when other assignment is no such conversion.
 """
 function reconverted(
     code::Core.CodeInfo,
@@ -553,9 +552,8 @@ function reconverted(
 end
 
 """
-Uses of one container that scan follows (`writes!`). `held`: values and variables that hold container. `users`:
-statements that use them, `done` ones included. `kept`: reads of lowering temporary that holds container before its declared
-conversion. `own`: statements that build container. Other fields as in `writes!`.
+Uses of one container that scan follows (`writes!`). `held` records values and variables that hold container.
+`users` records statements that use them, including `done`. `kept` records temporary reads before declared conversion.
 """
 @kwdef mutable struct Trace{E<:AbstractVector{Any},P<:AbstractVector{CC.VarState}}
     const edges::E
@@ -650,8 +648,8 @@ function check_narrowed!(trace::Trace, call::Expr)::Nothing
 end
 
 """
-Result type of `call` at statement `position` once operands that `holds` accepts take type `narrowed`, as after fix. Mark
-construction overloaded when call then reaches other methods or cannot return: callee can take declared type only.
+Result type of `call` at `position` once operands accepted by `holds` take type `narrowed`.
+Mark construction overloaded when fix changes methods or prevents call from returning.
 """
 function result_after!(
     trace::Trace,
@@ -682,10 +680,10 @@ end
 const Handed = @NamedTuple{position::Int, after::Union{Nothing,Type}}
 
 """
-Whether value of statement `position` only reaches `return`: directly, inside tuple or struct that code builds, or as
-result annotation lowers (`typeassert(convert(T, x), T)` and lowering temporary). Read (`READERS`) that gives number or
-text is fine; other read can give container back (`(out, 1)[1]`). `after` is its type after fix. Annotation type that
-does not hold `after` counts as conversion. Value that statement assigns to variable does not qualify.
+Whether result of statement `position` reaches only recognized reads or returns.
+Follow tuples, structs and lowering of result annotations. Reads must return values that cannot hold container.
+`after` gives result type after fix. Record conversion when annotation excludes `after`.
+Assignment to a source variable disqualifies result.
 """
 function only_returned!(
     trace::Trace, position::Integer, @nospecialize(after::Union{Nothing,Type})
@@ -794,8 +792,8 @@ function read!(
 end
 
 """
-Container goes to `call` at statement `position` that keeps its arguments unwritten (`keeps_arguments`). Callee can
-store it, so it escapes. Result that can hold container must only reach `return` (`only_returned!`).
+Work for `call` at `position` accepted by `keeps_arguments`. Callee can store container, so it escapes.
+Check result uses through `only_returned!` unless result cannot hold container.
 """
 function handed!(trace::Trace, call::Expr, position::Integer)::Nothing
     trace.escapes = true
