@@ -15,6 +15,7 @@ const FILES = [
     "own_code.jl",
     "specialize.jl",
     "elements.jl",
+    "fills.jl",
     "effects.jl",
     "summary_cache.jl",
     "names.jl",

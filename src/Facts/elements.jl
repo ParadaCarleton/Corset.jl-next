@@ -32,12 +32,16 @@ end
 
 """
 Values that container holds when built. `Empty`: none (`T[]`, `Vector{T}()`, `Vector{T}(undef, n)`).
+`Filled`: none when built, and each write of unit stores value of one concrete type. Container of that type has `type`.
 `Untyped`: inference gives `type` for construction without element type.
 `Promoting`: literal values differ in type, so literal without element type converts them to common type.
 `Overloaded`: package method can take construction without element type, or handle use of container before or after fix.
 """
 @data Contents begin
     Empty()
+    struct Filled
+        type::Type
+    end
     struct Untyped
         type::Type
     end
@@ -46,11 +50,20 @@ Values that container holds when built. `Empty`: none (`T[]`, `Vector{T}()`, `Ve
 end
 
 """
+Result annotation `f(x)::T` that container passes through: `type` is `T` (`Any` when inference does not know it).
+`returned` holds types of all values that unit returns through it, before conversion to `T`.
+"""
+struct ResultAnnotation
+    type::Type
+    returned::Vector{Type}
+end
+
+"""
 Construction in package unit of container whose element type is not `settled` (`inference` stage fact).
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
-`written` holds types that writes of unit store; `Any` stands for use that can write unseen (unknown call, alias).
-`converted` holds target types of `convert` calls on it. `escapes` marks use that sees container beyond known reads
+`written` holds types that writes of unit store; `Any` stands for use that can write unseen (unknown call, closure).
+`converted` holds target types of `convert` calls on it, `result` annotation apart. `escapes` marks use that sees container beyond known reads
 and writes: return, array-valued read, or unknown use.
 `chosen`: unit signature is narrower than method signature. Other callers can give other values and writes.
 Units of one method can disagree, so each unit keeps own fact.
@@ -61,6 +74,7 @@ Units of one method can disagree, so each unit keeps own fact.
     contents::Contents.Type
     written <: AbstractVector{<:Type}
     converted <: AbstractVector{<:Type}
+    result::Union{Nothing,ResultAnnotation}
     escapes::Bool
     chosen::Bool
 end
