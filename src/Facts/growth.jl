@@ -103,7 +103,7 @@ const FIELD_WRITERS = Set{Symbol}([
 ])
 
 """Record property assignments in `target`. Descend into tuple destructuring."""
-function written_targets!(found::AbstractSet{FieldName}, target::SyntaxNode)::Nothing
+function written_targets!(found::AbstractSet{<:FieldName}, target::SyntaxNode)::Nothing
     kind = kind_name(target)
     if kind == "tuple"
         for part in children_of(target)
@@ -281,7 +281,8 @@ function opening_edits!(
         isnothing(value) && return nothing
         selected = something(value)
         # An already-parametric family still names the family after growth. Keep its exact type-object method.
-        (selected isa DataType && selected.name in grown) || return nothing
+        selected isa DataType || return nothing
+        selected.name in grown || return nothing
         selected.name in names || push!(names, selected.name)
         start = span(file, parts[2]).first_byte
         push!(edits, Edit(Span(file.path, start, start - 1, Precision.exact), "<:"))

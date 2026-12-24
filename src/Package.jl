@@ -33,7 +33,6 @@ using ..Facts:
     BlindSpot
 using ..Config: ConfigError, parse_toml
 using ..Discovery: Discovery, Sources
-using Random: AbstractRNG
 
 """Rule name load failures report under."""
 const LOAD_ERROR = Symbol("load-error")

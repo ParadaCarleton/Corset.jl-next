@@ -21,8 +21,7 @@ using ..Facts:
     Span,
     Edit,
     Fix,
-    Label,
-    Tier
+    Label
 using ..Rules: REGISTRY, entry
 using ..Rules.UnusedImport: UnusedImport
 using ..Rules.MisplacedImport: MisplacedImport
@@ -225,8 +224,11 @@ function import_follow_up(
         index = findfirst(
             index -> any(edit -> drops_use(edit, name, use), edits(index)), applicable
         )
-        isnothing(index) ? push!(kept, (name=name, span=use)) :
-        push!(get!(Vector{Int}, dropped, name), applicable[index])
+        if isnothing(index)
+            push!(kept, (name=name, span=use))
+        else
+            push!(get!(Vector{Int}, dropped, name), applicable[index])
+        end
     end
     isempty(dropped) && return nothing
     whole = imported.statement

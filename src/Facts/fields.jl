@@ -203,12 +203,9 @@ end
 writes it. `Tuple`, `Type` and `Val` stay.
 """
 function opened_parameters(@nospecialize(type::Any))::Any
-    (
-        type isa DataType &&
-        !(type <: Tuple) &&
-        type.name !== Type.body.name &&
-        type.name !== Val.body.name
-    ) || return type
+    type isa DataType || return type
+    (type <: Tuple || type.name === Type.body.name || type.name === Val.body.name) &&
+        return type
     any(abstract_parameter, type.parameters) || return type
     variables = TypeVar[]
     parameters = map(type.parameters) do parameter

@@ -1,3 +1,5 @@
+using Random: AbstractRNG
+
 """Argument a value of lowered code comes from: position, or field name of closure object."""
 const Origin = Union{Int,Symbol}
 
@@ -96,7 +98,7 @@ Declared type of argument `origin` of `method`: tuple for vararg argument. Closu
 gives (`captured`); `nothing` without one.
 """
 function declared_type(
-    method::Method, origin::Origin, captured::AbstractDict{Symbol,Type}
+    method::Method, origin::Origin, captured::AbstractDict{Symbol,<:Type}
 )::Union{Nothing,Type}
     origin isa Int || return get(captured, origin, nothing)
     parameters = Facts.tuple_parameters(method.sig)
@@ -116,7 +118,7 @@ function operand_type(
     method::Method,
     @nospecialize(operand::Any),
     held::AbstractVector{<:Origin},
-    captured::AbstractDict{Symbol,Type},
+    captured::AbstractDict{Symbol,<:Type},
 )::Type
     declared = length(held) == 1 ? declared_type(method, only(held), captured) : nothing
     isnothing(declared) || return declared
@@ -218,7 +220,8 @@ function capture_sites(
     for (index, (_, code, _)) in pairs(bodies), statement in code
         built =
             statement isa Expr && statement.head === :(=) ? statement.args[2] : statement
-        (built isa Expr && built.head === :new) || continue
+        built isa Expr || continue
+        built.head === :new || continue
         name = closure_name(built_type(code, built.args[1]), closures)
         isnothing(name) || push!(get!(Vector{CaptureSite}, sites, name), (; index, built))
     end
@@ -358,7 +361,7 @@ Operand positions that call of `!` function writes, by `types`: callable, stream
 (`rand!(rng, d, xs)`). Run ends at first array, dict or set; other operand can be functor (`map!(f, dest, xs)`).
 Effects engine has its own rules (`Effects.written_position`).
 """
-function written_operands(types::AbstractVector{Type})::Vector{Int}
+function written_operands(types::AbstractVector{<:Type})::Vector{Int}
     found = Int[]
     for (position, type) in pairs(types)
         (type <: Union{Base.Callable,IO,AbstractRNG} || isbitstype(type)) && continue
@@ -377,7 +380,7 @@ function use_steps!(
     code::AbstractVector{Any},
     method::Method,
     locals::Locals,
-    captured::AbstractDict{Symbol,Type},
+    captured::AbstractDict{Symbol,<:Type},
     targets::Targets,
     closures::AbstractDict{Core.TypeName,<:AbstractVector{Method}},
     modules::AbstractSet{Module},
