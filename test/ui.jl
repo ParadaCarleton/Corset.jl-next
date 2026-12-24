@@ -381,23 +381,65 @@ end
     @test AbstractElement.typed_by_values(table)
 end
 
-@testset "abstract-element preserves result annotation conversions" begin
+@testset "abstract-element opens element types of result annotation" begin
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
     span = Span("element-fix.jl", 1, 1, Precision.exact)
-    for (annotation, compatible) in ((Vector{Real}, false), (AbstractVector{<:Real}, true))
+    function opened(text, declared, given; returned=declared)
+        file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
+        annotation = Corset.Facts.result_annotation(
+            only(Corset.Facts.children_of(file.tree))
+        )
         fact = ElementValues(
             span,
-            Vector{Real},
-            Contents.Untyped(Vector{Int}),
+            declared,
+            Contents.Untyped(given),
             Type[],
             Type[],
-            ResultAnnotation(annotation, Type[Vector{Real}]),
+            ResultAnnotation(declared, Type[returned]),
             false,
             false,
         )
-        @test rule.typed_by_values(fact) == compatible
+        edits = rule.annotation_edits(rule.Scope(Base, Set([:T]), annotation), file, [fact])
+        return isnothing(edits) ? nothing : [edit.replacement for edit in edits]
     end
+    lists = Vector{Real}
+    for (text, declared, given, result) in (
+        ("Vector{Real}", lists, Vector{Int}, "Vector{<:Real}"),
+        ("Array{Real, 1}", lists, Vector{Int}, "Array{<:Real, 1}"),
+        ("Dict{Int, Real}", Dict{Int,Real}, Dict{Int,Int}, "Dict{Int, <:Real}"),
+        (
+            "Union{Nothing, Vector{Real}}",
+            lists,
+            Vector{Int},
+            "Union{Nothing, Vector{<:Real}}",
+        ),
+        (
+            "Dict{<:Integer, Real}",
+            Dict{<:Integer,Real},
+            Dict{Int,Int},
+            "Dict{<:Integer, <:Real}",
+        ),
+        (
+            "Vector{Tuple{Int, Real}}",
+            Vector{Tuple{Int,Real}},
+            Vector{Tuple{Int,Int}},
+            "Vector{<:Tuple{Int, Real}}",
+        ),
+        (
+            "Vector{Vector{Real}}",
+            Vector{Vector{Real}},
+            Vector{Vector{Int}},
+            "Vector{<:Vector{<:Real}}",
+        ),
+    )
+        @test opened(text, declared, given) == [result]
+    end
+    @test opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}) == []
+    # Local type parameter, unknown name, and other value that needs conversion keep annotation.
+    @test isnothing(opened("Vector{T}", lists, Vector{Int}))
+    @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}))
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
@@ -407,7 +449,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}())
+    scope = rule.Scope(Base, Set{Symbol}(), nothing)
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -453,7 +495,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
