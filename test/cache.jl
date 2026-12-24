@@ -68,6 +68,9 @@ end))
                 "file link",
             ]
             @test Cache.tree_files(root, joinpath(root, "cache")) == joinpath.(root, listed)
+            @test Cache.tree_files(SubString(root), SubString(joinpath(root, "cache"))) ==
+                joinpath.(root, listed)
+            @test Cache.tool_output(SubString(root), SubString("b.jl.17.mem"))
             @test !Cache.tool_output(root, "b.jl.17.mem\n")
             @test !Cache.tool_output(root, "b.jl.١٧.mem")
             # Cache named through link to root (macOS `/var` is `/private/var`) stays out of real tree too.

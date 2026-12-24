@@ -55,7 +55,7 @@ file name: process writes it at exit, so it can change key between store write a
 const TOOL_OUTPUT = r"\A(.+\.jl)\.[0-9]+\.(?:cov|mem)\z"s
 
 """Whether `name` matches `TOOL_OUTPUT` and has a source file beside it in `directory`."""
-function tool_output(directory::String, name::String)::Bool
+function tool_output(directory::AbstractString, name::AbstractString)::Bool
     found = match(TOOL_OUTPUT, name)
     return !isnothing(found) && isfile(joinpath(directory, something(found.captures[1])))
 end
@@ -64,7 +64,7 @@ end
 Files under `root`, sorted. Names that start with dot stay out, with everything below them; so do directory `cache`,
 whose entries would change key they are stored under, and `tool_output` files.
 """
-function tree_files(root::String, cache::String)::Vector{String}
+function tree_files(root::AbstractString, cache::AbstractString)::Vector{String}
     files = String[]
     # Link can name cache (macOS `/var` is `/private/var`), so directory matches it by file identity, never by path.
     # Each match stats cache again: other check can create it during walk. Empty `cache` names none.
