@@ -114,7 +114,8 @@ one statement map to nodes that spell that type there, in evaluation order. Stat
 line of next statement. Counts must agree: `finally` body lowers twice, and macro can drop or copy code.
 """
 function construction_nodes(
-    site::MethodSite, built::AbstractVector{Elements.Built}, spans::AbstractVector{Span}
+    site::MethodSite, built::AbstractVector{Elements.Built}, spans::AbstractVector{Span},
+    locals::AbstractSet{String},
 )::Dict{Int,SyntaxNode}
     Base.require_one_based_indexing(spans)
     found = Dict{Int,SyntaxNode}()
@@ -141,14 +142,6 @@ function construction_nodes(
         start = get(statements, searchsortedlast(statements, span.first_byte), 0)
         haskey(groups, start) || continue
         push!(get!(Vector{SyntaxNode}, by_start, start), node)
-    end
-    locals = Set{String}()
-    for binding in file.bindings
-        binding.kind == Facts.BindingKind.field && continue
-        site.span.first_byte <= Facts.span(file, binding.name).first_byte <= site.span.last_byte ||
-            continue
-        name = identifier_name(binding.name)
-        isnothing(name) || push!(locals, name)
     end
     for (start, types) in groups, (declared, same) in types
         nearby = get(by_start, start, nothing)
@@ -183,7 +176,11 @@ function element_values!(
         edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
     )
     isempty(built) && return ElementValues[]
-    nodes = construction_nodes(typed.site, built, typed.spans)
+    any(construction -> typed.spans[construction.index].precision == Precision.line, built) ||
+        return placed_elements(built, typed.site, typed.spans, chosen)
+    locals = Set(String(name) for name in typed.code.slotnames)
+    union!(locals, (String(variable.name) for variable in Widening.type_variables(typed.site.method.sig)))
+    nodes = construction_nodes(typed.site, built, typed.spans, locals)
     isempty(nodes) && return placed_elements(built, typed.site, typed.spans, chosen)
     spans = Span[
         haskey(nodes, index) ? Facts.span(typed.site.file, nodes[index]) : span for

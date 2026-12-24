@@ -371,12 +371,17 @@ module PlacementCases
 end
 
 """Place synthetic units in parsed fixture to isolate fallback from TypedSyntax.jl."""
-function placed_fixture(source::String, constructions::AbstractVector{Corset.Elements.Built}, lines::AbstractVector{<:Integer})::Dict{Int,Corset.Facts.SyntaxNode}
+function placed_fixture(
+    source::String,
+    constructions::AbstractVector{Corset.Elements.Built},
+    lines::AbstractVector{<:Integer};
+    locals::AbstractSet{String}=Set{String}(),
+)::Dict{Int,Corset.Facts.SyntaxNode}
     file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
     definition = only(Corset.Facts.forms(file, "function"))
     site = MethodSite(only(methods(PlacementCases.anchor)), file, definition, Corset.Facts.span(file, definition))
     spans = [Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line) for line in lines]
-    return Corset.Inference.construction_nodes(site, constructions, spans)
+    return Corset.Inference.construction_nodes(site, constructions, spans, locals)
 end
 
 """Empty construction fixture at statement `position`."""
@@ -398,7 +403,7 @@ end
         (Real[x], Different[x])
     end
     """
-    @test isempty(placed_fixture(source, [empty_construction(1)], [4]))
+    @test isempty(placed_fixture(source, [empty_construction(1)], [4]; locals=Set(["Real", "Different"])))
 end
 
 @testset "construction placement groups independent statements by line" begin
