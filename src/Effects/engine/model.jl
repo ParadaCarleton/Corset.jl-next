@@ -56,19 +56,22 @@ const BLIND = Sources(1) << (8 * sizeof(Sources) - 1)
 Doubt of chain or effect (`engine.md`, Provenance): level (`level_of`), and for `code` level its sources as bits
 (`sources_of`). `INHERENT`: doubt in code itself. `OPAQUE`: type Corset chose. Bit `p` (`parameter_source`): open type
 of parameter `p`; caller decides. Packed in 4 bytes, since targets and effects copy it in every round: `none` is 0,
-`blind` is `BLIND` alone, `code` doubt is its sources.
+`blind` is `BLIND` alone, `code` doubt is its sources. Constructor stores bits as `Sources`, so equal doubts have one type.
 """
-struct Doubt
-    bits::Sources
-    function Doubt(level::Level.T, sources::AbstractSources)::Doubt
+struct Doubt{B<:AbstractSources}
+    bits::B
+    function Doubt(level::Level.T, sources::AbstractSources)::Doubt{Sources}
         (level == Level.code) == (sources != 0) || throw(
             ArgumentError("doubt has sources exactly at `code` level: $level, $sources")
         )
         sources & BLIND == 0 ||
             throw(ArgumentError("doubt sources use bits below `BLIND`: $sources"))
-        return new(level == Level.blind ? BLIND : sources)
+        return new{Sources}(level == Level.blind ? BLIND : sources)
     end
 end
+
+"""Doubt as tables store it."""
+const PackedDoubt = Doubt{Sources}
 
 """Level of `doubt`."""
 level_of(doubt::Doubt)::Level.T =
@@ -132,10 +135,10 @@ end
 Origins value may point to, each with doubt of chain to it: none when exact, `code` through open call result, `blind`
 through collapsed path or merged call result. Two chains to one origin keep less doubt (`least`).
 """
-const Targets = Dict{Origin.Type,Doubt}
+const Targets = Dict{Origin.Type,PackedDoubt}
 
 """Wide form of `Targets` for argument annotations."""
-const AbstractTargets = AbstractDict{Origin.Type,Doubt}
+const AbstractTargets = AbstractDict{Origin.Type,<:Doubt}
 
 """
 Effect on one place: doubt, IR statement where it starts in instance that summary describes, and blind spot cause when
@@ -192,10 +195,10 @@ function (Base.isequal(first::T, second::T)::Bool) where {T<:Union{Origin.Type,N
 end
 
 """Nodes value may point to, each with doubt as in `Targets`."""
-const Nodes = Dict{Node.Type,Doubt}
+const Nodes = Dict{Node.Type,PackedDoubt}
 
 """Wide form of `Nodes` for argument annotations."""
-const AbstractNodes = AbstractDict{Node.Type,Doubt}
+const AbstractNodes = AbstractDict{Node.Type,<:Doubt}
 
 """Effects by place, whether they cover places below, and kind."""
 const Accesses = Dict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
@@ -217,31 +220,34 @@ Hold count of resource (`engine.md`, Release balance): acquires less releases at
 different counts; `blind` level is release pattern Corset cannot count, with `reason`. `cause`: statement that took hold
 first. Count is 0 above `none` level, so equal counts compare equal.
 """
-struct HoldCount
-    count::Int
+struct HoldCount{C<:Integer,S<:Integer,R<:AbstractString}
+    count::C
     level::Level.T
-    cause::Int
-    reason::String
+    cause::S
+    reason::R
     function HoldCount(
-        count::Integer, level::Level.T, cause::Integer, reason::String
-    )::HoldCount
+        count::C, level::Level.T, cause::S, reason::R
+    )::HoldCount{C,S,R} where {C<:Integer,S<:Integer,R<:AbstractString}
         (level == Level.blind) == !isempty(reason) || throw(
             ArgumentError(
                 "hold count has reason exactly at `blind` level: $level, $reason"
             ),
         )
-        return new(level == Level.none ? count : 0, level, cause, reason)
+        return new{C,S,R}(level == Level.none ? count : zero(count), level, cause, reason)
     end
 end
+
+"""Hold count as tables store it."""
+const StoredHold = HoldCount{Int,Int,String}
 
 """
 Hold counts by exported node and resource; absent key holds exact 0. Merged fresh node can hold file and its own lock,
 so resource is part of key.
 """
-const HoldCounts = Dict{Tuple{Node.Type,Resource.T},HoldCount}
+const HoldCounts = Dict{Tuple{Node.Type,Resource.T},StoredHold}
 
 """Hold that throw skips release of (`engine.md`, Release balance, F98): hold count at throw, and throw statement."""
-const Unguarded = @NamedTuple{hold::HoldCount, throws::Int}
+const Unguarded = @NamedTuple{hold::StoredHold, throws::Int}
 
 """
 Instance with constant arguments its callee uses as field name or branch condition, by position (`engine.md`, Calls):
@@ -281,8 +287,8 @@ Release balance of instance: hold counts at normal exit (`held`) and throw exit 
 (`unguarded`, local resources too).
 """
 @auto_hash_equals struct Balance{
-    H<:AbstractDict{Tuple{Node.Type,Resource.T},HoldCount},
-    T<:AbstractDict{Tuple{Node.Type,Resource.T},HoldCount},
+    H<:AbstractDict{Tuple{Node.Type,Resource.T},<:HoldCount},
+    T<:AbstractDict{Tuple{Node.Type,Resource.T},<:HoldCount},
     U<:AbstractDict{
         Tuple{Node.Type,Resource.T},
         <:NamedTuple{(:hold, :throws),<:Tuple{HoldCount,Integer}},
@@ -308,20 +314,20 @@ Places need parameters and globals only. `balance`: release balance; `rng`: defa
 @concrete struct Summary
     writes <: AbstractDict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
     reads <: AbstractDict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
-    edges <: AbstractDict{Tuple{Node.Type,Step.Type},<:AbstractDict{Node.Type,Doubt}}
-    backing <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,Doubt}}
-    spread <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,Doubt}}
-    bound <: AbstractDict{GlobalRef,<:AbstractDict{Node.Type,Doubt}}
+    edges <: AbstractDict{Tuple{Node.Type,Step.Type},<:AbstractDict{Node.Type,<:Doubt}}
+    backing <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,<:Doubt}}
+    spread <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,<:Doubt}}
+    bound <: AbstractDict{GlobalRef,<:AbstractDict{Node.Type,<:Doubt}}
     callbacks <: AbstractSet{
         <:NamedTuple{
             (:variant, :parameters),
             <:Tuple{
                 Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},
-                AbstractVector{<:AbstractDict{Node.Type,Doubt}},
+                AbstractVector{<:AbstractDict{Node.Type,<:Doubt}},
             },
         },
     }
-    result <: AbstractDict{Node.Type,Doubt}
+    result <: AbstractDict{Node.Type,<:Doubt}
     fresh <: Integer
     closed_world::Bool
     cut::Bool

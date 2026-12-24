@@ -24,7 +24,7 @@ const TRACE_MEMBERSHIP_LIMIT = 10_000
 
 """Cached trace, its dependencies, and its work; `generation` holds cache generation that last charged that work."""
 @concrete struct Follow
-    targets <: AbstractDict{Origin.Type,Doubt}
+    targets <: AbstractDict{Origin.Type,<:Doubt}
     dependencies <: AbstractVector{<:Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}}
     work <: Integer
     generation <: Ref{<:Integer}
@@ -68,16 +68,16 @@ variants each call statement resolves in settled round (`resolve!`).
     outcomes <: AbstractVector{<:Union{Nothing,Outcome.Type}}
     message <: AbstractVector{Bool}
     primitives <: AbstractVector{<:Union{Nothing,Primitive}}
-    values <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    values <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
     derived <: AbstractVector{<:Integer}
     statics <: AbstractVector{<:Integer}
-    arguments <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
     heap <:
-    AbstractDict{Origin.Type,<:AbstractDict{Step.Type,<:AbstractDict{Origin.Type,Doubt}}}
-    backing <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,Doubt}}
-    spread <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,Doubt}}
-    bound <: AbstractDict{GlobalRef,<:AbstractDict{Origin.Type,Doubt}}
-    result <: AbstractDict{Origin.Type,Doubt}
+    AbstractDict{Origin.Type,<:AbstractDict{Step.Type,<:AbstractDict{Origin.Type,<:Doubt}}}
+    backing <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    spread <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    bound <: AbstractDict{GlobalRef,<:AbstractDict{Origin.Type,<:Doubt}}
+    result <: AbstractDict{Origin.Type,<:Doubt}
     writes <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
     reads <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
     callbacks <: AbstractDict{
@@ -87,7 +87,7 @@ variants each call statement resolves in settled round (`resolve!`).
                 (:variant, :arguments),
                 <:Tuple{
                     Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},
-                    AbstractVector{<:AbstractDict{Origin.Type,Doubt}},
+                    AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}},
                 },
             },
         },

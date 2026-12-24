@@ -2440,7 +2440,7 @@ four_way(x::Symbol) = x
     @test parameter_source(LAST_PARAMETER) & (INHERENT | OPAQUE) == 0 &&
         parameter_source(LAST_PARAMETER) << 1 == OPAQUE
     # Targets and effects copy doubt in every round.
-    @test sizeof(Doubt) == 4
+    @test sizeof(Corset.Effects.Summaries.PackedDoubt) == 4
     @test (level_of(NO_DOUBT), level_of(sourced(2)), level_of(BLIND_DOUBT)) ==
         (Level.none, Level.code, Level.blind)
     @test sources_of(BLIND_DOUBT) == 0 &&

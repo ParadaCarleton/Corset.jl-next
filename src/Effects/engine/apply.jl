@@ -5,12 +5,12 @@ of every callee fresh node (empty: callee makes none), callee places mapped so f
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
 @concrete struct CallSite
-    arguments <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
     derived <: AbstractVector{<:Integer}
     index <: Integer
-    fresh <: AbstractDict{Origin.Type,Doubt}
-    places <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,Doubt}}
-    below <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,Doubt}}
+    fresh <: AbstractDict{Origin.Type,<:Doubt}
+    places <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    below <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,<:Doubt}}
     sources <: AbstractDict{<:Integer,<:Integer}
 end
 

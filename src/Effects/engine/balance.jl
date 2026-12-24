@@ -1,8 +1,8 @@
 """Hold counts by origin and resource during release balance; absent key holds exact 0."""
-const Counts = Dict{Tuple{Origin.Type,Resource.T},HoldCount}
+const Counts = Dict{Tuple{Origin.Type,Resource.T},StoredHold}
 
 """Wide form of `Counts` for argument annotations."""
-const AbstractCounts = AbstractDict{Tuple{Origin.Type,Resource.T},HoldCount}
+const AbstractCounts = AbstractDict{Tuple{Origin.Type,Resource.T},<:HoldCount}
 
 """Blind spot cause of hold Corset cannot count: resource operand with other targets, or `trylock`."""
 const RELEASE_PATTERN = "release pattern"
@@ -75,8 +75,8 @@ end
 
 """Join of hold states `first` and `second`, absent key 0."""
 function join_counts(
-    first::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
-    second::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
+    first::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount},
+    second::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount},
 )::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
@@ -98,7 +98,7 @@ end
 
 """Join of `state` into `found`; `Unreached` found takes `state`."""
 function join_into(
-    found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount}
+    found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount}
 )::ExitState.Type
     return @match found begin
         ExitState.Reached(counts) => ExitState.Reached(join_counts(counts, state))

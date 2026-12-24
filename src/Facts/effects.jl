@@ -21,24 +21,27 @@ end
 @derive Root[Show]
 
 """Read-only access steps and their precomputed hash."""
-struct PlaceSteps <: AbstractVector{Step.Type}
-    steps::Vector{Step.Type}
-    fingerprint::UInt
+struct PlaceSteps{S<:AbstractVector{Step.Type},F<:Unsigned} <: AbstractVector{Step.Type}
+    steps::S
+    fingerprint::F
     """Copy `steps` and cache their hash."""
     function PlaceSteps(steps::AbstractVector{Step.Type})::PlaceSteps
         copied = Vector{Step.Type}(steps)
-        return new(copied, steps_hash(copied, UInt(0)))
+        return new{Vector{Step.Type},UInt}(copied, steps_hash(copied, UInt(0)))
     end
     """Path of `steps` then `step`: one allocation; hash extends hash of `steps`."""
     function PlaceSteps(steps::PlaceSteps, step::Step.Type)::PlaceSteps
-        return new(
+        return new{Vector{Step.Type},UInt}(
             [getfield(steps, :steps); step], hash(step, getfield(steps, :fingerprint))
         )
     end
 end
 
+"""Path as `Place` stores it: constructors build this type alone."""
+const StoredSteps = PlaceSteps{Vector{Step.Type},UInt}
+
 """Copy `steps` into a read-only path."""
-Base.convert(::Type{PlaceSteps}, steps::AbstractVector{Step.Type})::PlaceSteps =
+Base.convert(::Type{StoredSteps}, steps::AbstractVector{Step.Type})::StoredSteps =
     PlaceSteps(steps)
 """Fields are private: steps behind cached hash must not change. Code inside `Facts` reads them with `getfield`."""
 Base.getproperty(::PlaceSteps, name::Symbol)::Union{} =
@@ -48,13 +51,13 @@ Base.size(steps::PlaceSteps)::Tuple{Int} = (length(getfield(steps, :steps)),)
 """Step at `index` in `steps`."""
 Base.getindex(steps::PlaceSteps, index::Int)::Step.Type = getfield(steps, :steps)[index]
 """Index `PlaceSteps` by position."""
-Base.IndexStyle(::Type{PlaceSteps})::IndexLinear = IndexLinear()
+Base.IndexStyle(::Type{<:PlaceSteps})::IndexLinear = IndexLinear()
 """Show `steps` as a vector."""
 Base.show(io::IO, steps::PlaceSteps)::Nothing = show(io, getfield(steps, :steps))
 
 """Object reached from root: exact `At` path, or `Deep`: some object below root past exact path."""
 @data Place begin
-    At(Root.Type, PlaceSteps)
+    At(Root.Type, StoredSteps)
     Deep(Root.Type)
 end
 @derive Place[Show]
