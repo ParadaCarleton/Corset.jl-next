@@ -520,7 +520,8 @@ function binding_clauses(
     groups, open = Vector{Step.Type}[], Set{String}()
     for binding in bindings
         names = bound_by(binding)
-        alone = !isdisjoint(names, tested)
+        # Destructuring can run iteration or property access before next assignment evaluates.
+        alone = kind_name(binding.target) == "tuple" || !isdisjoint(names, tested)
         if alone ||
             isempty(open) ||
             !isdisjoint(union(names, names_in(read_nodes(binding))), open)

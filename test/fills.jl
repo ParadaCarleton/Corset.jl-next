@@ -13,6 +13,7 @@ const FITTING = [
     "for x in xs\n    if iseven(x)\n        x > 2 && push!(out, x)\n    end\nend" => "x for x in xs if iseven(x) && x > 2",
     "for x in xs\n    for y in 1:x, z in 1:y\n        y > 1 && push!(out, (x, y, z))\n    end\nend" => "(x, y, z) for x in xs for y in 1:x for z in 1:y if y > 1",
     "for x in xs\n    a, b = x, 2x\n    b > 2 || continue\n    push!(out, a => b)\nend" => "a => b for x in xs for (a, b) in ((x, 2x),) if b > 2",
+    "for x in xs\n    a, b = x, 2x\n    c = x + 1\n    x > 1 || continue\n    push!(out, (a, b, c))\nend" => "(a, b, c) for x in xs for (a, b) in ((x, 2x),) for c in (x + 1,) if x > 1",
     # Name no guard reads shares clause with other one; name guard tests keeps its own.
     "for x in xs\n    a = x + 1\n    b = x + 2\n    x > 1 || continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for (a, b) in ((x + 1, x + 2),) if x > 1",
     "for x in xs\n    a = half(x)\n    b = x + 2\n    isnothing(a) && continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for a in (half(x),) for b in (x + 2,) if !isnothing(a)",
