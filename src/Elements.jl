@@ -150,11 +150,11 @@ function constructions!(
         isnothing(call) && continue
         isnothing(uses) &&
             constant(call.args[1], code, parameters) === Base._array_for &&
-            (uses = use_index(code))
+            (uses = use_index(code, chosen))
         own = isnothing(uses) ? Int[] : fills(code, parameters, index, uses)
         construction = contents!(edges, call, code, parameters, index, chosen, own)
         isnothing(construction) && continue
-        isnothing(uses) && (uses = use_index(code))
+        isnothing(uses) && (uses = use_index(code, chosen))
         narrowed =
             isa_variant(construction.contents, Contents.Untyped) ?
             construction.contents.type : nothing
@@ -352,15 +352,34 @@ end
 """Assignment count and first and last assignment positions of a slot."""
 const SlotAssignments = @NamedTuple{count::Int, first::Int, last::Int}
 
-"""Statements reading each SSA value or slot, and assignments of each slot."""
+"""
+Statements reading each SSA value or slot, and assignments of each slot. `skipped` holds variables that statements out of
+reach name, in unit with chosen argument types: other callers can reach them.
+"""
 struct UseIndex
     value_users::Vector{Vector{Int}}
     slot_users::Vector{Vector{Int}}
     assignments::Vector{SlotAssignments}
+    skipped::BitSet
 end
 
-"""Index reads and assignments in unoptimized `code` once per unit."""
-function use_index(code::Core.CodeInfo)::UseIndex
+"""
+Variables that unreached statements of `code` name. Inference wraps such statements in `Core.Const`. Temporaries stay out:
+conversion of result annotation is out of reach for value that has its type.
+"""
+function skipped_variables(code::Core.CodeInfo)::BitSet
+    values, slots, lengths = Int[], Int[], BitSet()
+    for statement in code.code
+        statement isa Core.Const || continue
+        skipped = statement.val
+        Meta.isexpr(skipped, :(=)) && reads!(values, slots, skipped.args[1], lengths)
+        reads!(values, slots, skipped, lengths)
+    end
+    return BitSet(slot for slot in slots if !temporary(code, Core.SlotNumber(slot)))
+end
+
+"""Index reads and assignments in unoptimized `code` once per unit. `chosen`: other callers can give other argument types."""
+function use_index(code::Core.CodeInfo, chosen::Bool)::UseIndex
     value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
     assignments = fill((count=0, first=0, last=0), length(code.slotnames))
     values, slots, lengths = Int[], Int[], BitSet()
@@ -392,7 +411,8 @@ function use_index(code::Core.CodeInfo)::UseIndex
             push!(slot_users[id], position)
         end
     end
-    return UseIndex(value_users, slot_users, assignments)
+    skipped = chosen ? skipped_variables(code) : BitSet()
+    return UseIndex(value_users, slot_users, assignments, skipped)
 end
 
 """
@@ -724,9 +744,11 @@ end
 
 """
 Follow `slot` that statement `position` binds to container: variable with one assignment, or lowering temporary up to its declared
-conversion (`reconverted`). Other slot can hold other value: container is lost.
+conversion (`reconverted`). Other slot can hold other value, and variable that chosen argument types skip (`skipped_variables`) can
+have other uses: container is lost.
 """
 function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
+    slot.id in trace.uses.skipped && return lose!(trace)
     assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
     if assignments.count == 1
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())

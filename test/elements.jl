@@ -178,6 +178,23 @@ listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
 annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
 annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
+# Unit for `Int` never reaches branch that floats take.
+function reassigned_by_type(x)::Vector{Real}
+    out = Real[x]
+    x isa AbstractFloat && (out = [1])
+    return out
+end
+function written_by_type(x)
+    out = Real[x]
+    x isa AbstractFloat && push!(out, 1)
+    return length(out)
+end
+function filled_by_type(x)
+    out = Real[]
+    push!(out, x)
+    x isa AbstractFloat && push!(out, 1)
+    return length(out)
+end
 annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
 annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
     out=Real[];
@@ -416,7 +433,7 @@ end
     @test topped.written == [holder{Float64}, holder{UInt8}]
     @test !topped.escapes
     code = first(only(code_typed(ElementCases.topped, Tuple{Vector{Int}}; optimize=false)))
-    uses = Corset.Elements.use_index(code)
+    uses = Corset.Elements.use_index(code, false)
     built_at = only(built(ElementCases.topped, Tuple{Vector{Int}})).index
     own = Corset.Elements.fills(code, Core.Compiler.VarState[], built_at, uses)
     @test length(own) == 1
@@ -483,7 +500,7 @@ end
 @testset "use index tracks local reads and assignments separately" begin
     code = first(only(code_typed(ElementCases.counted, Tuple{Vector{Int}}; optimize=false)))
     slot = something(findfirst(isequal(:out), code.slotnames))
-    uses = Corset.Elements.use_index(code)
+    uses = Corset.Elements.use_index(code, false)
     assignments = uses.assignments[slot]
     @test assignments.count == 1
     @test assignments.first == assignments.last
@@ -496,6 +513,20 @@ end
             code.code[position].args[1] === Core.SlotNumber(slot)
         ),
         uses.slot_users[slot],
+    )
+end
+
+@testset "branch that chosen argument types skip is unknown use" begin
+    for f in (ElementCases.reassigned_by_type, ElementCases.written_by_type)
+        @test isempty(only(built(f, Tuple{Int})).written)
+        @test only(built(f, Tuple{Int}; chosen=true)).written == [Any]
+    end
+    @test isa_variant(
+        only(built(ElementCases.filled_by_type, Tuple{Int})).contents, Contents.Filled
+    )
+    @test isa_variant(
+        only(built(ElementCases.filled_by_type, Tuple{Int}; chosen=true)).contents,
+        Contents.Empty,
     )
 end
 
