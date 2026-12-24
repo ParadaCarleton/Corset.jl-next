@@ -385,7 +385,7 @@ end
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
     span = Span("element-fix.jl", 1, 1, Precision.exact)
-    function opened(text, declared, given; returned=declared)
+    function opened(text, declared, given; returned=declared, chosen=false)
         file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
         annotation = Corset.Facts.result_annotation(
             only(Corset.Facts.children_of(file.tree))
@@ -398,7 +398,7 @@ end
             Type[],
             ResultAnnotation(declared, Type[returned]),
             false,
-            false,
+            chosen,
         )
         edits = rule.annotation_edits(rule.Scope(Base, Set([:T]), annotation), file, [fact])
         return isnothing(edits) ? nothing : [edit.replacement for edit in edits]
@@ -437,6 +437,8 @@ end
         @test opened(text, declared, given) == [result]
     end
     @test opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}) == []
+    @test isempty(opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}; chosen=true))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; chosen=true))
     # Local type parameter, unknown name, and other value that needs conversion keep annotation.
     @test isnothing(opened("Vector{T}", lists, Vector{Int}))
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
