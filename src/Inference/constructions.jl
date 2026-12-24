@@ -182,7 +182,9 @@ function element_values!(
     built = Elements.constructions!(
         edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
     )
+    isempty(built) && return ElementValues[]
     nodes = construction_nodes(typed.site, built, typed.spans)
+    isempty(nodes) && return placed_elements(built, typed.site, typed.spans, chosen)
     spans = Span[
         haskey(nodes, index) ? Facts.span(typed.site.file, nodes[index]) : span for
         (index, span) in enumerate(typed.spans)

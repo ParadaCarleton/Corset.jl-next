@@ -437,6 +437,11 @@ end
 end
 
 @testset "inference stage" begin
+    @testset "unit without constructions needs no placement" begin
+        unit = typed("literal", Int)
+        instance = something(Corset.Inference.instance(unit.site.method, unit.signature))
+        @test isempty(Corset.Inference.element_values!(Any[], unit, instance))
+    end
     @testset "call-reached element facts exclude other callers" begin
         unit = typed("partial_elements", Float64)
         definition = unit.site.span
