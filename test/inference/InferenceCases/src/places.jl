@@ -47,5 +47,5 @@ const EMITS = true
 macro real_list()
     return :(Real[1])
 end
-emitted_beside(x::Int) = EMITS ? (@real_list()) : Real[x]
+emitted_beside(x::Int) = EMITS ? (@real_list()) : Integer[x]
 applied_beside(x::Int) = EMITS ? Core.apply_type(Vector, Real)([1]) : Real[x]

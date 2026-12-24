@@ -101,6 +101,30 @@ function spells_construction(
 end
 
 """
+Whether `node` constructs container with type name of `declared`, whatever its element type: `abstract-element` matches
+line facts by that name. `xs[1]` reads array.
+"""
+function names_container(
+    mod::Module,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    @nospecialize(declared::Type),
+    locals::AbstractSet{String},
+)::Bool
+    name = Base.unwrap_unionall(declared).name
+    if kind_name(node) == "call"
+        head = unshadowed_type(mod, file, first(children_of(callee_node(node))), locals)
+        body = Base.unwrap_unionall(head)
+        return body isa DataType && body.name === name
+    end
+    name === Base.unwrap_unionall(Array).name || return false
+    kind_name(node) == "typed_comprehension" && return true
+    element = first(children_of(node))
+    return kind_name(element) == "curly" ||
+           !isnothing(unshadowed_type(mod, file, element, locals))
+end
+
+"""
 Whether code below `node` can run out of source order.
 Keyword arguments can run before positional arguments. Assignment evaluates its value before its target.
 """
@@ -188,19 +212,20 @@ function construction_nodes(
     candidates, macros = SyntaxNode[], SyntaxNode[]
     spelled_constructions!(candidates, macros, last(children_of(site.node)))
     expanded = macro_statements(file, macros, statements)
-    by_start = nodes_by_statement(
-        file, filter(node -> !(Facts.span(file, node) in taken), candidates), statements
-    )
+    by_start = nodes_by_statement(file, candidates, statements)
     for (start, types) in groups, (declared, same) in types
-        nodes = filter(
-            node -> spells_construction(mod, file, node, declared, locals),
-            get(by_start, start, SyntaxNode[]),
-        )
+        beside = get(by_start, start, SyntaxNode[])
         if start in expanded
-            isempty(nodes) ||
+            any(node -> names_container(mod, file, node, declared, locals), beside) &&
                 union!(found.unsure, (construction.index for construction in same))
             continue
         end
+        nodes = filter(
+            node ->
+                !(Facts.span(file, node) in taken) &&
+                spells_construction(mod, file, node, declared, locals),
+            beside,
+        )
         length(nodes) == length(same) || continue
         length(nodes) > 1 && any(node -> runs_early(node, site.node), nodes) && continue
         # Inner construction runs first and ends first.

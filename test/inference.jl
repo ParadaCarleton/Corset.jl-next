@@ -408,9 +408,23 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     reversed = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
     @test placed_fixture(reversed, built, [2, 2]) == (nodes=Dict(), unsure=Set())
     # Macro can drop its literal, or emit construction that source does not show.
-    for tuple in ("(Real[], @dropped(Real[]))", "x ? (@emitted()) : Real[]")
-        beside = "function anchor(x)\n    $tuple\nend"
+    # Rule matches line fact by `Array` alone, so literal of other element type counts too.
+    for statement in (
+        "(Real[], @dropped(Real[]))",
+        "x ? (@emitted()) : Real[]",
+        "x ? (@emitted()) : Integer[x]",
+        "x ? (@emitted()) : Union{Real,T}[x]",
+        "x ? (@emitted()) : Integer[y for y in x]",
+        "x ? (@emitted()) : Matrix{Integer}(undef, 1, 1)",
+    )
+        beside = "function anchor(x)\n    $statement\nend"
         @test placed_fixture(beside, built[1:1], [2]) == (nodes=Dict(), unsure=Set(1))
+    end
+    # Indexing and other containers take no list fact.
+    for statement in ("x ? (@emitted()) : x[1]", "x ? (@emitted()) : Set{Real}()")
+        beside = "function anchor(x)\n    $statement\nend"
+        @test placed_fixture(beside, built[1:1], [2]; locals=Set(["x"])) ==
+            (nodes=Dict(), unsure=Set())
     end
     apart = "function anchor(x)\n    @checked(x)\n    Real[]\nend"
     @test only(keys(placed_fixture(apart, built[2:2], [2, 3]).nodes)) == 2
@@ -544,8 +558,15 @@ end
         @test [fact.text for fact in placed("lowered_once")] == ["Real[]", "Integer[]"]
         @test isempty(placed("lowered_twice"))
         # Inference drops branch that holds only literal in source.
-        @test isempty(placed("emitted_beside"))
-        @test isempty(placed("applied_beside"))
+        for name in ("emitted_beside", "applied_beside")
+            definition = typed(name, Int).site.span
+            @test !any(
+                fact ->
+                    fact.span.file == definition.file &&
+                    definition.first_byte <= fact.span.first_byte <= definition.last_byte,
+                FACTS.element_values,
+            )
+        end
         @test [fact.text for fact in placed("other_names")] == ["Array{Real,1}()", "Tuple{Int,Real}[]"]
     end
     @testset "native code cache leaves results alone" begin
