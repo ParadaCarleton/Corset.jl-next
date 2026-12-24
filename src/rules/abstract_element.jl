@@ -488,7 +488,7 @@ end
 Tier of fix that narrows container of `facts`: `breaking` when container escapes, since callers see it. `likely` when
 other callers can give argument types that no unit shows: package method for their narrowed type can take over.
 """
-function element_tier(facts::AbstractVector{ElementValues})::Tier.T
+function element_tier(facts::AbstractVector{<:ElementValues})::Tier.T
     any(fact -> fact.escapes, facts) && return Tier.breaking
     return any(fact -> fact.chosen, facts) ? Tier.likely : Tier.safe
 end
