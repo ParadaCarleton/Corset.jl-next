@@ -553,7 +553,7 @@ end
 
 """
 Uses of one container that scan follows (`writes!`). `held` records values and variables that hold container.
-`users` records statements that use them, including `done`. `kept` records temporary reads before declared conversion.
+`open` records statements that use them and wait for scan; `done` holds statements scan saw. `kept` records temporary reads before declared conversion.
 """
 @kwdef mutable struct Trace{E<:AbstractVector{Any},P<:AbstractVector{CC.VarState}}
     const edges::E
@@ -562,7 +562,7 @@ Uses of one container that scan follows (`writes!`). `held` records values and v
     const uses::UseIndex
     const narrowed::Union{Nothing,Type}
     const held::Set{Union{Core.SSAValue,Core.SlotNumber}}
-    const users::BitSet
+    const open::BitSet
     const done::BitSet
     const kept::Set{Core.SSAValue} = Set{Core.SSAValue}()
     const written::Vector{Type} = Type[]
@@ -575,6 +575,10 @@ end
 """Whether `operand` is container of `trace`."""
 tracked(trace::Trace, @nospecialize(operand::Any))::Bool =
     operand isa Union{Core.SlotNumber,Core.SSAValue} && operand in trace.held
+
+"""Add statements `positions` that use container to work of `trace`, unless scan saw them."""
+await!(trace::Trace, positions::AbstractVector{<:Integer})::Nothing =
+    (union!(trace.open, Iterators.filter(!in(trace.done), positions)); nothing)
 
 """Container leaves view of scan at use that can write into it."""
 function lose!(trace::Trace)::Nothing
@@ -596,9 +600,9 @@ function follow!(
         if trace.code.code[position] === slot
             push!(trace.held, Core.SSAValue(position))
             push!(reads, Core.SSAValue(position))
-            union!(trace.users, trace.uses.value_users[position])
+            await!(trace, trace.uses.value_users[position])
         else
-            push!(trace.users, position)
+            await!(trace, [position])
         end
     end
     return nothing
@@ -626,7 +630,7 @@ function result!(trace::Trace, position::Integer)::Nothing
     Meta.isexpr(statement, :(=)) && return statement.args[1] isa Core.SlotNumber ?
            bound!(trace, statement.args[1], position) : lose!(trace)
     push!(trace.held, Core.SSAValue(position))
-    union!(trace.users, trace.uses.value_users[position])
+    await!(trace, trace.uses.value_users[position])
     return nothing
 end
 
@@ -721,15 +725,17 @@ function only_returned!(
                     current.after <: target ||
                     push!(trace.converted, target)
             end
-            holds = operand ->
-                operand == Core.SSAValue(current.position) ||
-                Meta.isexpr(statement, :(=)) && operand == statement.args[1]
+            holds =
+                operand ->
+                    operand == Core.SSAValue(current.position) ||
+                    Meta.isexpr(statement, :(=)) && operand == statement.args[1]
             if callee in READERS
                 holds_none(statement_type(code, user)) || return false
                 if !(callee isa Core.Builtin)
                     base_call!(trace, call) || return false
-                    narrowed_base!(trace.edges, call, code, parameters, holds, current.after) ||
-                        return false
+                    narrowed_base!(
+                        trace.edges, call, code, parameters, holds, current.after
+                    ) || return false
                 end
             elseif callee in (convert, Core.typeassert)
                 push!(pending, (position=user, after=current.after))
@@ -801,8 +807,10 @@ function handed!(trace::Trace, call::Expr, position::Integer)::Nothing
     after =
         isnothing(narrowed) ? nothing :
         result_after!(trace, call, position, operand -> tracked(trace, operand), narrowed)
-    (holds_none(statement_type(trace.code, position)) &&
-        (isnothing(after) || holds_none(after))) ||
+    (
+            holds_none(statement_type(trace.code, position)) &&
+            (isnothing(after) || holds_none(after))
+        ) ||
         only_returned!(trace, position, after) ||
         lose!(trace)
     return nothing
@@ -834,13 +842,16 @@ function use!(trace::Trace, position::Integer)::Nothing
         push!(trace.converted, target isa Type ? target : Any)
         (target isa Type && isconcretetype(target)) || (trace.escapes = true)
         trace.annotated = true
-    elseif callee === isa && length(call.args) == 3 && !isnothing(trace.narrowed) &&
-           !(call.args[2] in trace.kept)
+    elseif callee === isa &&
+        length(call.args) == 3 &&
+        !isnothing(trace.narrowed) &&
+        !(call.args[2] in trace.kept)
         target = constant(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
         target isa Type && before isa Core.Const || return lose!(trace)
         after = trace.narrowed
-        stable = before.val === true ? after <: target : typeintersect(after, target) === Union{}
+        stable =
+            before.val === true ? after <: target : typeintersect(after, target) === Union{}
         stable || return lose!(trace)
     elseif callee === convert &&
         length(call.args) == 3 &&
@@ -854,10 +865,12 @@ function use!(trace::Trace, position::Integer)::Nothing
         !any(operand -> tracked(trace, operand), @view(call.args[3:end]))
         store!(trace, callee, call, position)
     elseif callee in REORDERERS
-        predicate_first = callee === filter! || (callee === unique! && length(operands) == 2)
+        predicate_first =
+            callee === filter! || (callee === unique! && length(operands) == 2)
         destination = first + Int(predicate_first)
-        destination <= length(call.args) && tracked(trace, call.args[destination]) &&
-            count(operand -> tracked(trace, operand), operands) == 1 || return lose!(trace)
+        destination <= length(call.args) &&
+        tracked(trace, call.args[destination]) &&
+        count(operand -> tracked(trace, operand), operands) == 1 || return lose!(trace)
         base_call!(trace, call) || return lose!(trace)
         check_narrowed!(trace, call)
         result!(trace, position)
@@ -914,13 +927,13 @@ function writes!(
         uses,
         narrowed,
         held=Set{Union{Core.SSAValue,Core.SlotNumber}}(),
-        users=BitSet(),
+        open=BitSet(),
         done=BitSet([index; own]),
     )
     result!(trace, index)
     # Use can add later uses: take first open one each time.
-    while !issubset(trace.users, trace.done)
-        position = first(setdiff(trace.users, trace.done))
+    while !isempty(trace.open)
+        position = popfirst!(trace.open)
         push!(trace.done, position)
         use!(trace, position)
     end

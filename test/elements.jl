@@ -140,7 +140,7 @@ abstract type ReadMarker end
 struct ReadItem <: ReadMarker
     tag::Int
 end
-Base.first(items::Vector{ReadItem}) = (items[1] = ReadItem(2); 0)
+Base.first(items::Vector{ReadItem}) = (items[1]=ReadItem(2); 0)
 function read_copy(x::ReadItem)
     out = ReadMarker[x]
     first(convert(Vector{ReadItem}, out))
@@ -264,6 +264,8 @@ exact_total(items::Vector{Real}) = sum(items)
 forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
+inspected(items) = eltype(items) === Int ? 1 : 0
+inspects(x::Int) = inspected(Real[x])
 forwarded(x::Int) = forwarded_total(Real[x])
 piped(x::Int) = Real[x] |> items -> length(push!(items, 0.5))
 piped_name(x::Int) = Real[x] |> total
@@ -612,6 +614,9 @@ end
 @testset "named function without bang keeps its arguments" begin
     @test narrows(ElementCases.summed)
     @test narrows(ElementCases.piped_name)
+    # Callee can read element type, as caller of returned container can: container escapes, so fix is `breaking`.
+    @test narrows(ElementCases.inspects)
+    @test only(built(ElementCases.inspects, Tuple{Int})).escapes
     # Method for declared type alone, reached directly or through other function, would throw after fix.
     @test !narrows(ElementCases.exactly_summed)
     @test !narrows(ElementCases.forwarded)
