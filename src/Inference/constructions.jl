@@ -88,8 +88,8 @@ function spells_construction(
 end
 
 """
-Whether code below `node` can run out of source order: keyword argument runs before positional ones, and target of
-assignment (`x[T[]] = T[]`) runs after its value.
+Whether code below `node` can run out of source order.
+Keyword arguments can run before positional arguments. Assignment evaluates its value before its target.
 """
 function runs_early(node::SyntaxNode, definition::SyntaxNode)::Bool
     child, around = node, parent_of(node)
@@ -108,10 +108,9 @@ function runs_early(node::SyntaxNode, definition::SyntaxNode)::Bool
 end
 
 """
-Nodes of constructions `built` that statement mapping leaves without exact span, by statement. TypedSyntax.jl matches
-names: `T[]` holds type name only, which other code of statement can spell too. Constructions of one declared type in
-one statement map to nodes that spell that type there, in evaluation order. Statement holds nodes from its line up to
-line of next statement. Counts must agree: `finally` body lowers twice, and macro can drop or copy code.
+Source nodes for constructions `built` with no exact statement span. Type name alone can make TypedSyntax.jl mapping ambiguous.
+Match constructions and source nodes of each declared type in evaluation order. Require equal counts.
+Statement holds nodes from its line up to line of next statement. A `finally` body can lower twice.
 """
 function construction_nodes(
     site::MethodSite, built::AbstractVector{Elements.Built}, spans::AbstractVector{Span},
