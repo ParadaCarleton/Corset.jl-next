@@ -150,6 +150,7 @@ function guarded(flag::Bool)
     return @isdefined(out) ? length(out) : 0
 end
 checked(x::Int) = (out=Integer[x]; out isa Vector{Integer} ? length(out) : 0)
+checked_abstract(x::Int) = Real[x] isa AbstractVector{<:Real}
 # No construction: element type settled, or bare constructor names none.
 concrete(xs) = Int[x for x in xs]
 owned(xs) = Any[x for x in xs]
@@ -496,10 +497,13 @@ end
     measured = only(built(ElementCases.measured, Tuple{Int}))
     @test isempty(measured.written)
     @test !measured.escapes
-    # Test that code writes is read, not conversion.
+    # Narrowing falsifies an explicit test of the original element type.
     checked = only(built(ElementCases.checked, Tuple{Int}))
     @test isempty(checked.converted)
-    @test !checked.escapes
+    @test checked.written == [Any]
+    stable = only(built(ElementCases.checked_abstract, Tuple{Int}))
+    @test isempty(stable.written)
+    @test !stable.escapes
 end
 
 @testset "conversion that package overloads on narrowed type gives overloaded contents" begin

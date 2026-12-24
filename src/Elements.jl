@@ -827,6 +827,14 @@ function use!(trace::Trace, position::Integer)::Nothing
         push!(trace.converted, target isa Type ? target : Any)
         (target isa Type && isconcretetype(target)) || (trace.escapes = true)
         trace.annotated = true
+    elseif callee === isa && length(call.args) == 3 && !isnothing(trace.narrowed) &&
+           !(call.args[2] in trace.kept)
+        target = constant(call.args[3], code, parameters)
+        before = code.ssavaluetypes[position]
+        target isa Type && before isa Core.Const || return lose!(trace)
+        after = trace.narrowed
+        stable = before.val === true ? after <: target : typeintersect(after, target) === Union{}
+        stable || return lose!(trace)
     elseif callee === convert &&
         length(call.args) == 3 &&
         tracked(trace, call.args[3]) &&
