@@ -10,7 +10,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 """
 module Elements
 
-using ..Facts: Facts, Contents
+using ..Facts: Facts, Contents, ResultAnnotation
 using Moshi.Data: isa_variant
 using ..Widening:
     statement_call,
@@ -98,8 +98,8 @@ const READERS = Base.IdSet{Any}([
 ])
 
 """
-Construction at statement `index`: container type it declares, values when built, types that later writes store, and
-whether container escapes.
+Construction at statement `index`: container type it declares, values when built, types that later writes store,
+conversions, result annotation it passes, and whether it escapes.
 """
 const Built = @NamedTuple{
     index::Int,
@@ -107,6 +107,7 @@ const Built = @NamedTuple{
     contents::Contents.Type,
     written::Vector{Type},
     converted::Vector{Type},
+    result::Union{Nothing,ResultAnnotation},
     escapes::Bool,
 }
 
@@ -156,7 +157,7 @@ function constructions!(
         narrowed =
             isa_variant(construction.contents, Contents.Untyped) ?
             construction.contents.type : nothing
-        (; written, converted, escapes, overloaded) = writes!(
+        (; written, converted, result, escapes, overloaded) = writes!(
             edges, code, parameters, index, uses, narrowed, own
         )
         contents = construction.contents
@@ -166,7 +167,7 @@ function constructions!(
         if !isnothing(filled_type)
             # Writes give type of container, so uses need second look at that type.
             contents = Contents.Filled(filled_type)
-            (; written, converted, escapes, overloaded) = writes!(
+            (; written, converted, result, escapes, overloaded) = writes!(
                 edges, code, parameters, index, uses, filled_type, own
             )
         end
@@ -180,6 +181,11 @@ function constructions!(
                 contents=contents,
                 written=written,
                 converted=converted,
+                result=if isnothing(result)
+                    nothing
+                else
+                    ResultAnnotation(result, returned_types(code, parameters, uses))
+                end,
                 escapes=escapes,
             ),
         )
@@ -596,6 +602,38 @@ function reconverted(
 end
 
 """
+Whether lowering temporary `slot` takes result of `f(x)::T`: code returns its reads. Typed local (`y::T = x`) assigns
+read of its temporary to variable.
+"""
+function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber)::Bool
+    readers = [
+        code.code[user] for read in uses.slot_users[slot.id] if code.code[read] === slot for
+        user in uses.value_users[read]
+    ]
+    return any(reader -> reader isa Core.ReturnNode, readers) &&
+           !any(reader -> Meta.isexpr(reader, :(=)), readers)
+end
+
+"""Types of values that `code` returns through result annotation, before conversion."""
+function returned_types(
+    code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, uses::UseIndex
+)::Vector{Type}
+    found = Type[]
+    for (position, statement) in enumerate(code.code)
+        Meta.isexpr(statement, :(=)) || continue
+        slot, bound = statement.args
+        slot isa Core.SlotNumber || continue
+        (temporary(code, slot) && takes_result(code, uses, slot)) || continue
+        # Second assignment stores conversion of first.
+        (
+            uses.assignments[slot.id] == 1 ||
+            !isnothing(reconverted(code, parameters, slot, position))
+        ) && push!(found, argument_type(code, bound, parameters))
+    end
+    return unique!(found)
+end
+
+"""
 Uses of one container that scan follows (`writes!`). `held` records values and variables that hold container.
 `open` records statements that use them and wait for scan; `done` holds statements scan saw. `kept` records temporary reads before declared conversion.
 """
@@ -611,6 +649,7 @@ Uses of one container that scan follows (`writes!`). `held` records values and v
     const kept::Set{Core.SSAValue} = Set{Core.SSAValue}()
     const written::Vector{Type} = Type[]
     const converted::Vector{Type} = Type[]
+    result::Union{Nothing,Type} = nothing
     escapes::Bool = false
     overloaded::Bool = false
     annotated::Bool = false
@@ -797,10 +836,22 @@ function only_returned!(
     return true
 end
 
+"""Record conversion to `target` of container that `operand` reads: result annotation, or other conversion."""
+function target!(trace::Trace, @nospecialize(operand::Any), target::Type)::Nothing
+    (; code, uses) = trace
+    slot = operand isa Core.SSAValue ? code.code[operand.id] : operand
+    if slot isa Core.SlotNumber && temporary(code, slot) && takes_result(code, uses, slot)
+        trace.result = target
+    else
+        push!(trace.converted, target)
+    end
+    return nothing
+end
+
 """Conversion of container at statement `position`: `convert(T, container)`."""
 function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
     target = target_type(call.args[2], trace.code, trace.parameters)
-    push!(trace.converted, something(target, Any))
+    target!(trace, call.args[3], something(target, Any))
     # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
     fixed = !isnothing(target) && isconcretetype(target)
     fixed || (trace.escapes = true)
@@ -884,7 +935,7 @@ function use!(trace::Trace, position::Integer)::Nothing
         call.args[2] in trace.kept &&
         code.ssavaluetypes[position] == Core.Const(true)
         target = target_type(call.args[3], code, parameters)
-        push!(trace.converted, something(target, Any))
+        target!(trace, call.args[2], something(target, Any))
         (!isnothing(target) && isconcretetype(target)) || (trace.escapes = true)
         trace.annotated = true
     elseif callee === isa &&
@@ -942,7 +993,7 @@ Use `uses` to check whether container escapes beyond known reads and writes: ret
 Call that keeps its arguments unwritten by its name (`keeps_arguments`) escapes only. Its result can hold container, so it
 must reach `return` alone (`only_returned!`). Use other than known read, write, conversion, such call or return can write
 unseen: it adds `Any` to `written`. Container in reassigned slot does too, since later writes can reach it.
-`converted` holds target types of `convert` calls on container, as result annotation makes. Call to abstract target
+`converted` holds target types of `convert` calls on container; `result` holds target of result annotation. Call to abstract target
 escapes: its result keeps narrowed type.
 Result of writer (`push!`) and of call that moves elements (`sort!`) is container: scan follows it, and variables that
 statements bind to it once.
@@ -963,7 +1014,11 @@ function writes!(
     narrowed::Union{Nothing,Type},
     own::AbstractVector{<:Integer}=Int[],
 )::@NamedTuple{
-    written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool
+    written::Vector{Type},
+    converted::Vector{Type},
+    result::Union{Nothing,Type},
+    escapes::Bool,
+    overloaded::Bool,
 }
     trace = Trace(;
         edges,
@@ -983,8 +1038,8 @@ function writes!(
         push!(trace.done, position)
         use!(trace, position)
     end
-    (; written, converted, escapes, overloaded) = trace
-    return (; written, converted, escapes, overloaded)
+    (; written, converted, result, escapes, overloaded) = trace
+    return (; written, converted, result, escapes, overloaded)
 end
 
 end
