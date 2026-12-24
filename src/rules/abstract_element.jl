@@ -228,6 +228,7 @@ end
 typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
     Contents.Untyped(untyped) => fits(untyped, fact)
     Contents.Empty() => false
+    Contents.Filled(_) => false
     Contents.Promoting() => false
     Contents.Overloaded() => false
 end
