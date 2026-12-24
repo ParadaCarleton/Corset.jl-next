@@ -783,7 +783,9 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Write in unit with chosen argument types (stand-ins) keeps fix <code>manual</code>: other callers can write values that narrowed type rejects (<code>InexactError</code>).</li>
 <li><code>convert</code> of container to type that untyped type does not subtype keeps fix <code>manual</code>: result annotation <code>::Vector{Real}</code> would copy it back.</li>
 <li>Fix, empty with writes in unit (planned): comprehension when loop fits; else <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
-<li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes.</li>
+<li>Loop that fills empty container (<code>Filled</code>) becomes comprehension (<code>Facts.Fills</code>), whose values give element type. <code>Set</code> takes generator: <code>Set(v for …)</code>. Other callers of chosen unit can write other types, so chosen unit takes one write only.</li>
+<li>Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of <code>push-loop</code> keep it <code>manual</code>.</li>
+<li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes, fill loop that does other work.</li>
 </ul>
 </div><div class="decision"><h3>Index proof (<code>one-based-range</code>)</h3>
 <p>Each index into array needs proof unless inferred <code>axes</code> type of array is <code>OneTo</code>. Rule asks code for proof; it never assumes one.</p>

@@ -173,7 +173,9 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
 - `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
 - Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
-- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
+- Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Other callers of chosen unit can write other types, so chosen unit takes one write only.
+- Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
+- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes, fill loop that does other work.
 
 ### Index proof (`one-based-range`)
 
