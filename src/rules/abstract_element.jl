@@ -226,7 +226,8 @@ end
 
 """Whether `fact` lets construction drop element type: values give type that `fits`; other contents do not."""
 typed_by_values(fact::ElementValues)::Bool = @match fact.contents begin
-    Contents.Untyped(untyped) => fits(untyped, fact)
+    Contents.Untyped(untyped) =>
+        fits(untyped, fact) && (isnothing(fact.result) || untyped <: fact.result.type)
     Contents.Empty() => false
     Contents.Filled(_) => false
     Contents.Promoting() => false
