@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Role, forms
-using Corset.Facts.Fills: fill_of
+using Corset.Facts.Fills: bound_names, fill_of
 
 """Loops that fill `out`, each with comprehension that states same values."""
 const FITTING = [
@@ -19,6 +19,9 @@ const FITTING = [
     "for x in xs\n    a = half(x)\n    b = x + 2\n    isnothing(a) && continue\n    push!(out, (a, b))\nend" => "(a, b) for x in xs for a in (half(x),) for b in (x + 2,) if !isnothing(a)",
     # Second binding reads first one: each takes its own clause.
     "for x in xs\n    a = x + 1\n    b = 2a\n    x > 1 || continue\n    push!(out, b)\nend" => "b for x in xs for a in (x + 1,) for b in (2a,) if x > 1",
+    # `!` of Base predicate drops; other value can have type with own `!`.
+    "for x in xs\n    !isodd(x) && continue\n    push!(out, x)\nend" => "x for x in xs if isodd(x)",
+    "for x in xs\n    !Flag() && continue\n    push!(out, x)\nend" => "x for x in xs if !(!Flag())",
     # Known macros give value only: literal `r"a"` is macro call too.
     "for x in xs\n    occursin(r\"[1-3]\", string(x)) && continue\n    push!(out, @view(xs[1:1]))\nend" => "@view(xs[1:1]) for x in xs if !occursin(r\"[1-3]\", string(x))",
     "for x in xs\n    x = x + 1\n    x > 2 || continue\n    push!(out, x)\nend" => "x for x in xs for x in (x + 1,) if x > 2",
@@ -62,15 +65,19 @@ end
 """
 
 """Fill of first loop in function around `body`."""
-function fill_text(body::AbstractString)::Union{Nothing,Corset.Facts.Fills.Fill}
+function fill_text(
+    body::AbstractString; bound::AbstractSet{String}=Set{String}()
+)::Union{Nothing,Corset.Facts.Fills.Fill}
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
-    return fill_of(file, first(forms(file, "for")), "out")
+    return fill_of(file, first(forms(file, "for")), "out", bound)
 end
 
 """Value of function around `body` for five numbers."""
 function run_loop(body::AbstractString)::Vector
     mod = Module()
     Core.eval(mod, :(half(x) = iseven(x) ? x ÷ 2 : nothing))
+    Core.eval(mod, :(struct Flag end))
+    Core.eval(mod, :(Base.:!(::Flag) = false))
     f = Core.eval(mod, Meta.parse(wrapped(body)))
     return Base.invokelatest(f, [1, 2, 3, 4, 6, 8], [0])
 end
@@ -146,7 +153,7 @@ end
 """,
         Role.package,
     )
-    @test fill_of(file, last(forms(file, "for")), "out").text ==
+    @test fill_of(file, last(forms(file, "for")), "out", Set{String}()).text ==
         "y for x in xs for y in (3x,) if y > 3"
 end
 
@@ -170,7 +177,34 @@ end
 @testset "fill inputs accept string views and integer bounds" begin
     body = SubString("for x in xs\n    push!(out, x)\nend")
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
-    fill = fill_of(file, only(forms(file, "for")), SubString("out"))
+    fill = fill_of(file, only(forms(file, "for")), SubString("out"), Set{String}())
     @test fill.text == "x for x in xs"
     @test Corset.Facts.Fills.text_at(file, UInt16(1):UInt16(8)) == "function"
+end
+
+@testset "names that package binds take no Base meaning" begin
+    file = Corset.Syntax.parse_file(
+        "names.jl",
+        """
+using Printf: @sprintf
+using Tools: @view, @other as @coalesce
+macro r_str(text)
+    return :(return 0)
+end
+isodd(x) = Flag()
+""",
+        Role.package,
+    )
+    bound = bound_names([file])
+    @test filter(startswith('@'), bound) == Set(["@view", "@other", "@coalesce", "@r_str"])
+    for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)")
+        loop = "for x in xs\n    push!(out, $value)\nend"
+        @test !isnothing(fill_text(loop))
+        @test isnothing(fill_text(loop; bound))
+    end
+    @test !isnothing(
+        fill_text("for x in xs\n    push!(out, @sprintf(\"%d\", x))\nend"; bound)
+    )
+    guarded = "for x in xs\n    !isodd(x) && continue\n    push!(out, x)\nend"
+    @test fill_text(guarded; bound).text == "x for x in xs if !(!isodd(x))"
 end

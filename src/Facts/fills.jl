@@ -36,9 +36,30 @@ base_type(name::AbstractString)::Bool = (
         getglobal(Base, symbol) isa Type
 )
 
+"""Modules whose macros `VALUE_MACROS` lists."""
+const MACRO_MODULES = ("Base", "Printf")
+
+"""Macro names that `file` binds, with `@`: definitions, and imports from modules outside `MACRO_MODULES`."""
+function bound_macros(file::SyntaxFile)::Set{String}
+    found = Set("@" * source(file, definition_name(node)) for node in forms(file, "macro"))
+    for statement in [forms(file, "using"); forms(file, "import")],
+        list in filter(node -> kind_name(node) == ":", children_of(statement))
+
+        source(file, first(children_of(list))) in MACRO_MODULES && continue
+        union!(
+            found,
+            (
+                "@" * source(file, leaf) for
+                leaf in descendants(list) if kind_name(leaf) == "MacroName"
+            ),
+        )
+    end
+    return found
+end
+
 """
-Names that any file of package binds: binding sites other than struct fields, `where` parameters, and names in `using`
-and `import` statements. With `baremodule`, also each `TYPE_NAMES` name Core does not export: no implicit `using Base`
+Names that any file of package binds: binding sites other than struct fields, `where` parameters, names in `using` and
+`import` statements, and macros (`bound_macros`). With `baremodule`, also each `TYPE_NAMES` name Core does not export: no implicit `using Base`
 clashes with name that `using` supplies.
 """
 function bound_names(files::AbstractVector{SyntaxFile})::Set{String}
@@ -52,6 +73,7 @@ function bound_names(files::AbstractVector{SyntaxFile})::Set{String}
             ),
         )
         union!(found, names_in([forms(file, "using"); forms(file, "import")]))
+        union!(found, bound_macros(file))
         foreach(
             definition -> union!(found, where_names(children_of(definition)[1])),
             forms(file, "function"),
@@ -337,10 +359,52 @@ extent(file::SyntaxFile, head::SyntaxNode, tail::SyntaxNode=head)::UnitRange{Int
 all_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String =
     join((operand(file, node, :&&) for node in nodes), " && ")
 
+"""Base functions whose result is `Bool`."""
+const PREDICATES = (
+    "isnothing",
+    "ismissing",
+    "isempty",
+    "haskey",
+    "isa",
+    "in",
+    "===",
+    "!==",
+    "iseven",
+    "isodd",
+    "isfinite",
+    "isinf",
+    "isnan",
+    "iszero",
+    "isone",
+    "issubset",
+    "isassigned",
+    "isdefined",
+    "startswith",
+    "endswith",
+    "contains",
+    "occursin",
+    "isfile",
+    "isdir",
+    "ispath",
+)
+
+"""
+Condition text that holds when `node` does not, as operand of `&&`. `!x` drops its `!` where Base predicate gives `x`:
+`!isempty(y)` gives `isempty(y)`. Other `x` can have type with own `!`, so its test stays: `!(!x)`.
+"""
+function fails(file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String})::String
+    negation(node) || return negated(file, node, :&&)
+    predicate = call_head(children_of(node)[2])
+    return predicate in PREDICATES && !(predicate in bound) ? negated(file, node, :&&) :
+           "!($(source(file, node)))"
+end
+
 """Condition text that holds when none of `nodes` holds, as operand of `&&`: `a || b` gives `!a && !b`."""
-none_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String = join(
+none_hold(
+    file::SyntaxFile, nodes::AbstractVector{SyntaxNode}, bound::AbstractSet{String}
+)::String = join(
     (
-        negated(file, term, :&&) for node in nodes for
+        fails(file, term, bound) for node in nodes for
         term in (kind_name(node) == "||" ? terms(node) : [node])
     ),
     " && ",
@@ -362,7 +426,9 @@ binds_names(node::SyntaxNode)::Bool =
     )
 
 """Step that `statement` before push gives: binding or `continue` guard; `nothing` for other work."""
-function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step.Type}
+function plain_step(
+    file::SyntaxFile, statement::SyntaxNode, bound::AbstractSet{String}
+)::Union{Nothing,Step.Type}
     kind, children = kind_name(statement), children_of(statement)
     whole = extent(file, statement)
     if kind == "="
@@ -371,7 +437,7 @@ function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step
     end
     if kind == "if"
         length(children) == 2 && continues(children[2]) || return nothing
-        return Step.Guard(whole, none_hold(file, [children[1]]), [children[1]])
+        return Step.Guard(whole, none_hold(file, [children[1]], bound), [children[1]])
     end
     kind in ("&&", "||") || return nothing
     tests..., exit = terms(statement)
@@ -381,7 +447,7 @@ function plain_step(file::SyntaxFile, statement::SyntaxNode)::Union{Nothing,Step
         single ? operand(file, only(tests), :&&) :
         "(" * join((operand(file, test, :||) for test in tests), " || ") * ")"
     else
-        single ? none_hold(file, tests) : "!(" * all_hold(file, tests) * ")"
+        single ? none_hold(file, tests, bound) : "!(" * all_hold(file, tests) * ")"
     end
     return Step.Guard(whole, condition, tests)
 end
@@ -407,17 +473,18 @@ function fill_steps!(
     file::SyntaxFile,
     statements::AbstractVector{SyntaxNode},
     target::AbstractString,
+    bound::AbstractSet{String},
 )::Union{Nothing,Pushed}
     isempty(statements) && return nothing
     for statement in @view(statements[1:(end - 1)])
-        step = plain_step(file, statement)
+        step = plain_step(file, statement, bound)
         isnothing(step) && return nothing
         push!(steps, step)
     end
     final = last(statements)
     kind, children, call = kind_name(final), children_of(final), final
     if kind == "for"
-        return loop_steps!(steps, file, final, target)
+        return loop_steps!(steps, file, final, target, bound)
     elseif kind == "if"
         length(children) == 2 || return nothing
         push!(
@@ -428,10 +495,10 @@ function fill_steps!(
                 [children[1]],
             ),
         )
-        return fill_steps!(steps, file, children_of(children[2]), target)
+        return fill_steps!(steps, file, children_of(children[2]), target, bound)
     elseif kind in ("&&", "||")
         tests..., call = terms(final)
-        condition = kind == "&&" ? all_hold(file, tests) : none_hold(file, tests)
+        condition = kind == "&&" ? all_hold(file, tests) : none_hold(file, tests, bound)
         push!(steps, Step.Guard(extent(file, final, last(tests)), condition, tests))
     end
     node = pushed_value(call, target)
@@ -444,10 +511,11 @@ function loop_steps!(
     file::SyntaxFile,
     loop::SyntaxNode,
     target::AbstractString,
+    bound::AbstractSet{String},
 )::Union{Nothing,Pushed}
     iteration, body = children_of(loop)
     push!(steps, Step.Loop(extent(file, loop, iteration), collect(children_of(iteration))))
-    return fill_steps!(steps, file, children_of(body), target)
+    return fill_steps!(steps, file, children_of(body), target, bound)
 end
 
 """Nodes that `step` reads, in source order."""
@@ -485,14 +553,23 @@ const VALUE_MACROS = (
     "big",
 )
 
+"""Whether macro call `node` only gives value: `VALUE_MACROS` holds its name, and package binds no macro of that name."""
+function gives_value(file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String})::Bool
+    name = macro_name(file, node)
+    return name in VALUE_MACROS &&
+           !((startswith(name, '@') ? name : "@$(name)_str") in bound)
+end
+
 """
-Whether code in `nodes` can leave loop: `return`, `break`, `continue`, or macro outside `VALUE_MACROS`, whose expansion
-can hold one.
+Whether code in `nodes` can leave loop: `return`, `break`, `continue`, or macro whose expansion can hold one
+(`gives_value`).
 """
-jumps(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::Bool = any(
+jumps(
+    file::SyntaxFile, nodes::AbstractVector{SyntaxNode}, bound::AbstractSet{String}
+)::Bool = any(
     node ->
         kind_name(node) in EXITS ||
-        (kind_name(node) == "macrocall" && !(macro_name(file, node) in VALUE_MACROS)),
+        (kind_name(node) == "macrocall" && !gives_value(file, node, bound)),
     (inner for node in nodes for inner in descendants(node)),
 )
 
@@ -697,15 +774,16 @@ end
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
+`bound` holds names that package binds (`bound_names`).
 """
 function fill_of(
-    file::SyntaxFile, loop::SyntaxNode, target::AbstractString
+    file::SyntaxFile, loop::SyntaxNode, target::AbstractString, bound::AbstractSet{String}
 )::Union{Nothing,Fill}
     steps = Step.Type[]
-    pushed = loop_steps!(steps, file, loop, target)
+    pushed = loop_steps!(steps, file, loop, target, bound)
     isnothing(pushed) && return nothing
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
-    (jumps(file, nodes) || target in names_in(nodes)) && return nothing
+    (jumps(file, nodes, bound) || target in names_in(nodes)) && return nothing
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps
@@ -722,13 +800,13 @@ function fill_of(
     # `for outer i in xs` assigns local of code around loop.
     any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes))) &&
         return nothing
-    assigned, bound = Set{String}(), Set{String}()
+    assigned, introduced = Set{String}(), Set{String}()
     for step in steps
         names = bound_by(step)
-        union!(bound, names)
+        union!(introduced, names)
         isa_variant(step, Step.Binding) && union!(assigned, names)
     end
-    (target in bound || bound_around(file, loop, assigned)) && return nothing
+    (target in introduced || bound_around(file, loop, assigned)) && return nothing
     # Moving assignment to a later generator can rebind a name instead of updating its captured local.
     if !isempty(assigned)
         deferred = SyntaxNode[
@@ -751,7 +829,7 @@ function fill_of(
         value = "begin" * deeper * join(lines, deeper) * "\n" * indent * "    end"
     end
     return Fill(
-        layout(value, parts, comments, String(indent)), nodes, bound, length(parts) > 1
+        layout(value, parts, comments, String(indent)), nodes, introduced, length(parts) > 1
     )
 end
 
