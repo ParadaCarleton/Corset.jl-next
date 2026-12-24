@@ -157,6 +157,12 @@ bare(xs) = Set(xs)
 struct CustomIndex{T} end
 Base.getindex(::Type{CustomIndex}, number::Int) = string(number)
 indexed(number) = CustomIndex[number]
+# Call through name: no literal or type application in source spells element type.
+called(x) = getindex(Real, x)
+collected(xs) = collect(Real, (x for x in xs))
+const RealList = Vector{Real}
+aliased_list() = RealList()
+local_list() = (type=Vector{Real}; type())
 abstract type Item end
 struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
@@ -395,6 +401,13 @@ end
     @test isempty(built(ElementCases.owned, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.bare, Tuple{Vector{Int}}))
     @test isempty(built(ElementCases.indexed, Tuple{Int}))
+end
+
+@testset "call through name of type or function gives no construction" begin
+    @test isempty(built(ElementCases.called, Tuple{Int}))
+    @test isempty(built(ElementCases.collected, Tuple{Vector{Int}}))
+    @test isempty(built(ElementCases.aliased_list, Tuple{}))
+    @test isempty(built(ElementCases.local_list, Tuple{}))
 end
 
 @testset "unrelated calls skip operand types" begin

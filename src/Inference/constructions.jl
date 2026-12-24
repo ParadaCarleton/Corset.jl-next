@@ -1,28 +1,28 @@
 # Places of container constructions in source (`Elements` scan): element facts of `inference` stage.
 
+using ..Elements: Elements
+
 """Scopes whose code runs apart from statement around them: closure, nested definition, loop of comprehension."""
 const APART = (
     "function", "->", "do", "macro", "generator", "comprehension", "typed_comprehension"
 )
 
 """
-Add construction nodes at or below `node` outside `APART` scopes.
-Return false when macro expansion can reorder or replace constructions.
+Add construction nodes at or below `node` outside `APART` scopes to `found`. Nodes inside macro call go to `hidden`:
+expansion can reorder, drop or copy them.
 """
 function spelled_constructions!(
-    found::AbstractVector{SyntaxNode}, node::SyntaxNode
-)::Bool
+    found::AbstractVector{SyntaxNode}, hidden::AbstractVector{SyntaxNode}, node::SyntaxNode
+)::Nothing
     kind = kind_name(node)
-    kind == "macrocall" && return false
     (
         kind in ("ref", "typed_comprehension") ||
-        kind == "call" && kind_name(callee_node(node)) == "curly"
+        (kind == "call" && kind_name(callee_node(node)) == "curly")
     ) && push!(found, node)
-    kind in APART && return true
-    for child in children_of(node)
-        spelled_constructions!(found, child) || return false
-    end
-    return true
+    kind in APART && return nothing
+    inner = kind == "macrocall" ? hidden : found
+    foreach(child -> spelled_constructions!(inner, hidden, child), children_of(node))
+    return nothing
 end
 
 """Type of `node` when no local shadows its leftmost name."""
@@ -39,7 +39,10 @@ end
 
 """Whether `node` spells `type` through a name, dotted name, or type application."""
 function spells_type(
-    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(type::Any),
+    mod::Module,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    @nospecialize(type::Any),
     locals::AbstractSet{String},
 )::Bool
     kind_name(node) in Facts.LITERAL_LEAVES && return node.val === type
@@ -56,7 +59,8 @@ function spells_type(
             members,
         )
     end
-    type isa DataType && type <: head || return false
+    type isa DataType || return false
+    type <: head || return false
     if head === Tuple
         return length(type.parameters) == length(parameters) && all(
             ((part, parameter),) -> spells_type(mod, file, part, parameter, locals),
@@ -65,7 +69,8 @@ function spells_type(
     end
     # Written parameters follow alias binders, which can fix or reorder underlying parameters.
     body = Base.unwrap_unionall(head)
-    body isa DataType && body.name === type.name || return false
+    body isa DataType || return false
+    body.name === type.name || return false
     for part in parameters
         head isa UnionAll || return false
         position = findfirst(Base.Fix2(===, head.var), body.parameters)
@@ -78,12 +83,17 @@ end
 
 """Whether `node` spells construction of container type `declared` in `mod`."""
 function spells_construction(
-    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(declared::Type),
+    mod::Module,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    @nospecialize(declared::Type),
     locals::AbstractSet{String},
 )::Bool
-    kind_name(node) == "call" && return spells_type(mod, file, callee_node(node), declared, locals)
+    kind_name(node) == "call" &&
+        return spells_type(mod, file, callee_node(node), declared, locals)
     held = kind_name(node) == "ref" ? Vector : Array
-    return declared isa DataType && declared <: held &&
+    return declared isa DataType &&
+           declared <: held &&
            spells_type(mod, file, children_of(node)[1], declared.parameters[1], locals)
 end
 
@@ -107,13 +117,31 @@ function runs_early(node::SyntaxNode, definition::SyntaxNode)::Bool
     return false
 end
 
+"""`nodes` by first byte of statement that holds each: last of sorted `statements` at or before it."""
+function nodes_by_statement(
+    file::SyntaxFile,
+    nodes::AbstractVector{SyntaxNode},
+    statements::AbstractVector{<:Integer},
+)::Dict{Int,Vector{SyntaxNode}}
+    found = Dict{Int,Vector{SyntaxNode}}()
+    for node in nodes
+        start = get(
+            statements, searchsortedlast(statements, Facts.span(file, node).first_byte), 0
+        )
+        push!(get!(Vector{SyntaxNode}, found, start), node)
+    end
+    return found
+end
+
 """
 Source nodes for constructions `built` with no exact statement span. Type name alone can make TypedSyntax.jl mapping ambiguous.
 Match constructions and source nodes of each declared type in evaluation order. Require equal counts.
 Statement holds nodes from its line up to line of next statement. A `finally` body can lower twice.
 """
 function construction_nodes(
-    site::MethodSite, built::AbstractVector{Elements.Built}, spans::AbstractVector{Span},
+    site::MethodSite,
+    built::AbstractVector{Elements.Built},
+    spans::AbstractVector{Span},
     locals::AbstractSet{String},
 )::Dict{Int,SyntaxNode}
     Base.require_one_based_indexing(spans)
@@ -132,23 +160,17 @@ function construction_nodes(
     statements = sort!(
         unique(span.first_byte for span in spans if span.precision == Precision.line)
     )
-    candidates = SyntaxNode[]
-    spelled_constructions!(candidates, last(children_of(site.node))) || return found
-    by_start = Dict{Int,Vector{SyntaxNode}}()
-    for node in candidates
-        span = Facts.span(file, node)
-        span in taken && continue
-        start = get(statements, searchsortedlast(statements, span.first_byte), 0)
-        haskey(groups, start) || continue
-        push!(get!(Vector{SyntaxNode}, by_start, start), node)
-    end
+    candidates, hidden = SyntaxNode[], SyntaxNode[]
+    spelled_constructions!(candidates, hidden, last(children_of(site.node)))
+    by_start = nodes_by_statement(
+        file, filter(node -> !(Facts.span(file, node) in taken), candidates), statements
+    )
+    hidden_by_start = nodes_by_statement(file, hidden, statements)
     for (start, types) in groups, (declared, same) in types
-        nearby = get(by_start, start, nothing)
-        isnothing(nearby) && continue
-        nodes = filter(
-            node -> spells_construction(mod, file, node, declared, locals),
-            nearby,
-        )
+        spells(node::SyntaxNode)::Bool =
+            spells_construction(mod, file, node, declared, locals)
+        any(spells, get(hidden_by_start, start, SyntaxNode[])) && continue
+        nodes = filter(spells, get(by_start, start, SyntaxNode[]))
         length(nodes) == length(same) || continue
         length(nodes) > 1 && any(node -> runs_early(node, site.node), nodes) && continue
         # Inner construction runs first and ends first.
@@ -175,10 +197,17 @@ function element_values!(
         edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
     )
     isempty(built) && return ElementValues[]
-    any(construction -> typed.spans[construction.index].precision == Precision.line, built) ||
-        return placed_elements(built, typed.site, typed.spans, chosen)
+    any(
+        construction -> typed.spans[construction.index].precision == Precision.line, built
+    ) || return placed_elements(built, typed.site, typed.spans, chosen)
     locals = Set(String(name) for name in typed.code.slotnames)
-    union!(locals, (String(variable.name) for variable in Widening.type_variables(typed.site.method.sig)))
+    union!(
+        locals,
+        (
+            String(variable.name) for
+            variable in Widening.type_variables(typed.site.method.sig)
+        ),
+    )
     nodes = construction_nodes(typed.site, built, typed.spans, locals)
     isempty(nodes) && return placed_elements(built, typed.site, typed.spans, chosen)
     spans = Span[

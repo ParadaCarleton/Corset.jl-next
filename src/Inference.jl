@@ -62,7 +62,6 @@ using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
-using ..Elements: Elements
 using ..Guesses: annotation_guesses
 using ..Interpreters: Interpreter, cached_code
 using ..Signatures:

@@ -363,11 +363,11 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
 ),]
 
 module PlacementCases
-    abstract type Marker end
-    Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
-    const Flipped{Value,Key} = Dict{Key,Value}
-    const Different = Float64
-    anchor(x) = x
+abstract type Marker end
+Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
+const Flipped{Value,Key} = Dict{Key,Value}
+const Different = Float64
+anchor(x) = x
 end
 
 """Place synthetic units in parsed fixture to isolate fallback from TypedSyntax.jl."""
@@ -379,20 +379,38 @@ function placed_fixture(
 )::Dict{Int,Corset.Facts.SyntaxNode}
     file = Corset.Syntax.parse_file("placement.jl", String(source), Role.package)
     definition = only(Corset.Facts.forms(file, "function"))
-    site = MethodSite(only(methods(PlacementCases.anchor)), file, definition, Corset.Facts.span(file, definition))
-    spans = [Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line) for line in lines]
+    site = MethodSite(
+        only(methods(PlacementCases.anchor)),
+        file,
+        definition,
+        Corset.Facts.span(file, definition),
+    )
+    spans = [
+        Corset.Facts.Span(file.path, file.starts[line], file.starts[line], Precision.line)
+        for line in lines
+    ]
     return Corset.Inference.construction_nodes(site, constructions, spans, locals)
 end
 
 """Empty construction fixture at statement `position`."""
 empty_construction(position::Integer)::Corset.Elements.Built = (
-    index=position, declared=Vector{Real}, contents=Corset.Facts.Contents.Empty(),
-    written=Type[], converted=Type[], escapes=false,
+    index=position,
+    declared=Vector{Real},
+    contents=Corset.Facts.Contents.Empty(),
+    written=Type[],
+    converted=Type[],
+    escapes=false,
 )
 
-@testset "construction placement cannot infer macro expansion order" begin
-    source = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
-    @test isempty(placed_fixture(source, [empty_construction(1), empty_construction(2)], [2, 2]))
+@testset "construction inside macro call hides only its own type and statement" begin
+    built = [empty_construction(1), empty_construction(2)]
+    reversed = "function anchor(x)\n    @reverse_pair(Real[], Real[])\nend"
+    @test isempty(placed_fixture(reversed, built, [2, 2]))
+    # Macro can drop its literal, so one construction does not tell which literal ran.
+    beside = "function anchor(x)\n    (Real[], @dropped(Real[]))\nend"
+    @test isempty(placed_fixture(beside, built[1:1], [2]))
+    apart = "function anchor(x)\n    @checked(Real[])\n    (Real[], r\"a\", @checked(x))\nend"
+    @test only(keys(placed_fixture(apart, built, [2, 3]))) == 2
 end
 
 @testset "construction placement respects local type shadowing" begin
@@ -403,28 +421,34 @@ end
         (Real[x], Different[x])
     end
     """
-    @test isempty(placed_fixture(source, [empty_construction(1)], [4]; locals=Set(["Real", "Different"])))
+    @test isempty(
+        placed_fixture(
+            source, [empty_construction(1)], [4]; locals=Set(["Real", "Different"])
+        ),
+    )
 end
 
 @testset "construction placement groups independent statements by line" begin
     lines = 2:41
-    source = "function anchor(x)\n" *
-             join(("    Real[$line]\n" for line in lines)) * "end"
+    source = "function anchor(x)\n" * join(("    Real[$line]\n" for line in lines)) * "end"
     matches = placed_fixture(source, empty_construction.(eachindex(lines)), lines)
     @test length(matches) == length(lines)
     file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
-    @test [Corset.Facts.source(file, matches[index]) for index in eachindex(lines)] ==
-        ["Real[$line]" for line in lines]
+    @test [Corset.Facts.source(file, matches[index]) for index in eachindex(lines)] == ["Real[$line]" for line in lines]
 end
 
 @testset "construction placement reads array type parameters" begin
     file = Corset.Syntax.parse_file("placement.jl", "Marker[]", Role.package)
     node = only(Corset.Facts.forms(file, "ref"))
-    @test Corset.Inference.spells_construction(PlacementCases, file, node, Vector{PlacementCases.Marker}, Set{String}())
+    @test Corset.Inference.spells_construction(
+        PlacementCases, file, node, Vector{PlacementCases.Marker}, Set{String}()
+    )
 end
 
 @testset "construction placement checks literal parameters" begin
-    file = Corset.Syntax.parse_file("placement.jl", "Array{Real,1}(); Val{Unbound}()[]", Role.package)
+    file = Corset.Syntax.parse_file(
+        "placement.jl", "Array{Real,1}(); Val{Unbound}()[]", Role.package
+    )
     array, unknown = Corset.Facts.forms(file, "curly")
     locals = Set{String}()
     @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real}, locals)
@@ -433,12 +457,20 @@ end
 end
 
 @testset "construction placement follows alias binder order" begin
-    file = Corset.Syntax.parse_file("placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package)
+    file = Corset.Syntax.parse_file(
+        "placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package
+    )
     node, abstract_call = Corset.Facts.forms(file, "call")
     locals = Set{String}()
-    @test Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Int,Real}, locals)
-    @test !Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Real,Int}, locals)
-    @test !Corset.Inference.spells_construction(PlacementCases, file, abstract_call, Vector{Real}, locals)
+    @test Corset.Inference.spells_construction(
+        PlacementCases, file, node, Dict{Int,Real}, locals
+    )
+    @test !Corset.Inference.spells_construction(
+        PlacementCases, file, node, Dict{Real,Int}, locals
+    )
+    @test !Corset.Inference.spells_construction(
+        PlacementCases, file, abstract_call, Vector{Real}, locals
+    )
 end
 
 @testset "inference stage" begin
