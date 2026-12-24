@@ -509,17 +509,21 @@ function element(file::SyntaxFile, node::SyntaxNode)::String
 end
 
 """
-`for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`. Bindings share clause when none reads
-name of other one and no guard tests them (`tested`): guard narrows name of clause with one name only.
+`for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`.
+Merge independent bindings unless guard at or beyond `position` tests them. `tested` indexes each name's last test.
 """
 function binding_clauses(
-    file::SyntaxFile, bindings::AbstractVector{Step.Type}, tested::AbstractSet{String}
+    file::SyntaxFile,
+    bindings::AbstractVector{Step.Type},
+    tested::AbstractDict{String,<:Integer},
+    position::Integer,
 )::Vector{Clause}
     groups, open = Vector{Step.Type}[], Set{String}()
     for binding in bindings
         names = bound_by(binding)
         # Destructuring can run iteration or property access before next assignment evaluates.
-        alone = kind_name(binding.target) == "tuple" || !isdisjoint(names, tested)
+        alone = kind_name(binding.target) == "tuple" ||
+            any(name -> get(tested, name, 0) >= position, names)
         if alone ||
             isempty(open) ||
             !isdisjoint(union(names, names_in(read_nodes(binding))), open)
@@ -544,34 +548,37 @@ end
 
 """Clauses of comprehension that `steps` give, first `for` first. Guards in row share one `if`."""
 function clauses(file::SyntaxFile, steps::AbstractVector{Step.Type})::Vector{Clause}
-    found, bindings = Clause[], Step.Type[]
+    found, bindings, guards = Clause[], Step.Type[], Step.Type[]
+    tested = Dict{String,Int}()
+    if any(step -> isa_variant(step, Step.Binding), steps)
+        for (position, step) in enumerate(steps)
+            isa_variant(step, Step.Guard) || continue
+            for name in names_in(step.tests)
+                tested[name] = position
+            end
+        end
+    end
     for (position, step) in enumerate(steps)
         if isa_variant(step, Step.Binding)
             push!(bindings, step)
             continue
         end
-        tested = names_in(
-            SyntaxNode[
-                node for
-                later in @view(steps[position:end]) if isa_variant(later, Step.Guard) for
-                node in later.tests
-            ],
-        )
-        append!(found, binding_clauses(file, bindings, tested))
-        empty!(bindings)
+        if !isempty(bindings)
+            append!(found, binding_clauses(file, bindings, tested, position))
+            empty!(bindings)
+        end
         if isa_variant(step, Step.Loop)
             append!(
                 found,
                 (text="for " * source(file, spec), steps=[step]) for spec in step.specs
             )
-        elseif startswith(last(found).text, "if ")
-            joined = pop!(found)
-            push!(
-                found,
-                (text="$(joined.text) && $(step.condition)", steps=[joined.steps; step]),
-            )
         else
-            push!(found, (text="if " * step.condition, steps=[step]))
+            push!(guards, step)
+            if position == lastindex(steps) || !isa_variant(steps[position + 1], Step.Guard)
+                text = "if " * join((guard.condition for guard in guards), " && ")
+                push!(found, (text=text, steps=copy(guards)))
+                empty!(guards)
+            end
         end
     end
     return found

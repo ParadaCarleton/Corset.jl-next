@@ -157,3 +157,12 @@ end
     @test occursin("y = #= keep with assignment =# x", fill.text)
     @test run_loop("out = [$(fill.text)]") == run_loop(loop)
 end
+
+@testset "long guard run keeps its order in one filter" begin
+    guards = ["x != $limit || continue" for limit in 1:40]
+    loop = "for x in xs\n    " * join([guards; "push!(out, x)"], "\n    ") * "\nend"
+    fill = fill_text(loop)
+    expected = join(("x != $limit" for limit in 1:40), " && ")
+    @test occursin("if $expected", fill.text)
+    @test run_loop("out = [$(fill.text)]") == run_loop(loop)
+end
