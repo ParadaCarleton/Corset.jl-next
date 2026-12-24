@@ -267,6 +267,12 @@ exact_total(items::Vector{Real}) = sum(items)
 forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
+# Lists that start empty: type of container comes from writes.
+filled_sum(x::Int) = (out=Real[]; push!(out, x); total(out))
+filled_exactly(x::Int) = (out=Real[]; push!(out, x); exact_total(out))
+filled_twice(x::Int) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
+filled_vaguely(xs::Vector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
+filled_converted(x::Int) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
 inspects(x::Int) = inspected(Real[x])
 forwarded(x::Int) = forwarded_total(Real[x])
@@ -321,7 +327,8 @@ end
 @testset "empty constructions collect later writes" begin
     holder = ElementCases.Holder{Int}
     filled = only(built(ElementCases.filled, Tuple{Vector{Int}}))
-    @test isa_variant(filled.contents, Contents.Empty)
+    @test isa_variant(filled.contents, Contents.Filled)
+    @test filled.contents.type == Vector{holder}
     @test filled.written == [holder]
     @test filled.escapes
     square = only(built(ElementCases.square, Tuple{Int}))
@@ -332,12 +339,14 @@ end
     @test scalar.declared == Array{ElementCases.Holder,0}
     counted = only(built(ElementCases.counted, Tuple{Vector{Int}}))
     @test counted.written == [holder, holder]
+    @test counted.contents.type == Vector{holder}
     @test !counted.escapes
     keyed = only(built(ElementCases.keyed, Tuple{Vector{Int}}))
     @test keyed.written == [Pair{Int,holder}]
+    @test keyed.contents.type == Dict{Int,holder}
     @test !keyed.escapes
     placed = filter(
-        found -> isa_variant(found.contents, Contents.Empty),
+        found -> isa_variant(found.contents, Contents.Filled),
         built(ElementCases.placed, Tuple{Vector{Int}}),
     )
     @test only(placed).written == [holder, holder]
@@ -664,4 +673,26 @@ end
         only(built(ElementCases.annotated, Tuple{Int}; chosen=true)).contents,
         Contents.Untyped,
     )
+end
+
+@testset "writes of empty container give its type" begin
+    summed = only(built(ElementCases.filled_sum, Tuple{Int}))
+    @test isa_variant(summed.contents, Contents.Filled)
+    @test summed.contents.type == Vector{Int}
+    @test summed.written == [Int]
+    @test summed.escapes
+    # Method for `Vector{Real}` alone takes no `Vector{Int}`.
+    @test isa_variant(
+        only(built(ElementCases.filled_exactly, Tuple{Int})).contents, Contents.Overloaded
+    )
+    # Two types, abstract type, and value that `push!` converts give no container type.
+    for (f, types, written) in (
+        (ElementCases.filled_twice, Tuple{Int}, [Int, Float64]),
+        (ElementCases.filled_vaguely, Tuple{Vector{Real}}, [Real]),
+        (ElementCases.filled_converted, Tuple{Int}, [Int]),
+    )
+        open = only(built(f, types))
+        @test isa_variant(open.contents, Contents.Empty)
+        @test open.written == written
+    end
 end

@@ -114,6 +114,24 @@ const Built = @NamedTuple{
 const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
 
 """
+Type that container of `declared` type takes when it holds only what writes store (`written`): `Vector{Int}` for
+`Real[]` that takes `Int` values. `nothing` unless all writes store one concrete type that `declared` admits.
+"""
+function written_container(
+    declared::Type, written::AbstractVector{<:Type}
+)::Union{Nothing,DataType}
+    declared isa DataType || return nothing
+    (!isempty(written) && allequal(written)) || return nothing
+    stored = first(written)
+    held = Facts.HELD[declared.name]
+    (isconcretetype(stored) && (held == 1 || stored <: Pair)) || return nothing
+    parts = held == 1 ? Core.svec(stored) : stored.parameters
+    all(position -> parts[position] <: declared.parameters[position], 1:held) ||
+        return nothing
+    return declared.name.wrapper{parts...,declared.parameters[(held + 1):end]...}
+end
+
+"""
 Constructions in typed `code` with sparameter types `parameters` (`Built`), in statement order.
 Add dependencies of untyped constructions to `edges`. `chosen`: unit signature is narrower than method signature.
 """
@@ -141,8 +159,19 @@ function constructions!(
         (; written, converted, escapes, overloaded) = writes!(
             edges, code, parameters, index, uses, narrowed, own
         )
+        contents = construction.contents
+        filled_type =
+            isa_variant(contents, Contents.Empty) ?
+            written_container(construction.declared, written) : nothing
+        if !isnothing(filled_type)
+            # Writes give type of container, so uses need second look at that type.
+            contents = Contents.Filled(filled_type)
+            (; written, converted, escapes, overloaded) = writes!(
+                edges, code, parameters, index, uses, filled_type, own
+            )
+        end
         # Use that reaches package method at narrowed type would change behavior after fix.
-        contents = overloaded ? Contents.Overloaded() : construction.contents
+        overloaded && (contents = Contents.Overloaded())
         push!(
             found,
             (

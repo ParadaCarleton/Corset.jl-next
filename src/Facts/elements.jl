@@ -31,12 +31,16 @@ end
 
 """
 Values that container holds when built. `Empty`: none (`T[]`, `Vector{T}()`, `Vector{T}(undef, n)`).
+`Filled`: none when built, and each write of unit stores value of one concrete type. Container of that type has `type`.
 `Untyped`: inference gives `type` for construction without element type.
 `Promoting`: literal values differ in type, so literal without element type converts them to common type.
 `Overloaded`: package method can take construction without element type, or handle use of container before or after fix.
 """
 @data Contents begin
     Empty()
+    struct Filled
+        type::Type
+    end
     struct Untyped
         type::Type
     end
