@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 check(x) = x > 0 || throw(DomainError(x))
 
 function validate(x)

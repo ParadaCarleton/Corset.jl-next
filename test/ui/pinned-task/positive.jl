@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 task = @async fetch_data(url)
 Threads.@async serve()
 handle = Base.@async begin

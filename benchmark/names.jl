@@ -5,7 +5,13 @@
 using Pkg: Pkg
 
 """Packages phase 5 measures; numbers go to history."""
-const CORPUS = ["Distances@0.10.12", "DataStructures@0.18.22", "SpecialFunctions@2.9.2", "StatsFuns@2.3.1", "Distributions@0.25.135"]
+const CORPUS = [
+    "Distances@0.10.12",
+    "DataStructures@0.18.22",
+    "SpecialFunctions@2.9.2",
+    "StatsFuns@2.3.1",
+    "Distributions@0.25.135",
+]
 
 """Child process: load target `ARGS[1]`, then time `inference`, `effects` and `lifecycle` stages on its copy `ARGS[2]`."""
 const CHILD = raw"""
@@ -76,14 +82,18 @@ foreach(unproven -> println("  ", unproven.confidence, " ", something(unproven.a
 """Copy of registered package `name` at `version` in `work`, made writable, with library preset."""
 function package_copy(work::String, name::String, version::String)::String
     entry = Pkg.activate(joinpath(work, "download-$name")) do
-        Pkg.add(; name, version, io = devnull)
+        Pkg.add(; name, version, io=devnull)
         return Base.locate_package(Base.identify_package(name))
     end
-    copy = cp(dirname(dirname(entry)), joinpath(work, name); force = true)
+    copy = cp(dirname(dirname(entry)), joinpath(work, name); force=true)
     for (directory, _, files) in walkdir(copy), file in files
         chmod(joinpath(directory, file), 0o644)
     end
-    open(io -> write(io, "\n[preferences.Corset]\nkind = \"library\"\n"), joinpath(copy, "Project.toml"), "a")
+    open(
+        io -> write(io, "\n[preferences.Corset]\nkind = \"library\"\n"),
+        joinpath(copy, "Project.toml"),
+        "a",
+    )
     return copy
 end
 
@@ -94,13 +104,23 @@ const CHILD_SECONDS = 1800
 function measure(corset::String, work::String, name::String, version::String)::Nothing
     copy, environment = package_copy(work, name, version), joinpath(work, "env-$name")
     Pkg.activate(environment) do
-        Pkg.develop([Pkg.PackageSpec(; path = corset), Pkg.PackageSpec(; path = copy)]; io = devnull)
-        Pkg.precompile(; io = devnull)
+        Pkg.develop(
+            [Pkg.PackageSpec(; path=corset), Pkg.PackageSpec(; path=copy)]; io=devnull
+        )
+        Pkg.precompile(; io=devnull)
     end
     println("== ", name, "@", version)
-    seconds = @elapsed child = run(ignorestatus(`timeout -s INT -k 30 $CHILD_SECONDS $(Base.julia_cmd()) --startup-file=no --project=$environment -e $CHILD -- $name $copy`))
+    seconds = @elapsed child = run(
+        ignorestatus(
+            `timeout -s INT -k 30 $CHILD_SECONDS $(Base.julia_cmd()) --startup-file=no --project=$environment -e $CHILD -- $name $copy`,
+        ),
+    )
     # Child that ignores INT dies by KILL (137), so elapsed time tells timeout from crash.
-    success(child) || println("child exit ", child.exitcode, seconds >= CHILD_SECONDS ? " (timed out after $CHILD_SECONDS s)" : "")
+    success(child) || println(
+        "child exit ",
+        child.exitcode,
+        seconds >= CHILD_SECONDS ? " (timed out after $CHILD_SECONDS s)" : "",
+    )
     return nothing
 end
 

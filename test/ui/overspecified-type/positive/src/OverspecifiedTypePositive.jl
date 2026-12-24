@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose functions annotate narrower types than their code needs."""
 module OverspecifiedTypePositive
 

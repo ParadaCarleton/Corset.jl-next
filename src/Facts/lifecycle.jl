@@ -1,7 +1,9 @@
+using AutoHashEquals: @auto_hash_equals
+
 # Facts of `lifecycle` stage (`lifecycle.md`): arrays that package methods allocate, and events on each.
 
-"""Kind of array allocation (`lifecycle.md`, Allocations)."""
-@enumx AllocationKind undef filled broadcast collected slice copied
+"""Kind of array allocation (`lifecycle.md`, Allocations); `field` is load of field array (`lifecycle.md`, Field arrays)."""
+@enumx AllocationKind undef filled broadcast collected slice copied field
 
 """
 Kind of array event (`lifecycle.md`, Events): `shape` read, element `read`, `write`, `resize`, `escape`, or `joined` by
@@ -30,9 +32,9 @@ struct ArrayEvent
     coverage::Coverage.T
     indices::Vector{Int}
     path::ArrayPath.T
-    callee::Union{Nothing, Symbol}
-    position::Union{Nothing, Int}
-    operator::Union{Nothing, Symbol}
+    callee::Union{Nothing,Symbol}
+    position::Union{Nothing,Int}
+    operator::Union{Nothing,Symbol}
     view::Bool
     order::Int
 end
@@ -50,16 +52,50 @@ struct Rebind
 end
 
 """
-Array that package method allocates: allocation span, source statement of allocation (`statement`: same in each unit),
-kind, constant dimensions (`nothing`: unknown), events in source statement order, and rebind pair (`nothing`: none).
+Field of package struct (`lifecycle.md`, Field arrays): name of struct family (`type_key`) and field name. Load with
+field name that is no constant has name `nothing`: it can load any field.
+"""
+@auto_hash_equals struct FieldKey
+    type::String
+    name::Union{Nothing,Symbol}
+end
+
+"""
+Field load whose receiver can be several structs (`Union`, abstract type, `Any`): receiver type, field name (`nothing`:
+any field), and `custom` receiver types that package `getproperty` methods serve (name there can mean any field).
+"""
+@auto_hash_equals struct OpenLoad
+    receiver::Type
+    name::Union{Nothing,Symbol}
+    custom::Type
+end
+
+"""Key of struct family of `type` in `FieldKey`: module path and name, same for each parameter and for copy of module."""
+type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
+
+"""
+Dimensions of array: `Constant` sizes (none: zero-dimensional array), or `Unknown` when size is not constant, comes from
+other array (`similar(x)`) or from field load.
+"""
+@data Dimensions begin
+    Constant(Vector{Int})
+    Unknown()
+end
+@derive Dimensions[Hash, Eq, Show]
+
+"""
+Array allocation or field load in package method. Span and source statement locate it. Source statement stays same
+across units. Field is `nothing` for allocation and `OpenLoad` for receiver of several structs. Events follow source
+statement order. Rebind pair is `nothing` when absent.
 """
 struct ArrayLife
     site::Span
     statement::Int
     kind::AllocationKind.T
-    dimensions::Union{Nothing, Vector{Int}}
+    field::Union{Nothing,FieldKey,OpenLoad}
+    dimensions::Dimensions.Type
     events::Vector{ArrayEvent}
-    rebind::Union{Nothing, Rebind}
+    rebind::Union{Nothing,Rebind}
 end
 
 """Arrays that one package method allocates, over its units."""
@@ -68,8 +104,15 @@ struct MethodArrays
     arrays::Vector{ArrayLife}
 end
 
-"""`lifecycle` stage facts: arrays of each package method that allocates one, and blind spots of stage."""
+"""
+`lifecycle` stage facts: arrays of each package method that allocates or loads one, scratch fields of package
+(`lifecycle.md`, Field arrays) in key order, and blind spots of stage.
+"""
 struct LifecycleFacts
     methods::Vector{MethodArrays}
+    scratch::Vector{FieldKey}
     blind_spots::Vector{BlindSpot}
 end
+
+"""Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
+LifecycleFacts()::LifecycleFacts = LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot[])

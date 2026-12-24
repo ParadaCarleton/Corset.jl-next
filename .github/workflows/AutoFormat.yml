@@ -8,7 +8,7 @@ permissions:
   contents: write
   actions: write
 jobs:
-  runic:
+  autoformat:
     # Fork PRs give a read-only token; CI's `format` job still reports on them.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -19,24 +19,23 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1"
-      # Same action and Runic version as CI's `format` job; it exits nonzero when it rewrites files.
-      - uses: fredrikekre/runic-action@v1
-        continue-on-error: true
-        with:
-          version: "1"
-          format_files: true
+      # Same JuliaFormatter version as CI's `format` job.
+      - name: Format with JuliaFormatter
+        run: |
+          julia -e 'using Pkg; Pkg.add(name="JuliaFormatter", version="2.14.12")'
+          julia -e 'using JuliaFormatter; format(".", verbose=true)'
       - name: Commit and push
         id: push
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           if git diff --quiet; then
-            echo "Runic changed nothing."
+            echo "JuliaFormatter changed nothing."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Format with Runic"
+          git commit -am "Format with JuliaFormatter"
           git push origin "HEAD:refs/heads/$HEAD_REF"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       # The bot's push opens the pull_request runs gated as `action_required`; approving them runs CI on the new head.

@@ -43,28 +43,32 @@ const NAME = Symbol("missing-interface")
 const STRING_METHODS = ((ncodeunits, 0), (codeunit, 1), (isvalid, 1), (iterate, 1))
 
 """Signature of call `callee(arguments...)`, wrapped in type variables of struct `type` that `arguments` use."""
-call(callee::Union{Function, Type}, type::Type, arguments::Any...)::Type = Base.rewrap_unionall(Tuple{Core.Typeof(callee), arguments...}, type)
+call(callee::Union{Function,Type}, type::Type, arguments::Any...)::Type =
+    Base.rewrap_unionall(Tuple{Core.Typeof(callee),arguments...}, type)
 
 """
 Whether method of `callee` in `world` covers `query` with first argument narrower than `interface`; methods on `interface`
 or wider are fallbacks.
 """
-function implemented(callee::Union{Function, Type}, query::Type, interface::Type, world::UInt)::Bool
+function implemented(
+    callee::Union{Function,Type}, query::Type, interface::Type, world::UInt
+)::Bool
     # Loop: closure over type values compiles once per value.
-    for method in matching_methods(Tuple{Core.Typeof(callee), Vararg{Any}}, world)
+    for method in matching_methods(Tuple{Core.Typeof(callee),Vararg{Any}}, world)
         query <: method.sig && !(interface <: argument_type(method, 1)) && return true
     end
     return false
 end
 
 """Text of call to `callee` on struct `name` with `arguments` after it: `getindex(::Ones, ::Int)`."""
-call_text(callee::Union{Function, Type}, name::String, arguments::AbstractVector{String})::String = "$(nameof(callee))($(join(["::$name"; arguments], ", ")))"
+call_text(callee::Union{Function,Type}, name::String, arguments::AbstractVector{String})::String = "$(nameof(callee))($(join(["::$name"; arguments], ", ")))"
 
 """Fix text that defines `gaps` in `Base`."""
-define(gaps::AbstractVector{String})::String = "define " * join(("`Base.$gap`" for gap in gaps), " and ")
+define(gaps::AbstractVector{String})::String =
+    "define " * join(("`Base.$gap`" for gap in gaps), " and ")
 
 """Dimension count of array struct `body`: `Int`, or type variable of struct."""
-function rank(body::DataType)::Union{Int, TypeVar}
+function rank(body::DataType)::Union{Int,TypeVar}
     array = body
     while array.name !== Base.unwrap_unionall(AbstractArray).name
         array = supertype(array)
@@ -75,11 +79,20 @@ end
 """Calls `AbstractArray` struct `type` named `name` misses in `world`: `size`, and scalar `getindex`."""
 function array_gaps(type::Type, name::String, world::UInt)::Vector{String}
     body, dimensions = Base.unwrap_unionall(type), rank(Base.unwrap_unionall(type))
-    gaps = implemented(size, call(size, type, body), AbstractArray, world) ? String[] : [call_text(size, name, String[])]
-    cartesian = implemented(getindex, call(getindex, type, body, Vararg{Int, dimensions}), AbstractArray, world)
-    styled = implemented(IndexStyle, call(IndexStyle, type, Type{body}), Type{<:AbstractArray}, world)
-    linear = styled && implemented(getindex, call(getindex, type, body, Int), AbstractArray, world)
-    indices = dimensions isa Int ? fill("::Int", dimensions) : ["::Vararg{Int, $dimensions}"]
+    gaps =
+        implemented(size, call(size, type, body), AbstractArray, world) ? String[] :
+        [call_text(size, name, String[])]
+    cartesian = implemented(
+        getindex, call(getindex, type, body, Vararg{Int,dimensions}), AbstractArray, world
+    )
+    styled = implemented(
+        IndexStyle, call(IndexStyle, type, Type{body}), Type{<:AbstractArray}, world
+    )
+    linear =
+        styled &&
+        implemented(getindex, call(getindex, type, body, Int), AbstractArray, world)
+    indices =
+        dimensions isa Int ? fill("::Int", dimensions) : ["::Vararg{Int, $dimensions}"]
     cartesian || linear || push!(gaps, call_text(getindex, name, indices))
     return gaps
 end
@@ -89,13 +102,25 @@ function string_gaps(type::Type, name::String, world::UInt)::Vector{String}
     body, gaps = Base.unwrap_unionall(type), String[]
     # Loop: comprehension over type value compiles once per value.
     for (callee, count) in STRING_METHODS
-        implemented(callee, call(callee, type, body, ntuple(_ -> Int, count)...), AbstractString, world) || push!(gaps, call_text(callee, name, Fill("::Int", count)))
+        implemented(
+            callee,
+            call(callee, type, body, ntuple(_ -> Int, count)...),
+            AbstractString,
+            world,
+        ) || push!(gaps, call_text(callee, name, Fill("::Int", count)))
     end
     return gaps
 end
 
 """Methods iterator with `IteratorSize` of inferred type `sized` needs: none unless trait settles to `HasLength` or `HasShape`."""
-sized_methods(sized::Type)::Vector{Function} = sized === Union{} || !(sized <: Union{Base.HasLength, Base.HasShape}) ? Function[] : sized <: Base.HasShape ? [length, size] : [length]
+sized_methods(sized::Type)::Vector{Function} =
+    if sized === Union{} || !(sized <: Union{Base.HasLength,Base.HasShape})
+        Function[]
+    elseif sized <: Base.HasShape
+        [length, size]
+    else
+        [length]
+    end
 
 """
 Calls iterator struct `type` named `name` misses in `world`, as `IteratorSize` of inferred type `sized` needs; methods on
@@ -105,14 +130,15 @@ function iteration_gaps(type::Type, name::String, sized::Type, world::UInt)::Vec
     body, gaps = Base.unwrap_unionall(type), String[]
     # Loop: comprehension over type value compiles once per value.
     for callee in sized_methods(sized)
-        implemented(callee, call(callee, type, body), Any, world) || push!(gaps, call_text(callee, name, String[]))
+        implemented(callee, call(callee, type, body), Any, world) ||
+            push!(gaps, call_text(callee, name, String[]))
     end
     return gaps
 end
 
 """First argument types of package `Base.iterate` methods, with their sites; structs of those types are iterators."""
-function iterated_types(package::PackageFacts)::Vector{Tuple{Type, MethodSite}}
-    found = Tuple{Type, MethodSite}[]
+function iterated_types(package::PackageFacts)::Vector{Tuple{Type,MethodSite}}
+    found = Tuple{Type,MethodSite}[]
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = argument_type(site.method, 1)
@@ -122,21 +148,36 @@ function iterated_types(package::PackageFacts)::Vector{Tuple{Type, MethodSite}}
 end
 
 """Label on supertype in head of struct `site`, which opts into `interface`."""
-supertype_label(site::StructSite, interface::String)::Label = Label(span(site.file, children_of(children_of(site.node)[1])[2]), "opts into $interface interface")
+supertype_label(site::StructSite, interface::String)::Label = Label(
+    span(site.file, children_of(children_of(site.node)[1])[2]),
+    "opts into $interface interface",
+)
 
 """Finding for struct `site` that misses `gaps` of `interface`; `causes` label code that opts into it; `why` and `fix` explain."""
-function gap_finding(site::StructSite, interface::String, gaps::AbstractVector{String}, causes::AbstractVector{Label}, why::String, fix::String)::Finding
+function gap_finding(
+    site::StructSite,
+    interface::String,
+    gaps::AbstractVector{String},
+    causes::AbstractVector{Label},
+    why::String,
+    fix::String,
+)::Finding
     name = definition_name(site.node)
     return Finding(
-        NAME, :missing_method, Confidence.definite, "`$(source(site.file, name))` misses $(join(("`$gap`" for gap in gaps), ", ", " and ")) of $interface interface",
-        Label(span(site.file, name), "first call to missing method throws"), causes, why, manual_fix(fix),
+        NAME,
+        :missing_method,
+        Confidence.definite,
+        "`$(source(site.file, name))` misses $(join(("`$gap`" for gap in gaps), ", ", " and ")) of $interface interface",
+        Label(span(site.file, name), "first call to missing method throws"),
+        causes,
+        why,
+        manual_fix(fix),
     )
 end
 
 """Findings for package structs that miss methods of `AbstractArray`, `AbstractString` or iteration interface."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     iterators = iterated_types(package)
     found = Finding[]
     for site in package.structs
@@ -144,22 +185,60 @@ function findings(facts::FactSet)::Vector{Finding}
         if type <: AbstractArray
             gaps = array_gaps(type, name, package.world)
             why = "Base array methods call `size` and scalar `getindex`; fallbacks throw"
-            isempty(gaps) || push!(found, gap_finding(site, "`AbstractArray`", gaps, [supertype_label(site, "`AbstractArray`")], why, define(gaps)))
+            isempty(gaps) || push!(
+                found,
+                gap_finding(
+                    site,
+                    "`AbstractArray`",
+                    gaps,
+                    [supertype_label(site, "`AbstractArray`")],
+                    why,
+                    define(gaps),
+                ),
+            )
         end
         if type <: AbstractString
             gaps = string_gaps(type, name, package.world)
             why = "Base string methods call these methods; fallbacks throw `MethodError`"
-            isempty(gaps) || push!(found, gap_finding(site, "`AbstractString`", gaps, [supertype_label(site, "`AbstractString`")], why, define(gaps)))
+            isempty(gaps) || push!(
+                found,
+                gap_finding(
+                    site,
+                    "`AbstractString`",
+                    gaps,
+                    [supertype_label(site, "`AbstractString`")],
+                    why,
+                    define(gaps),
+                ),
+            )
         end
-        index = type <: AbstractArray ? nothing : findfirst(((iterated, _),) -> type <: iterated, iterators)
+        index =
+            type <: AbstractArray ? nothing :
+            findfirst(((iterated, _),) -> type <: iterated, iterators)
         isnothing(index) && continue
         sized = trait_type(Base.IteratorSize, type, package.world)
         gaps = iteration_gaps(type, name, sized, package.world)
         isempty(gaps) && continue
         cause = Label(name_span(last(iterators[index])), "`iterate` makes it iterator")
-        trait = sized <: Base.HasLength ? "`HasLength`" : sized <: Base.HasShape ? "`HasShape`" : "`HasLength` or `HasShape`"
+        trait = if sized <: Base.HasLength
+            "`HasLength`"
+        elseif sized <: Base.HasShape
+            "`HasShape`"
+        else
+            "`HasLength` or `HasShape`"
+        end
         why = "`IteratorSize` is $trait, so `collect` calls $(join(("`$gap`" for gap in gaps), " and "))"
-        push!(found, gap_finding(site, "iteration", gaps, [cause], why, "$(define(gaps)), or `Base.IteratorSize(::Type{<:$name}) = Base.SizeUnknown()`"))
+        push!(
+            found,
+            gap_finding(
+                site,
+                "iteration",
+                gaps,
+                [cause],
+                why,
+                "$(define(gaps)), or `Base.IteratorSize(::Type{<:$name}) = Base.SizeUnknown()`",
+            ),
+        )
     end
     return found
 end

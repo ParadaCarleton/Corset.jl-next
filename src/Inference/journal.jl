@@ -1,6 +1,6 @@
 """
 Record of crash journal: inference of store `key` started (`finished` false; `label` names method for crash note), or
-finished with store `entry` (`nothing` when store keeps none). Start is `alone` when no other inference runs beside it.
+finished. Start is `alone` when no other inference runs beside it.
 Journal lets relaunching process run inference again past native abort that Julia `try` cannot catch (`architecture.md`,
 process model).
 """
@@ -9,14 +9,14 @@ struct Record
     label::String
     finished::Bool
     alone::Bool
-    entry::Union{Nothing, Entry}
 end
 
 """Start record of store `key`; `alone` when no other inference runs beside it."""
-start_record(key::String, label::String, alone::Bool)::Record = Record(key, label, false, alone, nothing)
+start_record(key::String, label::String, alone::Bool)::Record =
+    Record(key, label, false, alone)
 
-"""Finish record of store `key` with store `entry`."""
-finish_record(key::String, entry::Union{Nothing, Entry})::Record = Record(key, "", true, true, entry)
+"""Finish record of store `key`."""
+finish_record(key::String)::Record = Record(key, "", true, true)
 
 """Journal file of journal `directory`; directory also holds `log_file`."""
 journal_file(directory::String)::String = joinpath(directory, "journal")
@@ -28,7 +28,7 @@ log_file(directory::String)::String = joinpath(directory, "crash.log")
 Records of journal file `path`, oldest first, and byte length of whole records. Kill during write can tear last record
 (length, then bytes, `record!`); reading drops it, as start of inference that never began.
 """
-function whole_records(path::String)::Tuple{Vector{Record}, Int}
+function whole_records(path::String)::Tuple{Vector{Record},Int}
     isfile(path) || return Record[], 0
     size = filesize(path)
     return open(path) do io
@@ -36,7 +36,10 @@ function whole_records(path::String)::Tuple{Vector{Record}, Int}
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
-            push!(found, deserialized(Record, IOBuffer(read(io, width))))
+            push!(
+                found,
+                deserialized(Record, IOBuffer(read(io, width)), nothing, Cache.Roots()),
+            )
             ending = position(io)
         end
         found, ending
@@ -51,9 +54,9 @@ Last start record of each key in `records` that no later finish record closes, o
 analysis and crash in next (`fix` checks again after edit). Crash of one run beside other inferences gives start of each
 inference in flight; crash alone gives its start, after starts of inferences it is part of.
 """
-function unfinished(records::AbstractVector{Record})::Vector{Record}
+function unfinished(records::AbstractVector{Record})::AbstractVector{Record}
     # Positions: equal start records of one key are `===`, so identity cannot tell last one.
-    running = Dict{String, Int}()
+    running = Dict{String,Int}()
     for (position, record) in pairs(records)
         if record.finished
             delete!(running, record.key)
@@ -61,17 +64,16 @@ function unfinished(records::AbstractVector{Record})::Vector{Record}
             running[record.key] = position
         end
     end
-    return records[sort!(collect(values(running)))]
+    return @view(records[sort!(collect(values(running)))])
 end
 
 """Keys of inferences that crashed: unfinished start of `records` that ran alone."""
-crashed(records::AbstractVector{Record})::Set{String} = Set(record.key for record in unfinished(records) if record.alone)
+crashed(records::AbstractVector{Record})::Set{String} =
+    Set(record.key for record in unfinished(records) if record.alone)
 
 """Keys of inferences that ran beside crashed one: unfinished start of `records` beside other inference."""
-suspects(records::AbstractVector{Record})::Set{String} = Set(record.key for record in unfinished(records) if !record.alone)
-
-"""Store of entries that finished records of `records` hold."""
-finished_store(records::AbstractVector{Record})::Store = Store(record.key => something(record.entry) for record in records if record.finished && !isnothing(record.entry))
+suspects(records::AbstractVector{Record})::Set{String} =
+    Set(record.key for record in unfinished(records) if !record.alone)
 
 """
 Crash journal open for one run: stream that appends records, keys whose inference crashed earlier runs, and keys that

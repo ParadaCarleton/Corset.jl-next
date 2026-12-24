@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module OneBasedRangePositive
 
 # Loop over `1:length(xs)` assumes axes start at 1.
@@ -192,6 +192,12 @@ function pirate_total(xs::AbstractVector{Int}, stop::UInt128)
         s += xs[i]
     end
     return s
+end
+
+# Search over `firstindex(xs):lastindex(xs)` finds position in that range, which starts at 1.
+function first_negative(xs::AbstractVector{Float64})
+    i = findfirst(k -> xs[k] < 0, firstindex(xs):lastindex(xs))
+    return isnothing(i) ? 0.0 : xs[i]
 end
 
 end

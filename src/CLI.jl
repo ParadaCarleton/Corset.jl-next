@@ -9,7 +9,7 @@ module CLI
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
-using ..Config: ConfigError, Flags, Kind, Level
+using ..Config: Config, ConfigError, Flags, Kind, Level
 using ..Rules: Rules
 using ..Engine: Engine, Report, Analysis
 using ..Config: Settings
@@ -41,20 +41,27 @@ Base.showerror(io::IO, error::UsageError)::Nothing = print(io, error.message)
 
 """Level each level flag sets."""
 const LEVEL_FLAGS = Dict(
-    "-A" => Level.allow, "--allow" => Level.allow, "-W" => Level.warn, "--warn" => Level.warn, "-D" => Level.deny, "--deny" => Level.deny,
+    "-A" => Level.allow,
+    "--allow" => Level.allow,
+    "-W" => Level.warn,
+    "--warn" => Level.warn,
+    "-D" => Level.deny,
+    "--deny" => Level.deny,
 )
 
 """Text `corset explain` prints for checks that are not registry rules."""
 const BUILTIN_DOCS = Dict(
-    String(OptOuts.NAME) => "opt-out (always on)\n\nReports malformed opt-out comments, missing reasons, unknown rules, late `allow-file`, old `# lint:` form, and opt-outs that suppress nothing.",
+    String(OptOuts.NAME) => "opt-out (always on)\n\nReports malformed opt-out comments, missing reasons, unknown rules, late `allow-file`, `private` after code, old `# lint:` form, and opt-outs that suppress nothing.",
     String(Syntax.PARSE_ERROR) => "parse-error (always on)\n\nReports code JuliaSyntax cannot parse. Rules still run on recovered tree; no level, opt-out or baseline hides parse error.",
     String(Package.LOAD_ERROR) => "load-error (always on)\n\nReports package or extension that throws while loading. Failed package: rules after `syntax` stage do not run. No level, opt-out or baseline hides load error.",
     "baseline" => "baseline (always on)\n\nReports `$(Baseline.FILE)` entries that match no finding. Run `corset baseline` to rewrite file.",
 )
 
 """Level flags of `args` in order, whether `-D warnings` appears, and remaining arguments."""
-function level_flags(args::AbstractVector{String})::Tuple{Vector{Pair{String, Level.T}}, Bool, Vector{String}}
-    levels, deny_warnings, rest = Pair{String, Level.T}[], false, String[]
+function level_flags(
+    args::AbstractVector{String}
+)::Tuple{Vector{Pair{String,Level.T}},Bool,Vector{String}}
+    levels, deny_warnings, rest = Pair{String,Level.T}[], false, String[]
     index = firstindex(args)
     while index <= lastindex(args)
         level = get(LEVEL_FLAGS, args[index], nothing)
@@ -63,7 +70,8 @@ function level_flags(args::AbstractVector{String})::Tuple{Vector{Pair{String, Le
             index += 1
             continue
         end
-        index < lastindex(args) || throw(ArgParseError("$(args[index]) needs group or rule name"))
+        index < lastindex(args) ||
+            throw(ArgParseError("$(args[index]) needs group or rule name"))
         name = args[index + 1]
         if level == Level.deny && name == "warnings"
             deny_warnings = true
@@ -78,8 +86,10 @@ end
 """ArgParse settings for every command; errors throw so `execute` maps them to exit code 2."""
 function argument_settings()::ArgParseSettings
     settings = ArgParseSettings(;
-        prog = "corset", description = "Julia code-quality checker. Level flags: -A, -W, -D <group or rule>; -D warnings fails on warnings.",
-        exc_handler = (_, error) -> throw(error), exit_after_help = false,
+        prog="corset",
+        description="Julia code-quality checker. Level flags: -A, -W, -D <group or rule>; -D warnings fails on warnings.",
+        exc_handler=(_, error) -> throw(error),
+        exit_after_help=false,
     )
     @add_arg_table! settings begin
         "check"
@@ -119,11 +129,20 @@ function argument_settings()::ArgParseSettings
             "--timings"
             help = "print seconds of each stage to standard error as it ends"
             action = :store_true
+            "--effects"
+            help = "run effects engine and its rules; config `effects` sets default"
+            action = :store_true
+            "--no-effects"
+            help = "skip effects engine and its rules"
+            action = :store_true
         end
     end
     @add_arg_table! settings["check"] begin
         "--output"
         help = "write report to file in place of standard output"
+        "--syntax-only"
+        help = "run only rules that read syntax; package does not load"
+        action = :store_true
     end
     @add_arg_table! settings["fix"] begin
         "--tier"
@@ -139,8 +158,14 @@ function argument_settings()::ArgParseSettings
 end
 
 """Enum value of `T` named by option `name` in `options`; `nothing` when option is absent."""
-(enum_option(::Type{T}, options::AbstractDict{String, Any}, name::String)::Union{Nothing, T}) where {T <: Enum} =
-    isnothing(get(options, name, nothing)) ? nothing : only(filter(value -> string(value) == options[name], collect(instances(T))))
+function (
+    enum_option(
+        ::Type{T}, options::AbstractDict{String,Any}, name::String
+    )::Union{Nothing,T}
+) where {T<:Enum}
+    isnothing(get(options, name, nothing)) ? nothing :
+    only(filter(value -> string(value) == options[name], collect(instances(T))))
+end
 
 """Docstring text of module `mod`, read from docsystem metadata; every rule module has one (test enforces)."""
 function module_doc(mod::Module)::String
@@ -155,7 +180,9 @@ function explain(out::IO, name::String)::Int
     isnothing(index) && throw(UsageError("no rule named $(repr(name))"))
     entry = Rules.REGISTRY[index]
     footguns = join(("F$id" for id in entry.footguns), ", ")
-    println(out, name, " (", entry.group, " group, ", entry.stage, " stage, ", footguns, ")\n")
+    println(
+        out, name, " (", entry.group, " group, ", entry.stage, " stage, ", footguns, ")\n"
+    )
     println(out, strip(module_doc(parentmodule(entry.run))))
     return EXIT_PASS
 end
@@ -168,9 +195,11 @@ function write_report(out::IO, report::Report, format::String)::Nothing
         render_summary(buffer, report)
         render_coverage(buffer, report)
     else
-        data = format == "json" ? json_report(report) : sarif_report(report, string(pkgversion(Base.moduleroot(@__MODULE__))))
+        data =
+            format == "json" ? json_report(report) :
+            sarif_report(report, string(pkgversion(Base.moduleroot(@__MODULE__))))
         # Barrier keeps JSON writer out of this method's inference, so packages that target loads cannot invalidate it.
-        println(buffer, Base.inferencebarrier(JSON.json)(data; pretty = true)::String)
+        println(buffer, Base.inferencebarrier(JSON.json)(data; pretty=true)::String)
     end
     write(out, take!(buffer))
     return nothing
@@ -181,20 +210,47 @@ Arguments of `check` that runs after `fix` with `args`: command name changes, an
 Command name comes before path, and no option value is `fix`.
 """
 function recheck_arguments(args::AbstractVector{String})::Vector{String}
-    checked = replace!(append!(String[], args), "fix" => "check"; count = 1)
+    checked = replace!(append!(String[], args), "fix" => "check"; count=1)
     at = findfirst(==("--tier"), checked)
     isnothing(at) || deleteat!(checked, at:(at + 1))
     return filter!(arg -> !startswith(arg, "--tier="), checked)
 end
 
 """Exit code of finished relaunched `process`; signal that ended it is internal error."""
-exit_code(process::Base.Process)::Int = process.termsignal == 0 ? process.exitcode : EXIT_INTERNAL
+exit_code(process::Base.Process)::Int =
+    process.termsignal == 0 ? process.exitcode : EXIT_INTERNAL
 
 """Warning when work limit stopped effects analysis in `report`, with count of its `BUDGET` blind spots; else `nothing`."""
-function budget_warning(report::Report)::Union{Nothing, String}
+function budget_warning(report::Report)::Union{Nothing,String}
     budget = count(spot -> spot.cause == BUDGET, report.blind_spots)
     budget == 0 && return nothing
     return "corset: warning: effects work limit gave $budget blind $(budget == 1 ? "spot" : "spots"); calls to those methods trust `!` names (`possible`)"
+end
+
+"""Warning when config or flags of `settings` set rules of effects engine by name, though engine is off (`unrun_rules`)."""
+function off_warning(settings::Settings)::Union{Nothing,String}
+    named = Config.unrun_rules(settings, Rules.REGISTRY)
+    isempty(named) && return nothing
+    return "corset: warning: effects engine is off, so $(join(("`$name`" for name in named), ", ")) report nothing; pass `--effects` to run it"
+end
+
+"""Warnings of run that gave `report`, as `corset check` and `Corset.check` print them: `off_warning`, `budget_warning`."""
+warnings(report::Report)::Vector{String} = String[
+    something(warning) for
+    warning in (off_warning(report.settings), budget_warning(report)) if !isnothing(warning)
+]
+
+"""Effects switch of parsed `options`: `--effects` on, `--no-effects` off, neither leaves config to decide. Both throw."""
+function effects_option(options::AbstractDict{String,Any})::Union{Nothing,Bool}
+    on, off = options["effects"]::Bool, options["no-effects"]::Bool
+    on && off && throw(UsageError("give one of --effects and --no-effects"))
+    return if on
+        true
+    elseif off
+        false
+    else
+        nothing
+    end
 end
 
 """
@@ -203,9 +259,12 @@ analyzed source, also through link.
 """
 function check_output(output::String, analyzed::Analysis)::Nothing
     isdir(output) && throw(UsageError("--output $output is directory"))
-    isdir(dirname(abspath(output))) || throw(UsageError("--output $output: no such directory"))
+    isdir(dirname(abspath(output))) ||
+        throw(UsageError("--output $output: no such directory"))
     # `samefile` compares device and inode, so symbolic and hard links match too.
-    ispath(output) && any(file -> ispath(file) && samefile(file, output), analyzed.files) && throw(UsageError("--output $output is analyzed source"))
+    ispath(output) &&
+        any(file -> ispath(file) && samefile(file, output), analyzed.files) &&
+        throw(UsageError("--output $output is analyzed source"))
     return nothing
 end
 
@@ -213,9 +272,25 @@ end
 Finish `command` on `analyzed` under `settings`: write baseline, or write report in `format` to file `output`
 (`nothing`: to `out`). Return exit code.
 """
-function finish(command::String, settings::Settings, analyzed::Analysis, @nospecialize(out::IO), @nospecialize(err::IO), format::String, output::Union{Nothing, String})::Int
+function finish(
+    command::String,
+    settings::Settings,
+    analyzed::Analysis,
+    @nospecialize(out::IO),
+    @nospecialize(err::IO),
+    format::String,
+    output::Union{Nothing,String},
+)::Int
     if command == "baseline"
-        println(err, "corset: wrote ", Engine.baseline(analyzed), " findings to ", Baseline.FILE)
+        warning = off_warning(settings)
+        isnothing(warning) || println(err, warning)
+        println(
+            err,
+            "corset: wrote ",
+            Engine.baseline(settings, analyzed),
+            " findings to ",
+            Baseline.FILE,
+        )
         return EXIT_PASS
     end
     isnothing(output) || check_output(output, analyzed)
@@ -225,8 +300,7 @@ function finish(command::String, settings::Settings, analyzed::Analysis, @nospec
     else
         open(io -> write_report(io, report, format), output, "w")
     end
-    warning = budget_warning(report)
-    isnothing(warning) || println(err, warning)
+    foreach(warning -> println(err, warning), warnings(report))
     return Engine.failed(report) ? EXIT_FAIL : EXIT_PASS
 end
 
@@ -234,25 +308,72 @@ end
 Exit code of `command` on path `path` with parsed `options`, level `flags` and command line `args`, as `execute` runs
 it; `cache` is `nothing` when off. Stage times go to `timings` unless `nothing`.
 """
-function run_command(command::String, path::String, options::AbstractDict{String, Any}, flags::Flags, args::AbstractVector{String}, launch::Bool, cache::Union{Nothing, String}, journal::Union{Nothing, String}, timings::Union{Nothing, Sink}, @nospecialize(out::IO), @nospecialize(err::IO))::Int
-    output = get(options, "output", nothing)::Union{Nothing, String}
+function run_command(
+    command::String,
+    path::String,
+    options::AbstractDict{String,Any},
+    flags::Flags,
+    args::AbstractVector{String},
+    launch::Bool,
+    cache::Union{Nothing,String},
+    journal::Union{Nothing,String},
+    timings::Union{Nothing,Sink},
+    @nospecialize(out::IO),
+    @nospecialize(err::IO),
+)::Int
+    output = get(options, "output", nothing)::Union{Nothing,String}
     target = launch ? Engine.load_target(path, flags) : nothing
     if !isnothing(target)
         env = timed(() -> Launch.relocated(target, err), timings, "environment")
         # Fix writes files and checks again, so it always runs in relaunched process.
-        stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Launch.load_path(env)), timings, "cache lookup")
-        isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
+        stored =
+            command == "fix" || isnothing(cache) ? nothing :
+            timed(
+                () -> Engine.cached(path, flags, cache, Launch.load_path(env)),
+                timings,
+                "cache lookup",
+            )
+        isnothing(stored) ||
+            return finish(command, stored..., out, err, options["format"], output)
         timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        code = exit_code(timed(() -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES), timings, "analysis process"))
+        code = exit_code(
+            timed(
+                () -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES),
+                timings,
+                "analysis process",
+            ),
+        )
         code == EXIT_RECHECK || return code
         # Fix edited package, so its image is stale again.
         timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        return exit_code(timed(() -> Launch.supervise(env, recheck_arguments(args), cache, out, err, Launch.CRASHES), timings, "check process"))
+        return exit_code(
+            timed(
+                () -> Launch.supervise(
+                    env, recheck_arguments(args), cache, out, err, Launch.CRASHES
+                ),
+                timings,
+                "check process",
+            ),
+        )
     end
-    stored = command == "fix" || isnothing(cache) ? nothing : timed(() -> Engine.cached(path, flags, cache, Base.load_path()), timings, "cache lookup")
-    isnothing(stored) || return finish(command, stored..., out, err, options["format"], output)
+    stored =
+        command == "fix" || isnothing(cache) ? nothing :
+        timed(
+            () -> Engine.cached(path, flags, cache, Base.load_path()),
+            timings,
+            "cache lookup",
+        )
+    isnothing(stored) ||
+        return finish(command, stored..., out, err, options["format"], output)
     # Method store makes rerun after edit fast; first run of path has none.
-    isnothing(cache) || !Cache.cold(cache, Engine.method_entry(realpath(path))) || println(err, "corset: no cached analysis of ", path, "; first run can be slow, later runs reuse it")
+    isnothing(cache) ||
+        !Cache.cold(cache, Engine.method_entry(realpath(path))) ||
+        println(
+            err,
+            "corset: no cached analysis of ",
+            path,
+            "; first run can be slow, later runs reuse it",
+        )
     if command == "fix"
         count, stale = Engine.fix!(path; flags, cache, journal, timings)
         println(err, "corset: applied ", count, " edits")
@@ -262,18 +383,26 @@ function run_command(command::String, path::String, options::AbstractDict{String
             return EXIT_RECHECK
         end
     end
-    return finish(command, Engine.analysis(path, flags, cache, journal, timings)..., out, err, options["format"], output)
+    return finish(
+        command,
+        Engine.analysis(path, flags, cache, journal, timings)...,
+        out,
+        err,
+        options["format"],
+        output,
+    )
 end
 
 """
 Install Claude Code skill into configuration directory of environment `env` (`Skill`), and print outcome. Pkg runs
-same install on each new version; command covers version already in depot. Kept or missing target fails.
+same install on each new version; command covers version already in depot. Kept, missing or read-only target fails.
 """
-function install_skill(out::IO, err::IO, env::AbstractDict{String, String})::Int
+function install_skill(out::IO, err::IO, env::AbstractDict{String,String})::Int
     config = Skill.config_directory(env)
     outcome = Skill.install_skill(Skill.SOURCE, config)
-    println(outcome == Skill.installed ? out : err, "corset: ", Skill.message(outcome, config))
-    return outcome == Skill.installed ? EXIT_PASS : EXIT_FAIL
+    done = outcome in (Skill.installed, Skill.current)
+    println(done ? out : err, "corset: ", Skill.message(outcome, config))
+    return done ? EXIT_PASS : EXIT_FAIL
 end
 
 """
@@ -285,29 +414,60 @@ unless cache holds analysis for that process; native abort reruns it (`Launch.su
 environment must load package from its root: relaunched process and tests. Relaunched process gets crash `journal`,
 and `loading` time of Corset, which `--timings` prints first.
 """
-function execute(args::AbstractVector{String}, @nospecialize(out::IO), @nospecialize(err::IO); launch::Bool, cache::Union{Nothing, String}, journal::Union{Nothing, String} = nothing, loading::Union{Nothing, Timing} = nothing)::Int
+function execute(
+    args::AbstractVector{String},
+    @nospecialize(out::IO),
+    @nospecialize(err::IO);
+    launch::Bool,
+    cache::Union{Nothing,String},
+    journal::Union{Nothing,String}=nothing,
+    loading::Union{Nothing,Timing}=nothing,
+)::Int
     try
         levels, deny_warnings, rest = level_flags(args)
         parsed = parse_args(rest, argument_settings())
         isnothing(parsed) && return EXIT_PASS
-        haskey(parsed, "%COMMAND%") || throw(UsageError("give command: check, fix, baseline, explain or skill"))
+        haskey(parsed, "%COMMAND%") ||
+            throw(UsageError("give command: check, fix, baseline, explain or skill"))
         command = parsed["%COMMAND%"]
         options = parsed[command]
         command == "explain" && return explain(out, options["rule"])
         command == "skill" && return install_skill(out, err, ENV)
         path = options["path"]
         ispath(path) || throw(UsageError("no such file or directory: $path"))
-        flags = Flags(; levels, deny_warnings, kind = enum_option(Kind.T, options, "kind"), confidence = enum_option(Confidence.T, options, "confidence"), tier = enum_option(Tier.T, options, "tier"))
+        flags = Flags(;
+            levels,
+            deny_warnings,
+            kind=enum_option(Kind.T, options, "kind"),
+            confidence=enum_option(Confidence.T, options, "confidence"),
+            tier=enum_option(Tier.T, options, "tier"),
+            syntax_only=get(options, "syntax-only", false)::Bool,
+            effects=effects_option(options),
+        )
         timings = Sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
         timings.times && !isnothing(loading) && print_timing(timings, loading)
-        return run_command(command, path, options, flags, args, launch, options["no-cache"] ? nothing : cache, journal, timings, out, err)
+        return run_command(
+            command,
+            path,
+            options,
+            flags,
+            args,
+            launch,
+            options["no-cache"] ? nothing : cache,
+            journal,
+            timings,
+            out,
+            err,
+        )
     catch error
         if error isa ArgParseError || error isa ConfigError || error isa UsageError
             println(err, "corset: ", sprint(showerror, error))
             return EXIT_USAGE
         end
-        println(err, "corset: internal error: ", sprint(showerror, error, catch_backtrace()))
+        println(
+            err, "corset: internal error: ", sprint(showerror, error, catch_backtrace())
+        )
         return EXIT_INTERNAL
     end
 end

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module UnusedCallNegative
 
 function check(text::String)

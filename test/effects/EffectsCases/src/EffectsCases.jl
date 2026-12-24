@@ -300,6 +300,34 @@ set_maybe_bump!(box::Box, x::Real)::Nothing = (box.value = 1; maybe_bump!(x))
 # Declared type decides test too: branch is dead on every signature, so it is no cut.
 integer_bump!(x::Integer)::Nothing = (x isa AbstractFloat && (COUNTER[] += 1); nothing)
 
+# Stand-in length decides length test: write stays live on stand-in, so no cut. Other length skips write.
+function length_bump!(values::NTuple{N, Int})::Nothing where {N}
+    N == 2 && (COUNTER[] += 1)
+    return nothing
+end
+
+# Argument type carries stand-in length: `length` folds too.
+function length_read_bump!(values::NTuple{N, Int})::Nothing where {N}
+    length(values) == 2 && (COUNTER[] += 1)
+    return nothing
+end
+
+# Struct stand-in carries length in argument type, with no static parameter.
+struct Lengthed{N}
+    values::NTuple{N, Int}
+end
+
+function lengthed_bump!(lengthed::Lengthed)::Nothing
+    length(lengthed.values) == 2 && (COUNTER[] += 1)
+    return nothing
+end
+
+# Length reaches branch that inference cannot fold: both branches stay live.
+function length_above!(values::NTuple{N, Int})::Nothing where {N}
+    N > first(values) && (COUNTER[] += 1)
+    return nothing
+end
+
 # Declared signature gives no generated code, so it cannot clear dead call.
 @generated generated_bump!(x::Real) = :(x isa BigFloat && (COUNTER[] += 1); nothing)
 
@@ -497,6 +525,11 @@ dead_start(flag::Bool) = flag ? iterate(nothing) : nothing
 # Callee returns two vectors; caller merges them, so write through second is blind spot (`alias`).
 @noinline twin_boxes() = (Box[], Box[])
 twin_write!(box::Box) = (pair = twin_boxes(); push!(pair[1], box); pair[2][1].value = 0; nothing)
+
+# Caller merges both vectors, so result holds `SHELF` through blind link only: blind spot (`alias`).
+const SHELF = Box[]
+@noinline shelf_twins() = (Box[], [SHELF])
+shelf_view() = shelf_twins()[2]
 
 # Caller passes default RNG to RNG argument: draw reads `Task` state, yet method draws from its argument.
 # Stand-in for `values` makes each `*_default` call a unit with `TaskLocalRNG` argument.

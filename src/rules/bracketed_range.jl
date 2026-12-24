@@ -36,10 +36,20 @@ const PATTERN = IndexedPattern(@pattern [~or({start}:{stop}, {start}:{step}:{sto
 function findings(facts::FactSet)::Vector{Finding}
     return [
         finding(
-            NAME, file, match.node; kind = :range_vector, confidence = Confidence.possible,
-            message = "`$(source(file, match.node))` is vector with one element, range `$(source(file, children_of(match.node)[1]))`",
-            label = "one-element vector", why = "code that expects numbers gets range; `length` is 1",
-            fix = replace_fix(file, match.node, "collect($(source(file, children_of(match.node)[1])))", Tier.likely),
+            NAME,
+            file,
+            match.node;
+            kind=:range_vector,
+            confidence=Confidence.possible,
+            message="`$(source(file, match.node))` is vector with one element, range `$(source(file, children_of(match.node)[1]))`",
+            label="one-element vector",
+            why="code that expects numbers gets range; `length` is 1",
+            fix=replace_fix(
+                file,
+                match.node,
+                "collect($(source(file, children_of(match.node)[1])))",
+                Tier.likely,
+            ),
         ) for file in facts.files for match in matches(file, PATTERN)
     ]
 end

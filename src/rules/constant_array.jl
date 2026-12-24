@@ -33,10 +33,21 @@ using ...Facts
 const NAME = Symbol("constant-array")
 
 """Event kinds after which array holds other values, or uses stay unseen."""
-const CHANGES = (ArrayEventKind.write, ArrayEventKind.resize, ArrayEventKind.escape, ArrayEventKind.joined)
+const CHANGES = (
+    ArrayEventKind.write,
+    ArrayEventKind.resize,
+    ArrayEventKind.escape,
+    ArrayEventKind.joined,
+)
 
 """FillArrays.jl type that replaces each Base function of filled array."""
-const LAZY = Dict("zeros" => "Zeros", "ones" => "Ones", "fill" => "Fill", "trues" => "Trues", "falses" => "Falses")
+const LAZY = Dict(
+    "zeros" => "Zeros",
+    "ones" => "Ones",
+    "fill" => "Fill",
+    "trues" => "Trues",
+    "falses" => "Falses",
+)
 
 """Whether `array` is filled array that method reads and never changes."""
 function constant(array::ArrayLife)::Bool
@@ -49,10 +60,17 @@ end
 Fix that swaps filled-array call at `site` for FillArrays.jl type, and imports type above module code when module
 `mod` lacks it. `manual` when `site` is no call node of `files`, or when `mod` binds type name to other value.
 """
-function lazy_fix(files::AbstractDict{String, SyntaxFile}, site::Span, mod::Module)::Fix
-    manual = manual_fix("use FillArrays.jl `Zeros`, `Ones`, `Fill`, `Trues` or `Falses`, and add FillArrays.jl to package dependencies")
+function lazy_fix(files::AbstractDict{String,SyntaxFile}, site::Span, mod::Module)::Fix
+    manual = manual_fix(
+        "use FillArrays.jl `Zeros`, `Ones`, `Fill`, `Trues` or `Falses`, and add FillArrays.jl to package dependencies",
+    )
     file = get(files, site.file, nothing)
-    calls = isnothing(file) ? SyntaxNode[] : [node for node in forms(file, "call") if span(file, node) == site && haskey(LAZY, call_head(node))]
+    calls =
+        isnothing(file) ? SyntaxNode[] :
+        [
+            node for node in forms(file, "call") if
+            span(file, node) == site && haskey(LAZY, call_head(node))
+        ]
     isempty(calls) && return manual
     call = first(calls)
     lazy = LAZY[something(call_head(call))]
@@ -65,23 +83,32 @@ function lazy_fix(files::AbstractDict{String, SyntaxFile}, site::Span, mod::Modu
     end
     imported = module_top_insertion(file, site.first_byte, "using FillArrays: $lazy")
     isnothing(imported) && return manual
-    return Fix("replace with FillArrays.jl `$lazy` and import it; add FillArrays.jl to package dependencies", [imported, swap], Tier.likely)
+    return Fix(
+        "replace with FillArrays.jl `$lazy` and import it; add FillArrays.jl to package dependencies",
+        [imported, swap],
+        Tier.likely,
+    )
 end
 
 """Findings for each filled array of package method that method only reads."""
 function findings(facts::FactSet)::Vector{Finding}
     lifecycle = facts.lifecycle
-    isnothing(lifecycle) && return Finding[]
     files, found = Dict(file.path => file for file in facts.files), Finding[]
     for method in lifecycle.methods, array in method.arrays
         constant(array) || continue
         read = first(event for event in array.events if event.kind == ArrayEventKind.read)
         push!(
-            found, Finding(
-                NAME, :constant_array, Confidence.definite, "array holds one value in every element but allocates each",
-                Label(array.site, "allocates every element here"), [Label(read.span, "only reads it")],
-                "constant array needs no memory per element", lazy_fix(files, array.site, method.site.method.module),
-            )
+            found,
+            Finding(
+                NAME,
+                :constant_array,
+                Confidence.definite,
+                "array holds one value in every element but allocates each",
+                Label(array.site, "allocates every element here"),
+                [Label(read.span, "only reads it")],
+                "constant array needs no memory per element",
+                lazy_fix(files, array.site, method.site.method.module),
+            ),
         )
     end
     return found

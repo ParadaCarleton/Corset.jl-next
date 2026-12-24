@@ -39,25 +39,34 @@ using ...Facts
 const NAME = Symbol("closed-struct")
 
 """Type names of types with supertype `Any` among `public` values."""
-rootless_types(public::Base.IdSet{Any})::Set{Core.TypeName} =
-    Set{Core.TypeName}(body.name for body in map(Base.unwrap_unionall, collect(public)) if body isa DataType && supertype(body) === Any)
+rootless_types(public::Base.IdSet{Any})::Set{Core.TypeName} = Set{Core.TypeName}(
+    body.name for body in map(Base.unwrap_unionall, collect(public)) if
+    body isa DataType && supertype(body) === Any
+)
 
 """Findings for definitions of public package structs with supertype `Any`."""
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
-    isnothing(package) && return Finding[]
     rootless = rootless_types(package.public)
     found = Finding[]
     for site in package.structs
         Base.unwrap_unionall(site.type).name in rootless || continue
         name = definition_name(site.node)
         push!(
-            found, finding(
-                NAME, site.file, name; kind = :closed_struct, confidence = Confidence.definite,
-                message = "public struct `$(source(site.file, name))` has no abstract supertype", label = "users cannot add sibling type",
-                why = "methods typed on concrete struct accept only it; users must copy or wrap it to vary it",
-                fix = manual_fix("declare `abstract type Abstract$(source(site.file, name)) end`, subtype it, and type methods on it"),
-            )
+            found,
+            finding(
+                NAME,
+                site.file,
+                name;
+                kind=:closed_struct,
+                confidence=Confidence.definite,
+                message="public struct `$(source(site.file, name))` has no abstract supertype",
+                label="users cannot add sibling type",
+                why="methods typed on concrete struct accept only it; users must copy or wrap it to vary it",
+                fix=manual_fix(
+                    "declare `abstract type Abstract$(source(site.file, name)) end`, subtype it, and type methods on it",
+                ),
+            ),
         )
     end
     return found

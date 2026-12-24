@@ -59,32 +59,55 @@ using ...Facts
 const NAME = Symbol("stateful-reuse")
 
 """Message, primary label and cause label (`nothing`: none) of `reuse`."""
-function wording(reuse::Facts.StatefulReuse)::Tuple{String, String, Union{Nothing, String}}
+function wording(reuse::Facts.StatefulReuse)::Tuple{String,String,Union{Nothing,String}}
     iterator = isnothing(reuse.iterator) ? "iterator" : "`$(reuse.iterator)`"
     if !reuse.earlier_escapes && !reuse.later_escapes
-        reuse.repeats && return ("$iterator starts again on each loop pass", "starts iteration inside loop", nothing)
-        reuse.earlier == reuse.later && return ("$iterator starts iteration twice in one expression", "starts iteration twice", nothing)
+        reuse.repeats && return (
+            "$iterator starts again on each loop pass",
+            "starts iteration inside loop",
+            nothing,
+        )
+        reuse.earlier == reuse.later && return (
+            "$iterator starts iteration twice in one expression",
+            "starts iteration twice",
+            nothing,
+        )
         return ("$iterator starts iteration twice", "starts iteration again", "first start")
     end
-    reuse.later_escapes && return ("$iterator escapes after iteration started", "lets iterator escape", "starts iteration")
-    return ("$iterator starts iteration after it escaped", "starts iteration", "lets iterator escape")
+    reuse.later_escapes && return (
+        "$iterator escapes after iteration started",
+        "lets iterator escape",
+        "starts iteration",
+    )
+    return (
+        "$iterator starts iteration after it escaped",
+        "starts iteration",
+        "lets iterator escape",
+    )
 end
 
 """Findings for each iterator that method starts twice or lets escape after start."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, reuse in method.stateful_reuses
         message, label, cause = wording(reuse)
         causes = isnothing(cause) ? Label[] : [Label(reuse.earlier, cause)]
         kind = reuse.earlier_escapes || reuse.later_escapes ? :escape : :restart
         push!(
-            found, Finding(
-                NAME, kind, reuse.confidence, message, Label(reuse.later, label), causes,
+            found,
+            Finding(
+                NAME,
+                kind,
+                reuse.confidence,
+                message,
+                Label(reuse.later, label),
+                causes,
                 "stateful iterator gives each element once, so second pass misses elements first pass consumed",
-                manual_fix("take first element with `Iterators.peel`, thread `iterate` state, or narrow argument to multi-pass type"),
-            )
+                manual_fix(
+                    "take first element with `Iterators.peel`, thread `iterate` state, or narrow argument to multi-pass type",
+                ),
+            ),
         )
     end
     return found

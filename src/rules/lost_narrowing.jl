@@ -43,13 +43,22 @@ const NAME = Symbol("lost-narrowing")
 """Findings for each type test whose narrowing guard chain drops."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     return map(inference.narrowings) do lost
-        fix = isnothing(lost.split) ? manual_fix("move type test of `$(lost.variable)` to guard of its own, before chain") :
-            Fix("split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe)
+        fix =
+            isnothing(lost.split) ?
+            manual_fix(
+                "move type test of `$(lost.variable)` to guard of its own, before chain"
+            ) :
+            Fix(
+                "split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe
+            )
         return Finding(
-            NAME, :lost_narrowing, Confidence.definite, "`$(lost.chain)` chain drops narrowing of `$(lost.variable)` to `$(lost.narrowed)`",
-            Label(lost.test, "narrows `$(lost.variable)` inside chain only"), [Label(lost.read, "reads `$(lost.variable)` as `$(lost.found)`")],
+            NAME,
+            :lost_narrowing,
+            Confidence.definite,
+            "`$(lost.chain)` chain drops narrowing of `$(lost.variable)` to `$(lost.narrowed)`",
+            Label(lost.test, "narrows `$(lost.variable)` inside chain only"),
+            [Label(lost.read, "reads `$(lost.variable)` as `$(lost.found)`")],
             "lowering stores chain value before guard branches, so code after guard reads `$(lost.variable)` as `$(lost.found)` and dispatches at run time",
             fix,
         )

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Methods on functions and types package does not own."""
 module PiracyPositive
 

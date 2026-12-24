@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module AnnotationGuessed
 
 # Package calls pass `Float64` and `Int`, so arguments and result take `Real`.

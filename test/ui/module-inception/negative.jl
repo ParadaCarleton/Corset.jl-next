@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module Shapes
 module Circles
 module Shapes

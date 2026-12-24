@@ -51,11 +51,21 @@ end
 - One process per run. Corset loads target into its own process, as Aqua.jl and JET do, so later stages read compiler state directly.
 - Fresh process only: no `Corset.check()` inside `runtests.jl`. Test code would change method table, and `--code-coverage` changes optimized IR, so findings would depend on what ran before.
 - REPL entry `Corset.check(path)` runs in calling process: no relaunch, no package images. Session keeps Corset code compiled and target loaded.
-- REPL check takes package that session loaded. Revise that tracks package applies edits first. Otherwise edit after package load fails check: loaded methods keep old code. Package without image fails check too: edits cannot show.
-- REPL check describes package files: package that holds methods defined at REPL prompt fails check. Guard is partial: `Core.eval` and methods on Base functions pass.
+- REPL check takes package that session loaded while files of package and loaded extensions match their images. After edit, load without image, method defined at REPL, or extension Julia did not activate, check loads copy instead, as Pluto loads notebook into fresh workspace module.
+- Copy: current package text evaluated into fresh root module with package name and UUID. Table of loaded packages keeps loaded module, so session code keeps running old code.
+- Table holds copies only while extension copies load and while ExplicitImports.jl reads modules (`with_copies`). Extension copy then binds copy of its parent, and `Base.get_extension` finds extension copies. Package import of own name binds copy without table: Julia resolves it by module root.
+- ExplicitImports.jl read holds `require_lock`, so load in other task never binds copy. Extension load runs without it, as Julia runs package code: other task that loads dependent without image meanwhile can bind copy.
+- Retire deletes methods that copy files define in other modules (`@eval Base`) between start and end of copy load. Method other task defines from same file in that window goes too. Revise defines methods from REPL hook only, which waits for check.
+- Copy load hides copy files from include callbacks: Revise would track them as package files.
+- After rules run, copy methods on functions outside copy go: those that can replace loaded method before check returns, rest in background task. Deletion restores loaded method that copy method replaced. Next load waits for background task. Load of other check waits while copies of earlier check are live. Check that copy code or task it starts begins fails: it would wait for own copies. Such task keeps mark after retire.
+- Copy top-level code and `__init__` run in session: effects outside package module (`ENV`, registries) stay. `__init__` that takes process resource loaded package holds (port, lock file) fails in copy: check reports `load-error` that fresh process does not.
+- Copy limits: loaded methods outside package module stay visible to copy analysis. Error only precompilation raises (method overwrite) passes copy. Inner module `__init__` runs as module closes. `Base.get_extension` in copy code returns loaded extension. Trigger load activates loaded extension too.
+- REPL check describes package files. Method defined at REPL prompt makes package stale, so copy leaves it out.
+- Other `Core.eval` or `include_string` into unedited package changes loaded module, and check reads it.
 - REPL check keeps own cache: session definitions can shape its entries, so `corset check` never reads them. REPL sessions share it: delete `Corset.Session.session_cache()` to drop entries that `Core.eval` methods shaped.
 - REPL check fails when coverage or allocation tracking covers checked path: tracking changes optimized code.
 - REPL check keeps crash journal of checked path across sessions. After Julia abort, next check prints note and skips crashed inference. Edit to any file that discovery finds starts new journal. Computed `include` resolves at load, so its edit alone keeps journal.
+- Checks of one path in several sessions take turns under kernel file lock (`flock`), as Cargo builds do. Inference in flight of other session reads as crash in shared journal.
 - REPL check loads extension triggers into session. Other packages of session can add methods, so findings can differ from `corset check`.
 - Command line always builds temporary environment: nameless project that develops target by path, starts from target Manifest, and adds test dependencies and Corset by path. Every target version stays when Corset accepts it. Otherwise packages Corset shares with target move, fewest first: Corset direct dependencies, then its dependency closure. Build prints each move; coverage line counts each loaded package at other version than Manifest pins as blind spot. Target compat that blocks every move fails loud (exit 2). Cache environment by hash of Manifest, Project.toml, Julia version and Project.toml of each path package. Path packages: Manifest entries, Corset, test sources, and `[sources]` of each path package in turn. Key names no directory.
   Each run copies cached environment into new temporary directory. Copy points Manifest `path` entries at directories of this run, by uuid.
@@ -63,12 +73,14 @@ end
   Build holds file lock. Next run removes lock of dead process at once when lock is older than 30 s. Crashed build blocks no later run.
 - Relaunch Julia with `JULIA_LOAD_PATH` set to that environment and `@stdlib` only, so default environment (`@v#.#`) adds no package, trigger or method.
 - Relaunched process runs with coverage and allocation tracking off, whatever flags relaunching process has.
+- Relaunched process keeps heap size hint of relaunching process (`--heap-size-hint`): `Base.julia_cmd()` drops it.
+- Relaunched process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`) unless user sets cap. Arena per thread keeps freed memory.
 - Target loads after Corset, so its methods must invalidate no Corset code. Keep inferred types concrete; put inference barrier on dependency callee that infers abstract types. `test/invalidation.jl` checks.
 - Package stage loads in place only there and in Corset tests: `Base.locate_package` must give target entry file by real path. Other path is internal error: findings would describe other code.
 - Load each extension's trigger packages: extension activates only when all triggers are loaded.
 - Cache check runs before package load: unchanged rerun loads nothing.
 - Native abort kills relaunched process, and Julia `try` cannot catch it: LLVM `UNREACHABLE` in Enzyme generator that inference runs on stand-in types.
-- Relaunched process runs on thread counts user set (`-t`, `JULIA_NUM_THREADS`); without them, on all cores (`--threads=auto`), as Cargo does. `inference` stage infers each worklist wave on all threads, then merges results in queue order: findings and output order match one-thread run. Wave threads also infer model and declared signatures that calls which never return need (`call_verdicts!`), once per unit. Effects engine solves call graph components on all threads (`engine.md`, Solve and cache). Wave is queue head of `WAVE` signatures per thread, since wave keeps each compiler frame until its merge.
+- Relaunched process runs on thread counts user set (`-t`, `JULIA_NUM_THREADS`); without them, on all cores (`--threads=auto`), as Cargo does. `inference` stage infers each worklist wave on all threads, then merges results in queue order: output order matches one-thread run. Wave threads also infer model and declared signatures that calls which never return need (`call_verdicts!`), once per unit. Effects engine solves call graph components on all threads (`engine.md`, Solve and cache). Wave is queue head of `WAVE` signatures per thread, since wave keeps each compiler frame until its merge.
 - Relaunched process keeps crash journal: store key of each method and signature before its inference, store entry after it. Inference writes stderr to crash log.
 - Start record tells whether inference ran alone. Crash beside other inferences makes next run infer each inference in flight alone, so next crash names one method.
 - Journal open cuts torn last record: abort on one thread can stop write of other thread.
@@ -95,11 +107,18 @@ end
 | `corset explain <rule>` | Print rule docs offline. |
 | `corset baseline [path]` | Write current findings to baseline. |
 
-Flags: `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc; `-D warnings` fails run on warnings; `--confidence definite|possible`; `--kind library|application|script` (beats config; checks package without config); `--format text|json|sarif`; `--output <file>` for `check` (report file; analyzed source fails, also through link); `--tier safe|likely|breaking` for `fix`; `--no-cache`; `--timings`.
+Flags:
+- `-A`, `-W`, `-D <rule or group>` set levels and apply in order, as in rustc. `-D warnings` fails run on warnings.
+- `--confidence definite|possible`; `--format text|json|sarif`; `--no-cache`; `--timings`.
+- `--kind library|application|script` beats config and checks package without config.
+- `--output <file>` for `check` writes report file. Analyzed source as report file fails, also through link.
+- Effects engine is off by default (`Config.EFFECTS_DEFAULT`): its stages run only under config `effects = true` or `--effects`. Off, rules of `effects` and `lifecycle` stages read `allow`.
+- `--syntax-only` for `check` sets rules whose findings read later stage to `allow`. Package does not load, and fixes of later stages stay out.
+- `--tier safe|likely|breaking` for `fix`.
 
 Analysis prints `corset: stage <name> started` to stderr as each top-level stage starts: package load, inference, effects, external, rules. Cold run of large package takes hours; start lines show stage it is in. Cache hit prints none.
 
-`--timings` prints wall, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.
+`--timings` prints wall, task, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Task seconds are running time of stage tasks (Julia task metrics): time current task and every task it starts held thread, blocking calls included. Corset starts each task with `Timings.spawn`, so stage counts it; `own_code.jl` test guards. Relaunched process starts with task metrics on. Stage stays on caller task: new task would drop locks caller holds and deadlock. Task created while task metrics were off (REPL task of Julia started without `--task-metrics=yes`) has no running time, so its stages print `-` task seconds and check prints note. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.
 
 Install: `pkg> app add Corset` puts `corset` on PATH (Julia app); `julia -m Corset` runs same entry point. App starts Julia on all cores (`--threads=auto`); `corset --threads=N --` sets other count. Text output ends with count line (errors, warnings, baselined), then coverage line. JSON report has version field; SARIF 2.1.0 log counts columns in code points and carries byte offsets, related locations and fixes.
 
@@ -109,7 +128,7 @@ Files, as Cargo picks targets:
 - File: file and every file it includes.
 - Other directory: Julia files under it, without hidden directories, symbolic links and nested projects.
 - Include path: string literal, `@__DIR__` or `joinpath` of those. Computed path or missing file goes to coverage line.
-- Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them.
+- Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them. Copy load records them as it includes them.
 - Computed include outside branch, loop, `try`, macro call and function body then leaves coverage line: it ran on load.
 - Included file outside project root goes to coverage line: cache key leaves it out.
 - Missing module or extension file is config error.
@@ -155,6 +174,9 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Run that analyzes without method store of checked path prints one note: first analysis can be slow; later runs reuse cache.
 - Later: `syntax` stage findings per file, keyed by file content hash.
 - `inference` stage keeps method store per checked path beside analysis entry. Store holds one entry per inferred method and signature: reached signatures, stage facts and blind spots.
+- Store entry name holds package name, UUID and checked path below project root. Store key, package shape and store paths count from root too.
+- So copy of project in other directory reads store of original. Edited copy infers again only edited methods.
+- Entry with span outside its scope in file below root, analyzed or not, stays out of store: copy would name file of original.
 - `effects` run adds effects record of unit to each entry (`effects.md`, Units and IR).
 - Entry holds plain data: spans, names, call signatures. Typed code stays inside stage, so no rule reads data that store leaves out.
 - Entry depends on text of lines of its method definition. Store writes spans as offsets from first byte of these lines.
@@ -164,8 +186,14 @@ UI cases for rules after `syntax`: case directory holds package (Project.toml wi
 - Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and `@eval` code.
 - Code digest also holds each package binding that lowered code reads: global reference, `Sub.C`, `getglobal(Sub, :C)`. Inference folds their values.
 - Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.
+- Log macro (`@info`, `@warn`) module counts by name: its log calls fold no binding (`@constprop :none`, `invokelatest`). Test checks these premises.
 - Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.
 - Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.
+- Lowering numbers gensyms (`#12`, `#12#x`, `#f#12`) in one count, so new gensym renumbers later ones.
+- Digests and name labels replace counter of global and type name with its rank among same-shaped names of its module.
+- Counter only grows, so new name never moves rank of older one; distinct names keep distinct ranks.
+- Slot names drop counter: code reads slots by number. Symbol literals and type parameters keep counter.
+- Closure name (`#f##0#f##1`) counts per function and keeps its number.
 - Edge walk passes through dependency method whose specialization names package type or function: `map(f, xs)` with package `f` depends on `f`.
 - Entry also depends on meaning of each package name it read. Callee name (`call M.f`, `new M.T`) means ids of its package methods. Type name (`type M.T`) means layout.
 - Entry reads callee of each call its code makes and of each walked instance; reads package types of signatures and their field types.

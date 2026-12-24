@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Ambiguous method pairs."""
 module MethodAmbiguityPositive
 

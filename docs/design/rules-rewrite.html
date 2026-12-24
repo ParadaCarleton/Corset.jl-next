@@ -136,7 +136,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
   <div class="eyebrow">Corset.jl · design · generated from docs/design parts</div>
   <h1>Corset Rewrite Plan</h1>
   <p class="lede">Footguns, rules, shared analyses and decisions for rewrite of Corset. Source files: <code>docs/design/README.md</code> lists them. Legacy rule names live in <code>rules-rewrite-history.md</code>.</p>
-  <div class="meta"><span><b>112</b> footguns</span><span><b>104</b> rules</span><span><b>7</b> analysis stages</span></div>
+  <div class="meta"><span><b>115</b> footguns</span><span><b>107</b> rules</span><span><b>7</b> analysis stages</span></div>
   <nav class="note"><a href="#principles">principles</a> · <a href="#footguns">footguns</a> · <a href="#pipeline">pipeline</a> · <a href="#stages">stages</a> · <a href="#rules">rules</a> · <a href="#findings">findings</a> · <a href="#types">types</a> · <a href="#effects">effects</a> · <a href="#engine">engine</a> · <a href="#lifecycle">lifecycle</a> · <a href="#architecture">architecture</a> · <a href="#incremental">incremental</a> · <a href="#plan">plan</a> · <a href="#phase5">phase5</a> · <a href="#glossary">glossary</a></nav>
 </header>
 
@@ -161,7 +161,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 </ul>
 <h2>Non-goals</h2>
 <ul>
-<li>Formatting: Runic or JuliaFormatter own it.</li>
+<li>Formatting: JuliaFormatter owns it, Blue style, config in <code>.JuliaFormatter.toml</code>.</li>
 <li>Relying on package tests or precompile workloads. Facts come from source, type annotations, loaded module and inference. Package without tests or workloads gets full analysis. Code that ran before Corset changes speed only, never findings.</li>
 <li>Findings in dependency code, Base included. Analysis reads dependency code freely (callee summaries, inference); only findings stay inside package. Code that package macros write counts as package code; code that other packages' macros write does not.</li>
 <li>Julia versions older than latest release.</li>
@@ -236,7 +236,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="correctness"><td>F50</td><td>containers</td><td>Same container passed twice to mutating call</td><td><code>append!(a, a)</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td></td></tr>
 <tr data-group="correctness"><td>F51</td><td>containers</td><td>Iterator whose type admits stateful iterator restarted or escapes after start</td><td><code>isempty(itr)</code> then <code>for x in itr</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>Restart: second iteration start of same object on one path. Escape: started object returned, stored or passed to open call. Single pass is safe. Fix <code>manual</code>: <code>Iterators.peel</code>, thread <code>iterate</code> state, or narrow argument to multi-pass type.</td></tr>
 <tr data-group="correctness"><td>F52</td><td>containers</td><td><code>missing</code> reaches condition</td><td><code>if x &gt; 0</code> with <code>x::Union{Missing, Int}</code></td><td><span class="chip g-correctness">correctness</span></td><td>inference</td><td></td></tr>
-<tr data-group="correctness"><td>F53</td><td>effects</td><td>Function writes argument or global without <code>!</code></td><td><code>normalize(v)</code> changes <code>v</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td></td></tr>
+<tr data-group="correctness"><td>F53</td><td>effects</td><td>Function writes argument or global without <code>!</code></td><td><code>normalize(v)</code> changes <code>v</code></td><td><span class="chip g-correctness">correctness</span></td><td>lifecycle</td><td></td></tr>
 <tr data-group="correctness"><td>F54</td><td>effects</td><td>Call has no effect and result is unused</td><td><code>f(x)</code> returns <code>nothing</code>, writes nothing</td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td></td></tr>
 <tr data-group="correctness"><td>F86</td><td>effects</td><td><code>!</code> function writes nothing; callers drop its result</td><td><code>normalize!(v)</code> returns new vector</td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>Method whose body only throws (<code>pop!(::SortedSet) = error(...)</code>) is exempt. Result <code>nothing</code> or argument passes: hook, or method with nothing to change.</td></tr>
 <tr data-group="correctness"><td>F55</td><td>effects</td><td>Hidden input: default RNG, or package global other method writes</td><td><code>rand()</code> in package code</td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>Task-local storage and <code>ScopedValue</code> pass: caller sets both, and logging reads both for every message. Draw in dependency labels dependency line (engine library draw site); fix reports it upstream, or passes RNG where dependency offers RNG method.</td></tr>
@@ -264,7 +264,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="composability"><td>F101</td><td>concurrency</td><td>Package writes process-wide state</td><td><code>ENV["KEY"] = value</code>, <code>cd(dir)</code></td><td><span class="chip g-composability">composability</span></td><td>syntax</td><td>Writes race with threaded callers; Base docs call <code>ENV</code> writes thread-unsafe, Rust 2024 made <code>set_var</code> unsafe. Fix: pass setting to <code>Cmd</code> (<code>addenv</code>, <code>dir</code>).</td></tr>
 <tr data-group="readability"><td>F71</td><td>readability</td><td>Argument or result without type</td><td><code>f(x) = …</code></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>With result-conversion rule, annotations act as type checks. Fixer fills result type from inference. <code>::Any</code> opts out.</td></tr>
 <tr data-group="readability"><td>F72</td><td>readability</td><td>One-letter name</td><td><code>q = …</code></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Exempt: type names and parameters; <code>i</code>, <code>j</code>, <code>k</code> as indices.</td></tr>
-<tr data-group="readability"><td>F73</td><td>readability</td><td>Explicit <code>return</code> mixed with implicit last value</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Narrow by design. Requiring <code>return</code> everywhere forces <code>return nothing</code>, which fights formatters (Runic) and creates dead code.</td></tr>
+<tr data-group="readability"><td>F73</td><td>readability</td><td>Explicit <code>return</code> mixed with implicit last value</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td>Narrow by design. Requiring <code>return</code> everywhere forces <code>return nothing</code>, which fights formatters (JuliaFormatter) and creates dead code.</td></tr>
 <tr data-group="readability"><td>F74</td><td>readability</td><td>Comment where docstring belongs</td><td><code># adds x</code> above function</td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td></td></tr>
 <tr data-group="readability"><td>F76</td><td>readability</td><td>Copied code block</td><td></td><td><span class="chip g-readability">readability</span></td><td>external</td><td>Later; off by default. jscpd finds near-duplicates, needs Node.</td></tr>
 <tr data-group="readability"><td>F77</td><td>readability</td><td>File too long</td><td></td><td><span class="chip g-readability">readability</span></td><td>syntax</td><td></td></tr>
@@ -285,6 +285,9 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="correctness"><td>F116</td><td>numbers</td><td>Float key lookup in hashed collection compares exact bits</td><td><code>0.1 + 0.2 in Set([0.3])</code> and <code>haskey(Dict(0.0 =&gt; 1), -0.0)</code> are false</td><td><span class="chip g-correctness">correctness</span></td><td>inference</td><td><code>Set</code> and <code>Dict</code> compare keys with <code>isequal</code>: rounding error misses key, and <code>-0.0</code> misses <code>0.0</code> though <code>==</code> holds. Rust <code>f64</code> has no <code>Hash</code> or <code>Eq</code>, so <code>HashSet&lt;f64&gt;</code> does not compile. Sites: <code>in</code>, <code>haskey</code>, <code>getindex</code>, <code>get</code>, <code>get!</code>, <code>getkey</code>, <code>pop!</code> and <code>delete!</code> on <code>AbstractSet</code> or <code>AbstractDict</code> whose key infers to float, or tuple or <code>Complex</code> of floats. Run-time values decide miss: <code>possible</code>. Fix <code>manual</code>: integer or <code>Rational</code> keys, or keys rounded by one rule at insert and lookup.</td></tr>
 <tr data-group="performance"><td>F117</td><td>arrays</td><td>Loop grows empty array one <code>push!</code> per iteration</td><td><code>out = Float64[]; for x in xs; push!(out, f(x)); end</code> → <code>out = Float64[f(x) for x in xs]</code></td><td><span class="chip g-performance">performance</span></td><td>syntax</td><td>Statement before loop assigns <code>T[]</code>, <code>[]</code>, <code>Vector{T}()</code> or <code>Vector{T}(undef, 0)</code>; loop body is one push, under one <code>if</code> or after <code>&amp;&amp;</code> at most, with no early exit. Comprehension over source of known length allocates once and states result in one expression; filtered comprehension still grows, so filter case gains clarity only. Clippy <code>vec_init_then_push</code> and <code>same_item_push</code> cover narrower cases. Definite. Unfiltered comprehension takes source length first, and call, <code>getindex</code> or <code>convert</code> in loop can resize source. Fix <code>safe</code> for filter and for source of fixed length: never-rebound parameter typed <code>String</code> or tuple, range over bits numbers. Type name counts only when no package file binds its leftmost name; with <code>baremodule</code>, names Core does not export never count. Fix <code>manual</code> otherwise, and when comment sits in replaced code, closure or <code>try</code> can see old or partial array, comprehension would capture local bound twice (<code>Core.Box</code>), or array is global. Loop passes when comprehension would capture parameter typed <code>Type</code> or <code>Function</code>: closure compiles once per value.</td></tr>
 <tr data-group="correctness"><td>F118</td><td>modules</td><td>Explicit import is ignored when module already binds its name</td><td><code>using BracketingNonlinearSolve: Brent</code>, then <code>using Optim: Brent</code>: <code>Brent</code> stays first package's, and load only warns</td><td><span class="chip g-correctness">correctness</span></td><td>package</td><td>Julia ignores <code>using M: x</code> and <code>import M: x</code> when module already binds <code>x</code>, by other import or own global, and prints warning at load. Calls then reach other binding, often as <code>MethodError</code> at run time. Rust rejects same import (E0252). Loaded module proves it: binding of <code>x</code> in module is not <code>M.x</code>. Same object through two modules passes. Definite. Fix <code>manual</code>: qualify uses that mean <code>M.x</code>, or import under other name (<code>using M: x as y</code>). Bare <code>using</code> collision goes to F65.</td></tr>
+<tr data-group="correctness"><td>F120</td><td>arrays</td><td>Untyped comprehension takes element type from inference or values</td><td><code>[k for k in keys]</code> over empty <code>Vector{Key}</code> is <code>Vector{Any}</code> when <code>Key</code> has parameters</td><td><span class="chip g-correctness">correctness</span></td><td>inference</td><td>Empty input takes element type from inference: abstract or <code>UnionAll</code> result gives <code>Vector{Any}</code>. Non-empty input takes typejoin of values, which can drop bounds: <code>[Dict(k =&gt; Effect(1)), Dict{K, Effect}()]</code> is <code>Vector{Dict{K}}</code>. Typed callee then throws <code>MethodError</code>, often on empty input only. Same for <code>map</code>, <code>collect</code> of generator, and array literal of mixed types. Rust takes element type from code alone. Inferred element type that is not concrete reports. Fix <code>likely</code>: prefix inferred element type (<code>Key[k for k in keys]</code>). Non-empty result then holds that type in place of typejoin of values. F21 covers empty literal.</td></tr>
+<tr data-group="composability"><td>F121</td><td>containers</td><td><code>nothing</code> beside collection</td><td><code>tags::Union{Nothing, Vector{String}}</code>: each reader checks <code>isnothing</code>, then iterates</td><td><span class="chip g-composability">composability</span></td><td>package</td><td>Union of <code>Nothing</code> and array, dict or set: each reader must tell <code>nothing</code> from empty collection, and missed check throws <code>MethodError</code> on <code>nothing</code> only. Where <code>nothing</code> means none, empty collection needs no check. Where it means unknown or failed (over limit, cache miss, unset key), Moshi <code>@data</code> sum type names each case (owner, 2026-12-18). <code>@match</code> makes each reader handle each case. Range holds position, not elements: passes. Alias reports at first use. Effective Java Item 54: return empty collections, not nulls.</td></tr>
+<tr data-group="performance"><td>F122</td><td>containers</td><td>Container built with abstract element type loses element type</td><td><code>Real[]</code>, <code>Vector{Number}()</code>, <code>Dict{String, AbstractVector}()</code>: each read infers as abstract type</td><td><span class="chip g-performance">performance</span></td><td>package</td><td>Element, key or value type that is not concrete: abstract type, bare or partial parametric type (<code>Vector</code>, <code>Array{Int}</code>), bound (<code>Vector{&lt;:Real}</code>), union with such member. Container stores most such elements boxed; union of few bits types stores inline. Read of element infers abstract type, so calls on it can dispatch at run time. <code>Any</code>, <code>Type</code>, <code>Function</code> and <code>Exception</code> pass, alone or in unions: their values each have own type, so no concrete element type exists (owner, 2026-12-18). Union of concrete types passes. Typed literal with own <code>getindex</code> (<code>SA[1, 2]</code> of StaticArrays) builds no container.</td></tr>
 </tbody></table></div>
 </section>
 
@@ -312,7 +315,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 </section>
 
 <section id="stages">
-<h2>Analysis stages</h2><p>Each stage computes facts once per run, in pipeline order. Rule belongs to last stage it reads. Chips are footgun IDs; hover for text. Data: <code>stages.toml</code>.</p><div class="stages"><div class="stage"><h3><span>syntax</span>Syntax patterns</h3><p>One tree walk per file. Rules are Argus.jl patterns: syntax classes, pattern forms, templates for fixes. Walk indexes rules by pattern root kind and asks Argus to match candidate nodes only. Names read as written: Base export name means Base binding; <code>shadowed-base</code> reports package method that breaks this. Macro arguments read as code, except arguments with <code>{}</code> (stopgap, revisit later); quoted code reads as data outside <code>$</code> interpolation. Parse errors become <code>deny</code> findings. File role fact: package module code (precompiled) or script. Project.toml facts (dependencies, extensions, test dependencies), read before load.</p><div class="rules"><span class="chip g-correctness" title="Space before minus in array literal concatenates">F1</span><span class="chip g-correctness" title="Range in brackets is one-element vector">F2</span><span class="chip g-readability" title="Juxtaposition binds tighter than reader expects">F3</span><span class="chip g-correctness" title="where after result annotation binds result type">F4</span><span class="chip g-correctness" title="Code never runs">F96</span><span class="chip g-correctness" title="Approximate compare to zero without atol is always false">F10</span><span class="chip g-correctness" title="Comparison with NaN has fixed result">F95</span><span class="chip g-performance" title="Empty literal has Any element type">F21</span><span class="chip g-composability" title="Behavior depends on inference result">F26</span><span class="chip g-correctness" title="Precompile bakes run-time value into global">F100</span><span class="chip g-performance" title="Fold concatenates one piece at a time">F44</span><span class="chip g-safety" title="Catch handles every error">F59</span><span class="chip g-correctness" title="Same statement twice in block">F60</span><span class="chip g-correctness" title="Function defined by eval called in same world">F63</span><span class="chip g-correctness" title="Same file included twice">F64</span><span class="chip g-safety" title="Extension trigger package missing from test dependencies">F88</span><span class="chip g-readability" title="Module named like parent module">F102</span><span class="chip g-correctness" title="Buffer indexed by threadid()">F68</span><span class="chip g-safety" title="Task result never waited; errors vanish">F70</span><span class="chip g-composability" title="Task pinned to one thread">F99</span><span class="chip g-composability" title="Package writes process-wide state">F101</span><span class="chip g-readability" title="Argument or result without type">F71</span><span class="chip g-readability" title="One-letter name">F72</span><span class="chip g-readability" title="Explicit return mixed with implicit last value">F73</span><span class="chip g-readability" title="Comment where docstring belongs">F74</span><span class="chip g-readability" title="File too long">F77</span><span class="chip g-readability" title="Struct with too many fields">F78</span><span class="chip g-readability" title="Related fields belong in nested struct, table or array">F79</span><span class="chip g-readability" title="Module without docstring">F80</span><span class="chip g-readability" title="C types outside C calls">F81</span><span class="chip g-readability" title="Project-banned name or pattern">F82</span><span class="chip g-readability" title="Literal statement has no effect">F97</span><span class="chip g-readability" title="&amp;&amp; on right of || binds tighter than reader expects">F106</span><span class="chip g-safety" title="@enum holds fixed case set, so no check finds unhandled case">F108</span><span class="chip g-correctness" title="@addlogprob! hides density term from model queries">F112</span><span class="chip g-readability" title="Ternary runs code as statement; value it picks is dropped">F113</span><span class="chip g-readability" title="Function result is value of &amp;&amp; or || guard">F114</span><span class="chip g-restriction" title="&amp;&amp; or || runs code as statement">F115</span><span class="chip g-performance" title="Loop grows empty array one push! per iteration">F117</span></div></div><div class="stage"><h3><span>package</span>Loaded package</h3><p>Loaded package without inference: Project.toml facts, package modules (extensions included), bindings, structs, methods mapped to definition nodes, specialization heuristics. Load failure becomes <code>deny</code> finding; later stages skip.</p><div class="rules"><span class="chip g-correctness" title="Invariant parameter rejects intended arguments">F14</span><span class="chip g-composability" title="Overspecified type blocks generic callers">F15</span><span class="chip g-performance" title="Struct field with vague type">F18</span><span class="chip g-correctness" title="Equality, hash and isless break isequal contract">F22</span><span class="chip g-correctness" title="Method named like Base function without Base. shadows it">F23</span><span class="chip g-correctness" title="Method definition overwrites earlier one with same positional signature">F24</span><span class="chip g-composability" title="Public struct has no abstract supertype; users cannot extend">F84</span><span class="chip g-correctness" title="Subtype misses required interface method">F92</span><span class="chip g-performance" title="Iterator misses element type">F93</span><span class="chip g-correctness" title="Method on derived operator">F104</span><span class="chip g-performance" title="Too many specializations on Function or Type argument">F30</span><span class="chip g-correctness" title="Explicit import is ignored when module already binds its name">F118</span></div></div><div class="stage"><h3><span>scope</span>Scope</h3><p>Lowered scopes per top-level form, in include order, after package load: bindings, soft scope, captures, boxes, task spawns.</p><div class="rules"><span class="chip g-performance" title="Closure rebinds captured variable; Core.Box">F57</span><span class="chip g-correctness" title="Top-level loop assigns global; REPL and file differ">F61</span><span class="chip g-correctness" title="Variable first assigned in try read after it">F62</span><span class="chip g-readability" title="Binding never read">F103</span><span class="chip g-correctness" title="Unsynchronized update in threaded loop">F69</span></div></div><div class="stage"><h3><span>inference</span>Typed IR</h3><p>One inference per package method; stand-in types replace generic arguments. One pass per inferred frame. Union policy decides which unions <code>ad-hoc-union</code> reports.</p><div class="rules"><span class="chip g-composability" title="Literal or constant changes input type">F5</span><span class="chip g-composability" title="Float constant where irrational exists; promotes generic code">F6</span><span class="chip g-performance" title="Literal widens intermediate that does not escape">F87</span><span class="chip g-correctness" title="Signed % and ÷ round toward zero">F7</span><span class="chip g-correctness" title="Mixed signed and unsigned division">F8</span><span class="chip g-correctness" title="Float-to-integer constructor throws on fractions">F9</span><span class="chip g-correctness" title="Bool used as index">F11</span><span class="chip g-correctness" title="Integer overflow wraps silently">F12</span><span class="chip g-safety" title="Result annotation converts instead of checking">F13</span><span class="chip g-composability" title="Hard-coded Array drops caller&#x27;s array type">F16</span><span class="chip g-performance" title="Variable, result or closure capture with vague inferred type">F17</span><span class="chip g-performance" title="Mutable struct where immutable works">F19</span><span class="chip g-safety" title="Ad-hoc union of unrelated types where sum type belongs">F20</span><span class="chip g-correctness" title="Call can never succeed">F83</span><span class="chip g-performance" title="Call resolved at run time">F27</span><span class="chip g-performance" title="Splat of variable-length collection">F28</span><span class="chip g-performance" title="Recursion with argument types that nest each call">F29</span><span class="chip g-performance" title="Type test before last term of &amp;&amp; guard loses narrowing">F107</span><span class="chip g-correctness" title="Loop over scalar runs once">F31</span><span class="chip g-correctness" title="fill shares one mutable object">F35</span><span class="chip g-correctness" title="Index safety removed without proof">F37</span><span class="chip g-correctness" title="String indexed by character count">F38</span><span class="chip g-performance" title="Inner loop over non-first index">F42</span><span class="chip g-performance" title="Search inside loop over same collection">F43</span><span class="chip g-correctness" title="Matrix function where elementwise was meant">F45</span><span class="chip g-correctness" title="Adjoint conjugates complex data">F46</span><span class="chip g-correctness" title="Mutable key mutated after insert">F47</span><span class="chip g-correctness" title="Code relies on Dict order">F49</span><span class="chip g-correctness" title="missing reaches condition">F52</span><span class="chip g-readability" title="iterate on Iterators.Stateful hides write; popfirst! names it">F109</span><span class="chip g-correctness" title="Naive formula overflows or loses precision where stable function exists">F110</span><span class="chip g-correctness" title="Float key lookup in hashed collection compares exact bits">F116</span></div></div><div class="stage"><h3><span>effects</span>Effect facts</h3><p>Per unit of <code>inference</code> stage, each method alone: writes and reads of arguments and globals, call facts, resource holds, statement events. Callee name stands in for callee body (name trust): <code>!</code> call writes its mutated operand; other calls write nothing. Builtin stores, closures built in method and compiler effects add evidence. No callee body is read.</p><div class="rules"><span class="chip g-composability" title="Positional index assumes 1-based indices">F36</span><span class="chip g-correctness" title="Container mutated while iterating">F48</span><span class="chip g-correctness" title="Same container passed twice to mutating call">F50</span><span class="chip g-correctness" title="Iterator whose type admits stateful iterator restarted or escapes after start">F51</span><span class="chip g-correctness" title="Function writes argument or global without !">F53</span><span class="chip g-correctness" title="Call has no effect and result is unused">F54</span><span class="chip g-correctness" title="! function writes nothing; callers drop its result">F86</span><span class="chip g-correctness" title="Hidden input: default RNG, or package global other method writes">F55</span><span class="chip g-correctness" title="Anonymous function passed to query function writes state">F56</span><span class="chip g-correctness" title="@assume_effects claim false">F58</span><span class="chip g-correctness" title="Release skipped when code between acquire and release throws">F98</span></div></div><div class="stage"><h3><span>lifecycle</span>Array lifecycle</h3><p>Local def-use per array: created, written, read before write, resized, escapes, read once. Allocation identity and statement events come from <code>effects</code>; callee names decide writes, so passing array to non-<code>!</code> callee is no escape unless result can hold it. Definite only for straight-line patterns.</p><div class="rules"><span class="chip g-performance" title="Temporary array built only to be consumed once">F32</span><span class="chip g-correctness" title="Uninitialized element read before write">F33</span><span class="chip g-correctness" title="Placeholder value looks like data after partial fill">F34</span><span class="chip g-performance" title="Never-written constant array allocates">F39</span><span class="chip g-performance" title="Read-only slice copies">F40</span><span class="chip g-performance" title="Broadcast rebinds preallocated buffer">F41</span></div></div><div class="stage"><h3><span>external</span>External tools</h3><p>Wrap tool output as findings: Aqua.jl, <code>Test.detect_ambiguities</code>, ExplicitImports.jl; jscpd later.</p><div class="rules"><span class="chip g-composability" title="Type piracy">F25</span><span class="chip g-correctness" title="Method ambiguity between package methods">F94</span><span class="chip g-composability" title="Name reached through bare using">F65</span><span class="chip g-composability" title="Use of other module&#x27;s internal name">F66</span><span class="chip g-readability" title="Import placed in file that does not use it">F67</span><span class="chip g-readability" title="Explicit import never used">F105</span><span class="chip g-readability" title="Copied code block">F76</span></div></div></div>
+<h2>Analysis stages</h2><p>Each stage computes facts once per run, in pipeline order. Rule belongs to last stage it reads. Chips are footgun IDs; hover for text. Data: <code>stages.toml</code>.</p><div class="stages"><div class="stage"><h3><span>syntax</span>Syntax patterns</h3><p>One tree walk per file. Rules are Argus.jl patterns: syntax classes, pattern forms, templates for fixes. Walk indexes rules by pattern root kind and asks Argus to match candidate nodes only. Names read as written: Base export name means Base binding; <code>shadowed-base</code> reports package method that breaks this. Macro arguments read as code, except arguments with <code>{}</code> (stopgap, revisit later); quoted code reads as data outside <code>$</code> interpolation. Parse errors become <code>deny</code> findings. File role fact: package module code (precompiled) or script. Project.toml facts (dependencies, extensions, test dependencies), read before load.</p><div class="rules"><span class="chip g-correctness" title="Space before minus in array literal concatenates">F1</span><span class="chip g-correctness" title="Range in brackets is one-element vector">F2</span><span class="chip g-readability" title="Juxtaposition binds tighter than reader expects">F3</span><span class="chip g-correctness" title="where after result annotation binds result type">F4</span><span class="chip g-correctness" title="Code never runs">F96</span><span class="chip g-correctness" title="Approximate compare to zero without atol is always false">F10</span><span class="chip g-correctness" title="Comparison with NaN has fixed result">F95</span><span class="chip g-performance" title="Empty literal has Any element type">F21</span><span class="chip g-composability" title="Behavior depends on inference result">F26</span><span class="chip g-correctness" title="Precompile bakes run-time value into global">F100</span><span class="chip g-performance" title="Fold concatenates one piece at a time">F44</span><span class="chip g-safety" title="Catch handles every error">F59</span><span class="chip g-correctness" title="Same statement twice in block">F60</span><span class="chip g-correctness" title="Function defined by eval called in same world">F63</span><span class="chip g-correctness" title="Same file included twice">F64</span><span class="chip g-safety" title="Extension trigger package missing from test dependencies">F88</span><span class="chip g-readability" title="Module named like parent module">F102</span><span class="chip g-correctness" title="Buffer indexed by threadid()">F68</span><span class="chip g-safety" title="Task result never waited; errors vanish">F70</span><span class="chip g-composability" title="Task pinned to one thread">F99</span><span class="chip g-composability" title="Package writes process-wide state">F101</span><span class="chip g-readability" title="Argument or result without type">F71</span><span class="chip g-readability" title="One-letter name">F72</span><span class="chip g-readability" title="Explicit return mixed with implicit last value">F73</span><span class="chip g-readability" title="Comment where docstring belongs">F74</span><span class="chip g-readability" title="File too long">F77</span><span class="chip g-readability" title="Struct with too many fields">F78</span><span class="chip g-readability" title="Related fields belong in nested struct, table or array">F79</span><span class="chip g-readability" title="Module without docstring">F80</span><span class="chip g-readability" title="C types outside C calls">F81</span><span class="chip g-readability" title="Project-banned name or pattern">F82</span><span class="chip g-readability" title="Literal statement has no effect">F97</span><span class="chip g-readability" title="&amp;&amp; on right of || binds tighter than reader expects">F106</span><span class="chip g-safety" title="@enum holds fixed case set, so no check finds unhandled case">F108</span><span class="chip g-correctness" title="@addlogprob! hides density term from model queries">F112</span><span class="chip g-readability" title="Ternary runs code as statement; value it picks is dropped">F113</span><span class="chip g-readability" title="Function result is value of &amp;&amp; or || guard">F114</span><span class="chip g-restriction" title="&amp;&amp; or || runs code as statement">F115</span><span class="chip g-performance" title="Loop grows empty array one push! per iteration">F117</span></div></div><div class="stage"><h3><span>package</span>Loaded package</h3><p>Loaded package without inference: Project.toml facts, package modules (extensions included), bindings, structs, methods mapped to definition nodes, specialization heuristics. Load failure becomes <code>deny</code> finding; later stages skip.</p><div class="rules"><span class="chip g-correctness" title="Invariant parameter rejects intended arguments">F14</span><span class="chip g-composability" title="Overspecified type blocks generic callers">F15</span><span class="chip g-performance" title="Struct field with vague type">F18</span><span class="chip g-correctness" title="Equality, hash and isless break isequal contract">F22</span><span class="chip g-correctness" title="Method named like Base function without Base. shadows it">F23</span><span class="chip g-correctness" title="Method definition overwrites earlier one with same positional signature">F24</span><span class="chip g-composability" title="Public struct has no abstract supertype; users cannot extend">F84</span><span class="chip g-correctness" title="Subtype misses required interface method">F92</span><span class="chip g-performance" title="Iterator misses element type">F93</span><span class="chip g-correctness" title="Method on derived operator">F104</span><span class="chip g-performance" title="Too many specializations on Function or Type argument">F30</span><span class="chip g-correctness" title="Explicit import is ignored when module already binds its name">F118</span><span class="chip g-composability" title="nothing beside collection">F121</span><span class="chip g-performance" title="Container built with abstract element type loses element type">F122</span></div></div><div class="stage"><h3><span>scope</span>Scope</h3><p>Lowered scopes per top-level form, in include order, after package load: bindings, soft scope, captures, boxes, task spawns.</p><div class="rules"><span class="chip g-performance" title="Closure rebinds captured variable; Core.Box">F57</span><span class="chip g-correctness" title="Top-level loop assigns global; REPL and file differ">F61</span><span class="chip g-correctness" title="Variable first assigned in try read after it">F62</span><span class="chip g-readability" title="Binding never read">F103</span><span class="chip g-correctness" title="Unsynchronized update in threaded loop">F69</span></div></div><div class="stage"><h3><span>inference</span>Typed IR</h3><p>One inference per package method; stand-in types replace generic arguments. One pass per inferred frame. Union policy decides which unions <code>ad-hoc-union</code> reports.</p><div class="rules"><span class="chip g-composability" title="Literal or constant changes input type">F5</span><span class="chip g-composability" title="Float constant where irrational exists; promotes generic code">F6</span><span class="chip g-performance" title="Literal widens intermediate that does not escape">F87</span><span class="chip g-correctness" title="Signed % and ÷ round toward zero">F7</span><span class="chip g-correctness" title="Mixed signed and unsigned division">F8</span><span class="chip g-correctness" title="Float-to-integer constructor throws on fractions">F9</span><span class="chip g-correctness" title="Bool used as index">F11</span><span class="chip g-correctness" title="Integer overflow wraps silently">F12</span><span class="chip g-safety" title="Result annotation converts instead of checking">F13</span><span class="chip g-composability" title="Hard-coded Array drops caller&#x27;s array type">F16</span><span class="chip g-performance" title="Variable, result or closure capture with vague inferred type">F17</span><span class="chip g-performance" title="Mutable struct where immutable works">F19</span><span class="chip g-safety" title="Ad-hoc union of unrelated types where sum type belongs">F20</span><span class="chip g-correctness" title="Call can never succeed">F83</span><span class="chip g-performance" title="Call resolved at run time">F27</span><span class="chip g-performance" title="Splat of variable-length collection">F28</span><span class="chip g-performance" title="Recursion with argument types that nest each call">F29</span><span class="chip g-performance" title="Type test before last term of &amp;&amp; guard loses narrowing">F107</span><span class="chip g-correctness" title="Loop over scalar runs once">F31</span><span class="chip g-correctness" title="fill shares one mutable object">F35</span><span class="chip g-correctness" title="Index safety removed without proof">F37</span><span class="chip g-correctness" title="String indexed by character count">F38</span><span class="chip g-performance" title="Inner loop over non-first index">F42</span><span class="chip g-performance" title="Search inside loop over same collection">F43</span><span class="chip g-correctness" title="Matrix function where elementwise was meant">F45</span><span class="chip g-correctness" title="Adjoint conjugates complex data">F46</span><span class="chip g-correctness" title="Mutable key mutated after insert">F47</span><span class="chip g-correctness" title="Code relies on Dict order">F49</span><span class="chip g-correctness" title="missing reaches condition">F52</span><span class="chip g-readability" title="iterate on Iterators.Stateful hides write; popfirst! names it">F109</span><span class="chip g-correctness" title="Naive formula overflows or loses precision where stable function exists">F110</span><span class="chip g-correctness" title="Float key lookup in hashed collection compares exact bits">F116</span><span class="chip g-correctness" title="Untyped comprehension takes element type from inference or values">F120</span></div></div><div class="stage"><h3><span>effects</span>Effect facts</h3><p>Per unit of <code>inference</code> stage, each method alone: writes and reads of arguments and globals, call facts, resource holds, statement events. Callee name stands in for callee body (name trust): <code>!</code> call writes its mutated operand; other calls write nothing. Builtin stores, closures built in method and compiler effects add evidence. No callee body is read.</p><div class="rules"><span class="chip g-composability" title="Positional index assumes 1-based indices">F36</span><span class="chip g-correctness" title="Container mutated while iterating">F48</span><span class="chip g-correctness" title="Same container passed twice to mutating call">F50</span><span class="chip g-correctness" title="Iterator whose type admits stateful iterator restarted or escapes after start">F51</span><span class="chip g-correctness" title="Call has no effect and result is unused">F54</span><span class="chip g-correctness" title="! function writes nothing; callers drop its result">F86</span><span class="chip g-correctness" title="Hidden input: default RNG, or package global other method writes">F55</span><span class="chip g-correctness" title="Anonymous function passed to query function writes state">F56</span><span class="chip g-correctness" title="@assume_effects claim false">F58</span><span class="chip g-correctness" title="Release skipped when code between acquire and release throws">F98</span></div></div><div class="stage"><h3><span>lifecycle</span>Array lifecycle</h3><p>Local def-use per array: created, written, read before write, resized, escapes, read once. Allocation identity and statement events come from <code>effects</code>; callee names decide writes, so passing array to non-<code>!</code> callee is no escape unless result can hold it. Definite only for straight-line patterns.</p><div class="rules"><span class="chip g-performance" title="Temporary array built only to be consumed once">F32</span><span class="chip g-correctness" title="Uninitialized element read before write">F33</span><span class="chip g-correctness" title="Placeholder value looks like data after partial fill">F34</span><span class="chip g-performance" title="Never-written constant array allocates">F39</span><span class="chip g-performance" title="Read-only slice copies">F40</span><span class="chip g-performance" title="Broadcast rebinds preallocated buffer">F41</span><span class="chip g-correctness" title="Function writes argument or global without !">F53</span></div></div><div class="stage"><h3><span>external</span>External tools</h3><p>Wrap tool output as findings: Aqua.jl, <code>Test.detect_ambiguities</code>, ExplicitImports.jl; jscpd later.</p><div class="rules"><span class="chip g-composability" title="Type piracy">F25</span><span class="chip g-correctness" title="Method ambiguity between package methods">F94</span><span class="chip g-composability" title="Name reached through bare using">F65</span><span class="chip g-composability" title="Use of other module&#x27;s internal name">F66</span><span class="chip g-readability" title="Import placed in file that does not use it">F67</span><span class="chip g-readability" title="Explicit import never used">F105</span><span class="chip g-readability" title="Copied code block">F76</span></div></div></div>
 </section>
 
 <section id="rules">
@@ -335,7 +338,10 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="performance"><td><code>vague-type</code></td><td><span class="chip g-performance">performance</span></td><td>inference package</td><td>F17 Variable, result or closure capture with vague inferred type<br>F18 Struct field with vague type</td><td>Abstract or <code>Any</code> inferred type: real dispatch cost. Kinds: local, result, capture, field.</td></tr>
 <tr data-group="safety"><td><code>ad-hoc-union</code></td><td><span class="chip g-safety">safety</span></td><td>inference</td><td>F20 Ad-hoc union of unrelated types where sum type belongs</td><td>Union policy: union of concrete types outside policy. Union of input type and literal type goes to <code>type-disruption</code>.</td></tr>
 <tr data-group="performance"><td><code>mutable-struct</code></td><td><span class="chip g-performance">performance</span></td><td>inference</td><td>F19 Mutable struct where immutable works</td><td></td></tr>
+<tr data-group="performance"><td><code>abstract-element</code></td><td><span class="chip g-performance">performance</span></td><td>package</td><td>F122 Container built with abstract element type loses element type</td><td>Typed literal, comprehension, <code>Vector</code>, <code>Array</code>, <code>Set</code>, <code>IdSet</code>, <code>Dict</code>, <code>IdDict</code> constructor and <code>similar</code> in package method bodies. Element type resolves in method module; type parameters and local names pass. <code>Any</code>, <code>Type</code>, <code>Function</code>, <code>Exception</code> and unions of them pass. Fix drops element type where values give concrete one in every unit (<code>types.md</code>, Element types from values): <code>safe</code> without escape, <code>likely</code> with it; else <code>manual</code>.</td></tr>
 <tr data-group="performance"><td><code>untyped-empty</code></td><td><span class="chip g-performance">performance</span></td><td>syntax</td><td>F21 Empty literal has <code>Any</code> element type</td><td>Fixer adds element type.</td></tr>
+<tr data-group="correctness"><td><code>untyped-comprehension</code></td><td><span class="chip g-correctness">correctness</span></td><td>inference</td><td>F120 Untyped comprehension takes element type from inference or values</td><td>Comprehension, <code>map</code> and mixed array literal whose inferred element type is not concrete. Fix states inferred type.</td></tr>
+<tr data-group="composability"><td><code>optional-collection</code></td><td><span class="chip g-composability">composability</span></td><td>package</td><td>F121 <code>nothing</code> beside collection</td><td>Field, argument and result annotation <code>Union{Nothing, C}</code> with collection <code>C</code> (array, dict, set; range passes), written out or through alias (reported once). Union under <code>where</code> or inside parameter passes. Fix <code>manual</code>: empty <code>C</code> for none, Moshi sum type for unknown or failed.</td></tr>
 <tr data-group="correctness"><td><code>operator-consistency</code></td><td><span class="chip g-correctness">correctness</span></td><td>package</td><td>F22 Equality, <code>hash</code> and <code>isless</code> break <code>isequal</code> contract<br>F104 Method on derived operator</td><td>Kinds: <code>==</code> without <code>hash</code>, <code>hash</code> reads field equality ignores, float fields without <code>isequal</code>, <code>hash</code> without <code>==</code>, 1-argument <code>hash</code>, <code>isless</code> against equality, method on derived operator.</td></tr>
 <tr data-group="correctness"><td><code>shadowed-base</code></td><td><span class="chip g-correctness">correctness</span></td><td>package</td><td>F23 Method named like Base function without <code>Base.</code> shadows it</td><td></td></tr>
 <tr data-group="correctness"><td><code>method-overwrite</code></td><td><span class="chip g-correctness">correctness</span></td><td>package</td><td>F24 Method definition overwrites earlier one with same positional signature</td><td></td></tr>
@@ -375,7 +381,7 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <tr data-group="correctness"><td><code>stateful-reuse</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>F51 Iterator whose type admits stateful iterator restarted or escapes after start</td><td></td></tr>
 <tr data-group="readability"><td><code>stateful-iterate</code></td><td><span class="chip g-readability">readability</span></td><td>inference</td><td>F109 <code>iterate</code> on <code>Iterators.Stateful</code> hides write; <code>popfirst!</code> names it</td><td></td></tr>
 <tr data-group="correctness"><td><code>missing-condition</code></td><td><span class="chip g-correctness">correctness</span></td><td>inference</td><td>F52 <code>missing</code> reaches condition</td><td></td></tr>
-<tr data-group="correctness"><td><code>bang-convention</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>F53 Function writes argument or global without <code>!</code><br>F86 <code>!</code> function writes nothing; callers drop its result</td><td>Kinds: missing, spurious. Method of other module's <code>!</code> function: spurious gets <code>manual</code> fix, no rename; <code>sizehint!</code> and <code>!!</code> functions exempt. See <code>!</code> convention.</td></tr>
+<tr data-group="correctness"><td><code>bang-convention</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects lifecycle</td><td>F53 Function writes argument or global without <code>!</code><br>F86 <code>!</code> function writes nothing; callers drop its result</td><td>Kinds: missing, spurious. Method of other module's <code>!</code> function: spurious gets <code>manual</code> fix, no rename; <code>sizehint!</code> and <code>!!</code> functions exempt. See <code>!</code> convention.</td></tr>
 <tr data-group="correctness"><td><code>unused-call</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>F54 Call has no effect and result is unused</td><td></td></tr>
 <tr data-group="correctness"><td><code>hidden-input</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>F55 Hidden input: default RNG, or package global other method writes</td><td></td></tr>
 <tr data-group="correctness"><td><code>impure-lambda</code></td><td><span class="chip g-correctness">correctness</span></td><td>effects</td><td>F56 Anonymous function passed to query function writes state</td><td></td></tr>
@@ -485,7 +491,9 @@ footer { color: var(--muted); font-size: 0.85rem; }
 <p>Clippy model: each group and each rule has level <code>allow</code>, <code>warn</code> or <code>deny</code>; rule level overrides group level from any source. Command-line flags beat config; config beats preset. <code>deny</code> findings fail run; <code>--deny warnings</code> makes warnings fail too. Baseline findings never fail run.</p>
 </div><div class="decision"><h3>Opt-out comments</h3>
 <p>Modeled on Rust lint attributes. <code># corset: allow &lt;rule&gt;, &lt;rule&gt; -- &lt;reason&gt;</code>; reason is required. After code, comment covers that line. On own line, it covers next statement: function, struct, block or expression. <code># corset: allow-file &lt;rule&gt; -- &lt;reason&gt;</code> before first code covers file, like Rust inner attribute <code>#![allow]</code>.</p>
-<p>Malformed comment, unknown rule, late <code>allow-file</code>, old <code># lint:</code> form, and opt-out that suppresses nothing are errors; they always fail run, like unfulfilled <code>#[expect]</code> under <code>-D warnings</code>. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.</p>
+<p>These comments are errors: malformed comment, unknown rule, late <code>allow-file</code>, <code>private</code> after code, old <code># lint:</code> form, and opt-out that suppresses nothing. Errors always fail run, like unfulfilled <code>#[expect]</code> under <code>-D warnings</code>. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.</p>
+</div><div class="decision"><h3>Private marker</h3>
+<p><code># corset: private</code> on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above <code>module</code> covers every definition inside, in files module includes too. Fact: <code>StructSite.private</code>.</p>
 </div><div class="decision"><h3>Parse errors</h3>
 <p>JuliaSyntax parse error is error finding at <code>deny</code>, outside rule table, as Ruff reports syntax errors. No level, opt-out or baseline hides it. Rules still run on recovered tree.</p>
 </div><div class="decision"><h3>Load errors</h3>
@@ -567,9 +575,9 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Corset supports only latest Julia release, for running and for fixes.</li>
 <li>Public API: exported or declared <code>public</code>. Everything else is internal.</li>
 <li><code>test/</code>, <code>docs/</code>, <code>benchmark/</code> are scripts: loading them runs them.</li>
-<li>Baseline lives in <code>corset-baseline.toml</code> at project root; <code>corset baseline</code> writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until <code>corset baseline</code> rewrites file, like ESLint bulk suppressions.</li>
+<li>Baseline lives in <code>corset-baseline.toml</code> at project root; <code>corset baseline</code> writes it. Entries match findings by rule, file, enclosing definition and normalized snippet hash. No line numbers, so edits elsewhere keep matches. Baselined findings stay hidden. Entry that matches no finding fails run until <code>corset baseline</code> rewrites file, like ESLint bulk suppressions. Entry of rule at <code>allow</code> in run is not stale: run did not check it.</li>
 <li><code>corset explain</code> and docs page per rule follow Clippy sections under plain headings: Description, Rationale, Example, Alternative, Limitations. Text lives in rule module docstring; registry test enforces sections.</li>
-<li>Fixes keep surrounding style; formatting stays formatter's job (Runic, JuliaFormatter).</li>
+<li>Fixes keep surrounding style; formatting stays formatter's job (JuliaFormatter, Blue style).</li>
 <li>Additive replacement for literal uses <code>oneunit(x)</code>, never <code>one(x)</code>: <code>one</code> drops units (Unitful.jl).</li>
 <li>Corset lints itself in CI from phase 1.</li>
 <li>Renamed rule keeps old name as alias that warns, so opt-out comments survive renames (Clippy renamed-lints list).</li>
@@ -599,12 +607,14 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Package abstract type (<code>s::Shape</code>): infer once per concrete subtype package defines, with stand-ins for its parameters.</li>
 <li>Struct parameter takes every stand-in its bound fits, package struct stand-ins included (<code>Outer{S &lt;: Inner}</code>).</li>
 <li>Struct parameter no stand-in fits takes its bound. Field of type <code>Any</code> acts as <code>::Any</code> argument: its data gives no findings.</li>
-<li>Struct that bound makes empty gets no stand-in: <code>Sized{N}</code> with <code>N = Any</code> has field type <code>Union{}</code>.</li>
+<li>Unbounded type variable that counts tuple length (<code>NTuple{N}</code>, <code>Sized{N}</code> with <code>values::NTuple{N, Float64}</code>) takes length 2. Free length makes inference give <code>Any</code> for <code>map</code> over tuple.</li>
+<li>Branch that inference folds on length stand-in (<code>N == 3</code>, <code>length(xs) == 3</code>) counts as type test: method is incomplete, and weak-value findings are <code>possible</code>.</li>
+<li>Struct that bound makes empty gets no stand-in: field type <code>Union{}</code>.</li>
 <li>Union or abstract argument takes first stand-in of each struct before second of any, so cut at signature limit reaches most structs.</li>
 <li>Macro that rebuilds struct (<code>@concrete struct</code>) gives constructors its own file; struct ties to its form by name.</li>
 <li>Function argument: stand-in function returns <code>Any</code> (inference barrier). Its call has unknown compiler effects, so compaction keeps it; <code>effects</code> reads it as call of function value without name. Method stable under that assumption is exempt: stable whenever <code>f</code> is. Problems method causes itself are reported. Code after <code>f</code>'s result stays analyzed; values from that result give no findings. Opaque result type truncates inference frames.</li>
 <li>No stand-in yet (<code>AbstractString</code>, <code>AbstractDict</code>, abstract type without package subtype) and explicit <code>::Any</code>: no findings from that argument's data.</li>
-<li>Unannotated method reached from analyzed caller is analyzed through caller inference: <code>inference</code> stage keeps explicit worklist of package frames reached from stand-in callers. Unannotated method nothing calls is skipped; <code>annotation</code> reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until <code>annotation</code> fixer runs.</li>
+<li>Unannotated method reached from analyzed caller is analyzed through caller inference. <code>inference</code> stage keeps explicit worklist of package frames that analyzed callers reach. Call with stand-in reaches its method. Call with settled types reaches its method when it dispatches to one method in analyzed file. Unannotated method nothing calls is skipped; <code>annotation</code> reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until <code>annotation</code> fixer runs.</li>
 <li>Method Corset cannot analyze is blind spot: coverage line counts it with reason.</li>
 </ul>
 </div><div class="decision"><h3><code>type-disruption</code> engine</h3>
@@ -647,7 +657,7 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 </table></div>
 <ul>
 <li><strong>Stand-in types</strong>: types Corset defines to stand for whatever type caller passes, so inference sees concrete type. Numbers: float stand-in and integer stand-in; arrays: stand-in array type. Each is ordinary well-behaved type, and promotes like narrowest real type of its kind: float stand-in absorbs <code>Int</code> and loses to <code>Float64</code>, like <code>Float32</code>; integer stand-in loses to <code>Int</code>, like <code>Int32</code>. Base code runs on them unchanged. Array stand-in has <code>OneTo</code> axes and column-major memory: rules about axes or memory order read declared argument type, never stand-in.</li>
-<li><strong>Inference</strong>: infer each package method with stand-in types in place of generic arguments (<code>::Real</code>, <code>T &lt;: Real</code>, <code>AbstractArray{T}</code>). Use native inference and its cache. No JET, no Cthulhu, no custom interpreter.</li>
+<li><strong>Inference</strong>: infer each package method with stand-in types in place of generic arguments (<code>::Real</code>, <code>T &lt;: Real</code>, <code>AbstractArray{T}</code>). Use native inference rules over Corset code cache (<code>Interpreters</code>): result of inference depends on cache, and native cache holds what package images and session calls inferred. Corset cache is table of process (<code>Interpreters.CACHE</code>): native method instance chains never hold its entries, so package image carries none. No JET, no Cthulhu. Open bug: cached callee still escapes recursion limit, so unit result depends on units inferred before it (thread timing, warm run).</li>
 <li><strong>Scan</strong> (<code>inference</code> stage, package methods only):
 <ul>
 <li>Weak value: number literal, constant, call of weak values only (<code>sqrt(2)</code>, <code>2π</code>, <code>(1.0, 2.0)</code>), variable assigned one (<code>s = 0</code>), or Base number type name as callee, <code>convert</code> target or broadcast function.</li>
@@ -748,6 +758,28 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Messages name container only (<code>Vector</code>): element type of stand-in would print as its model.</li>
 <li>Later: <code>constant-array</code> (FillArrays.jl) and <code>unwritten-element</code> may share fix text builder.</li>
 </ul>
+</div><div class="decision"><h3>Element types from values (<code>abstract-element</code> fix)</h3>
+<p><code>abstract-element</code> fix gives container element type that its values give, as two-way inference would (owner, 2026-12-18). Struct fix makes most such sites: grown struct name (<code>Finding[]</code>) stops naming concrete type.</p>
+<ul>
+<li>Fact (<code>Elements</code> scan, <code>inference</code> stage): each construction with written element type that is not settled. Records values it holds when built (<code>Contents</code>), types later writes of unit store, and escape.</li>
+<li>Constructions: typed literal (<code>getindex(T, …)</code>), typed comprehension (<code>collect(T, generator)</code>), constructor of array, set or dict type with written parameters (<code>Dict{K, V}(pairs)</code>, <code>Vector{T}()</code>, <code>Vector{T}(undef, n)</code>).</li>
+<li><code>Untyped</code>: native inference of construction without element type (<code>Base.vect</code>, <code>collect</code>, bare constructor) at operand types. <code>Promoting</code>: literal values differ in type. <code>Real[1, 2.0]</code> keeps <code>1</code> as <code>Int</code>; untyped <code>[1, 2.0]</code> converts it to <code>1.0</code>. <code>Empty</code>: no values when built. <code>Overloaded</code>: package method takes construction without element type, so Base inference does not apply.</li>
+<li>Writes: <code>push!</code>, <code>pushfirst!</code>, <code>append!</code>, <code>prepend!</code>, <code>insert!</code>, <code>setindex!</code> with container first. Fact records target types of <code>convert</code> calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives <code>Overloaded</code>: fix would change behavior.</li>
+<li>Fact marks unit whose signature is narrower than method signature (<code>chosen</code>): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as <code>Promoting</code>: <code>f(1, 2.0)</code> would promote <code>Real[x, y]</code> once type goes.</li>
+<li>Variadic writer (<code>push!(out, a, b)</code>, <code>append!(out, xs, ys)</code>) on narrowed container gives <code>Overloaded</code>: Base delegates it through other writers, which package can overload.</li>
+<li>Escape: return, array-valued read (<code>out[:]</code>), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds <code>Any</code> to written types. Slot assigned twice does too.</li>
+<li>One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.</li>
+<li>Span: exact where TypedSyntax.jl maps construction to its node (typed literal, <code>undef</code> constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.</li>
+<li>Rule keeps <code>package</code> stage; <code>fix_stage = inference</code>.</li>
+<li>Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays <code>manual</code>.</li>
+<li>Constructor fix edits callee whose parameter count equals held count (<code>Dict{K, V}</code>, <code>Vector{T}</code>); <code>Array{T, 1}(xs)</code> stays <code>manual</code>.</li>
+<li>Fix, values present: drop element type when <code>Untyped</code> type is concrete, holds written parameters as subtypes, and each write stores its element type.</li>
+<li>Tier <code>safe</code> without escape; <code>breaking</code> with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.</li>
+<li>Write in unit with chosen argument types (stand-ins) keeps fix <code>manual</code>: other callers can write values that narrowed type rejects (<code>InexactError</code>).</li>
+<li><code>convert</code> of container to type that untyped type does not subtype keeps fix <code>manual</code>: result annotation <code>::Vector{Real}</code> would copy it back.</li>
+<li>Fix, empty with writes in unit (planned): comprehension when loop fits; else <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
+<li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes.</li>
+</ul>
 </div><div class="decision"><h3>Index proof (<code>one-based-range</code>)</h3>
 <p>Each index into array needs proof unless inferred <code>axes</code> type of array is <code>OneTo</code>. Rule asks code for proof; it never assumes one.</p>
 <ul>
@@ -771,6 +803,12 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 </li>
 <li>
 <p>Base results that index <code>x</code>: <code>findfirst</code>, <code>findnext</code>, <code>findall</code>, <code>argmin</code>, <code>argmax</code>, <code>searchsorted*</code>, <code>sortperm</code>.</p>
+</li>
+<li>
+<p>Search over index collection finds key of collection. Key equals element only for <code>OneTo</code>, <code>IdentityUnitRange</code>, <code>Slice</code>, <code>IdOffsetRange</code> over such range, and <code>CartesianIndices</code> or vector <code>LinearIndices</code> of such ranges. Then <code>findfirst(p, eachindex(x))</code> indexes <code>x</code>.</p>
+</li>
+<li>
+<p><code>UnitRange</code> index collection gives no proof: axis <code>0:2</code> has keys <code>1:3</code>. <code>argmax(f, eachindex(x))</code> gives element of domain, so it indexes <code>x</code>.</p>
 </li>
 <li>
 <p>Closure: <code>i ± k</code>, <code>prevind</code>, <code>nextind</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, midpoint <code>lo + (hi - lo) ÷ 2</code>, range between indices of <code>x</code>, loop variable over such range.</p>
@@ -1013,12 +1051,19 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Call that passes held resource to package function makes count unknown: helper can release it.</li>
 <li>Holder of fresh resource value hands it on too: tuple, <code>new</code>, <code>φ</code>, or mutable operand and result of call that takes it.</li>
 <li>Holder that names caller-visible place (argument, global) escapes value: later call that runs package code can release it.</li>
+<li>Global resource needs no holder: call that runs package code makes its count unknown.</li>
 <li>One <code>Base</code> or <code>Core</code> method releases only through function operand it calls, so count stays exact.</li>
+<li>Package type operand runs its constructor too. Concrete <code>Base</code> or <code>Core</code> type (<code>Int</code> in <code>parse(Int, text)</code>) runs none.</li>
+<li>Exception: package adds constructor method to that type (<code>Base.Int(x::Box)</code>).</li>
 <li>Release of resource that path does not hold makes holds of its kind unknown; its throw gives them <code>possible</code>.</li>
 <li>Release that throws leaves its resource free: <code>unlock</code> throws only when task holds none (<code>ReentrantLock</code>). Lock that breaks this is its own bug.</li>
+<li>Unknown count keeps upper bound: callee can only release, so bound stays. Release lowers bound; bound 0 frees resource.</li>
+<li>Example: <code>@lock GLOBAL f()</code> with package <code>f</code> holds no lock after <code>finally</code>.</li>
+<li>Join keeps larger bound. Bound that passes bound of unknown side becomes none, so loop counts stop growing.</li>
 <li>Place that summarizes several objects (array element) names none: each load is its own resource.</li>
 <li>F98 fact: statement may throw outside every <code>try</code> while method holds resource. Exact count gives definite; unknown gives <code>possible</code>.</li>
 <li>Helper that acquires (<code>hold!(q) = lock(q.lk)</code>) stays unseen: its caller gets no fact.</li>
+<li>Bound shares this limit: helper that locks held lock again leaves no fact after one release.</li>
 <li><code>trylock</code> forks path: success side holds one more. Branch on result, or on its <code>!</code>, takes known side.</li>
 <li>At most 4 forks per block entry path; later <code>trylock</code> gives unknown count.</li>
 </ul>
@@ -1058,6 +1103,7 @@ Code lives in <code>src/Effects/</code>.</p>
 </ul>
 </div><div class="decision"><h3><code>!</code> scope</h3>
 <p>Argument and global writes. IO, RNG and private state exempt: private global is not public, no package method returns it, and its own package writes it.</p>
+<p>Scratch writes exempt too: write into array of scratch field (<code>lifecycle.md</code>, Field arrays). Each package reader refills it before it reads, so caller sees no change. Memo writes stay: reader that skips refill on cache hit reads old contents.</p>
 </div><div class="decision"><h3>Borrow checking</h3>
 <p>Defer. Revisit for concurrency rules.</p>
 </div>
@@ -1080,7 +1126,9 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Effects reads units of <code>inference</code> stage: method and stand-in signature, plus signatures package calls reach. Effects adds no roots.</li>
 <li>Method gets verdict from its units only. Unannotated method no call reaches has none; <code>inference</code> stage counts it.</li>
 <li>Verdict of method: worst over its units.</li>
-<li>Incomplete method gets no definite none: signatures over limit, crash, inference without code, or type test (<code>inference</code> stage <code>incomplete</code>), or stand-in cut. Coverage reason names cause.</li>
+<li>Incomplete method gets no definite none. Coverage reason names cause.</li>
+<li>Causes: signatures over limit, crash, inference without code, type test (<code>inference</code> stage <code>incomplete</code>), stand-in cut.</li>
+<li>Branch on tuple length stand-in counts as type test.</li>
 <li>Unit that always throws on its signature gives no verdict. Coverage reason: <code>always throws on stand-ins</code>.</li>
 </ul>
 </div><div class="decision"><h3>IR</h3>
@@ -1132,6 +1180,8 @@ Code lives in <code>src/Effects/</code>.</p>
 <li>Access below fresh object covers caller objects in its slots: open call on <code>(x,)</code> writes below <code>x</code>.</li>
 <li>Caller maps callee <code>deep</code> place: caller place below argument keeps access certainty. Caller object inside fresh argument gives <code>blind</code>: callee may leave it unchanged.</li>
 <li>Summary also gives result origins as parameter and global paths: result aliases. Fresh result keeps its fields: <code>view(A, 1:2)</code> result holds <code>A</code>.</li>
+<li>Result alias follows links below <code>blind</code> only. Inexact merge links objects that code keeps apart: alias through it is blind spot.</li>
+<li>Result that reaches package global through <code>blind</code> links only gives blind spot <code>alias</code> at method.</li>
 <li>Summary gives stores callee makes between caller objects: <code>push!(v, x)</code> puts <code>x</code> into <code>v</code>, so caller write through <code>v[1]</code> writes <code>x</code>.</li>
 <li>Caller maps writes through result onto those paths, so write through result that aliases global is global write.</li>
 <li>Must-alias: two values whose points-to sets hold same single exact origin, and that origin is one object per call.</li>
@@ -1195,7 +1245,11 @@ Branch on <code>===</code> of two constants folds too: <code>getproperty(::Task,
 <li>Static call on callable holding object below caller parameter: callee stores and result apply now. Accesses go into callback record for caller.</li>
 <li>Run-time dispatch in package code with at most 3 matching methods: join their summaries. All agree: their certainty. Disagree: <code>possible</code>.
 Access that some members lack takes sources of open operands, as open dispatch does: operand types pick member.
-Blind access of one member and exact access of another disagree: join gives <code>possible</code>.</li>
+Blind access of one member and exact access of another disagree: join gives <code>possible</code>.
+Union argument splits as Julia inference does (<code>max_union_splitting</code>): instance per member combination, library code too.
+Member with inferred return type <code>Union{}</code> never returns: access it lacks keeps certainty of other members.
+Split instance whose argument type holds no object (<code>Nothing</code>) cannot access that argument: access other instance of its method makes keeps certainty.
+Call inside catching <code>try</code>, or in task body, counts every member: throw there need not end caller.</li>
 <li>Base interface function with documented contract (<code>setindex!</code> writes collection; <code>length</code> reads only; <code>view</code> result lies within array). Breach in package method is finding.</li>
 <li>Else open: <code>possible</code> write on operands; result may point into operands, one direction, and to <code>unknown</code>.
 <code>TaskLocalRNG</code> holds no object: operand that is or holds one gets open call <code>possible</code> default RNG write on <code>unknown</code>.
@@ -1303,7 +1357,7 @@ Random draw (<code>rand</code>, <code>shuffle!</code>) writes its <code>Abstract
 <p>Summary keeps every effect with its kind. Rules apply exemptions; engine filters nothing.</p>
 <ul>
 <li>Kinds: memory write, IO, default RNG, RNG argument, task-local state, <code>ScopedValue</code> read, lock and other synchronization, lazy init, audited internal state, iteration start.</li>
-<li><code>bang-convention</code> exempts IO, RNG, lazy init, audited internal state and callback writes. <code>unused-call</code> counts every kind. <code>hidden-input</code> reads default RNG, task-local state, <code>ScopedValue</code> and mutable globals.</li>
+<li><code>bang-convention</code> exempts IO, RNG, lazy init, audited internal state, scratch field and callback writes. <code>unused-call</code> counts every kind. <code>hidden-input</code> reads default RNG, task-local state, <code>ScopedValue</code> and mutable globals.</li>
 <li>Access key holds place, below flag and kind. Memory write and IO write on one place keep own doubt each.</li>
 <li>Kind comes from types along place path, root first: first <code>IO</code> gives IO, <code>AbstractRNG</code> gives RNG argument.</li>
 <li>Cache global of GPUToolbox <code>@memoize</code> gives lazy init in every method: gensym name (<code>CUDACore.##global_cache#166</code>) that only expansion names, holding <code>LazyInitialized</code>, <code>FixedMemo</code> or <code>DictMemo</code>.
@@ -1339,6 +1393,15 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Verdict marks site offered when that callee takes RNG keyword, added RNG argument, or RNG in place of <code>TaskLocalRNG</code>.</li>
 <li>Offered method must read RNG and take every RNG. Offer stays unproven: engine does not summarize offered method.</li>
 <li><code>hidden-input</code> labels that line: dependency draws without RNG. Fix reports it upstream, or passes RNG when site is offered.</li>
+</ul>
+</li>
+<li>Summary keeps package methods that draws go through: nearest drawing callee in package, closures excluded.
+<ul>
+<li>Closure and library callee pass on methods of own summary. Keyword body (<code>#f#1</code>) counts as method.</li>
+<li>Summary marks draw that goes through no such method: own draw, or draw in library code.</li>
+<li>Unit verdict gives default RNG access those signatures, or none when some draw goes through none.</li>
+<li>Library cache keeps no summary with package methods: method of one run means nothing to other run.</li>
+<li><code>hidden-input</code> passes caller when each such method gets finding: <code>[f(x) for x in xs]</code> beside reported <code>f</code>.</li>
 <li>Widening keeps old site; summary without draw has none.</li>
 </ul>
 </li>
@@ -1353,6 +1416,8 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Audited global sets kind only in methods of its own package. Caller that writes <code>Dict</code> from <code>parsed_toml</code> writes memory.</li>
 <li>Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.</li>
 <li><code>Regex</code> compile cache, <code>LazyString</code>; Base logging, PCRE contexts, lock profiling switch of <code>@time</code> and <code>@timed</code>.</li>
+<li>Base lazy holders <code>OncePerProcess</code>, <code>OncePerThread</code>: holder state that Base fill method writes on first call.
+Other code that writes holder state or replaces holder writes memory, initializer that fill method runs too. Write to cached value stays memory.</li>
 <li>IO bookkeeping: temporary path cleanup (<code>mktempdir</code>), libuv handles kept alive (<code>preserve_handle</code>).</li>
 <li>Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (<code>Artifacts.load_overrides</code>).</li>
 <li>Synchronization: Base task queues (<code>Workqueues</code>, <code>Partr.heaps</code>) that <code>wait</code>, <code>yield</code> and <code>schedule</code> change.</li>
@@ -1446,7 +1511,8 @@ Serializer type with free parameters (<code>CacheSerializer{&lt;:IO, String}</co
 <li>Local cache shares that limit between runs with other <code>ENV</code>. Julia precompile cache also never checks host values.</li>
 <li>Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.</li>
 <li>No key: package code, <code>Main</code> code, root without project file, unknown edge form, or edge target without node.</li>
-<li>Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.</li>
+<li>Solve of shared variant stays inside native edges of its node. Folded call and callee limit can leave them.</li>
+<li>Dispatch splits union arguments and widens <code>@nospecializeinfer</code> signatures as Julia inference does: those instances are native edges.</li>
 <li>Core methods of <code>!==</code> and <code>&gt;:</code> count as inside: inference reads them as <code>===</code> and <code>&lt;:</code>. Closure key holds their other methods.</li>
 <li>Variant whose solve reaches package code or unshared variant stays out. Summary with callback record stays out: caller needs record variants too.</li>
 <li>Throw helper verdict reads every method of callee. Entry keeps each verdict its closure read; hit checks each again.</li>
@@ -1542,6 +1608,22 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 <li>Constant dimension operands give length. Else length is unknown.</li>
 <li>Allocation in loop is new array each iteration. Its events count per iteration.</li>
 </ul>
+</div><div class="decision"><h3>Field arrays</h3>
+<p>Field array: array that unit loads from field of package struct (<code>x.f</code>, <code>getfield(x, :f)</code>). Key: struct type name and field name. <code>bang-convention</code> reads scratch fields (<code>effects.md</code>, <code>!</code> scope).</p>
+<ul>
+<li>Load: <code>getfield</code>, or <code>getproperty</code> of Base default method, with constant field name on value of package struct type, with result type that can be array (<code>Any</code> too). Load gets events and paths as allocation does.</li>
+<li>Load with field name that is no constant, or package <code>getproperty</code> method, can load any field: it fails proof of every field of its struct.</li>
+<li>Load from receiver of several structs (<code>Union</code>, abstract type, <code>Any</code>) with result that can be array is open load. Open load that is not refilled fails field of its name in each package struct that receiver meets; open load without constant name fails every field of those structs. Struct whose package <code>getproperty</code> method open load can run fails every field.</li>
+<li>Extent of loaded array is unknown: write that needs size proof (<code>copyto!</code> from other array, prefix write) covers <code>unknown</code>.</li>
+<li>Each load starts own field array. Write through one load does not cover read through other load: proof stays sound, and can miss.</li>
+<li>Scratch field: no package method lets its array escape (return, store, call that can hold it) or resizes it. Each load in each package method has <code>sure</code> <code>whole</code> write before its first <code>read</code> or <code>isassigned</code> (slot state persists), and that write acts on array itself, not through view.</li>
+<li>Package method without lifecycle facts (blind spot, generated method, no units) whose text names field (<code>.f</code>, <code>:f</code>, <code>getfield</code>) fails proof of that field. Text cannot tell struct: field of that name fails in every struct.</li>
+<li>Such method fails every field of struct that its argument type meets or can hold (<code>Any</code> too): generated code can load field by computed name.</li>
+<li>Field of struct that package struct sites lack fails proof.</li>
+<li>Field not declared <code>Array</code> fails proof: unseen write can change length of other array type (<code>len</code> field), and shape read before refill sees it. <code>Array</code> changes length only by resize.</li>
+<li>Julia has no private fields: code outside package can read field. Proof treats struct fields as package internals, as <code>internal-access</code> treats names.</li>
+<li>Constructor or <code>setfield!</code> call can put caller array in field. Proof treats that array as struct contents: caller handed it over.</li>
+</ul>
 </div><div class="decision"><h3>Identity</h3>
 <ul>
 <li>Allocation value: SSA value of allocation, and <code>π</code> node or <code>typeassert</code> of it.</li>
@@ -1612,7 +1694,8 @@ Rules read <code>lifecycle</code> facts only. Code lives in <code>src/Effects/ar
 </div><div class="decision"><h3>Facts</h3>
 <ul>
 <li>Per package method: <code>ArrayLife</code> per allocation: site span, source statement, kind, constant dimensions, events in order, rebind pair.</li>
-<li>Units of method merge by allocation span and source statement: mapping can give two allocations one span. Array of generated method is <code>lifecycle</code> blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.</li>
+<li>Per package: scratch fields, by struct type name and field name (Field arrays).</li>
+<li>Units of method merge by allocation span, source statement and loaded field: mapping can give two allocations one span, and units of abstract argument can load fields of other structs. Array of generated method is <code>lifecycle</code> blind spot: its units lower other code. Events merge by all fields but path; path of merged event is worst over units.</li>
 <li>Event that one unit lacks is <code>branch</code> at best: that unit skips it.</li>
 <li>Dimensions and rebind pair stay only when all units agree. Each rebind condition holds only when it holds in each unit.</li>
 <li>Definite verdict reads <code>sure</code> events only. <code>branch</code>, <code>loop</code> or <code>view</code> event that can change verdict gives <code>possible</code>.</li>
@@ -1744,11 +1827,21 @@ end
 <li>One process per run. Corset loads target into its own process, as Aqua.jl and JET do, so later stages read compiler state directly.</li>
 <li>Fresh process only: no <code>Corset.check()</code> inside <code>runtests.jl</code>. Test code would change method table, and <code>--code-coverage</code> changes optimized IR, so findings would depend on what ran before.</li>
 <li>REPL entry <code>Corset.check(path)</code> runs in calling process: no relaunch, no package images. Session keeps Corset code compiled and target loaded.</li>
-<li>REPL check takes package that session loaded. Revise that tracks package applies edits first. Otherwise edit after package load fails check: loaded methods keep old code. Package without image fails check too: edits cannot show.</li>
-<li>REPL check describes package files: package that holds methods defined at REPL prompt fails check. Guard is partial: <code>Core.eval</code> and methods on Base functions pass.</li>
+<li>REPL check takes package that session loaded while files of package and loaded extensions match their images. After edit, load without image, method defined at REPL, or extension Julia did not activate, check loads copy instead, as Pluto loads notebook into fresh workspace module.</li>
+<li>Copy: current package text evaluated into fresh root module with package name and UUID. Table of loaded packages keeps loaded module, so session code keeps running old code.</li>
+<li>Table holds copies only while extension copies load and while ExplicitImports.jl reads modules (<code>with_copies</code>). Extension copy then binds copy of its parent, and <code>Base.get_extension</code> finds extension copies. Package import of own name binds copy without table: Julia resolves it by module root.</li>
+<li>ExplicitImports.jl read holds <code>require_lock</code>, so load in other task never binds copy. Extension load runs without it, as Julia runs package code: other task that loads dependent without image meanwhile can bind copy.</li>
+<li>Retire deletes methods that copy files define in other modules (<code>@eval Base</code>) between start and end of copy load. Method other task defines from same file in that window goes too. Revise defines methods from REPL hook only, which waits for check.</li>
+<li>Copy load hides copy files from include callbacks: Revise would track them as package files.</li>
+<li>After rules run, copy methods on functions outside copy go: those that can replace loaded method before check returns, rest in background task. Deletion restores loaded method that copy method replaced. Next load waits for background task. Load of other check waits while copies of earlier check are live. Check that copy code or task it starts begins fails: it would wait for own copies. Such task keeps mark after retire.</li>
+<li>Copy top-level code and <code>__init__</code> run in session: effects outside package module (<code>ENV</code>, registries) stay. <code>__init__</code> that takes process resource loaded package holds (port, lock file) fails in copy: check reports <code>load-error</code> that fresh process does not.</li>
+<li>Copy limits: loaded methods outside package module stay visible to copy analysis. Error only precompilation raises (method overwrite) passes copy. Inner module <code>__init__</code> runs as module closes. <code>Base.get_extension</code> in copy code returns loaded extension. Trigger load activates loaded extension too.</li>
+<li>REPL check describes package files. Method defined at REPL prompt makes package stale, so copy leaves it out.</li>
+<li>Other <code>Core.eval</code> or <code>include_string</code> into unedited package changes loaded module, and check reads it.</li>
 <li>REPL check keeps own cache: session definitions can shape its entries, so <code>corset check</code> never reads them. REPL sessions share it: delete <code>Corset.Session.session_cache()</code> to drop entries that <code>Core.eval</code> methods shaped.</li>
 <li>REPL check fails when coverage or allocation tracking covers checked path: tracking changes optimized code.</li>
 <li>REPL check keeps crash journal of checked path across sessions. After Julia abort, next check prints note and skips crashed inference. Edit to any file that discovery finds starts new journal. Computed <code>include</code> resolves at load, so its edit alone keeps journal.</li>
+<li>Checks of one path in several sessions take turns under kernel file lock (<code>flock</code>), as Cargo builds do. Inference in flight of other session reads as crash in shared journal.</li>
 <li>REPL check loads extension triggers into session. Other packages of session can add methods, so findings can differ from <code>corset check</code>.</li>
 <li>Command line always builds temporary environment: nameless project that develops target by path, starts from target Manifest, and adds test dependencies and Corset by path. Every target version stays when Corset accepts it. Otherwise packages Corset shares with target move, fewest first: Corset direct dependencies, then its dependency closure. Build prints each move; coverage line counts each loaded package at other version than Manifest pins as blind spot. Target compat that blocks every move fails loud (exit 2). Cache environment by hash of Manifest, Project.toml, Julia version and Project.toml of each path package. Path packages: Manifest entries, Corset, test sources, and <code>[sources]</code> of each path package in turn. Key names no directory.
 Each run copies cached environment into new temporary directory. Copy points Manifest <code>path</code> entries at directories of this run, by uuid.
@@ -1756,12 +1849,14 @@ Copy drops <code>[sources]</code>: Base loading reads Manifest only, and <code>[
 Build holds file lock. Next run removes lock of dead process at once when lock is older than 30 s. Crashed build blocks no later run.</li>
 <li>Relaunch Julia with <code>JULIA_LOAD_PATH</code> set to that environment and <code>@stdlib</code> only, so default environment (<code>@v#.#</code>) adds no package, trigger or method.</li>
 <li>Relaunched process runs with coverage and allocation tracking off, whatever flags relaunching process has.</li>
+<li>Relaunched process keeps heap size hint of relaunching process (<code>--heap-size-hint</code>): <code>Base.julia_cmd()</code> drops it.</li>
+<li>Relaunched process caps glibc malloc arenas at 2 (<code>MALLOC_ARENA_MAX</code>) unless user sets cap. Arena per thread keeps freed memory.</li>
 <li>Target loads after Corset, so its methods must invalidate no Corset code. Keep inferred types concrete; put inference barrier on dependency callee that infers abstract types. <code>test/invalidation.jl</code> checks.</li>
 <li>Package stage loads in place only there and in Corset tests: <code>Base.locate_package</code> must give target entry file by real path. Other path is internal error: findings would describe other code.</li>
 <li>Load each extension's trigger packages: extension activates only when all triggers are loaded.</li>
 <li>Cache check runs before package load: unchanged rerun loads nothing.</li>
 <li>Native abort kills relaunched process, and Julia <code>try</code> cannot catch it: LLVM <code>UNREACHABLE</code> in Enzyme generator that inference runs on stand-in types.</li>
-<li>Relaunched process runs on thread counts user set (<code>-t</code>, <code>JULIA_NUM_THREADS</code>); without them, on all cores (<code>--threads=auto</code>), as Cargo does. <code>inference</code> stage infers each worklist wave on all threads, then merges results in queue order: findings and output order match one-thread run. Wave threads also infer model and declared signatures that calls which never return need (<code>call_verdicts!</code>), once per unit. Effects engine solves call graph components on all threads (<code>engine.md</code>, Solve and cache). Wave is queue head of <code>WAVE</code> signatures per thread, since wave keeps each compiler frame until its merge.</li>
+<li>Relaunched process runs on thread counts user set (<code>-t</code>, <code>JULIA_NUM_THREADS</code>); without them, on all cores (<code>--threads=auto</code>), as Cargo does. <code>inference</code> stage infers each worklist wave on all threads, then merges results in queue order: output order matches one-thread run. Wave threads also infer model and declared signatures that calls which never return need (<code>call_verdicts!</code>), once per unit. Effects engine solves call graph components on all threads (<code>engine.md</code>, Solve and cache). Wave is queue head of <code>WAVE</code> signatures per thread, since wave keeps each compiler frame until its merge.</li>
 <li>Relaunched process keeps crash journal: store key of each method and signature before its inference, store entry after it. Inference writes stderr to crash log.</li>
 <li>Start record tells whether inference ran alone. Crash beside other inferences makes next run infer each inference in flight alone, so next crash names one method.</li>
 <li>Journal open cuts torn last record: abort on one thread can stop write of other thread.</li>
@@ -1806,9 +1901,18 @@ Build holds file lock. Next run removes lock of dead process at once when lock i
 </tr>
 </tbody>
 </table></div>
-<p>Flags: <code>-A</code>, <code>-W</code>, <code>-D &lt;rule or group&gt;</code> set levels and apply in order, as in rustc; <code>-D warnings</code> fails run on warnings; <code>--confidence definite|possible</code>; <code>--kind library|application|script</code> (beats config; checks package without config); <code>--format text|json|sarif</code>; <code>--output &lt;file&gt;</code> for <code>check</code> (report file; analyzed source fails, also through link); <code>--tier safe|likely|breaking</code> for <code>fix</code>; <code>--no-cache</code>; <code>--timings</code>.</p>
+<p>Flags:</p>
+<ul>
+<li><code>-A</code>, <code>-W</code>, <code>-D &lt;rule or group&gt;</code> set levels and apply in order, as in rustc. <code>-D warnings</code> fails run on warnings.</li>
+<li><code>--confidence definite|possible</code>; <code>--format text|json|sarif</code>; <code>--no-cache</code>; <code>--timings</code>.</li>
+<li><code>--kind library|application|script</code> beats config and checks package without config.</li>
+<li><code>--output &lt;file&gt;</code> for <code>check</code> writes report file. Analyzed source as report file fails, also through link.</li>
+<li>Effects engine is off by default (<code>Config.EFFECTS_DEFAULT</code>): its stages run only under config <code>effects = true</code> or <code>--effects</code>. Off, rules of <code>effects</code> and <code>lifecycle</code> stages read <code>allow</code>.</li>
+<li><code>--syntax-only</code> for <code>check</code> sets rules whose findings read later stage to <code>allow</code>. Package does not load, and fixes of later stages stay out.</li>
+<li><code>--tier safe|likely|breaking</code> for <code>fix</code>.</li>
+</ul>
 <p>Analysis prints <code>corset: stage &lt;name&gt; started</code> to stderr as each top-level stage starts: package load, inference, effects, external, rules. Cold run of large package takes hours; start lines show stage it is in. Cache hit prints none.</p>
-<p><code>--timings</code> prints wall, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.</p>
+<p><code>--timings</code> prints wall, task, compile and garbage collection seconds and allocated bytes of each stage to stderr as stage ends: stderr write, so stage functions write no argument. Task seconds are running time of stage tasks (Julia task metrics): time current task and every task it starts held thread, blocking calls included. Corset starts each task with <code>Timings.spawn</code>, so stage counts it; <code>own_code.jl</code> test guards. Relaunched process starts with task metrics on. Stage stays on caller task: new task would drop locks caller holds and deadlock. Task created while task metrics were off (REPL task of Julia started without <code>--task-metrics=yes</code>) has no running time, so its stages print <code>-</code> task seconds and check prints note. Effects stage prints its steps too (name tier, records, start, bodies, reach, solve, verdicts, library, facts), so step rows add up to stage row. Relaunching process prints environment and cache lookup, relaunched process its Corset load and stages, then relaunching process analysis process. Flag stays out of cache key: hit times lookup only.</p>
 <p>Install: <code>pkg&gt; app add Corset</code> puts <code>corset</code> on PATH (Julia app); <code>julia -m Corset</code> runs same entry point. App starts Julia on all cores (<code>--threads=auto</code>); <code>corset --threads=N --</code> sets other count. Text output ends with count line (errors, warnings, baselined), then coverage line. JSON report has version field; SARIF 2.1.0 log counts columns in code points and carries byte offsets, related locations and fixes.</p>
 <p>Files, as Cargo picks targets:</p>
 <ul>
@@ -1816,7 +1920,7 @@ Build holds file lock. Next run removes lock of dead process at once when lock i
 <li>File: file and every file it includes.</li>
 <li>Other directory: Julia files under it, without hidden directories, symbolic links and nested projects.</li>
 <li>Include path: string literal, <code>@__DIR__</code> or <code>joinpath</code> of those. Computed path or missing file goes to coverage line.</li>
-<li>Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them.</li>
+<li>Run of module or extension file adds files its load included: precompile cache header lists them, as Revise reads them. Copy load records them as it includes them.</li>
 <li>Computed include outside branch, loop, <code>try</code>, macro call and function body then leaves coverage line: it ran on load.</li>
 <li>Included file outside project root goes to coverage line: cache key leaves it out.</li>
 <li>Missing module or extension file is config error.</li>
@@ -1854,6 +1958,9 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Run that analyzes without method store of checked path prints one note: first analysis can be slow; later runs reuse cache.</li>
 <li>Later: <code>syntax</code> stage findings per file, keyed by file content hash.</li>
 <li><code>inference</code> stage keeps method store per checked path beside analysis entry. Store holds one entry per inferred method and signature: reached signatures, stage facts and blind spots.</li>
+<li>Store entry name holds package name, UUID and checked path below project root. Store key, package shape and store paths count from root too.</li>
+<li>So copy of project in other directory reads store of original. Edited copy infers again only edited methods.</li>
+<li>Entry with span outside its scope in file below root, analyzed or not, stays out of store: copy would name file of original.</li>
 <li><code>effects</code> run adds effects record of unit to each entry (<code>effects.md</code>, Units and IR).</li>
 <li>Entry holds plain data: spans, names, call signatures. Typed code stays inside stage, so no rule reads data that store leaves out.</li>
 <li>Entry depends on text of lines of its method definition. Store writes spans as offsets from first byte of these lines.</li>
@@ -1863,8 +1970,14 @@ Relaunched <code>fix</code> that edits loaded package exits <code>3</code>: load
 <li>Entry also depends on lowered code of each package method that inference read through compiler edges, transitively. Lowered code holds macro output and <code>@eval</code> code.</li>
 <li>Code digest also holds each package binding that lowered code reads: global reference, <code>Sub.C</code>, <code>getglobal(Sub, :C)</code>. Inference folds their values.</li>
 <li>Package module that flows elsewhere (slot, argument, constant container) counts whole: every binding of it and its submodules.</li>
+<li>Log macro (<code>@info</code>, <code>@warn</code>) module counts by name: its log calls fold no binding (<code>@constprop :none</code>, <code>invokelatest</code>). Test checks these premises.</li>
 <li>Binding counts by value when plain constant (number, string, symbol, immutable struct of those), by name when function or module, else by type.</li>
 <li>Closure that edit renumbers has other code, so lowered code also checks what closure and keyword body names mean.</li>
+<li>Lowering numbers gensyms (<code>#12</code>, <code>#12#x</code>, <code>#f#12</code>) in one count, so new gensym renumbers later ones.</li>
+<li>Digests and name labels replace counter of global and type name with its rank among same-shaped names of its module.</li>
+<li>Counter only grows, so new name never moves rank of older one; distinct names keep distinct ranks.</li>
+<li>Slot names drop counter: code reads slots by number. Symbol literals and type parameters keep counter.</li>
+<li>Closure name (<code>#f##0#f##1</code>) counts per function and keeps its number.</li>
 <li>Edge walk passes through dependency method whose specialization names package type or function: <code>map(f, xs)</code> with package <code>f</code> depends on <code>f</code>.</li>
 <li>Entry also depends on meaning of each package name it read. Callee name (<code>call M.f</code>, <code>new M.T</code>) means ids of its package methods. Type name (<code>type M.T</code>) means layout.</li>
 <li>Entry reads callee of each call its code makes and of each walked instance; reads package types of signatures and their field types.</li>
@@ -1912,8 +2025,10 @@ Compile of Corset code in new process is separate work: precompile coverage and 
 <li>Key texts stay: code digest, binding reads, type layout text, closure keys of library summaries. They make values that mean same thing in next process.</li>
 </ul>
 </div><div class="decision"><h3>Inputs</h3>
-<p>Run sets every input at start (<code>set_input!</code>) from source or loaded package. Equal value keeps its revision (Salsa early exit).
-Corset declares no lazy input: verification of <code>report()</code> reads every input, so a lazy callback saves no work.</p>
+<p>Run sets input that every run reads at start (<code>set_input!</code>): <code>file_text</code>, <code>environment</code>, <code>package_shape</code>.
+Equal value keeps its revision (Salsa early exit).
+Method store inputs are lazy (<code>@declare_input</code> with callback): run reads only inputs that saved values name.
+So check of saved summary runs no generator and digests no method that summary did not read.</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -1943,11 +2058,24 @@ Corset declares no lazy input: verification of <code>report()</code> reads every
 <td>Callee name: ids of its package methods. Type name: layout</td>
 </tr>
 <tr>
-<td><code>generated_code(instance)</code></td>
-<td>Generated code of <code>@generated</code> instance</td>
+<td><code>generated_code(key, id, signature)</code></td>
+<td>Digest of code that generator of method gives for signature</td>
+</tr>
+<tr>
+<td><code>method_file(id)</code></td>
+<td>Path of file that defines package method</td>
+</tr>
+<tr>
+<td><code>method_text(id)</code></td>
+<td>Digest of method lines (<code>region</code>)</td>
+</tr>
+<tr>
+<td><code>file_digest(path)</code></td>
+<td>Digest of analyzed file, for summary with spans outside method lines</td>
 </tr>
 </tbody>
 </table></div>
+<p>Method input of method outside package index reads <code>&quot;&quot;</code>. Entry that reads such method is not kept.</p>
 <p>Corset producer digest is storage key, not input: other producer drops whole storage.
 Candidate: ExpressionExplorer.jl (Pluto dependency analysis) lists globals each top-level expression defines and reads, from syntax only.
 Check whether it maps edit to changed definitions before package load. Lowered code reads (<code>package_reads</code>) also see macro output.</p>
@@ -1962,67 +2090,97 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </thead>
 <tbody>
 <tr>
-<td><code>syntax_tree(path)</code></td>
+<td><code>syntax_tree!(path)</code></td>
 <td><code>file_text</code></td>
 <td>no (transparent)</td>
 </tr>
 <tr>
-<td><code>syntax_findings(path)</code></td>
-<td><code>syntax_tree</code></td>
+<td><code>syntax_findings!(path)</code></td>
+<td><code>syntax_tree!</code></td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>method_lines(id)</code></td>
-<td><code>file_text</code> of method file</td>
-<td>yes</td>
-</tr>
-<tr>
-<td><code>typed_code(id, signature)</code></td>
+<td><code>typed_code!(id, signature)</code></td>
 <td>compiler</td>
 <td>no (transparent)</td>
 </tr>
 <tr>
-<td><code>unit_summary(id, signature)</code></td>
-<td><code>method_lines</code>, <code>method_code</code> and <code>name_meaning</code> of each compiler edge, <code>generated_code</code></td>
+<td><code>unit_summary!(key)</code></td>
+<td><code>method_file</code>, <code>method_text</code> or <code>file_digest</code>, <code>unit_answer!</code> of each answer read, <code>method_code</code> and <code>name_meaning</code> of other compiler edges, <code>generated_code</code></td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>unit_record(id, signature)</code></td>
-<td><code>unit_summary</code>, <code>typed_code</code></td>
+<td><code>unit_answer!(id, signature)</code></td>
+<td>compiler, <code>method_code</code>, <code>name_meaning</code> and <code>generated_code</code> of callee and its callees</td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>call_components()</code></td>
-<td><code>unit_summary</code> of all units</td>
+<td><code>effects_record!(key)</code></td>
+<td><code>unit_summary!</code>, <code>unit_answer!</code> of each answer read, inputs of entry that effects stage edges extend</td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>component_verdicts(component)</code></td>
-<td><code>unit_record</code> of members, <code>component_verdicts</code> of callee components, <code>library_summary</code></td>
+<td><code>call_components!()</code></td>
+<td><code>unit_summary!</code> of all units</td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>library_summary(closure_key)</code></td>
+<td><code>component_verdicts!(component)</code></td>
+<td><code>effects_record!</code> of members, <code>component_verdicts!</code> of callee components, <code>library_summary!</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>library_summary!(closure_key)</code></td>
 <td><code>environment</code></td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>method_facts(id)</code></td>
-<td><code>unit_summary</code>, <code>component_verdicts</code> of its units</td>
+<td><code>method_facts!(id)</code></td>
+<td><code>unit_summary!</code>, <code>component_verdicts!</code> of its units</td>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>report()</code></td>
-<td><code>method_facts</code> of all methods, <code>syntax_findings</code>, settings</td>
+<td><code>report!()</code></td>
+<td><code>method_facts!</code> of all methods, <code>syntax_findings!</code>, settings</td>
 <td>no</td>
 </tr>
 </tbody>
 </table></div>
 <ul>
-<li><code>method_lines</code> keeps spans relative to method start. Edit outside method lines recomputes it to equal value, so cutoff keeps <code>unit_summary</code>.</li>
-<li><code>typed_code</code> reads compiler. Compiler edges of inference enter as reads of <code>method_code</code> and <code>name_meaning</code> inside <code>unit_summary</code>.</li>
-<li>Solve iterates over recursive calls, and Salsa rejects query cycles. So one <code>component_verdicts</code> query per strongly connected component of call graph.</li>
-<li>Edit seldom changes components. Then <code>call_components</code> recomputes to equal value, and only components that edit reaches solve again.</li>
+<li>Unit queries take store key (<code>entry_key</code>: method id and signature).</li>
+<li>Each query call writes runtime (memo, trace of reads), so derived query names end in <code>!</code> (<code>bang-convention</code>).</li>
+<li>Summary keeps spans relative to method start. Edit outside method lines keeps <code>method_text</code>, so <code>unit_summary!</code> holds.</li>
+<li><code>typed_code!</code> reads compiler. Compiler edges of inference enter as reads of <code>method_code</code> and <code>name_meaning</code> inside <code>unit_summary!</code>.</li>
+<li>Run checks saved summary with <code>Salsa.valid_value</code>. On miss it infers unit and puts entry in runtime context (<code>StoreContext</code>).</li>
+<li>Unit query reads entry this run made, and reads each input that entry names. Input that differs from entry throws.</li>
+<li>Solve iterates over recursive calls, and Salsa rejects query cycles. So one <code>component_verdicts!</code> query per strongly connected component of call graph.</li>
+<li>Edit seldom changes components. Then <code>call_components!</code> recomputes to equal value, and only components that edit reaches solve again.</li>
+</ul>
+</div><div class="decision"><h3>Early cutoff of units</h3>
+<p>Callee edit that keeps callee answer infers no caller again.
+Rust compiler does same: check of saved result runs changed dependency query, and equal result keeps reader valid.</p>
+<ul>
+<li>Answer: return type, exception type, effect bits and constant result of code instance in Corset cache.</li>
+<li><code>unit_answer!(id, signature)</code> gives digest of answer of package method <code>id</code> on serialized <code>signature</code>.</li>
+<li>It infers instance when Corset cache holds no code instance. It reads inputs of callee and its callees (<code>dependency_methods!</code>).</li>
+<li>Method that is gone, or signature that this world cannot rebuild, gives <code>&quot;&quot;</code>.</li>
+<li>Answer read: call in typed code of unit to package method without generator, with code instance in Corset cache.</li>
+<li><code>unit_summary!</code> and <code>effects_record!</code> read <code>unit_answer!</code> of each answer read in place of callee code and its callees.</li>
+<li>These edges keep transitive reads:
+<ul>
+<li>Call with constant argument (<code>Const</code>, <code>PartialStruct</code>): constant propagation and concrete evaluation read callee code.</li>
+<li>Callee in call cycle of unit (strongly connected component of edges): cycle members infer one joint result.</li>
+<li>Library instance and edges behind it, generated code, limited frame (no code instance).</li>
+<li>Edges that stages add (call verdicts, widening, hard arrays): these stages read callee code.</li>
+</ul>
+</li>
+<li>Check of saved summary reads answers last. Changed answer inputs make check infer callee on one task.</li>
+<li>Changed callee unit infers again in its wave; its callees come from Corset cache.</li>
+<li>With answer reads, effects record no longer reads callee code. Engine verdict reads callee effects: it moves to <code>component_verdicts!</code> first (Migration, step 3).</li>
+<li>Cached callee frame skips recursion limit, so unit result can depend on inference order (<code>types.md</code>).</li>
+<li>Checking mode (tests): unit that cutoff keeps infers again; different summary throws.</li>
+<li>Equal-answer test (Tests) compares cutoff runs with cold runs.</li>
+<li>With <code>--timings</code>, run prints units by outcome after inference stage (<code>Tally</code>). <code>same</code>: inferred again, equal summary.</li>
 </ul>
 </div><div class="decision"><h3>Fork changes</h3>
 <ul>
@@ -2030,13 +2188,17 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <li>Transparent query: plain function of runtime. Trace lives in runtime, so its reads count as reads of caller. Saved query never reads value that cannot be saved.</li>
 <li>Lazy input check (in #72): save lazy inputs; first read after load compares callback value with saved one. Equal value keeps revision.</li>
 <li>Sweep: <code>Salsa.sweep!</code> drops saved values that run did not verify (fork branch <code>storage-sweep</code>). Run sweeps before save.</li>
+<li>Context: save, load and sweep runtime with any context (branch <code>storage-context</code>). <code>Salsa.load</code> takes context of new run.</li>
+<li>Derived throw: derived function that throws leaves no cached value (branch <code>derived-throw</code>).</li>
+<li>Valid value: <code>Salsa.valid_value</code> gives saved value when it holds, else <code>nothing</code>; it never runs function (branch <code>storage-valid-value</code>).</li>
+<li>Corset <code>[sources]</code> pins fork commit until upstream merges these changes (julia-vscode/Salsa.jl#73).</li>
 <li>Values and keys hold plain data: strings, digests, spans, numbers. <code>Method</code>, <code>MethodInstance</code> and types stay out.</li>
 <li>Each change gets tests in fork. Upstream PR only after owner approval.</li>
 </ul>
 </div><div class="decision"><h3>Fast path</h3>
 <ul>
 <li>Whole-run key (<code>Cache.jl</code>) stays: hit on unchanged inputs loads no package.</li>
-<li>Miss loads package and runs <code>report()</code> on Salsa storage.</li>
+<li>Miss loads package and runs <code>report!()</code> on Salsa storage.</li>
 </ul>
 </div><div class="decision"><h3>Tests</h3>
 <ul>
@@ -2048,8 +2210,9 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <p>One stage per PR; each PR deletes hand-written cache code it replaces.</p>
 <ol>
 <li>Fork: lazy input check and sweep. Done; sweep waits for owner before upstream PR.</li>
-<li>Inference: <code>unit_summary</code> replaces method store.</li>
-<li>Effects: <code>unit_record</code>, <code>component_verdicts</code>, <code>library_summary</code>.</li>
+<li>Inference: <code>unit_summary!</code> replaces method store. Done.</li>
+<li>Effects: <code>effects_record!</code>, <code>component_verdicts!</code>, <code>library_summary!</code>.</li>
+<li>Early cutoff of units: <code>unit_answer!</code>.</li>
 <li>External checks per module, when bench shows their work grows with package.</li>
 </ol>
 </div>
@@ -2084,13 +2247,13 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 <tr>
 <td>3 module</td>
 <td>Package load: command line builds temporary environment and relaunches (architecture.md, &quot;Process model&quot;). Extension triggers loaded. Load errors as findings. Stages <code>package</code> and <code>external</code>.</td>
-<td>17</td>
+<td>19</td>
 <td>Load and rules run on every corpus package.</td>
 </tr>
 <tr>
 <td>4 types</td>
 <td>Stand-in inference over every eligible package method (annotated, or reached from analyzed caller; coverage line counts the rest); <code>inference</code> stage and type-disruption scan; findings disk cache; <code>annotation</code> fixer guesses argument types and fills result types (annotation transition, <code>types.md</code>).</td>
-<td>28</td>
+<td>29</td>
 <td>Precision gate passes on corpus. <code>unverified-inbounds</code> agrees with julia-in-lean site verdicts.</td>
 </tr>
 <tr>
@@ -2107,7 +2270,7 @@ Check whether it maps edit to changed definitions before package load. Lowered c
 </tr>
 <tr>
 <td>later</td>
-<td>F12, F45, F46, F49, F76 (off by default); string and dict stand-in types; language server mode; directory discovery reads <code>.gitignore</code> and <code>.ignore</code>, like Ruff; test helper that runs rules on macro expansion, so macro authors check generated code (other packages' macro output gets no findings); replace <code>{}</code> stopgap with skip of macro arguments Julia rejects as written (<code>{x}</code>, <code>x ~ Normal()</code>), once <code>scope</code> lowering and <code>package</code> method tables can supply it; dimension-aware stand-in for <code>Number</code> (catches <code>x + 1</code> on Unitful quantity); nursery group for rules before quality gate; upstream to Moshi in order (owner approves each PR): unreachable-arm check (Roger-luo/Moshi.jl#96), exhaustiveness check, order chains (fork branch <code>data-order</code>, PR after #96 gets review); after Moshi release, <code>unchecked-enum</code> moves Corset enums to Moshi; upstream root-kind rule index to Argus.jl (owner approves PR); prompt or LLM handoff for <code>manual</code> fixes; concrete probes for Base widening; warm daemon with incremental runs; secret scan that finds hard-coded tokens and keys in string literals and tracked files, with gitleaks rule set; shape and axis checking: track array sizes and axes through code, so dimension mismatch (<code>A * B</code>, broadcast, <code>dims</code> argument) and axes of one array used to index other array give findings; borrow checking.</td>
+<td>F12, F45, F46, F49, F76 (off by default); string and dict stand-in types; language server mode; directory discovery reads <code>.gitignore</code> and <code>.ignore</code>, like Ruff; test helper that runs rules on macro expansion, so macro authors check generated code (other packages' macro output gets no findings); replace <code>{}</code> stopgap with skip of macro arguments Julia rejects as written (<code>{x}</code>, <code>x ~ Normal()</code>), once <code>scope</code> lowering and <code>package</code> method tables can supply it; dimension-aware stand-in for <code>Number</code> (catches <code>x + 1</code> on Unitful quantity); nursery group for rules before quality gate; upstream to Moshi in order (owner approves each PR): unreachable-arm check (Roger-luo/Moshi.jl#96), exhaustiveness check, order chains (fork branch <code>data-order</code>, PR after #96 gets review); after Moshi release, <code>unchecked-enum</code> moves Corset enums to Moshi; upstream root-kind rule index to Argus.jl (owner approves PR); prompt or LLM handoff for <code>manual</code> fixes; concrete probes for Base widening; warm daemon with incremental runs; secret scan that finds hard-coded tokens and keys in string literals and tracked files, with gitleaks rule set; shape and axis checking: track array sizes and axes through code, so dimension mismatch (<code>A * B</code>, broadcast, <code>dims</code> argument) and axes of one array used to index other array give findings; borrow checking; race detection before run: check-then-act on shared state (file, global, field) outside one lock, and shared state that tasks write without lock.</td>
 <td>7</td>
 <td>—</td>
 </tr>
@@ -2322,7 +2485,7 @@ Rerun with no changes, same scope: about 0.5 s on DataStructures, from cache. Wh
 <ul>
 <li>Work in jj workspace <code>.worktrees/&lt;name&gt;</code> from <code>main</code>; one bookmark per PR.</li>
 <li>Cover every new line; add regression test per bug found. Mutation check on copy is optional.</li>
-<li>Pass Runic check, self-lint, <code>test/invalidation.jl</code> and full local suite before merge.</li>
+<li>Pass JuliaFormatter check, self-lint, <code>test/invalidation.jl</code> and full local suite before merge.</li>
 <li>Rule PR: UI case per footgun with positive, negative and fix case (<code>architecture.md</code>, Tests).</li>
 <li>Rule PR passes quality gate on corpus (<code>plan.md</code>). It waits for no other gate.</li>
 </ul>
@@ -2425,6 +2588,7 @@ Measure on corpus: <code>effects</code> stage time against <code>inference</code
 <li>Method added to other module's <code>!</code> function: no rename fix. Writes nothing on any path: F86 finding, fix <code>manual</code>.</li>
 <li>F86 exempts <code>sizehint!</code> (hint) and <code>!!</code> functions (mutate when possible, else return new value).</li>
 <li>F53 exempts macros (own expression they rewrite) and <code>iterate</code> writes to its state argument (loop owns state).</li>
+<li>F53 exempts writes into array of scratch field (<code>lifecycle.md</code>, Field arrays): rule runs at <code>lifecycle</code> stage.</li>
 <li>Definite write gives <code>definite</code> finding. <code>possible</code> findings stay off until quality gate passes.</li>
 <li>F86 passes method whose result is <code>nothing</code>, argument, or value that holds or lies below argument (<code>new_result</code> fact).</li>
 <li>Method added to Base IO, synchronization, RNG function or <code>iterate</code> may write (<code>name_writes</code> fact).</li>

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function squares(xs::Vector{Float64})
     out = Float64[]
     for x in xs

@@ -18,7 +18,9 @@ Engine code lives in `src/Effects/engine/`, module `Effects.Summaries`.
 - Effects reads units of `inference` stage: method and stand-in signature, plus signatures package calls reach. Effects adds no roots.
 - Method gets verdict from its units only. Unannotated method no call reaches has none; `inference` stage counts it.
 - Verdict of method: worst over its units.
-- Incomplete method gets no definite none: signatures over limit, crash, inference without code, or type test (`inference` stage `incomplete`), or stand-in cut. Coverage reason names cause.
+- Incomplete method gets no definite none. Coverage reason names cause.
+- Causes: signatures over limit, crash, inference without code, type test (`inference` stage `incomplete`), stand-in cut.
+- Branch on tuple length stand-in counts as type test.
 - Unit that always throws on its signature gives no verdict. Coverage reason: `always throws on stand-ins`.
 
 ### IR
@@ -70,6 +72,8 @@ Engine code lives in `src/Effects/engine/`, module `Effects.Summaries`.
 - Access below fresh object covers caller objects in its slots: open call on `(x,)` writes below `x`.
 - Caller maps callee `deep` place: caller place below argument keeps access certainty. Caller object inside fresh argument gives `blind`: callee may leave it unchanged.
 - Summary also gives result origins as parameter and global paths: result aliases. Fresh result keeps its fields: `view(A, 1:2)` result holds `A`.
+- Result alias follows links below `blind` only. Inexact merge links objects that code keeps apart: alias through it is blind spot.
+- Result that reaches package global through `blind` links only gives blind spot `alias` at method.
 - Summary gives stores callee makes between caller objects: `push!(v, x)` puts `x` into `v`, so caller write through `v[1]` writes `x`.
 - Caller maps writes through result onto those paths, so write through result that aliases global is global write.
 - Must-alias: two values whose points-to sets hold same single exact origin, and that origin is one object per call.
@@ -131,6 +135,10 @@ Resolution of each call statement, first match wins:
 5. Run-time dispatch in package code with at most 3 matching methods: join their summaries. All agree: their certainty. Disagree: `possible`.
    Access that some members lack takes sources of open operands, as open dispatch does: operand types pick member.
    Blind access of one member and exact access of another disagree: join gives `possible`.
+   Union argument splits as Julia inference does (`max_union_splitting`): instance per member combination, library code too.
+   Member with inferred return type `Union{}` never returns: access it lacks keeps certainty of other members.
+   Split instance whose argument type holds no object (`Nothing`) cannot access that argument: access other instance of its method makes keeps certainty.
+   Call inside catching `try`, or in task body, counts every member: throw there need not end caller.
 6. Base interface function with documented contract (`setindex!` writes collection; `length` reads only; `view` result lies within array). Breach in package method is finding.
 7. Else open: `possible` write on operands; result may point into operands, one direction, and to `unknown`.
    `TaskLocalRNG` holds no object: operand that is or holds one gets open call `possible` default RNG write on `unknown`.
@@ -239,7 +247,7 @@ Engine follows task body as call of body. Else `@spawn`, `@async` and `@threads`
 Summary keeps every effect with its kind. Rules apply exemptions; engine filters nothing.
 
 - Kinds: memory write, IO, default RNG, RNG argument, task-local state, `ScopedValue` read, lock and other synchronization, lazy init, audited internal state, iteration start.
-- `bang-convention` exempts IO, RNG, lazy init, audited internal state and callback writes. `unused-call` counts every kind. `hidden-input` reads default RNG, task-local state, `ScopedValue` and mutable globals.
+- `bang-convention` exempts IO, RNG, lazy init, audited internal state, scratch field and callback writes. `unused-call` counts every kind. `hidden-input` reads default RNG, task-local state, `ScopedValue` and mutable globals.
 - Access key holds place, below flag and kind. Memory write and IO write on one place keep own doubt each.
 - Kind comes from types along place path, root first: first `IO` gives IO, `AbstractRNG` gives RNG argument.
 - Cache global of GPUToolbox `@memoize` gives lazy init in every method: gensym name (`CUDACore.##global_cache#166`) that only expansion names, holding `LazyInitialized`, `FixedMemo` or `DictMemo`.
@@ -271,6 +279,12 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Verdict marks site offered when that callee takes RNG keyword, added RNG argument, or RNG in place of `TaskLocalRNG`.
   - Offered method must read RNG and take every RNG. Offer stays unproven: engine does not summarize offered method.
   - `hidden-input` labels that line: dependency draws without RNG. Fix reports it upstream, or passes RNG when site is offered.
+- Summary keeps package methods that draws go through: nearest drawing callee in package, closures excluded.
+  - Closure and library callee pass on methods of own summary. Keyword body (`#f#1`) counts as method.
+  - Summary marks draw that goes through no such method: own draw, or draw in library code.
+  - Unit verdict gives default RNG access those signatures, or none when some draw goes through none.
+  - Library cache keeps no summary with package methods: method of one run means nothing to other run.
+  - `hidden-input` passes caller when each such method gets finding: `[f(x) for x in xs]` beside reported `f`.
   - Widening keeps old site; summary without draw has none.
 - `ScopedValue` read: read of `ScopedValue` object or of current task scope, its dictionary included (`ScopedValues.get` of `ScopedValue`; package subtype runs own default).
 - Lock write: lock or semaphore of argument or global changes hold count by normal exit (Release balance). Balanced use writes nothing.
@@ -282,6 +296,8 @@ Summary keeps every effect with its kind. Rules apply exemptions; engine filters
   - Audited global sets kind only in methods of its own package. Caller that writes `Dict` from `parsed_toml` writes memory.
   - Package Corset does not load: entry keys package and global name in its root module. Mooncake interpreters and rule stamps: lazy init.
   - `Regex` compile cache, `LazyString`; Base logging, PCRE contexts, lock profiling switch of `@time` and `@timed`.
+  - Base lazy holders `OncePerProcess`, `OncePerThread`: holder state that Base fill method writes on first call.
+    Other code that writes holder state or replaces holder writes memory, initializer that fill method runs too. Write to cached value stays memory.
   - IO bookkeeping: temporary path cleanup (`mktempdir`), libuv handles kept alive (`preserve_handle`).
   - Lazy caches: parsed TOML, loading cache, docstring modules, stack trace module colors, artifact overrides (`Artifacts.load_overrides`).
   - Synchronization: Base task queues (`Workqueues`, `Partr.heaps`) that `wait`, `yield` and `schedule` change.
@@ -374,7 +390,8 @@ Summary keeps hold count per resource place at normal exit and at throw exit. Co
 - Local cache shares that limit between runs with other `ENV`. Julia precompile cache also never checks host values.
 - Package without precompile cache or system image has no owner text: its top level runs at each load, so constant can take host value.
 - No key: package code, `Main` code, root without project file, unknown edge form, or edge target without node.
-- Solve of shared variant stays inside native edges of its node. Union split, folded call and callee limit can leave them.
+- Solve of shared variant stays inside native edges of its node. Folded call and callee limit can leave them.
+- Dispatch splits union arguments and widens `@nospecializeinfer` signatures as Julia inference does: those instances are native edges.
 - Core methods of `!==` and `>:` count as inside: inference reads them as `===` and `<:`. Closure key holds their other methods.
 - Variant whose solve reaches package code or unshared variant stays out. Summary with callback record stays out: caller needs record variants too.
 - Throw helper verdict reads every method of callee. Entry keeps each verdict its closure read; hit checks each again.

@@ -41,13 +41,18 @@ const NAME = Symbol("iteration-mutation")
 """Findings for each write to collection inside loop that iterates it."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     return [
         Finding(
-            NAME, :iteration_mutation, write.confidence, "`$(write.callee)` changes collection while loop iterates it",
-            Label(write.write, "writes collection"), [Label(write.loop, "loop iterates collection")],
+            NAME,
+            :iteration_mutation,
+            write.confidence,
+            "`$(write.callee)` changes collection while loop iterates it",
+            Label(write.write, "writes collection"),
+            [Label(write.loop, "loop iterates collection")],
             "loop can skip or repeat elements, or throw, when collection changes between steps",
-            manual_fix("iterate copy (`collect(keys(d))`), or collect changes and apply them after loop"),
+            manual_fix(
+                "iterate copy (`collect(keys(d))`), or collect changes and apply them after loop",
+            ),
         ) for method in effects.methods for write in method.loop_writes
     ]
 end

@@ -1,5 +1,5 @@
 # ==> src/IntermediateWideningPositive.jl
-# runic: off
+#! format: off
 module IntermediateWideningPositive
 
 half32(x::AbstractFloat) = Float32(x * oftype(x, 0.5))

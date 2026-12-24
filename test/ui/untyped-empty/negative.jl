@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 names = String[]
 seen = Set{Int}()
 cache = Dict{Symbol, Float64}()

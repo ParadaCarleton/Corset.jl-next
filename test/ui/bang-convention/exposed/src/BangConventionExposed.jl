@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """UI case: result holds non-const binding, which may hold any global's object, so private write needs `!`."""
 module BangConventionExposed
 

@@ -1,13 +1,15 @@
 # Compilation counts: tests that code compiles once, independent of how many types it handles.
 
 """Whether module `inner` is `outer` or nested inside it."""
-inside(inner::Module, outer::Module)::Bool = inner === outer || (parentmodule(inner) !== inner && inside(parentmodule(inner), outer))
+inside(inner::Module, outer::Module)::Bool =
+    inner === outer || (parentmodule(inner) !== inner && inside(parentmodule(inner), outer))
 
 """Specializations of methods that `modules` and their submodules define, closures included."""
 function specializations(modules::Module...)::Int
     total = Ref(0)
     Base.visit(Core.methodtable) do method
-        any(mod -> inside(method.module, mod), modules) && (total[] += count(!isnothing, Base.specializations(method)))
+        any(mod -> inside(method.module, mod), modules) &&
+            (total[] += count(!isnothing, Base.specializations(method)))
     end
     return total[]
 end
@@ -29,8 +31,14 @@ specializations to `Base` without machine code, so this count keeps only what ra
 function compiled_specializations(modules::Module...)::Vector{Core.MethodInstance}
     found = Core.MethodInstance[]
     Base.visit(Core.methodtable) do method
-        any(mod -> inside(method.module, mod), modules) || return
-        append!(found, (instance for instance in Base.specializations(method) if !isnothing(instance) && compiled(instance)))
+        any(mod -> inside(method.module, mod), modules) || return nothing
+        append!(
+            found,
+            (
+                instance for instance in Base.specializations(method) if
+                !isnothing(instance) && compiled(instance)
+            ),
+        )
     end
     return found
 end

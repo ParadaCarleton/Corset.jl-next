@@ -28,11 +28,12 @@ const LEVEL = ScopedValue(1)
 """Store `value` into `box` by builtin."""
 store_field!(box::Box, value::Int)::Nothing = (setfield!(box, :value, value); nothing)
 """Store `value` into `box`."""
-set_value!(box::Box, value::Int)::Nothing = (box.value = value; nothing)
+set_value!(box::Box, value::Int)::Nothing = (box.value=value; nothing)
 """Store `value` into box of `holder`."""
-set_inner!(holder::Holder, value::Int)::Nothing = (holder.box.value = value; nothing)
+set_inner!(holder::Holder, value::Int)::Nothing = (holder.box.value=value; nothing)
 """Store into either box: branch decides which object changes."""
-set_either!(left::Box, right::Box, pick::Bool)::Nothing = ((pick ? left : right).value = 0; nothing)
+set_either!(left::Box, right::Box, pick::Bool)::Nothing =
+    ((pick ? left : right).value=0; nothing)
 
 # `!` call: written operand by style guide order.
 """Push `value` onto `items`."""
@@ -40,20 +41,29 @@ push_value!(items::Vector{Int}, value::Int)::Vector{Int} = push!(items, value)
 """Map `source` into `target`: leading function operand is skipped."""
 map_into!(target::Vector{Int}, source::Vector{Int})::Vector{Int} = map!(abs, target, source)
 """Shuffle `items` with `generator`: leading RNG operand is skipped and advanced."""
-shuffle_with!(generator::AbstractRNG, items::Vector{Int})::Vector{Int} = Random.shuffle!(generator, items)
+shuffle_with!(generator::AbstractRNG, items::Vector{Int})::Vector{Int} =
+    Random.shuffle!(generator, items)
 # Optional RNG advances only when present.
-jitter_with!(generator::Union{Nothing, AbstractRNG}, items::Vector{Float64}) = (isnothing(generator) || rand(generator); items .+= 1.0; items)
-optional_jitter!(generator::Union{Nothing, AbstractRNG}, items::Vector{Float64}) = jitter_with!(generator, items)
+function jitter_with!(generator::Union{Nothing,AbstractRNG}, items::Vector{Float64})
+    (isnothing(generator) || rand(generator); items .+= 1.0; items)
+end
+function optional_jitter!(generator::Union{Nothing,AbstractRNG}, items::Vector{Float64})
+    jitter_with!(generator, items)
+end
 # Helper named like `rand!`: fills array only for package of `FILL_HELPER_OWNERS`.
-__rand!(generator::AbstractRNG, scale::Vector{Float64}, items::Vector{Float64}) = (items .= rand(generator) .* scale; items)
+function __rand!(generator::AbstractRNG, scale::Vector{Float64}, items::Vector{Float64})
+    (items.=rand(generator) .* scale; items)
+end
 """Reseed default RNG: `!` call without operand writes global state."""
 reseed!()::Nothing = (Random.seed!(); nothing)
 """Solve in place: `ldiv!(A, B)` writes `B`."""
-solve_upper!(factor::LinearAlgebra.UpperTriangular{Float64, Matrix{Float64}}, rhs::Vector{Float64})::Vector{Float64} = LinearAlgebra.ldiv!(factor, rhs)
+solve_upper!(
+    factor::LinearAlgebra.UpperTriangular{Float64,Matrix{Float64}}, rhs::Vector{Float64}
+)::Vector{Float64} = LinearAlgebra.ldiv!(factor, rhs)
 """Call package `!` method: name trust covers package callees."""
 call_setter!(box::Box)::Nothing = set_value!(box, 1)
 """Write `box` without `!` in name: breaks convention."""
-sneaky(box::Box)::Nothing = (box.value = 1; nothing)
+sneaky(box::Box)::Nothing = (box.value=1; nothing)
 """Call convention breaker: its write stays unseen here."""
 call_sneaky(box::Box)::Nothing = sneaky(box)
 
@@ -73,15 +83,20 @@ take_next(channel::Channel{Int}) = iterate(channel)
 
 # Foreign call: possible write on pointer operands.
 """Zero bytes of `items` through C."""
-zero_bytes!(items::Vector{UInt8})::Nothing = (ccall(:memset, Ptr{Cvoid}, (Ptr{UInt8}, Cint, Csize_t), items, 0, length(items)); nothing)
+zero_bytes!(items::Vector{UInt8})::Nothing = (
+    ccall(:memset, Ptr{Cvoid}, (Ptr{UInt8}, Cint, Csize_t), items, 0, length(items));
+    nothing
+)
 
 # Closure: call that takes or calls closure writes through captured fields.
 """Collect `items` into `out` through closure."""
-collect_into!(out::Vector{Int}, items::Vector{Int})::Nothing = (foreach(item -> push!(out, item), items); nothing)
+collect_into!(out::Vector{Int}, items::Vector{Int})::Nothing =
+    (foreach(item -> push!(out, item), items); nothing)
 """Map pure closure over stateful iterator: consumed iterator is write of call, not of closure."""
 doubled_rest(rest::Iterators.Stateful{Vector{Int}})::Vector{Int} = map(item -> 2item, rest)
 """Sort by keyword closure that writes argument: keyword tuple passes closure to `sort`."""
-sort_logged!(log::Vector{Int}, items::Vector{Int})::Vector{Int} = sort(items; by = item -> (push!(log, item); item))
+sort_logged!(log::Vector{Int}, items::Vector{Int})::Vector{Int} =
+    sort(items; by=item -> (push!(log, item); item))
 """Counter that closure body writes."""
 const CLOSURE_CALLS = Ref(0)
 """Sum through closure that writes global counter."""
@@ -100,7 +115,10 @@ function tallied(items::Vector{Int})::Vector{Int}
     end
 end
 """Filter through closure that writes set it captures: fresh set gives no write, call fact keeps closure write."""
-seen_once(items::Vector{Int})::Vector{Int} = (seen = Set{Int}(); filter(item -> item in seen ? false : (push!(seen, item); true), items))
+seen_once(items::Vector{Int})::Vector{Int} = (
+    seen=Set{Int}();
+    filter(item -> item in seen ? false : (push!(seen, item); true), items)
+)
 """Build writing closure without calling it."""
 make_callback(items::Vector{Int}) = () -> push!(items, 1)
 """Pass writing closure through alias function: `identity` never calls it."""
@@ -108,13 +126,15 @@ wrap_callback(items::Vector{Int}) = identity(() -> push!(items, 1))
 """Hash writing closure: compiler proves call `effect_free`, so it never runs closure."""
 hash_callback(items::Vector{Int})::UInt = hash(() -> push!(items, 1))
 """Store writing closure: `push!` stores operand after written one."""
-register!(callbacks::Vector{Function}, items::Vector{Int})::Vector{Function} = push!(callbacks, () -> push!(items, 1))
+register!(callbacks::Vector{Function}, items::Vector{Int})::Vector{Function} =
+    push!(callbacks, () -> push!(items, 1))
 """Build writing closure and call it."""
-call_callback!(items::Vector{Int})::Vector{Int} = (callback = () -> push!(items, 1); callback())
+call_callback!(items::Vector{Int})::Vector{Int} =
+    (callback=() -> push!(items, 1); callback())
 
 # Keyword-only `!` call: written operand hides in keyword tuple.
 """Push onto keyword `items`."""
-keyword_push!(; items::Vector{Int} = Int[])::Vector{Int} = push!(items, 1)
+keyword_push!(; items::Vector{Int}=Int[])::Vector{Int} = push!(items, 1)
 """Forward `items` as keyword."""
 forward_keyword!(items::Vector{Int})::Vector{Int} = keyword_push!(; items)
 
@@ -124,25 +144,32 @@ drain(channel::Channel{Int})::Vector{Int} = collect(channel)
 """Collect first element of `channel` through wrapper: consumes it."""
 take_one(channel::Channel{Int})::Vector{Int} = collect(Iterators.take(channel, 1))
 """Collect pairs from `channel` and vector: `zip` consumes channel."""
-zip_drain(channel::Channel{Int})::Vector{Tuple{Int, Int}} = collect(zip(channel, [2]))
+zip_drain(channel::Channel{Int})::Vector{Tuple{Int,Int}} = collect(zip(channel, [2]))
 """Whether zip of `channel` and vector is empty: `isdone` of each part gives `missing`, so `isempty` takes element."""
 zip_empty(channel::Channel{Int})::Bool = isempty(zip(channel, [2]))
 """Whether zip of `channel` and `items` is empty: `isempty` takes element of channel; vector restarts unchanged."""
-zip_empty_items(channel::Channel{Int}, items::Vector{Int})::Bool = isempty(zip(channel, items))
+zip_empty_items(channel::Channel{Int}, items::Vector{Int})::Bool =
+    isempty(zip(channel, items))
 """Collect pairs of `channel` and `items`: only channel is consumed."""
-zip_collect_items(channel::Channel{Int}, items::Vector{Int})::Vector{Tuple{Int, Int}} = collect(zip(channel, items))
+zip_collect_items(channel::Channel{Int}, items::Vector{Int})::Vector{Tuple{Int,Int}} =
+    collect(zip(channel, items))
 """Stateful `isdone` gives `Bool`, channel `isdone` `missing`: `isempty` of zip may take element of each."""
-zip_maybe_empty(lines::Iterators.Stateful{Vector{Int}, Union{Nothing, Tuple{Int, Int}}}, channel::Channel{Int})::Bool = isempty(zip(lines, channel))
+zip_maybe_empty(
+    lines::Iterators.Stateful{Vector{Int},Union{Nothing,Tuple{Int,Int}}},
+    channel::Channel{Int},
+)::Bool = isempty(zip(lines, channel))
 """Collect elements of every channel: `flatten` consumes them."""
-flatten_drain(channels::Vector{Channel{Int}})::Vector{Int} = collect(Iterators.flatten(channels))
+flatten_drain(channels::Vector{Channel{Int}})::Vector{Int} =
+    collect(Iterators.flatten(channels))
 """First element of `channel`: consumes it."""
 first_of_channel(channel::Channel{Int})::Int = first(channel)
 """Store `item` into `containers`, then fill it through load."""
-store_then_fill!(containers::Vector{Vector{Int}}, item::Vector{Int})::Vector{Int} = (push!(containers, item); fill!(containers[end], 0))
+store_then_fill!(containers::Vector{Vector{Int}}, item::Vector{Int})::Vector{Int} =
+    (push!(containers, item); fill!(containers[end], 0))
 """Binary tree node."""
 mutable struct Node
-    left::Union{Nothing, Node}
-    right::Union{Nothing, Node}
+    left::Union{Nothing,Node}
+    right::Union{Nothing,Node}
     value::Int
 end
 """Zero node at end of `path`: loop reaches more exact places than one value keeps."""
@@ -164,15 +191,16 @@ Base.size(row::BoxRow) = size(row.boxes)
 Base.getindex(row::BoxRow, index::Int) = row.boxes[index]
 Base.eltype(::Type{BoxRow}) = error("no element type")
 """Set value of first box in `row`."""
-set_first!(row::BoxRow)::Nothing = (row[1].value = 3; nothing)
+set_first!(row::BoxRow)::Nothing = (row[1].value=3; nothing)
 """Zero first box of `pair` by field position."""
-zero_left!(pair::Tuple{Box, Box})::Nothing = (getfield(pair, 1).value = 0; nothing)
+zero_left!(pair::Tuple{Box,Box})::Nothing = (getfield(pair, 1).value=0; nothing)
 """Zero box at `index` of `pair`: field position is unknown."""
-zero_at_index!(pair::Tuple{Box, Box}, index::Int)::Nothing = (getfield(pair, index).value = 0; nothing)
+zero_at_index!(pair::Tuple{Box,Box}, index::Int)::Nothing =
+    (getfield(pair, index).value=0; nothing)
 # Interpolation embeds vector literal in code; no binding names it.
 @eval push_literal!(value::Int)::Vector{Int} = push!($(Int[]), value)
 """Zero box that `ref` holds: `Ref` has no element type, so step type is `Any`."""
-zero_ref!(ref::Base.RefValue{Box})::Nothing = (ref[].value = 0; nothing)
+zero_ref!(ref::Base.RefValue{Box})::Nothing = (ref[].value=0; nothing)
 """Wrap `items` and new vector, then fill first: load from fresh vector can give fresh object."""
 function fill_wrapped!(items::Vector{Int})::Nothing
     wrapped = Vector{Vector{Int}}()
@@ -186,9 +214,16 @@ push_all!(items::Vector{Int}, extra::Vector{Int})::Vector{Int} = push!(items, ex
 """Items that `collect_local!` logs."""
 const SEEN = Int[]
 """Collect `items` into `out` through local copy of captured field; log each item to `SEEN`."""
-collect_local!(out::Vector{Int}, items::Vector{Int})::Nothing = (foreach(item -> (target = out; push!(target, item); push!(SEEN, item)), items); nothing)
+collect_local!(out::Vector{Int}, items::Vector{Int})::Nothing =
+    (foreach(item -> (target=out; push!(target, item); push!(SEEN, item)), items); nothing)
 """Push into local that holds captured `out`, then new vector: write on `out` is possible."""
-swap_local!(out::Vector{Int}, items::Vector{Int})::Nothing = (foreach(item -> (target = out; target = Int[]; push!(target, item); push!(SEEN, item)), items); nothing)
+swap_local!(out::Vector{Int}, items::Vector{Int})::Nothing = (
+    foreach(
+        item -> (target=out; target=Int[]; push!(target, item); push!(SEEN, item)),
+        items,
+    );
+    nothing
+)
 """Push into local that holds new vector, then captured `out` on later rounds: loop reaches write after assignment."""
 function loop_local!(out::Vector{Int}, items::Vector{Int})::Nothing
     foreach(items) do item
@@ -213,43 +248,55 @@ function zero_all!(boxes::Vector{Box})::Nothing
     return nothing
 end
 """Zero first box of `pair` by destructuring."""
-zero_first_pair!(pair::Tuple{Box, Box})::Nothing = ((left, _) = pair; left.value = 0; nothing)
+zero_first_pair!(pair::Tuple{Box,Box})::Nothing = ((left, _)=pair; left.value=0; nothing)
 """Zero first box of copy of `boxes`: shallow copy holds same boxes."""
-zero_copied!(boxes::Vector{Box})::Nothing = (copy(boxes)[1].value = 0; nothing)
+zero_copied!(boxes::Vector{Box})::Nothing = (copy(boxes)[1].value=0; nothing)
 """Push onto copy of `items`: copy of integers holds no caller object."""
 grow_copy(items::Vector{Int})::Vector{Int} = push!(copy(items), 1)
 """First `rows * columns` entries of `buffer` as matrix, after growing `buffer` when it is shorter."""
-function grown_buffer!(buffer::Vector{Float64}, rows::Int, columns::Int)::AbstractMatrix{Float64}
+function grown_buffer!(
+    buffer::Vector{Float64}, rows::Int, columns::Int
+)::AbstractMatrix{Float64}
     length(buffer) < rows * columns && resize!(buffer, rows * columns)
     return reshape(view(buffer, 1:(rows * columns)), rows, columns)
 end
 """Sum of ones in fresh block that `length(items)` sizes: size argument names no place of `items`."""
-grown_ones(items::Vector{Int})::Float64 = sum(fill!(grown_buffer!(Float64[], length(items), 2), 1.0))
+grown_ones(items::Vector{Int})::Float64 =
+    sum(fill!(grown_buffer!(Float64[], length(items), 2), 1.0))
 """Zero box under `:a` in `table`, or new box."""
-zero_lookup!(table::Dict{Symbol, Box})::Nothing = (get(table, :a, Box(0)).value = 0; nothing)
+zero_lookup!(table::Dict{Symbol,Box})::Nothing = (get(table, :a, Box(0)).value=0; nothing)
 """Push `value` onto group `key` of `groups`, made on first use."""
-group!(groups::Dict{Symbol, Vector{Int}}, key::Symbol, value::Int)::Nothing = (push!(get!(Vector{Int}, groups, key), value); nothing)
+group!(groups::Dict{Symbol,Vector{Int}}, key::Symbol, value::Int)::Nothing =
+    (push!(get!(Vector{Int}, groups, key), value); nothing)
 """Push onto entry `key` of `table`, or new vector: key is never result."""
-push_lookup!(table::Dict{Vector{Int}, Vector{Float64}}, key::Vector{Int})::Nothing = (push!(get(table, key, Float64[]), 1.0); nothing)
+push_lookup!(table::Dict{Vector{Int},Vector{Float64}}, key::Vector{Int})::Nothing =
+    (push!(get(table, key, Float64[]), 1.0); nothing)
 """Push onto handler vector of `key`, or onto `fallback`: function key leaves default third."""
-push_handler!(handlers::Dict{Function, Vector{Int}}, key::Function, fallback::Vector{Int})::Nothing = (push!(get(handlers, key, fallback), 1); nothing)
+push_handler!(
+    handlers::Dict{Function,Vector{Int}}, key::Function, fallback::Vector{Int}
+)::Nothing = (push!(get(handlers, key, fallback), 1); nothing)
 """Push onto entry `:a` of `table`, or onto `items` that default closure gives."""
-push_default!(table::Dict{Symbol, Vector{Int}}, items::Vector{Int})::Nothing = (push!(get(() -> items, table, :a), 1); nothing)
+push_default!(table::Dict{Symbol,Vector{Int}}, items::Vector{Int})::Nothing =
+    (push!(get(() -> items, table, :a), 1); nothing)
 """Push onto sample of `groups`: sample with dimensions is new vector."""
-push_sample!(groups::Vector{Vector{Int}})::Nothing = (push!(rand(groups, 2), Int[]); nothing)
+push_sample!(groups::Vector{Vector{Int}})::Nothing =
+    (push!(rand(groups, 2), Int[]); nothing)
 """Zero first byte that `take!` gives: bytes can share buffer of `io`."""
-take_bytes(io::IOBuffer)::Vector{UInt8} = (bytes = take!(io); bytes[1] = 0x00; bytes)
+take_bytes(io::IOBuffer)::Vector{UInt8} = (bytes=take!(io); bytes[1]=0x00; bytes)
 """Zero larger of `left` and `right`."""
-zero_larger!(left::Box, right::Box)::Nothing = (ifelse(left.value > right.value, left, right).value = 0; nothing)
+zero_larger!(left::Box, right::Box)::Nothing =
+    (ifelse(left.value > right.value, left, right).value=0; nothing)
 """Zero first element of `items`, or of new vector: write reaches `items` only when `flag` holds."""
-zero_chosen!(flag::Bool, items::Vector{Int})::Nothing = (ifelse(flag, items, [2])[1] = 0; nothing)
+zero_chosen!(flag::Bool, items::Vector{Int})::Nothing =
+    (ifelse(flag, items, [2])[1]=0; nothing)
 """Callable counter."""
 mutable struct Tally <: Function
     count::Int
 end
 (tally::Tally)() = tally.count
 """Reset `left` or `right`: choice keeps callable operands."""
-reset_either!(flag::Bool, left::Tally, right::Tally)::Nothing = (setfield!(ifelse(flag, left, right), :count, 0); nothing)
+reset_either!(flag::Bool, left::Tally, right::Tally)::Nothing =
+    (setfield!(ifelse(flag, left, right), :count, 0); nothing)
 """Callable holder of vectors with indexing."""
 struct Shelf <: Function
     items::Vector{Vector{Int}}
@@ -260,19 +307,19 @@ Base.getindex(shelf::Shelf, index::Int) = shelf.items[index]
 stock!(shelf::Shelf)::Nothing = (push!(shelf[1], 7); nothing)
 Base.convert(::Type{Box}, holder::Holder) = Box(holder.box.value)
 """Zero box that typed literal converts from `holder`: conversion gives new box."""
-zero_converted!(holder::Holder)::Nothing = (Box[holder][1].value = 0; nothing)
+zero_converted!(holder::Holder)::Nothing = (Box[holder][1].value=0; nothing)
 Base.promote_rule(::Type{Holder}, ::Type{Box}) = Box
 """Zero first element of literal that promotes `holder` to new box."""
-zero_promoted!(holder::Holder, box::Box)::Nothing = ([holder, box][1].value = 0; nothing)
+zero_promoted!(holder::Holder, box::Box)::Nothing = ([holder, box][1].value=0; nothing)
 """Marker type whose literal syntax returns its one vector."""
 struct Same end
 Base.getindex(::Type{Same}, items::Vector{Int}) = items
 """Push onto `Same[items]`: package literal method is package call."""
 push_same!(items::Vector{Int})::Nothing = (push!(Same[items], 2); nothing)
 """Zero `box` through vector literal."""
-zero_listed!(box::Box)::Nothing = ([box][1].value = 0; nothing)
+zero_listed!(box::Box)::Nothing = ([box][1].value=0; nothing)
 """Zero `box` through typed vector literal."""
-zero_typed_listed!(box::Box)::Nothing = (Box[box][1].value = 0; nothing)
+zero_typed_listed!(box::Box)::Nothing = (Box[box][1].value=0; nothing)
 
 # Alias table and constructor.
 """View of first element of `items`."""
@@ -294,14 +341,16 @@ read_total()::Int = total
 """Read scoped level."""
 level()::Int = LEVEL[]
 """Read task-local storage."""
-task_state()::IdDict{Any, Any} = task_local_storage()
+task_state()::IdDict{Any,Any} = task_local_storage()
 """Read task-local value under `key`."""
 task_value(key::Symbol)::Any = task_local_storage(key)
 """Boxes in order; iteration by generic method."""
 struct Countdown
     boxes::Vector{Box}
 end
-Base.iterate(countdown::Countdown, index::Int = 1) = index > length(countdown.boxes) ? nothing : (countdown.boxes[index], index + 1)
+function Base.iterate(countdown::Countdown, index::Int=1)
+    index > length(countdown.boxes) ? nothing : (countdown.boxes[index], index + 1)
+end
 """Whether `countdown` has no box: generic `isempty` starts iteration."""
 finished(countdown::Countdown)::Bool = isempty(countdown)
 """First element of `items`: starts iteration."""
@@ -315,23 +364,28 @@ emptiness(itr::Any)::Bool = isempty(itr)
 """Sum of `x` and `y`."""
 add(x::Int, y::Int)::Int = x + y
 """Negated predicate `!isnothing` writes nothing: `!` negates."""
-kept_some(items::Vector{Union{Nothing, Int}})::Vector{Union{Nothing, Int}} = filter(!isnothing, items)
+kept_some(items::Vector{Union{Nothing,Int}})::Vector{Union{Nothing,Int}} =
+    filter(!isnothing, items)
 """Buffer that constructor builds holds nothing caller sees."""
-buffered(x::Int)::Vector{UInt8} = (buffer = IOBuffer(); print(buffer, x); take!(buffer))
+buffered(x::Int)::Vector{UInt8} = (buffer=IOBuffer(); print(buffer, x); take!(buffer))
 """Immutable argument returned unchanged: no new value."""
 returned_point(point::Tuple{Float64})::Tuple{Float64} = point
 """Run writing closure under block claim: claim voids compiler proof of call."""
-assumed_foreach!(out::Vector{Int}, items::Vector{Int})::Nothing = Base.@assume_effects :effect_free foreach(item -> push!(out, item), items)
+assumed_foreach!(out::Vector{Int}, items::Vector{Int})::Nothing =
+    Base.@assume_effects :effect_free foreach(item -> push!(out, item), items)
 """Call `f` under false claim: compiler trusts claim at each call."""
 Base.@assume_effects :effect_free run_claimed(f::Function) = f()
 """Run writing closure through claimed helper: helper claim voids compiler proof of call."""
 claimed_caller!(out::Vector{Int})::Vector{Int} = (run_claimed(() -> push!(out, 1)); out)
 """Call `f` with keyword under false claim."""
-Base.@assume_effects :effect_free run_keyword(f::Function; flag::Bool = true) = flag ? f() : nothing
+Base.@assume_effects :effect_free run_keyword(f::Function; flag::Bool=true) =
+    flag ? f() : nothing
 """Run writing closure through claimed keyword helper: keyword call voids compiler proof."""
-keyword_caller!(out::Vector{Int})::Vector{Int} = (run_keyword(() -> push!(out, 1); flag = true); out)
+keyword_caller!(out::Vector{Int})::Vector{Int} =
+    (run_keyword(() -> push!(out, 1); flag=true); out)
 """Store under block `@assume_effects`: compiler trusts claim."""
-assumed_store!(items::Vector{Int})::Vector{Int} = (Base.@assume_effects :effect_free items[1] = 3; items)
+assumed_store!(items::Vector{Int})::Vector{Int} =
+    (Base.@assume_effects :effect_free items[1] = 3; items)
 """Address of thread count in Julia library: library tuple stays nested call in IR."""
 thread_count_address()::Ptr{Cint} = cglobal((:jl_n_threads, "libjulia-internal"), Cint)
 """Generated method: its `Method` has no `source`."""
@@ -341,9 +395,13 @@ thread_count_address()::Ptr{Cint} = cglobal((:jl_n_threads, "libjulia-internal")
 """Generated method whose indexing branch one-based inference drops: offset inference keeps it."""
 @generated generated_branch(xs::AbstractVector{Int}) = :(firstindex(xs) == 1 ? 0 : xs[1])
 """Generated method whose code depends on array type: index only in code for offset array."""
-@generated generated_shifting(xs::AbstractVector{Int}) = nameof(xs) === :OffsetArray ? :(length(xs); xs[1]) : :(0)
+@generated generated_shifting(xs::AbstractVector{Int}) =
+    nameof(xs) === :OffsetArray ? :(length(xs); xs[1]) : :(0)
+"""First element of `key`; key type of `lookup` bounds `key` type from below (`K >: T`), as JuMP `_AxisLookup` does."""
+bounded_pick(lookup::Ref{Dict{K,Int}}, key::T) where {T<:AbstractVector,K>:T} = key[1]
 """Offset stand-in takes `offset_helper` branch, which unit stand-in never takes."""
-offset_head(xs::AbstractVector{Int})::Int = Base.has_offset_axes(xs) ? offset_helper(xs) : xs[begin]
+offset_head(xs::AbstractVector{Int})::Int =
+    Base.has_offset_axes(xs) ? offset_helper(xs) : xs[begin]
 """Last element of `xs`."""
 offset_helper(xs::AbstractVector{Int})::Int = xs[end]
 """Element `i` of `xs`: contract that callers pass index of `xs`."""
@@ -351,11 +409,13 @@ picked_at(xs::AbstractVector{Float64}, i::Int)::Float64 = xs[i]
 """Literal index passed to `picked_at`."""
 literal_pick(xs::AbstractVector{Float64})::Float64 = picked_at(xs, 1)
 """Index of array that call does not pass."""
-other_pick(xs::AbstractVector{Float64}, ys::AbstractVector{Float64})::Float64 = picked_at(xs, firstindex(ys))
+other_pick(xs::AbstractVector{Float64}, ys::AbstractVector{Float64})::Float64 =
+    picked_at(xs, firstindex(ys))
 """Arithmetic of two index arguments: no contract names either."""
 shifted_at(xs::AbstractVector{Float64}, i::Int, delta::Int)::Float64 = xs[i + delta]
 """Package call with index from two arguments: callee contract checks neither."""
-forward_shifted(xs::AbstractVector{Float64}, i::Int, delta::Int)::Float64 = picked_at(xs, i + delta)
+forward_shifted(xs::AbstractVector{Float64}, i::Int, delta::Int)::Float64 =
+    picked_at(xs, i + delta)
 """Index of `ys` after agreement of axes: it indexes `xs`."""
 function agreed_pick(xs::AbstractVector{Float64}, ys::AbstractVector{Float64})::Float64
     axes(xs) == axes(ys) || throw(DimensionMismatch("axes differ"))
@@ -391,11 +451,13 @@ Lowering copies `finally` call, so calls of `abs` outnumber source calls: no exa
 whatever `stdout` is, so inference keeps both copies.
 """
 discard_finally(x::Int, text::String)::Int = (
-    abs(x); try
+    abs(x);
+    try
         parse(Int, text)
     finally
         abs(x)
-    end; x
+    end;
+    x
 )
 """Computed callee has no name, so mapping cannot place call: blind spot."""
 discard_computed(x::Int)::Int = (getfield(Base, :abs)(x); x)
@@ -411,14 +473,14 @@ function loop_push!(items::Vector{Int})::Vector{Int}
     return items
 end
 """Delete each key: loop over view of `table`."""
-function loop_keys!(table::AbstractDict{Int, Int})::AbstractDict{Int, Int}
+function loop_keys!(table::AbstractDict{Int,Int})::AbstractDict{Int,Int}
     for key in keys(table)
         delete!(table, key)
     end
     return table
 end
 """Delete each key of `Dict`: Base deletes while iterating it."""
-function loop_dict!(table::Dict{Int, Int})::Dict{Int, Int}
+function loop_dict!(table::Dict{Int,Int})::Dict{Int,Int}
     for key in keys(table)
         delete!(table, key)
     end
@@ -474,7 +536,9 @@ function loop_named!(bin::Bin, name::Symbol)::Bin
     return bin
 end
 """Bin iterates its items and counts each step."""
-Base.iterate(bin::Bin, index::Int = 1) = index > length(bin.items) ? nothing : (bin.items[index], index + 1)
+function Base.iterate(bin::Bin, index::Int=1)
+    index > length(bin.items) ? nothing : (bin.items[index], index + 1)
+end
 """Count steps in field of iterated object."""
 function loop_count!(bin::Bin)::Bin
     for _ in bin
@@ -583,7 +647,9 @@ Average `input` into `out`.
 
 $(Base._DOCS_ALIASING_WARNING)
 """
-function blend!(out::AbstractVector{Float64}, input::AbstractVector{Float64})::AbstractVector{Float64}
+function blend!(
+    out::AbstractVector{Float64}, input::AbstractVector{Float64}
+)::AbstractVector{Float64}
     out .= (out .+ input) ./ 2
     return out
 end
@@ -689,7 +755,7 @@ end
 """Zip result that code never consumes iterates nothing."""
 kept_zip_type(itr::Any)::Type = typeof(zip(itr, itr))
 """Returned tuple holds fresh value twice, never iterator."""
-function kept_shared(make::Function, itr::Any)::Tuple{Any, Any}
+function kept_shared(make::Function, itr::Any)::Tuple{Any,Any}
     part = make()
     sum(itr)
     return (part, part)
@@ -700,7 +766,7 @@ function kept_zip(itr::Any)::Int
     return sum(itr)
 end
 """Return iterator with its first element: caller gets started iterator."""
-reuse_return(itr::Any)::Tuple{Any, Any} = (first(itr), itr)
+reuse_return(itr::Any)::Tuple{Any,Any} = (first(itr), itr)
 """Asserted argument is argument itself: loop after `first` of it starts argument again."""
 function reuse_asserted(itr::Any)::Any
     head = first(itr::Any)
@@ -720,7 +786,7 @@ function reuse_stored(box::Vector{Any}, itr::Any)::Int
     return sum(itr)
 end
 """Fresh iterator in returned tuple after `first`: caller gets started iterator."""
-function reuse_fresh(make::Function)::Tuple{Any, Any}
+function reuse_fresh(make::Function)::Tuple{Any,Any}
     itr = make()
     head = first(itr)
     return (head, itr)
@@ -742,6 +808,28 @@ function reuse_inner(groups::Any)::Int
     end
     return total
 end
+
+"""Restart each range returned by `partition`."""
+function reuse_partition_range(
+    block::AbstractUnitRange, owner::AbstractVector{<:Integer}, width::Integer
+)::Int
+    total = 0
+    for columns in Iterators.partition(first(block):length(owner), width)
+        for draw in owner[first(columns)]:owner[last(columns)]
+            total += draw + first(columns)
+        end
+    end
+    return total
+end
+
+"""Restart each group, which can be a stateful iterator."""
+function reuse_partition_stateful(groups::AbstractVector{Any})::Int
+    total = 0
+    for group in groups
+        total += first(group) + first(group)
+    end
+    return total
+end
 """`isempty` on `eachline` result: `isdone` checks end of stream without reading line."""
 function kept_lines(io::IO)::Int
     lines = eachline(io)
@@ -749,10 +837,10 @@ function kept_lines(io::IO)::Int
     return count(_ -> true, lines)
 end
 """Dictionary from fresh iterator: constructor holds elements, so iterator does not escape."""
-function kept_collected(make::Function)::Dict{Any, Int}
+function kept_collected(make::Function)::Dict{Any,Int}
     items = make()
-    isempty(items) && return Dict{Any, Int}()
-    return Dict{Any, Int}(item => 1 for item in items)
+    isempty(items) && return Dict{Any,Int}()
+    return Dict{Any,Int}(item => 1 for item in items)
 end
 """Header line, then other lines: restart of stateful kind is deliberate."""
 function kept_peeled(io::IO)::Int
@@ -789,7 +877,9 @@ end
 struct Bag{T}
     items::Vector{T}
 end
-Base.iterate(bag::Bag, index::Int = 1) = index > length(bag.items) ? nothing : (bag.items[index], index + 1)
+function Base.iterate(bag::Bag, index::Int=1)
+    index > length(bag.items) ? nothing : (bag.items[index], index + 1)
+end
 """Element of `Vector{Bag}`: field `Vector{T}` holds parameter, so `iterate` body decides kind. Blind spot, no finding."""
 function kept_family(bags::Vector{Bag})::Int
     bag = bags[1]
@@ -801,12 +891,15 @@ struct Relay{T}
 end
 Base.iterate(relay::Relay, state...) = iterate(relay.inner, state...)
 """Element of `Vector{Relay}` can hold stateful iterator: second `first` restarts it."""
-function reuse_relay(relays::Vector{Relay})::Tuple{Any, Any}
+function reuse_relay(relays::Vector{Relay})::Tuple{Any,Any}
     relay = relays[1]
     return (first(relay), first(relay))
 end
+
+"""Read iterator with a number of state operands known at runtime."""
+splat_iterate(values::Vector{Int}, states::Vector{Int}) = iterate(values, states...)
 """`Pair` iterates its two fields whatever their types: one kind."""
-function kept_pair(pairs::Vector{Pair})::Tuple{Any, Any, Any, Any}
+function kept_pair(pairs::Vector{Pair})::Tuple{Any,Any,Any,Any}
     pair = pairs[1]
     first_key, first_value = pair
     second_key, second_value = pair
@@ -833,9 +926,10 @@ abstract type Counter end
 """Only counter."""
 struct Once <: Counter end
 Base.first(::Counter)::Int = 0
-Base.iterate(::Counter, state::Int = 0)::Union{Nothing, Tuple{Int, Int}} = state < 1 ? (state, state + 1) : nothing
+Base.iterate(::Counter, state::Int=0)::Union{Nothing,Tuple{Int,Int}} =
+    state < 1 ? (state, state + 1) : nothing
 """Package `first` gives blind spot; two `iterate` starts after it still pair."""
-function reuse_after_dispatched(counters::Vector{Counter})::Tuple{Any, Any, Any}
+function reuse_after_dispatched(counters::Vector{Counter})::Tuple{Any,Any,Any}
     counter = counters[1]
     return (first(counter), iterate(counter), iterate(counter))
 end
@@ -848,7 +942,7 @@ Base.first(::Fixed)::Int = 0
 abstract type Interval end
 Base.first(::Interval)::Int = 0
 """Generic `first` starts only sources other than `Fixed`: pair is `possible`."""
-function reuse_mixed_dispatch(sources::Vector{Source})::Tuple{Any, Any}
+function reuse_mixed_dispatch(sources::Vector{Source})::Tuple{Any,Any}
     source = sources[1]
     return (first(source), first(source))
 end
@@ -857,7 +951,8 @@ abstract type Drain end
 """Only drain."""
 struct Sink <: Drain end
 Base.isdone(::Drain)::Missing = missing
-Base.iterate(::Drain, state::Int = 0)::Union{Nothing, Tuple{Int, Int}} = state < 1 ? (state, state + 1) : nothing
+Base.iterate(::Drain, state::Int=0)::Union{Nothing,Tuple{Int,Int}} =
+    state < 1 ? (state, state + 1) : nothing
 """`isempty` starts drain through package `isdone`; `iterate` starts it again."""
 function reuse_isdone(drains::Vector{Drain})::Any
     drain = drains[1]
@@ -868,27 +963,27 @@ end
 marker(x::Any)::Any = x
 Base.map(::typeof(marker), ::Any)::Tuple{} = ()
 """Package `map` takes `Any` collection, yet its body decides start: pair is blind spot."""
-function kept_marked(sources::Vector{Source})::Tuple{Tuple{}, Tuple{}}
+function kept_marked(sources::Vector{Source})::Tuple{Tuple{},Tuple{}}
     source = sources[1]
     return (map(marker, source), map(marker, source))
 end
 """Struct whose second field takes any relay, after field of number relays: kind follows second field."""
-struct Twin{A <: Relay{<:Number}, B <: Relay}
+struct Twin{A<:Relay{<:Number},B<:Relay}
     numbers::A
     relay::B
 end
 """Relay whose field parameter is bounded by other parameter: bound resolves through it."""
-struct Chain{S, T <: S}
+struct Chain{S,T<:S}
     inner::T
 end
 """Struct of two parameter fields: nested type that shares bounds tests classification cost."""
-struct Duo{A, B}
+struct Duo{A,B}
     first::A
     second::B
 end
 """Field that struct declares as named tuple: multi-pass whatever its parameters."""
-struct Named{K, V}
-    items::NamedTuple{K, V}
+struct Named{K,V}
+    items::NamedTuple{K,V}
 end
 """Named tuple field escapes to package function, then iteration starts."""
 function kept_declared(named::Named)::Int
@@ -912,10 +1007,11 @@ end
 """Starts on separate branches: one start per path."""
 kept_branches(itr::Any, flag::Bool)::Any = flag ? first(itr) : collect(itr)
 """Package iterator type: concrete type outside stateful table."""
-kept_countdown(countdown::Countdown)::Int = isempty(countdown) ? 0 : length(collect(countdown))
+kept_countdown(countdown::Countdown)::Int =
+    isempty(countdown) ? 0 : length(collect(countdown))
 
 """Lock held over call that may throw."""
-function hold_lock!(cache::Dict{String, Int}, guard::ReentrantLock, key::String)::Nothing
+function hold_lock!(cache::Dict{String,Int}, guard::ReentrantLock, key::String)::Nothing
     lock(guard)
     cache[key] = parse(Int, key)
     unlock(guard)
@@ -1023,6 +1119,72 @@ function hold_branch_global(path::String, text::String, direct::Bool)::Int
     OPEN_STREAM[] = stream
     close_global()
     return parse(Int, text)
+end
+"""Lock that package code reaches without operand."""
+const HOLD_GUARD = ReentrantLock()
+"""Package function that releases global lock."""
+hold_release_global()::Nothing = unlock(HOLD_GUARD)
+"""Package call without operands can release global lock: count after call is unknown."""
+function hold_global_lock(key::String)::Int
+    lock(HOLD_GUARD)
+    hold_release_global()
+    return parse(Int, key)
+end
+"""Catch path hands global lock to package function that releases it, then throws again."""
+function hold_global_caught(key::String)::Int
+    lock(HOLD_GUARD)
+    total = try
+        parse(Int, key)
+    catch
+        hold_release_global()
+        rethrow()
+    end
+    unlock(HOLD_GUARD)
+    return total
+end
+"""`Base` call cannot release global lock: count stays exact."""
+function hold_global_base(key::String)::Int
+    lock(HOLD_GUARD)
+    total = parse(Int, key)
+    unlock(HOLD_GUARD)
+    return total
+end
+"""Box that package constructor builds."""
+struct HoldBox
+    index::Int
+end
+"""Package type operand of `Base` call runs package constructor, which can release global lock."""
+function hold_global_built(count::Int)::Int
+    lock(HOLD_GUARD)
+    boxes = ntuple(HoldBox, count)
+    unlock(HOLD_GUARD)
+    return length(boxes)
+end
+"""Package constructor method of `Base` type releases global lock."""
+Base.Float32(box::HoldBox) = (unlock(HOLD_GUARD); Float32(box.index))
+"""`Base` call with `Float32`, whose package constructor method can release global lock."""
+function hold_global_converted(boxes::Vector{HoldBox})::Float32
+    lock(HOLD_GUARD)
+    total = sum(map(Float32, boxes))
+    unlock(HOLD_GUARD)
+    return total
+end
+"""Package function that logs under caller's lock."""
+hold_note_global(key::String)::Nothing = println(key)
+"""Package call inside `@lock` of global lock: release in `finally` frees lock, even if callee released it."""
+function hold_global_scoped(key::String)::Int
+    @lock HOLD_GUARD hold_note_global(key)
+    return parse(Int, key)
+end
+"""Package function takes held lock, then `finally` releases it: count at most 1 before release, so none after."""
+function hold_handed_finally!(guard::ReentrantLock, key::String)::Int
+    lock(guard)
+    try
+        hold_note(guard)
+        return parse(Int, key)
+    finally
+        unlock(guard)
+    end
 end
 """Release in `finally`."""
 function hold_finally!(guard::ReentrantLock, key::String)::Int

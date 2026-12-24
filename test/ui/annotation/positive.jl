@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 area(width, height) = width * height
 
 function scale(points::Vector{Float64}, factor; center = 0.0, weights...)::Vector{Float64}

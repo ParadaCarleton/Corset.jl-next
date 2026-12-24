@@ -3,6 +3,7 @@ module Rules
 
 using ..Facts: RuleEntry
 
+include("rules/abstract_element.jl")
 include("rules/addlogprob.jl")
 include("rules/ambiguous_concat.jl")
 include("rules/and_or_precedence.jl")
@@ -46,6 +47,7 @@ include("rules/never_succeeds.jl")
 include("rules/one_based_range.jl")
 include("rules/one_letter.jl")
 include("rules/operator_consistency.jl")
+include("rules/optional_collection.jl")
 include("rules/orphan_task.jl")
 include("rules/overspecified_type.jl")
 include("rules/pinned_task.jl")
@@ -77,6 +79,7 @@ include("rules/world_age.jl")
 
 """Every rule, in name order (test enforces order)."""
 const REGISTRY = RuleEntry[
+    AbstractElement.ENTRY,
     Addlogprob.ENTRY,
     AmbiguousConcat.ENTRY,
     AndOrPrecedence.ENTRY,
@@ -120,6 +123,7 @@ const REGISTRY = RuleEntry[
     OneBasedRange.ENTRY,
     OneLetter.ENTRY,
     OperatorConsistency.ENTRY,
+    OptionalCollection.ENTRY,
     OrphanTask.ENTRY,
     OverspecifiedType.ENTRY,
     PinnedTask.ENTRY,

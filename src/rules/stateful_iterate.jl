@@ -36,13 +36,18 @@ const NAME = Symbol("stateful-iterate")
 """Findings for each `iterate` call on `Iterators.Stateful`."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     return [
         Finding(
-            NAME, :stateful_iterate, Confidence.definite, "`iterate` on `Iterators.Stateful` hides write to `$(call.iterator)`",
-            Label(call.span, "removes element from `$(call.iterator)`"), Label[],
+            NAME,
+            :stateful_iterate,
+            Confidence.definite,
+            "`iterate` on `Iterators.Stateful` hides write to `$(call.iterator)`",
+            Label(call.span, "removes element from `$(call.iterator)`"),
+            Label[],
             "name without `!` reads as query, but each call consumes element",
-            manual_fix("use `popfirst!($(call.iterator))`: it returns element without state, and throws `EOFError` where `iterate` returns `nothing`; check `isempty($(call.iterator))` first"),
+            manual_fix(
+                "use `popfirst!($(call.iterator))`: it returns element without state, and throws `EOFError` where `iterate` returns `nothing`; check `isempty($(call.iterator))` first",
+            ),
         ) for call in inference.stateful_iterates
     ]
 end

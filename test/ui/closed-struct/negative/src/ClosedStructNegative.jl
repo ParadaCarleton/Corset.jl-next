@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 """Package whose public structs have abstract supertypes, and whose closed structs are private."""
 module ClosedStructNegative
 

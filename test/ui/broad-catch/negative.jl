@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function load(path)
     try
         return read(path, String)

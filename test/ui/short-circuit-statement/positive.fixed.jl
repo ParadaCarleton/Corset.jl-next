@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function check(n)
     if !(n >= 0)
         error("n must be non-negative")
@@ -56,4 +56,11 @@ function grouped_terms(url, bad)
         return url
     end
     return url
+end
+
+function first_flag(flags, defaults)
+    if !((isempty(flags) ? defaults : flags)[1])
+        return false
+    end
+    return true
 end

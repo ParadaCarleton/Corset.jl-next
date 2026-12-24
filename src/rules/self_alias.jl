@@ -42,11 +42,14 @@ const NAME = Symbol("self-alias")
 """Findings for each `!` call that reads memory it writes through other operand."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     return [
         Finding(
-            NAME, :self_alias, call.confidence, "`$(call.callee)` writes memory it also reads through other operand",
-            Label(call.call, "passes one array as output and input"), Label[],
+            NAME,
+            :self_alias,
+            call.confidence,
+            "`$(call.callee)` writes memory it also reads through other operand",
+            Label(call.call, "passes one array as output and input"),
+            Label[],
             "function can read elements it already overwrote, so result is wrong",
             manual_fix("pass copy of read operand (`copy(x)`), or write into other array"),
         ) for method in effects.methods for call in method.self_aliases

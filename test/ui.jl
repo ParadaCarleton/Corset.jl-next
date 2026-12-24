@@ -3,22 +3,34 @@
 # Set CORSET_BLESS=1 to rewrite snapshots.
 # Package case is directory test/ui/<rule>/<case>/; package loads only for rule after `syntax` stage.
 # Package case with own Manifest.toml loads its dependencies from it (path entries).
-# Each case file starts with `# runic: off`: formatter must not normalize syntax cases test.
+# Each case file starts with `#! format: off`: formatter must not normalize syntax cases test.
 # Cases run on all threads as tasks; `@test` runs in main task, which fetches each result.
 
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
-using Test: @test, @testset
+using Moshi.Data: isa_variant
+using Test: @test, @testset, @test_logs
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
 const BLESS = get(ENV, "CORSET_BLESS", "") == "1"
-"""Settings UI cases render under: library preset with restriction rules on, both confidences."""
-const UI_SETTINGS = Settings(Kind.library, Confidence.possible, Tier.breaking, Dict("restriction" => (Level.warn, "UI cases")), false, Ban[])
+"""Settings UI cases render under: library preset with restriction rules and effects engine on, both confidences."""
+const UI_SETTINGS = Settings(;
+    kind=Kind.library,
+    confidence=Confidence.possible,
+    tier=Tier.breaking,
+    levels=Dict("restriction" => Corset.Config.LevelSetting(Level.warn, "UI cases")),
+    deny_warnings=false,
+    syntax_only=false,
+    effects=true,
+    bans=Ban[],
+)
 
 """Bans of `[Corset]` table in `config.toml` next to case, as LocalPreferences.toml holds them; none without file."""
-case_bans(directory::String)::Vector{Ban} = Corset.Config.bans(Corset.Config.read_table(joinpath(directory, "config.toml"), ("Corset",)))
+case_bans(directory::String)::Vector{Ban} = Corset.Config.bans(
+    Corset.Config.read_table(joinpath(directory, "config.toml"), ("Corset",))
+)
 
 """Guards `LOAD_PATH` while case loads: case that loads at same time would pop path of other case."""
 const LOADING = ReentrantLock()
@@ -31,8 +43,22 @@ end
 
 """Facts of file `case`, as in `corset check case.jl`: `script*.jl` parses as script, other files as package code."""
 function file_facts(case::String)::FactSet
-    file = Corset.Syntax.parse_file(case, read(case, String), startswith(basename(case), "script") ? Role.script : Role.package)
-    return FactSet([file], [file.path], case_bans(dirname(case)), nothing, nothing, nothing, nothing, nothing, nothing)
+    file = Corset.Syntax.parse_file(
+        case,
+        read(case, String),
+        startswith(basename(case), "script") ? Role.script : Role.package,
+    )
+    return FactSet(
+        [file],
+        [file.path],
+        case_bans(dirname(case)),
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+    )
 end
 
 """
@@ -41,8 +67,18 @@ stage after `syntax`; fixture must load. Inference facts exist for `inference`, 
 effects facts for `effects` and `lifecycle`; lifecycle and external facts for their own stage only.
 """
 function package_facts(case::String, stage::Stage.T)::FactSet
-    sources = Corset.Discovery.discover(case; environment = nothing)
-    stage == Stage.syntax && return FactSet(sources.files, sources.entries, case_bans(dirname(case)), sources.project, nothing, nothing, nothing, nothing, nothing)
+    sources = Corset.Discovery.discover(case; environment=nothing)
+    stage == Stage.syntax && return FactSet(
+        sources.files,
+        sources.entries,
+        case_bans(dirname(case)),
+        sources.project,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+    )
     loaded = @lock LOADING begin
         push!(LOAD_PATH, case)
         try
@@ -51,26 +87,61 @@ function package_facts(case::String, stage::Stage.T)::FactSet
             pop!(LOAD_PATH)
         end
     end
-    isempty(loaded.errors) || error("fixture $case does not load: $(first(loaded.errors).primary.text)")
-    inferred = stage in (Stage.inference, Stage.effects, Stage.lifecycle) ? Corset.Inference.infer_package(loaded.facts, loaded.sources.files, nothing, nothing) : nothing
+    isempty(loaded.errors) ||
+        error("fixture $case does not load: $(first(loaded.errors).primary.text)")
+    inferred =
+        stage in (Stage.inference, Stage.effects, Stage.lifecycle) ?
+        Corset.Inference.infer_package(
+            loaded.facts, loaded.sources.files, nothing, nothing
+        ) : nothing
     inference = isnothing(inferred) ? nothing : first(inferred)
-    staged = stage in (Stage.effects, Stage.lifecycle) ? Corset.Effects.effects_facts(loaded.facts, inferred[3], nothing, Corset.Effects.Summaries.Library()) : nothing
+    staged =
+        stage in (Stage.effects, Stage.lifecycle) ?
+        Corset.Effects.effects_facts(
+            loaded.facts, inferred[3], nothing, Corset.Effects.Summaries.Library()
+        ) : nothing
     effects = isnothing(staged) ? nothing : staged.facts
-    lifecycle = stage == Stage.lifecycle ? Corset.Lifecycle.lifecycle_facts(loaded.facts, staged.ordered) : nothing
-    external = stage == Stage.external ? Corset.External.external_facts(loaded.facts, loaded.sources.project.entry, loaded.sources.files) : nothing
-    return FactSet(loaded.sources.files, loaded.sources.entries, case_bans(dirname(case)), loaded.sources.project, loaded.facts, inference, effects, lifecycle, external)
+    lifecycle =
+        stage == Stage.lifecycle ?
+        Corset.Lifecycle.lifecycle_facts(loaded.facts, staged.ordered) : nothing
+    external =
+        stage == Stage.external ?
+        Corset.External.external_facts(
+            loaded.facts, loaded.sources.project.entry, loaded.sources.files
+        ) : nothing
+    return FactSet(
+        loaded.sources.files,
+        loaded.sources.entries,
+        case_bans(dirname(case)),
+        loaded.sources.project,
+        loaded.facts,
+        inference,
+        effects,
+        lifecycle,
+        external,
+    )
 end
 
-"""Source file of `case` that must start with `# runic: off`: case file, or module file of package case."""
-case_file(case::String)::String = isdir(case) ? first(Corset.Discovery.discover(case; environment = nothing).entries) : case
+"""Source file of `case` that must start with `#! format: off`: case file, or module file of package case."""
+case_file(case::String)::String =
+    isdir(case) ? first(Corset.Discovery.discover(case; environment=nothing).entries) : case
 
 """
 Fixed text of every file `edits` change, from `sources`: file case gives its text; package case gives each file under
 `# ==> <path>` line, path relative to `root`, in path order. No edit gives empty text.
 """
-function fixed_text(edits::Vector{Corset.Facts.Edit}, sources::Dict{String, String}, root::String, package::Bool)::String
+function fixed_text(
+    edits::Vector{Corset.Facts.Edit},
+    sources::Dict{String,String},
+    root::String,
+    package::Bool,
+)::String
     files = sort!(unique(edit.span.file for edit in edits))
-    fixed = [Corset.Fixes.apply_edits(sources[file], filter(edit -> edit.span.file == file, edits)) for file in files]
+    fixed = [
+        Corset.Fixes.apply_edits(
+            sources[file], filter(edit -> edit.span.file == file, edits)
+        ) for file in files
+    ]
     package || return isempty(fixed) ? "" : only(fixed)
     return join("# ==> $(relpath(file, root))\n$text" for (file, text) in zip(files, fixed))
 end
@@ -79,36 +150,65 @@ end
 Rendered findings and fixed source for `case` of rule `name`. File case is only entry; directory case is package.
 Bans come from `case_bans`.
 """
-function run_case(name::Symbol, case::String)::Tuple{String, String}
-    facts = isdir(case) ? package_facts(case, Corset.Rules.entry(name).fix_stage) : file_facts(case)
+function run_case(name::Symbol, case::String)::Tuple{String,String}
+    facts =
+        isdir(case) ? package_facts(case, Corset.Rules.entry(name).fix_stage) :
+        file_facts(case)
     findings = Corset.Engine.run_rules(facts, [Corset.Rules.entry(name)])
     sources = Dict(file.path => file.text for file in facts.files)
     # Cause label can point at dependency file, as `Engine.report` reads it.
-    for label in [label for finding in findings for label in [finding.primary; finding.causes]]
-        haskey(sources, label.span.file) || (sources[label.span.file] = read(label.span.file, String))
+    for label in
+        [label for finding in findings for label in [finding.primary; finding.causes]]
+        haskey(sources, label.span.file) ||
+            (sources[label.span.file] = read(label.span.file, String))
     end
     root = isdir(case) ? case : dirname(case)
-    report = Corset.Engine.Report(Corset.Engine.diagnostics(findings, UI_SETTINGS), UI_SETTINGS, root, sources, length(sources), 0, [], [])
+    report = Corset.Engine.Report(
+        Corset.Engine.diagnostics(findings, UI_SETTINGS),
+        UI_SETTINGS,
+        root,
+        sources,
+        length(sources),
+        0,
+        [],
+        [],
+    )
     # Dependency path prints from home: test folder becomes `$TEST`, so snapshot reads same on every machine.
-    rendered = replace(sprint(io -> Corset.Render.render_all(io, report)), Base.Filesystem.contractuser(@__DIR__) => "\$TEST")
-    return rendered, fixed_text(Corset.Fixes.applicable_edits(findings, Tier.breaking), sources, root, isdir(case))
+    rendered = replace(
+        sprint(io -> Corset.Render.render_all(io, report)),
+        Base.Filesystem.contractuser(@__DIR__) => "\$TEST",
+    )
+    return rendered,
+    fixed_text(
+        Corset.Fixes.applicable_edits(findings, Tier.breaking), sources, root, isdir(case)
+    )
 end
 
 """
 Copy of package `case` in `directory` with `edits` applied, renamed `<name>Fixed` with new uuid, so it loads beside
 original and earlier copies. Copy keeps name of `case` when `case` is copy already. Returns path of copy.
 """
-function fixed_package(case::String, edits::Vector{Corset.Facts.Edit}, directory::String)::String
+function fixed_package(
+    case::String, edits::Vector{Corset.Facts.Edit}, directory::String
+)::String
     project = TOML.parsefile(joinpath(case, "Project.toml"))
     name = project["name"]
     copy = joinpath(directory, "$(name)Fixed$(length(readdir(directory)))")
     cp(case, copy)
     for file in unique(edit.span.file for edit in edits)
-        write(joinpath(copy, relpath(file, case)), Corset.Fixes.apply_edits(read(file, String), filter(edit -> edit.span.file == file, edits)))
+        write(
+            joinpath(copy, relpath(file, case)),
+            Corset.Fixes.apply_edits(
+                read(file, String), filter(edit -> edit.span.file == file, edits)
+            ),
+        )
     end
     fixed = basename(copy)
     entry = joinpath(copy, "src", name * ".jl")
-    write(joinpath(copy, "src", fixed * ".jl"), replace(read(entry, String), "module $name\n" => "module $fixed\n"))
+    write(
+        joinpath(copy, "src", fixed * ".jl"),
+        replace(read(entry, String), "module $name\n" => "module $fixed\n"),
+    )
     rm(entry)
     project["name"], project["uuid"] = fixed, string(Base.UUID(rand(UInt128)))
     open(io -> TOML.print(io, project), joinpath(copy, "Project.toml"), "w")
@@ -116,42 +216,62 @@ function fixed_package(case::String, edits::Vector{Corset.Facts.Edit}, directory
 end
 
 """Case names in directory of `rule`: package directories and case files, fixed sources excluded; name order."""
-rule_cases(rule::String)::Vector{String} = sort!(filter(name -> isdir(joinpath(UI, rule, name)) || endswith(name, ".jl") && !endswith(name, ".fixed.jl"), readdir(joinpath(UI, rule))))
+rule_cases(rule::String)::Vector{String} = sort!(
+    filter(
+        name ->
+            isdir(joinpath(UI, rule, name)) ||
+            endswith(name, ".jl") && !endswith(name, ".fixed.jl"),
+        readdir(joinpath(UI, rule)),
+    ),
+)
 
 """Task of each UI case by path: it returns `run_case` text pair. Tasks start now, so cases run on all threads."""
-const CASE_TASKS = Dict(joinpath(UI, rule, case) => Threads.@spawn(run_case(Symbol(rule), joinpath(UI, rule, case))) for rule in readdir(UI) for case in rule_cases(rule))
+const CASE_TASKS = Dict(
+    joinpath(UI, rule, case) =>
+        Threads.@spawn(run_case(Symbol(rule), joinpath(UI, rule, case))) for
+    rule in readdir(UI) for case in rule_cases(rule)
+)
 
 """Most fix rounds fixes of one case may take: annotation guess of argument lets next run guess result."""
 const FIX_ROUNDS = 3
 
 """Package cases of rules whose fixes rest on inference (`fix_stage`); fixed package must lose each fixed finding."""
 const INFERENCE_CASES = [
-    (rule, case) for rule in sort!(readdir(UI)) if Corset.Rules.entry(Symbol(rule)).fix_stage == Stage.inference
-        for case in sort!(readdir(joinpath(UI, rule))) if isdir(joinpath(UI, rule, case))
+    (rule, case) for rule in sort!(readdir(UI)) if
+    Corset.Rules.entry(Symbol(rule)).fix_stage == Stage.inference for
+    case in sort!(readdir(joinpath(UI, rule))) if isdir(joinpath(UI, rule, case))
 ]
 
 """Whether `found` holds finding with fix of tier above manual."""
-fixable(found::Vector{Corset.Facts.Finding})::Bool = any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
+fixable(found::Vector{Corset.Facts.Finding})::Bool =
+    any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
 
 """
 Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
 until no fixable finding is left or `FIX_ROUNDS` pass.
 """
-function fix_rounds(rule::String, name::String)::Tuple{Int, Vector{Corset.Facts.Finding}}
+function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.Finding}}
     entry, case = Corset.Rules.entry(Symbol(rule)), joinpath(UI, rule, name)
     return mktempdir() do directory
         findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
         initial, rounds = length(findings), 0
         while fixable(findings) && rounds < FIX_ROUNDS
-            case, rounds = fixed_package(case, Corset.Fixes.applicable_edits(findings, Tier.breaking), directory), rounds + 1
-            findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
+            case, rounds = fixed_package(
+                case, Corset.Fixes.applicable_edits(findings, Tier.breaking), directory
+            ),
+            rounds + 1
+            findings = Corset.Engine.run_rules(
+                package_facts(case, entry.fix_stage), [entry]
+            )
         end
         return initial, findings
     end
 end
 
 """Task of `fix_rounds` for each case of `INFERENCE_CASES`, in order. Tasks start now, beside case tasks."""
-const FIX_TASKS = [Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in INFERENCE_CASES]
+const FIX_TASKS = [
+    Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in INFERENCE_CASES
+]
 
 @testset "UI $(rule)" for rule in sort!(readdir(UI))
     directory, cases = joinpath(UI, rule), rule_cases(rule)
@@ -161,8 +281,8 @@ const FIX_TASKS = [Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in IN
     # Testset per case: error of one case leaves results of other cases.
     @testset "$stem" for (case, stem) in zip(cases, stems)
         path = joinpath(directory, case)
-        @test startswith(read(case_file(path), String), "# runic: off\n")
-        rendered, fixed = fetch(CASE_TASKS[path])::Tuple{String, String}
+        @test startswith(read(case_file(path), String), "#! format: off\n")
+        rendered, fixed = fetch(CASE_TASKS[path])::Tuple{String,String}
         @test snapshot(joinpath(directory, stem * ".out"), rendered)
         @test snapshot(joinpath(directory, stem * ".fixed.jl"), fixed)
         stem == "negative" && @test isempty(rendered)
@@ -170,10 +290,241 @@ const FIX_TASKS = [Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in IN
     end
 end
 
-@testset "UI $(rule) $(name) fixes converge" for ((rule, name), task) in zip(INFERENCE_CASES, FIX_TASKS)
-    initial, findings = fetch(task)::Tuple{Int, Vector{Corset.Facts.Finding}}
+@testset "UI $(rule) $(name) fixes converge" for ((rule, name), task) in
+                                                 zip(INFERENCE_CASES, FIX_TASKS)
+    initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.Finding}}
     @test !fixable(findings)
     @test length(findings) <= initial
+end
+
+@testset "include that import rules cannot follow" begin
+    # Computed `include` makes ExplicitImports.jl skip module: blind spot at call, and no log line in output.
+    for rule in ("unused-import", "implicit-import")
+        facts = @test_logs package_facts(joinpath(UI, rule, "negative"), Stage.external)
+        spot = only(facts.external.blind_spots)
+        text = only(file.text for file in facts.files if file.path == spot.span.file)
+        @test spot.cause == Corset.External.IMPORT_SKIP
+        @test startswith(
+            text[spot.span.first_byte:end], "    include(string(\"dyn\", \"amic.jl\"))\n"
+        )
+    end
+    @test isempty(
+        package_facts(joinpath(UI, "unused-import", "positive"), Stage.external).external.blind_spots,
+    )
+end
+
+@testset "operator-consistency distinguishes unknown and empty field reads" begin
+    rule = Corset.Rules.OperatorConsistency
+    package =
+        package_facts(joinpath(UI, "operator-consistency", "negative"), Stage.package).package
+    fixture = only(
+        mod for mod in package.modules if nameof(mod) === :OperatorConsistencyNegative
+    )
+    for name in (:Counter, :SingletonKey, :Label)
+        type = getglobal(fixture, name)
+        method = only(
+            site.method for site in package.methods if site.method.name === :hash &&
+                Corset.Facts.argument_type(site.method, 1) === type
+        )
+        reads = rule.read_fields(method, type)
+        if name === :Counter
+            @test isa_variant(reads, rule.FieldReads.Unknown)
+        else
+            @test isa_variant(reads, rule.FieldReads.Known)
+            @test reads.fields == (name === :SingletonKey ? Set{Symbol}() : Set([:text]))
+        end
+    end
+end
+
+@testset "overspecified-type edits address positional arguments" begin
+    rule = Corset.Rules.OverspecifiedType
+    edit = rule.Edit(2, Real)
+    @test edit.position == 2
+    @test edit.type === Real
+    @test rule.edited(Tuple{typeof(identity),Int,Float64}, [edit]) ===
+        Tuple{typeof(identity),Int,Real}
+end
+
+module ElementFixCases
+abstract type Item end
+struct Sample <: Item end
+const IntegralDict = Dict{K,V} where {K<:Integer,V}
+Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
+end
+
+@testset "abstract-element uses container parameters for write checks" begin
+    (; AbstractElement) = Corset.Rules
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Item, Sample) = ElementFixCases
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    vector = ElementValues(
+        span,
+        Vector{Item},
+        Contents.Untyped(Vector{Sample}),
+        Type[Sample],
+        Type[],
+        false,
+        false,
+    )
+    table = ElementValues(
+        span,
+        Dict{Int,Item},
+        Contents.Untyped(Dict{Int,Sample}),
+        Type[Pair{Int,Sample}],
+        Type[],
+        false,
+        false,
+    )
+    @test AbstractElement.typed_by_values(vector)
+    @test AbstractElement.typed_by_values(table)
+end
+
+@testset "abstract-element indexes constructions by file and line" begin
+    rule = Corset.Rules.AbstractElement
+    (; Precision, Span, children_of) = Corset.Facts
+    file = Corset.Syntax.parse_file(
+        "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
+    )
+    other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
+    scope = rule.Scope(Base, Set{Symbol}())
+    line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
+    next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
+    elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
+    constructions = rule.Construction[]
+    for (source, location) in ((file, line), (file, line), (file, next), (other, elsewhere))
+        push!(
+            constructions,
+            (
+                file=source,
+                node=source.tree,
+                line=location,
+                scope=scope,
+                elements=children_of(source.tree),
+            ),
+        )
+    end
+    @test rule.line_counts(constructions) == Dict(line => 2, next => 1, elsewhere => 1)
+end
+
+@testset "abstract-element span lookup accepts dictionary interfaces" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    exact = Span("elements.jl", 3, 9, Precision.exact)
+    line = Span(exact.file, 1, 1, Precision.line)
+    known = ElementValues(
+        exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], Type[], false, false
+    )
+    ambiguous = ElementValues(
+        line, Vector{Real}, Contents.Promoting(), Type[], Type[], false, false
+    )
+    by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
+    head = Base.unwrap_unionall(Array).name
+    @test rule.construction_facts(exact, line, head, by_span, true) == [known, ambiguous]
+    @test isempty(rule.construction_facts(exact, line, head, by_span, false))
+end
+
+@testset "abstract-element edits preserve constructor identity" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    file = Corset.Syntax.parse_file(
+        "elements.jl",
+        "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
+        Role.package,
+    )
+    alias, table, vector = Corset.Facts.children_of(file.tree)
+    @test ElementFixCases.IntegralDict{Int,Real} === Dict{Int,Real}
+    @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int,Real}))
+    @test rule.drop_edit(scope, file, table, Dict{Int,Real}).replacement == "Dict"
+    @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
+end
+
+@testset "overspecified-type checks siblings without signature edits" begin
+    rule = Corset.Rules.OverspecifiedType
+    package =
+        package_facts(joinpath(UI, "overspecified-type", "positive"), Stage.package).package
+    method = only(
+        site.method for site in package.methods if
+        site.method.name === :stepped && site.method.sig.parameters[2] === Int
+    )
+    edit = rule.Edit(3, Real)
+    edits = rule.MethodEdits(IdDict(method => [edit]), Base.IdSet{Method}())
+    @test rule.subsets(()) === ((),)
+    @test rule.edited(method.sig, ()) === method.sig
+    @test rule.dispatch_safe(method, edit, edits, package.world) === true
+end
+
+"""Findings from optional-collection on a package built from test source."""
+function optional_collection_findings(source::AbstractString)::Vector{Corset.Facts.Finding}
+    return mktempdir() do directory
+        name = "OptionalCollectionCases"
+        # No `rand`: testset reseeds task RNG, so each testset would draw same uuid. Second load of same id
+        # loads copy, which holds copy semaphore until `retire!`; next load would wait forever.
+        uuid = Base.UUID(UInt128(hash(source)))
+        mkpath(joinpath(directory, "src"))
+        write(joinpath(directory, "Project.toml"), "name = \"$name\"\nuuid = \"$uuid\"\n")
+        write(joinpath(directory, "src", "$name.jl"), "module $name\n$source\nend\n")
+        facts = package_facts(directory, Stage.package)
+        return Corset.Rules.OptionalCollection.findings(facts)
+    end
+end
+
+@testset "optional-collection flattens union members" begin
+    found = optional_collection_findings("""
+        const Payload = Union{Vector{Int}, Set{Int}}
+        explicit(items::Union{Nothing, Union{Vector{Int}, Set{Int}}}) = items
+        aliased(items::Union{Nothing, Payload}) = items
+        mixed(items::Union{Nothing, Union{Vector{Int}, Int}}) = items
+        """)
+    @test length(found) == 2
+    @test any(finding -> occursin("Payload", finding.message), found)
+    @test any(
+        finding -> occursin("Nothing, Union{Vector{Int}, Set{Int}", finding.message), found
+    )
+end
+
+@testset "optional-collection reports distinct aliases of equal types" begin
+    found = optional_collection_findings("""
+        const Primary = Union{Nothing, Vector{Int}}
+        const Backup = Union{Nothing, Vector{Int}}
+        primary(items::Primary) = items
+        repeated(items::Primary) = items
+        backup(items::Backup) = items
+        """)
+    @test length(found) == 2
+    @test count(finding -> occursin("`Primary`", finding.message), found) == 1
+    @test count(finding -> occursin("`Backup`", finding.message), found) == 1
+end
+
+@testset "optional-collection checks constant fields" begin
+    found = optional_collection_findings("""
+        mutable struct Tagged
+            const tags::Union{Nothing, Vector{String}}
+        end
+        """)
+    @test occursin("Union{Nothing, Vector{String}}", only(found).message)
+end
+
+@testset "optional-collection reports alias named through module" begin
+    found = optional_collection_findings("""
+        module Inner
+        const Payload = Union{Nothing, Vector{Int}}
+        end
+        qualified(items::Inner.Payload) = items
+        again(items::Inner.Payload) = items
+        """)
+    @test occursin("`Inner.Payload`", only(found).message)
+end
+
+@testset "optional-collection annotation sites retain source context" begin
+    rule = Corset.Rules.OptionalCollection
+    facts = package_facts(joinpath(UI, "optional-collection", "positive"), Stage.package)
+    sites = rule.annotation_sites(facts.package)
+    field = only(
+        site for site in sites if
+        Corset.Facts.source(site.file, site.node) == "Union{Dict{Symbol, String}, Nothing}"
+    )
+    @test nameof(field.mod) === :OptionalCollectionPositive
+    @test endswith(field.file.path, "OptionalCollectionPositive.jl")
 end
 
 @testset "every rule has UI tests" begin

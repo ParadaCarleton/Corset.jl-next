@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module HiddenInputPositive
 
 using Random: Random, AbstractRNG

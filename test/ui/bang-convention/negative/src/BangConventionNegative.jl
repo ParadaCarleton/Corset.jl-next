@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module BangConventionNegative
 
 using Random: Random, AbstractRNG
@@ -23,6 +23,15 @@ feed(push_to::Base.Fix1{typeof(push!), Vector{Int}}, x::Int) = (push_to(x); noth
 # Cache: private global that only `square` touches.
 const SQUARES = Dict{Int, Int}()
 square(n::Int) = get!(() -> n^2, SQUARES, n)
+
+# Result may hold non-const `Core._parse` of other module, which package code never rebinds: `SQUARES` stays private.
+parsed(text::String) = Meta.parse(text)
+
+# One call fills memo and regex state of `normpath`: Corset merges both into one object, which regex result may hold.
+# Alias through merge is blind spot, so `LINES` stays private.
+const LINES = Base.Lockable(Dict{String, Vector{String}}())
+clean_lines(text::String) = lock(memo -> normpath.(get!(() -> String.(split(text, '\n')), memo, text)), LINES)
+first_word(text::String) = (clean_lines(text); match(r"\w+", text))
 
 # Private global that two methods touch: `total` returns its contents, never global itself.
 const TOTAL = Ref(0)
@@ -117,6 +126,17 @@ struct Log
 end
 Log(line::String, lines::Vector{String}) = (push!(lines, line); Log(lines))
 (log::Log)(line::String) = (push!(log.lines, line); nothing)
+
+# Scratch field: each method that reads buffer refills it first, and none lets it escape.
+struct Smoother
+    buffer::Vector{Float64}
+end
+smoothed(smoother::Smoother, x::Vector{Float64}) = (buffer = smoother.buffer; buffer .= x; sum(buffer) / length(buffer))
+# Scratch field behind bounded parameter: bound gives struct of field.
+struct Wrapped{T <: Smoother}
+    inner::T
+end
+wrapped_smoothed(wrapped::Wrapped, x::Vector{Float64}) = (buffer = wrapped.inner.buffer; buffer .= x; sum(buffer) / length(buffer))
 
 # `@timed` turns lock profiling on, then off: Base bookkeeping, no state caller sees.
 seconds_to_sum(values::Vector{Int}) = (@timed sum(values)).time

@@ -21,12 +21,14 @@ Corset never reads or runs package tests. Signatures come from annotations: stan
 - Package abstract type (`s::Shape`): infer once per concrete subtype package defines, with stand-ins for its parameters.
 - Struct parameter takes every stand-in its bound fits, package struct stand-ins included (`Outer{S <: Inner}`).
 - Struct parameter no stand-in fits takes its bound. Field of type `Any` acts as `::Any` argument: its data gives no findings.
-- Struct that bound makes empty gets no stand-in: `Sized{N}` with `N = Any` has field type `Union{}`.
+- Unbounded type variable that counts tuple length (`NTuple{N}`, `Sized{N}` with `values::NTuple{N, Float64}`) takes length 2. Free length makes inference give `Any` for `map` over tuple.
+- Branch that inference folds on length stand-in (`N == 3`, `length(xs) == 3`) counts as type test: method is incomplete, and weak-value findings are `possible`.
+- Struct that bound makes empty gets no stand-in: field type `Union{}`.
 - Union or abstract argument takes first stand-in of each struct before second of any, so cut at signature limit reaches most structs.
 - Macro that rebuilds struct (`@concrete struct`) gives constructors its own file; struct ties to its form by name.
 - Function argument: stand-in function returns `Any` (inference barrier). Its call has unknown compiler effects, so compaction keeps it; `effects` reads it as call of function value without name. Method stable under that assumption is exempt: stable whenever `f` is. Problems method causes itself are reported. Code after `f`'s result stays analyzed; values from that result give no findings. Opaque result type truncates inference frames.
 - No stand-in yet (`AbstractString`, `AbstractDict`, abstract type without package subtype) and explicit `::Any`: no findings from that argument's data.
-- Unannotated method reached from analyzed caller is analyzed through caller inference: `inference` stage keeps explicit worklist of package frames reached from stand-in callers. Unannotated method nothing calls is skipped; `annotation` reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until `annotation` fixer runs.
+- Unannotated method reached from analyzed caller is analyzed through caller inference. `inference` stage keeps explicit worklist of package frames that analyzed callers reach. Call with stand-in reaches its method. Call with settled types reaches its method when it dispatches to one method in analyzed file. Unannotated method nothing calls is skipped; `annotation` reports it. Expect low coverage on unannotated packages (Distances: 165 of 283 methods) until `annotation` fixer runs.
 - Method Corset cannot analyze is blind spot: coverage line counts it with reason.
 
 ### `type-disruption` engine
@@ -41,7 +43,7 @@ Corset never reads or runs package tests. Signatures come from annotations: stan
 | Dicts, sets (later) | keep container kind; key and value types promote | as for arrays | rare |
 
 - **Stand-in types**: types Corset defines to stand for whatever type caller passes, so inference sees concrete type. Numbers: float stand-in and integer stand-in; arrays: stand-in array type. Each is ordinary well-behaved type, and promotes like narrowest real type of its kind: float stand-in absorbs `Int` and loses to `Float64`, like `Float32`; integer stand-in loses to `Int`, like `Int32`. Base code runs on them unchanged. Array stand-in has `OneTo` axes and column-major memory: rules about axes or memory order read declared argument type, never stand-in.
-- **Inference**: infer each package method with stand-in types in place of generic arguments (`::Real`, `T <: Real`, `AbstractArray{T}`). Use native inference and its cache. No JET, no Cthulhu, no custom interpreter.
+- **Inference**: infer each package method with stand-in types in place of generic arguments (`::Real`, `T <: Real`, `AbstractArray{T}`). Use native inference rules over Corset code cache (`Interpreters`): result of inference depends on cache, and native cache holds what package images and session calls inferred. Corset cache is table of process (`Interpreters.CACHE`): native method instance chains never hold its entries, so package image carries none. No JET, no Cthulhu. Open bug: cached callee still escapes recursion limit, so unit result depends on units inferred before it (thread timing, warm run).
 - **Scan** (`inference` stage, package methods only):
   - Weak value: number literal, constant, call of weak values only (`sqrt(2)`, `2π`, `(1.0, 2.0)`), variable assigned one (`s = 0`), or Base number type name as callee, `convert` target or broadcast function.
   - Float input only. Julia promotes small integers to `Int` on purpose (`sum(Int32[1])` is `Int64`; index math runs in `Int`), so integer input takes no part.
@@ -145,6 +147,29 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Messages name container only (`Vector`): element type of stand-in would print as its model.
 - Later: `constant-array` (FillArrays.jl) and `unwritten-element` may share fix text builder.
 
+### Element types from values (`abstract-element` fix)
+
+`abstract-element` fix gives container element type that its values give, as two-way inference would (owner, 2026-12-18). Struct fix makes most such sites: grown struct name (`Finding[]`) stops naming concrete type.
+
+- Fact (`Elements` scan, `inference` stage): each construction with written element type that is not settled. Records values it holds when built (`Contents`), types later writes of unit store, and escape.
+- Constructions: typed literal (`getindex(T, …)`), typed comprehension (`collect(T, generator)`), constructor of array, set or dict type with written parameters (`Dict{K, V}(pairs)`, `Vector{T}()`, `Vector{T}(undef, n)`).
+- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
+- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
+- Fact marks unit whose signature is narrower than method signature (`chosen`): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as `Promoting`: `f(1, 2.0)` would promote `Real[x, y]` once type goes.
+- Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
+- Escape: return, array-valued read (`out[:]`), or unknown use. Unknown use (call outside known reads and writes, alias slot, splat, closure capture) can also write unseen, so it adds `Any` to written types. Slot assigned twice does too.
+- One fact per unit: stand-in units of one method can disagree, and fix needs each to agree.
+- Span: exact where TypedSyntax.jl maps construction to its node (typed literal, `undef` constructor); else line. Comprehension and constructor of generator get line span. Line span holds only for construction alone on its line in unit; rule then needs one construction node on that line, with matching container type.
+- Rule keeps `package` stage; `fix_stage = inference`.
+- Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
+- Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
+- Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
+- Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
+- Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
+- `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
+- Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
+- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
+
 ### Index proof (`one-based-range`)
 
 Each index into array needs proof unless inferred `axes` type of array is `OneTo`. Rule asks code for proof; it never assumes one.
@@ -157,6 +182,8 @@ Each index into array needs proof unless inferred `axes` type of array is `OneTo
 - Index of `x`: value that stays in index range of `x`. Rule follows SSA values of typed code.
 - Sources: `eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`, `CartesianIndices(x)`.
 - Base results that index `x`: `findfirst`, `findnext`, `findall`, `argmin`, `argmax`, `searchsorted*`, `sortperm`.
+- Search over index collection finds key of collection. Key equals element only for `OneTo`, `IdentityUnitRange`, `Slice`, `IdOffsetRange` over such range, and `CartesianIndices` or vector `LinearIndices` of such ranges. Then `findfirst(p, eachindex(x))` indexes `x`.
+- `UnitRange` index collection gives no proof: axis `0:2` has keys `1:3`. `argmax(f, eachindex(x))` gives element of domain, so it indexes `x`.
 - Closure: `i ± k`, `prevind`, `nextind`, `min`, `max`, `clamp`, midpoint `lo + (hi - lo) ÷ 2`, range between indices of `x`, loop variable over such range.
 - Index argument stays caller's index through `i ± k`. Choice (`min`, `clamp`, range bound) of argument and literal is absolute: `x[1:i]` needs proof.
 - In choice, index argument matches any array: `min(i, lastindex(x))` indexes `x`, `min(i, firstindex(y))` indexes `y`.

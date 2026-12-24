@@ -37,30 +37,39 @@ const NAME = Symbol("unguarded-release")
 """Finding text of each resource kind: resource, its state while held, cause label, harm and manual fix."""
 const TEXTS = Dict(
     EffectKind.synchronization => (
-        resource = "lock", state = "held", acquired = "acquired here",
-        why = "throw skips release; lock or semaphore slot stays held, so next caller waits forever",
-        fix = "hold with `lock(l) do … end` or `@lock l expr`, or release in `finally`",
+        resource="lock",
+        state="held",
+        acquired="acquired here",
+        why="throw skips release; lock or semaphore slot stays held, so next caller waits forever",
+        fix="hold with `lock(l) do … end` or `@lock l expr`, or release in `finally`",
     ),
     EffectKind.io => (
-        resource = "file", state = "open", acquired = "opened here",
-        why = "throw skips `close`; file stays open until garbage collector finalizes it",
-        fix = "use `open(path) do io … end`, or close in `finally`",
+        resource="file",
+        state="open",
+        acquired="opened here",
+        why="throw skips `close`; file stays open until garbage collector finalizes it",
+        fix="use `open(path) do io … end`, or close in `finally`",
     ),
 )
 
 """Findings for each statement that may throw while package method holds resource outside every `try`."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, hold in method.unguarded
         text = TEXTS[hold.kind]
         push!(
-            found, Finding(
-                NAME, Symbol(text.resource), hold.confidence, "$(text.resource) stays $(text.state) when this statement throws",
-                Label(hold.throws, "may throw while $(text.resource) is $(text.state)"), [Label(hold.acquire, text.acquired)], text.why,
+            found,
+            Finding(
+                NAME,
+                Symbol(text.resource),
+                hold.confidence,
+                "$(text.resource) stays $(text.state) when this statement throws",
+                Label(hold.throws, "may throw while $(text.resource) is $(text.state)"),
+                [Label(hold.acquire, text.acquired)],
+                text.why,
                 manual_fix(text.fix),
-            )
+            ),
         )
     end
     return found

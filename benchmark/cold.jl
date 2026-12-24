@@ -5,7 +5,13 @@
 using Pkg: Pkg
 
 """Packages legacy baseline in docs/design/plan.md measures."""
-const CORPUS = ["Distances@0.10.12", "DataStructures@0.18.22", "SpecialFunctions@2.9.2", "StatsFuns@2.3.1", "Distributions@0.25.135"]
+const CORPUS = [
+    "Distances@0.10.12",
+    "DataStructures@0.18.22",
+    "SpecialFunctions@2.9.2",
+    "StatsFuns@2.3.1",
+    "Distributions@0.25.135",
+]
 
 """Child process: load target `ARGS[1]`, then time `corset check` on its copy `ARGS[2]`."""
 const CHILD = raw"""
@@ -21,15 +27,19 @@ print(check)
 """Writable copy of registered package `name` at `version` in `work`, with project kind `library`."""
 function package_copy(work::String, name::String, version::String)::String
     entry = Pkg.activate(joinpath(work, "download-$name")) do
-        Pkg.add(; name, version, io = devnull)
+        Pkg.add(; name, version, io=devnull)
         return Base.locate_package(Base.identify_package(name))
     end
-    copy = cp(dirname(dirname(entry)), joinpath(work, name); force = true)
+    copy = cp(dirname(dirname(entry)), joinpath(work, name); force=true)
     # Depot files are read-only.
     for (directory, _, files) in walkdir(copy), file in files
         chmod(joinpath(directory, file), 0o644)
     end
-    open(io -> write(io, "\n[preferences.Corset]\nkind = \"library\"\n"), joinpath(copy, "Project.toml"), "a")
+    open(
+        io -> write(io, "\n[preferences.Corset]\nkind = \"library\"\n"),
+        joinpath(copy, "Project.toml"),
+        "a",
+    )
     return copy
 end
 
@@ -37,21 +47,30 @@ end
 function cold_run(work::String, name::String, version::String)::Float64
     copy, environment = package_copy(work, name, version), joinpath(work, "env-$name")
     Pkg.activate(environment) do
-        Pkg.develop([Pkg.PackageSpec(; path = dirname(@__DIR__)), Pkg.PackageSpec(; path = copy)]; io = devnull)
-        Pkg.precompile(; io = devnull)
+        Pkg.develop(
+            [Pkg.PackageSpec(; path=dirname(@__DIR__)), Pkg.PackageSpec(; path=copy)];
+            io=devnull,
+        )
+        Pkg.precompile(; io=devnull)
     end
-    output = readchomp(`$(Base.julia_cmd()) --startup-file=no --project=$environment -e $CHILD -- $name $copy`)
+    output = readchomp(
+        `$(Base.julia_cmd()) --startup-file=no --project=$environment -e $CHILD -- $name $copy`,
+    )
     return parse(Float64, output)
 end
 
 function main(args::Vector{String})::Nothing
-    isempty(args) && error("usage: julia benchmark/cold.jl <work-directory> [Name@version ...]")
+    isempty(args) &&
+        error("usage: julia benchmark/cold.jl <work-directory> [Name@version ...]")
     work = abspath(first(args))
     mkpath(work)
     println("package          check (s)")
     for package in (length(args) > 1 ? args[2:end] : CORPUS)
         name, version = split(package, '@')
-        println(rpad(name, 16), lpad(round(cold_run(work, String(name), String(version)); digits = 1), 10))
+        println(
+            rpad(name, 16),
+            lpad(round(cold_run(work, String(name), String(version)); digits=1), 10),
+        )
     end
     return nothing
 end

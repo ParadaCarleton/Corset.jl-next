@@ -37,7 +37,7 @@ const NAME = :piracy
 Callee of `method` as call writes it, and function owner qualified by module: (`isone`, `Base.isone`), (`Int64`, `Core.Int64`).
 Constructor on type variable names its bound as owner; union of types has no module, so it names itself.
 """
-function callee_texts(method::Method)::Tuple{String, String}
+function callee_texts(method::Method)::Tuple{String,String}
     callee = tuple_parameters(method.sig)[1]
     if !Base.isType(callee)
         name = Base.isoperator(method.name) ? ":$(method.name)" : string(method.name)
@@ -45,19 +45,26 @@ function callee_texts(method::Method)::Tuple{String, String}
     end
     built = callee.parameters[1]
     owner = Base.unwrap_unionall(built isa TypeVar ? built.ub : built)
-    return string(built isa TypeVar ? built.name : built), owner isa DataType ? "$(parentmodule(owner)).$(nameof(owner))" : string(owner)
+    return string(built isa TypeVar ? built.name : built)::String,
+    owner isa DataType ? "$(parentmodule(owner)).$(nameof(owner))" : string(owner)::String
 end
 
 """Findings for each package method Aqua.jl calls type piracy."""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    isnothing(external) && return Finding[]
     return map(external.piracies) do site
         callee, owner = callee_texts(site.method)
         return Finding(
-            NAME, :piracy, Confidence.definite, "`$(call_text(Symbol(callee), site.method.sig))` extends `$owner` on types package does not own",
-            Label(name_span(site), "type piracy"), Label[], "method changes calls in every package that loads this one",
-            manual_fix("wrap argument in own type, or move method to package that owns `$owner` or argument type"),
+            NAME,
+            :piracy,
+            Confidence.definite,
+            "`$(call_text(Symbol(callee), site.method.sig))` extends `$owner` on types package does not own",
+            Label(name_span(site), "type piracy"),
+            Label[],
+            "method changes calls in every package that loads this one",
+            manual_fix(
+                "wrap argument in own type, or move method to package that owns `$owner` or argument type",
+            ),
         )
     end
 end

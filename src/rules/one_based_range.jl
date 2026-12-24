@@ -2,13 +2,20 @@
 `one-based-range` (F36): index into array whose axes can start anywhere has no proof that it comes from those axes.
 
 ## Description
-Reports index into array argument with no proof that it lies in axes of that array. Proof: index comes from
-`eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`,
-`CartesianIndices(x)` or search result (`findfirst`, `argmax`, `sortperm`, …) on `x`, or is `i ± k`, `prevind`,
-`nextind`, `min`, `max`, `clamp` or midpoint of such indices. `similar(x)`, `copy(x)` and broadcast of `x` with scalars
-share axes of `x`. Guard `Base.require_one_based_indexing(x)`, or `axes(x) == axes(y)` that throws otherwise, proves
-indices after it. Literal, `length`, `size` or `enumerate` counter, or index of other array, gives `definite`; index of
-unknown source gives `possible`. Update `x[i] += 1` reads and writes one element: one finding.
+Reports index into array argument with no proof that it lies in axes of that array. Proof sources:
+
+- `eachindex(x)`, `axes(x)`, `keys(x)`, `pairs(x)`, `firstindex(x)`, `lastindex(x)`, `begin`, `end`, `LinearIndices(x)`
+  or `CartesianIndices(x)`.
+- Search result (`findfirst`, `argmax`, `sortperm`, …) on `x`.
+- Search result on `eachindex(x)` or `axes(x, d)` whose keys equal their elements (`OneTo`, `IdOffsetRange`). Keys of
+  `UnitRange` start at 1.
+- Element that `argmax(f, domain)` picks from such indices.
+- `i ± k`, `prevind`, `nextind`, `min`, `max`, `clamp` or midpoint of such indices.
+
+`similar(x)`, `copy(x)` and broadcast of `x` with scalars share axes of `x`. Guard
+`Base.require_one_based_indexing(x)`, or `axes(x) == axes(y)` that throws otherwise, proves indices after it. Literal,
+`length`, `size` or `enumerate` counter, or index of other array, gives `definite`; index of unknown source gives
+`possible`. Update `x[i] += 1` reads and writes one element: one finding.
 
 Index argument passes in its method: method takes contract that callers pass index of that array. Rule checks each
 package call against contracts of methods it can run, with same proof. Method that passes its own index and array
@@ -59,27 +66,58 @@ const FIX = "take index from `eachindex`, `axes`, `firstindex` or `begin`, or gu
 """Findings for each index without proof into array whose axes can start anywhere, in method or passed to call."""
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found = Finding[]
     for method in effects.methods, unproven in method.indices.unproven
         array = isnothing(unproven.array) ? "array" : "`$(unproven.array)`"
-        causes = isnothing(unproven.source) ? Label[] : [Label(something(unproven.source), "index comes from here")]
+        causes =
+            isnothing(unproven.source) ? Label[] :
+            [Label(something(unproven.source), "index comes from here")]
         message = "index into $array has no proof that it comes from its axes"
-        push!(found, Finding(NAME, :unproven, unproven.confidence, message, Label(unproven.site, "index without proof"), causes, REASON, manual_fix(FIX)))
+        push!(
+            found,
+            Finding(
+                NAME,
+                :unproven,
+                unproven.confidence,
+                message,
+                Label(unproven.site, "index without proof"),
+                causes,
+                REASON,
+                manual_fix(FIX),
+            ),
+        )
     end
     return append!(found, call_findings(effects.methods))
 end
 
 """Findings for each package call that passes index without proof that it comes from array it indexes in callee."""
 function call_findings(methods::AbstractVector{MethodEffects})::Vector{Finding}
-    contracts, found, seen = method_contracts(methods), Finding[], Set{Tuple{Span, Int, Int}}()
-    for method in methods, call in method.indices.calls, callee in call.callees, contract in get(contracts, Signature(callee), IndexContract[])
-        confidence, key = broken(call, contract), (call.site, contract.index, contract.array)
+    contracts, found, seen = method_contracts(methods),
+    Finding[],
+    Set{Tuple{Span,Int,Int}}()
+    for method in methods,
+        call in method.indices.calls, callee in call.callees,
+        contract in get(contracts, Signature(callee), IndexContract[])
+
+        confidence, key = broken(call, contract),
+        (call.site, contract.index, contract.array)
         (isnothing(confidence) || key in seen) && continue
         push!(seen, key)
         message = "argument $(contract.index) of call has no proof that it comes from axes of argument $(contract.array)"
         causes = [Label(contract.site, "it indexes array here")]
-        push!(found, Finding(NAME, :unproven, something(confidence), message, Label(call.site, "index without proof"), causes, REASON, manual_fix(FIX)))
+        push!(
+            found,
+            Finding(
+                NAME,
+                :unproven,
+                something(confidence),
+                message,
+                Label(call.site, "index without proof"),
+                causes,
+                REASON,
+                manual_fix(FIX),
+            ),
+        )
     end
     return found
 end
@@ -92,15 +130,18 @@ struct Signature
     type::Type
 end
 
-Base.hash(key::Signature, seed::UInt)::UInt = invoke(hash, Tuple{Type, UInt}, key.type, seed)
-Base.:(==)(one::Signature, other::Signature)::Bool = invoke(==, Tuple{Type, Type}, one.type, other.type)
+Base.hash(key::Signature, seed::UInt)::UInt = invoke(hash, Tuple{Type,UInt}, key.type, seed)
+Base.:(==)(one::Signature, other::Signature)::Bool =
+    invoke(==, Tuple{Type,Type}, one.type, other.type)
 
 """
 Index contracts of each package method signature, in order found: its own, and those it takes by passing its index
 and array arguments on to call whose method has contract.
 """
-function method_contracts(methods::AbstractVector{MethodEffects})::Dict{Signature, Vector{IndexContract}}
-    contracts = Dict{Signature, Vector{IndexContract}}()
+function method_contracts(
+    methods::AbstractVector{MethodEffects}
+)::Dict{Signature,Vector{IndexContract}}
+    contracts = Dict{Signature,Vector{IndexContract}}()
     for method in methods
         own = get!(Vector{IndexContract}, contracts, Signature(method.site.method.sig))
         for contract in method.indices.contracts
@@ -116,12 +157,17 @@ function method_contracts(methods::AbstractVector{MethodEffects})::Dict{Signatur
 end
 
 """Add to `contracts` those each method of `methods` takes through its calls; whether any is new."""
-function add_inherited!(contracts::AbstractDict{Signature, <:AbstractVector{IndexContract}}, methods::AbstractVector{MethodEffects})::Bool
+function add_inherited!(
+    contracts::AbstractDict{Signature,<:AbstractVector{IndexContract}},
+    methods::AbstractVector{MethodEffects},
+)::Bool
     added = false
     for method in methods, call in method.indices.calls, callee in call.callees
         own = contracts[Signature(method.site.method.sig)]
         # Copy: recursive call takes contracts of its own method.
-        for contract in copy(get(contracts, Signature(callee), IndexContract[])), taken in inherited(call, contract)
+        for contract in copy(get(contracts, Signature(callee), IndexContract[])),
+            taken in inherited(call, contract)
+
             taken in own && continue
             push!(own, taken)
             added = true
@@ -137,8 +183,15 @@ function inherited(call::IndexCall, contract::IndexContract)::Vector{IndexContra
     parameter = array.parameter
     parameter == 0 && return IndexContract[]
     return [
-        IndexContract(claim.target, contract.element, parameter, contract.position, contract.count, contract.site)
-            for claim in index_claims(call, contract) if claim.source == IndexSource.parameter && claim.target > 0
+        IndexContract(
+            claim.target,
+            contract.element,
+            parameter,
+            contract.position,
+            contract.count,
+            contract.site,
+        ) for claim in index_claims(call, contract) if
+        claim.source == IndexSource.parameter && claim.target > 0
     ]
 end
 
@@ -146,29 +199,40 @@ end
 Certainty that `call` breaks `contract` of its callee: none when array has no offset axes there, or index comes from
 that array or caller argument; else `definite` for index with known source, `possible` for unknown source.
 """
-function broken(call::IndexCall, contract::IndexContract)::Union{Nothing, Confidence.T}
+function broken(call::IndexCall, contract::IndexContract)::Union{Nothing,Confidence.T}
     array = call_array(call, contract)
     isnothing(array) && return nothing
     dimensions, claims = array.dimensions, index_claims(call, contract)
-    any(claim -> claim.source == IndexSource.parameter || proves(claim, contract, dimensions), claims) && return nothing
+    any(
+        claim ->
+            claim.source == IndexSource.parameter || proves(claim, contract, dimensions),
+        claims,
+    ) && return nothing
     return isempty(claims) ? Confidence.possible : Confidence.definite
 end
 
 """Whether `claim` is index of array argument of `contract` in dimension its position addresses, with array `dimensions`."""
-function proves(claim::OperandIndex, contract::IndexContract, dimensions::Union{Nothing, Integer})::Bool
+function proves(
+    claim::OperandIndex, contract::IndexContract, dimensions::Union{Nothing,Integer}
+)::Bool
     claim.source == IndexSource.array || return false
     claim.target == contract.array || return false
-    return contract.count == 1 ? claim.dimension == 0 || (claim.dimension == 1 && dimensions == 1) : claim.dimension == contract.position
+    return contract.count == 1 ?
+           claim.dimension == 0 || (claim.dimension == 1 && dimensions == 1) :
+           claim.dimension == contract.position
 end
 
 """Array operand of `call` that `contract` names, when its axes can start anywhere there."""
-function call_array(call::IndexCall, contract::IndexContract)::Union{Nothing, ArrayOperand}
+function call_array(call::IndexCall, contract::IndexContract)::Union{Nothing,ArrayOperand}
     position = findfirst(array -> array.operand == contract.array, call.arrays)
     return isnothing(position) ? nothing : call.arrays[position]
 end
 
 """Index claims of operand of `call` that `contract` names as index, of same kind (index or collection of indices)."""
-index_claims(call::IndexCall, contract::IndexContract)::Vector{OperandIndex} = [claim for claim in call.claims if claim.operand == contract.index && claim.element == contract.element]
+index_claims(call::IndexCall, contract::IndexContract)::Vector{OperandIndex} = [
+    claim for claim in call.claims if
+    claim.operand == contract.index && claim.element == contract.element
+]
 
 const ENTRY = RuleEntry(NAME, Group.composability, [36], Stage.effects, findings)
 

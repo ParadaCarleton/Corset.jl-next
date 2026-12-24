@@ -52,9 +52,17 @@ Finding for package methods of `cycle` that never return. Loop never throws eith
 """
 function endless_finding(cycle::EndlessCycle)::Finding
     loop = isempty(cycle.calls)
-    why = loop ? "loop never exits, so every call hangs" : "calls recurse without base case, so every call overflows stack"
+    why =
+        loop ? "loop never exits, so every call hangs" :
+        "calls recurse without base case, so every call overflows stack"
     return Finding(
-        NAME, :never_returns, cycle.confidence, "`$(cycle.name)` never returns", Label(cycle.span, loop ? "never returns and never throws" : "never returns"), cycle.calls, why,
+        NAME,
+        :never_returns,
+        cycle.confidence,
+        "`$(cycle.name)` never returns",
+        Label(cycle.span, loop ? "never returns and never throws" : "never returns"),
+        cycle.calls,
+        why,
         manual_fix(loop ? "add loop exit" : "add base case, or call other method in cycle"),
     )
 end
@@ -62,17 +70,29 @@ end
 """Findings for each call inference stage proves never returns, and for each cycle of methods that never end."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
-    isnothing(inference) && return Finding[]
     calls = map(inference.failing) do failing
         definite = failing.confidence == Confidence.definite
         # Line span cannot show which call of line fails.
-        confidence = definite && failing.span.precision == Precision.exact ? Confidence.definite : Confidence.possible
-        label = definite ? "throws for every argument type method declares" : "throws for some argument types method declares"
-        why = definite ? "every run of this call throws, so code after it never runs" : "call throws for some arguments, so code after it never runs for them"
+        confidence =
+            definite && failing.span.precision == Precision.exact ? Confidence.definite :
+            Confidence.possible
+        label =
+            definite ? "throws for every argument type method declares" :
+            "throws for some argument types method declares"
+        why =
+            definite ? "every run of this call throws, so code after it never runs" :
+            "call throws for some arguments, so code after it never runs for them"
         return Finding(
-            NAME, :never_succeeds, confidence, "call to `$(failing.callee)` never succeeds", Label(failing.span, label),
-            [Label(failing.declared, "method declares argument types here")], why,
-            manual_fix("fix call, add method for these argument types, or narrow method signature"),
+            NAME,
+            :never_succeeds,
+            confidence,
+            "call to `$(failing.callee)` never succeeds",
+            Label(failing.span, label),
+            [Label(failing.declared, "method declares argument types here")],
+            why,
+            manual_fix(
+                "fix call, add method for these argument types, or narrow method signature"
+            ),
         )
     end
     return [map(endless_finding, inference.endless); calls]

@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 function check(n)
     n >= 0 || error("n must be non-negative")
     return n
@@ -34,4 +34,9 @@ function grouped_terms(url, bad)
     (bad ? url : nothing) || @isdefined(url) || error("no url")
     @isdefined(url) && return url
     return url
+end
+
+function first_flag(flags, defaults)
+    (isempty(flags) ? defaults : flags)[1] || return false
+    return true
 end

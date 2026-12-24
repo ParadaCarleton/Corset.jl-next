@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 module InferenceCases
 
 include("macros.jl")
@@ -37,8 +37,15 @@ assigned(x) = x + 1
 assigning(x::Real) = (y = assigned(x); y)
 radius_of(shape) = shape.radius
 measured(shape::Circle) = radius_of(shape)
-unreached(x) = x
-constant(x::Real) = unreached(1)
+# Concrete call without stand-in reaches untyped package method.
+literal(x) = x
+constant(x::Real) = literal(1)
+function partial_elements(x)
+    items = Real[x]
+    push!(items, 0.5)
+    return length(items)
+end
+reaches_partial_elements() = partial_elements(1.0)
 joined(x, s) = s
 mixed(x::Real, s::AbstractString) = joined(x, s)
 twice(x::Real) = abs(x) + abs(-x)
@@ -61,9 +68,12 @@ wide(a::Real, b::Real, c::Real, d::Real) = a + b + c + d
 first_value(values) = values[1]
 opening(values::AbstractVector) = first_value(values)
 viewing(values::AbstractMatrix) = first_value(view(values, :, 1))
-# `collect` of open stand-in gives `Vector` family without stand-in: call reaches no unit, guess still reads it.
+# `collect` of open stand-in gives `Vector` family without stand-in: call reaches `tallied` on family, guess still reads it.
 tallied(collected) = length(collected)
 collecting(values::AbstractVector) = tallied(collect(values))
+# Concrete call without stand-in reaches untyped default-argument stub, and stub reaches full method.
+advanced(x, state = nothing) = something(state, x)
+advancing(x::Real) = advanced(1.0)
 nest(x) = nest((x,))
 start(x::Real) = nest(x)
 function total(values::AbstractVector{<:Real})
@@ -128,6 +138,13 @@ dropped_unreached(x::Int) = (abs(x); if x isa String; abs(x); end; x)
 function dropped_qualified(x::Real)
     Base.abs(x)
     return x
+end
+# Inner constructor with keywords: Julia names its keyword body `_`.
+struct Bounded{T <: Real}
+    low::T
+    function Bounded(low::T; check::Bool = true) where {T <: Real}
+        return new{T}(low)
+    end
 end
 
 end

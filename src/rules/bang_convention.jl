@@ -8,9 +8,12 @@ Reports package method whose function name has no `!`, but whose code writes cal
 IO, RNG, synchronization and iteration writes need no `!`.
 Write to private global needs no `!`: binding is not public, no package method result holds its state, and code of
 global's own package writes it: method there, or call to methods there only whose names have no `!`. Result holds
-global's state when it holds global or const binding of same object. Result that holds non-const binding may hold
-any global's state. Write into object of non-const global may reach any held state: code can rebind global to it.
+global's state when it holds global or binding of same object. Result that holds non-const binding of same package
+may hold any global's state: package code can rebind it. Write into object of non-const global may reach any held
+state: code can rebind global to it.
 Write to non-const global of bits type (`global calls::Int += 1`) assigns binding and stays private.
+Write into array of scratch field (`w.buffer .= x`) needs no `!`: each package method that reads field array refills
+it first, and no method lets array escape, so caller sees no change.
 Method added to Base function may write its subject (first argument not declared callable) when callers trust name
 for it: IO function on `IO`, RNG function on `AbstractRNG`, `iterate` on stateful iterator, synchronization function.
 Other writes there need `!` as above: `close` on type that is not `IO` writes what callers cannot see.
@@ -38,7 +41,9 @@ Constructor and callable object pass: their name cannot take `!`. `__init__` pas
 Macro passes: it owns expression it rewrites. `iterate` may write its state: loop passes state back and sees nothing else.
 Write that only may happen (`possible`) gives no finding.
 Global whose object sits inside container that package result holds (`const C = (A,)`) counts as private.
+Global whose object package code hands to other module counts as private: rule does not follow object there.
 `spurious` needs compiler proof of no write for every unit. Method that always throws on stand-ins passes.
+Scratch proof treats array that caller hands to constructor as struct contents. Code outside package can read field.
 """
 module BangConvention
 
@@ -53,7 +58,7 @@ const STATE_KINDS = (EffectKind.memory, EffectKind.task_local)
 const HINTS = (:sizehint!,)
 
 """Function `method` adds to: singleton function instance, or `nothing` for constructor or callable object."""
-function method_function(method::Method)::Union{Nothing, Function}
+function method_function(method::Method)::Union{Nothing,Function}
     type = tuple_parameters(method.sig)[1]
     (type isa DataType && isdefined(type, :instance)) || return nothing
     callee = type.instance
@@ -61,36 +66,54 @@ function method_function(method::Method)::Union{Nothing, Function}
 end
 
 """Globals whose state package method result holds (`aliases`): caller gets reference to it."""
-returned_globals(effects::EffectsFacts)::Set{GlobalRef} = Set{GlobalRef}(ref for method in effects.methods for ref in map(root_global, method.aliases) if !isnothing(ref))
+returned_globals(effects::EffectsFacts)::Set{GlobalRef} = Set{GlobalRef}(
+    ref for method in effects.methods for
+    ref in map(root_global, method.aliases) if !isnothing(ref)
+)
 
 """Object that global `ref` holds now; `nothing` when unassigned."""
-held_object(ref::GlobalRef)::Union{Nothing, Some{Any}} = isdefinedglobal(ref.mod, ref.name) ? Some{Any}(getglobal(ref.mod, ref.name)) : nothing
+held_object(ref::GlobalRef)::Union{Nothing,Some{Any}} =
+    isdefinedglobal(ref.mod, ref.name) ? Some{Any}(getglobal(ref.mod, ref.name)) : nothing
 
 """
 Whether write to `place` of global `ref` assigns binding itself: place has no steps, and binding type is bits type, so
-no object sits there (`global calls::Int += 1`). Facts give `Ref` contents place of binding too (`COUNTER[] = 0`).
+no object sits there (`global calls::Int += 1`). Place without steps is also object that binding holds: `Ref`
+contents (`COUNTER[] = 0`) and container writes (`push!(LOG, x)`) share it.
 """
 function binding_write(ref::GlobalRef, place::Place.Type)::Bool
-    steps = place_steps(place)
-    return !isnothing(steps) && isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+    return @match place begin
+        Place.At(_, steps) =>
+            isempty(steps) && isbitstype(Core.get_binding_type(ref.mod, ref.name))
+        Place.Deep(_) => false
+    end
 end
 
 """
-Whether package method result can hold state that write to `place` of global `ref` changes: result holds `ref`, const
-binding of same object, or non-const binding, which may hold any object later. Code can rebind non-const `ref` to
-object that result holds, so write into its object may reach any held state. Bits binding assignment reaches none.
+Whether package method result can hold state that write to `place` of global `ref` changes: result holds `ref`, binding
+of same object, or non-const binding of package of `ref`, which its code may rebind to any object later. Code can rebind
+non-const `ref` to object that result holds, so write into its object may reach any held state. Bits binding
+assignment reaches none.
 """
 function exposed(ref::GlobalRef, place::Place.Type, returned::AbstractSet{GlobalRef})::Bool
     binding_write(ref, place) && return false
     ref in returned && return true
     !isempty(returned) && !isconst(ref.mod, ref.name) && return true
     held = held_object(ref)
-    same(other::GlobalRef)::Bool = (object = held_object(other); !isnothing(held) && !isnothing(object) && something(object) === something(held))
-    return any(other -> !isconst(other.mod, other.name) || same(other), returned)
+    same(other::GlobalRef)::Bool = (
+        object=held_object(other);
+        !isnothing(held) && !isnothing(object) && something(object) === something(held)
+    )
+    return any(
+        other ->
+            (!isconst(other.mod, other.name) && same_package(other.mod, ref)) ||
+            same(other),
+        returned,
+    )
 end
 
 """Whether module `owner` belongs to package of global `ref`: same root module."""
-same_package(owner::Module, ref::GlobalRef)::Bool = Base.moduleroot(owner) === Base.moduleroot(ref.mod)
+same_package(owner::Module, ref::GlobalRef)::Bool =
+    Base.moduleroot(owner) === Base.moduleroot(ref.mod)
 
 """
 Whether code of package of `ref` makes write `access` of `method`: method belongs there, or call at write reaches methods
@@ -99,11 +122,12 @@ Dependency `!` function promises visible write, so its caller needs `!` too.
 """
 function own_write(method::MethodEffects, access::Access, ref::GlobalRef)::Bool
     same_package(method.site.method.module, ref) && return true
-    hidden(callee::Method)::Bool = same_package(callee.module, ref) && !endswith(string(callee.name), '!')
+    hidden(callee::Method)::Bool =
+        same_package(callee.module, ref) && !endswith(string(callee.name), '!')
     function hidden_call(call::CallFact)::Bool
         call.span == access.cause || return false
-        callees = callee_methods(call.callee)
-        return !isnothing(callees) && !isempty(callees) && all(hidden, callees)
+        callees = known_methods(call.callee)
+        return !isempty(callees) && all(hidden, callees)
     end
     return any(hidden_call, method.calls)
 end
@@ -112,17 +136,63 @@ end
 Whether `access` of `method` writes private state: global of any module, not public, whose state no package result
 holds, that code of its package writes (`own_write`).
 """
-function private_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
+function private_write(
+    method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef}
+)::Bool
     ref = root_global(access.place)
     isnothing(ref) && return false
-    return !Base.ispublic(ref.mod, ref.name) && !exposed(ref, access.place, returned) && own_write(method, access, ref)
+    return !Base.ispublic(ref.mod, ref.name) &&
+           !exposed(ref, access.place, returned) &&
+           own_write(method, access, ref)
 end
 
-"""Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private state."""
-function state_write(method::MethodEffects, access::Access, returned::AbstractSet{GlobalRef})::Bool
+"""
+Whether `place` of `method` names array of scratch field (`lifecycle.md`, Field arrays): argument, then
+field steps through declared concrete field types. Write to array object writes its elements. Each package reader
+refills that array first.
+"""
+function scratch_write(
+    method::Method, place::Place.Type, scratch::AbstractSet{FieldKey}
+)::Bool
+    (; position, steps) = @match place begin
+        Place.At(Root.Parameter(position), steps) => (; position, steps)
+        _ => return false
+    end
+    (position > 1 && !isempty(steps)) || return false
+    type = argument_type(method, position - 1)
+    isnothing(type) && return false
+    key = nothing
+    for step in steps
+        # Parameter field (`inner::T` with `T <: Inner`) holds subtype of its bound.
+        while type isa TypeVar
+            type = type.ub
+        end
+        body = Base.unwrap_unionall(type)
+        body isa DataType || return false
+        isabstracttype(body) && return false
+        # Composed function: closure in function with `@match` would box `step`.
+        name = findfirst(isequal(step) ∘ Step.Field, fieldnames(body))
+        isnothing(name) && return false
+        field = fieldname(body, something(name))
+        key, type = FieldKey(type_key(body), field), fieldtype(body, field)
+    end
+    return something(key) in scratch
+end
+
+"""
+Whether `access` of `method` needs `!`: definite state write to argument, global or unnamed global state, not private
+state, not scratch field write.
+"""
+function state_write(
+    method::MethodEffects,
+    access::Access,
+    returned::AbstractSet{GlobalRef},
+    scratch::AbstractSet{FieldKey},
+)::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false
-    return !private_write(method, access, returned)
+    return !private_write(method, access, returned) &&
+           !scratch_write(method.site.method, access.place, scratch)
 end
 
 """Whether `access` of `iterate` method writes iteration state: loop that passes state back owns it."""
@@ -132,60 +202,96 @@ iteration_state(access::Access)::Bool = place_root(access.place) == Root.Paramet
 function trusted_write(method::MethodEffects, access::Access)::Bool
     method.name_writes || return false
     position = subject_position(method.site.method)
-    return !isnothing(position) && place_root(access.place) == Root.Parameter(something(position) + 1)
+    return !isnothing(position) &&
+           place_root(access.place) == Root.Parameter(something(position) + 1)
 end
 
 """Fix for method of `callee`: rename for package function, manual change of method for function of other module."""
-function rename_fix(callee::Function, modules::AbstractVector{Module}, own::String, other::String)::Fix
+function rename_fix(
+    callee::Function, modules::AbstractVector{Module}, own::String, other::String
+)::Fix
     return manual_fix(parentmodule(callee) in modules ? own : other)
 end
 
 """`missing` finding for `method` of `callee` with first definite state write `access`."""
-function missing_finding(method::MethodEffects, callee::Function, access::Access, modules::AbstractVector{Module})::Finding
-    name, text = string(nameof(callee)), place_text(method.site.method, access.place)
+function missing_finding(
+    method::MethodEffects, callee::Function, access::Access, modules::AbstractVector{Module}
+)::Finding
+    name, text = string(nameof(callee)::Symbol),
+    place_text(method.site.method, access.place)
     return Finding(
-        NAME, :missing, Confidence.definite, "method of `$name` writes `$text`, but name has no `!`", Label(name_span(method.site), "name has no `!`"),
-        [Label(access.cause, "writes `$text`")], "caller reads name without `!` as promise that call changes nothing it can see",
-        rename_fix(callee, modules, "rename `$name` to `$(name)!`, with call sites", "copy argument before write, or move write to `!` function"),
+        NAME,
+        :missing,
+        Confidence.definite,
+        "method of `$name` writes `$text`, but name has no `!`",
+        Label(name_span(method.site), "name has no `!`"),
+        [Label(access.cause, "writes `$text`")],
+        "caller reads name without `!` as promise that call changes nothing it can see",
+        rename_fix(
+            callee,
+            modules,
+            "rename `$name` to `$(name)!`, with call sites",
+            "copy argument before write, or move write to `!` function",
+        ),
     )
 end
 
 """`spurious` finding for `method` of `!` function `callee` that writes nothing and returns new value."""
-function spurious_finding(method::MethodEffects, callee::Function, modules::AbstractVector{Module})::Finding
-    name = string(nameof(callee))
+function spurious_finding(
+    method::MethodEffects, callee::Function, modules::AbstractVector{Module}
+)::Finding
+    name = string(nameof(callee)::Symbol)
     return Finding(
-        NAME, :spurious, Confidence.definite, "method of `$name` writes nothing, but name ends in `!`", Label(name_span(method.site), "`!` promises write"),
-        [Label(method.site.span, "compiler proves no write; result is new value")], "caller trusts `!` and drops result, which holds new state",
-        rename_fix(callee, modules, "rename `$name` to `$(chop(name))`, with call sites", "write argument that `$name` promises to change"),
+        NAME,
+        :spurious,
+        Confidence.definite,
+        "method of `$name` writes nothing, but name ends in `!`",
+        Label(name_span(method.site), "`!` promises write"),
+        [Label(method.site.span, "compiler proves no write; result is new value")],
+        "caller trusts `!` and drops result, which holds new state",
+        rename_fix(
+            callee,
+            modules,
+            "rename `$name` to `$(chop(name))`, with call sites",
+            "write argument that `$name` promises to change",
+        ),
     )
 end
 
 """Findings of package methods that break `!` convention, in method order."""
 function findings(facts::FactSet)::Vector{Finding}
-    effects, package = facts.effects, facts.package
-    (isnothing(effects) || isnothing(package)) && return Finding[]
-    modules, found = package.modules, Finding[]
+    effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
+    modules, found, scratch = package.modules, Finding[], Set{FieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)
         isnothing(callee) && continue
-        name = string(nameof(callee))
+        name = string(nameof(callee)::Symbol)
         (startswith(name, '#') || startswith(name, '@') || name == "__init__") && continue
         if method.name_writes && endswith(name, "!")
             (endswith(name, "!!") || nameof(callee) in HINTS) && continue
-            method.effect_free && isempty(method.writes) && method.new_result && push!(found, spurious_finding(method, callee, modules))
+            method.effect_free &&
+                isempty(method.writes) &&
+                method.new_result &&
+                push!(found, spurious_finding(method, callee, modules))
         else
             # Flag, not `callee`: closure over function value compiles once per function.
             iterating = callee === iterate
             # Base names higher-order functions without `!` (`map`, `foreach`): callable argument owns its writes.
-            kept = [access for access in method.writes if !access.callback && state_write(method, access, returned) && !trusted_write(method, access) && !(iterating && iteration_state(access))]
-            writes = sort(kept; by = access -> access.cause.first_byte)
-            isempty(writes) || push!(found, missing_finding(method, callee, first(writes), modules))
+            kept = [
+                access for access in method.writes if !access.callback &&
+                    state_write(method, access, returned, scratch) &&
+                    !trusted_write(method, access) &&
+                    !(iterating && iteration_state(access))
+            ]
+            writes = sort(kept; by=access -> access.cause.first_byte)
+            isempty(writes) ||
+                push!(found, missing_finding(method, callee, first(writes), modules))
         end
     end
     return found
 end
 
-const ENTRY = RuleEntry(NAME, Group.correctness, [53, 86], Stage.effects, findings)
+const ENTRY = RuleEntry(NAME, Group.correctness, [53, 86], Stage.lifecycle, findings)
 
 end

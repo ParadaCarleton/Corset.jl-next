@@ -47,8 +47,10 @@ using ...Facts
 const NAME = Symbol("unused-call")
 
 """Call statements of `files` whose value Julia drops (`discarded`), with their file, by path and byte range."""
-function statements(files::AbstractVector{SyntaxFile})::Dict{Tuple{String, Int, Int}, Tuple{SyntaxFile, SyntaxNode}}
-    found = Dict{Tuple{String, Int, Int}, Tuple{SyntaxFile, SyntaxNode}}()
+function statements(
+    files::AbstractVector{SyntaxFile}
+)::Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}
+    found = Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}()
     for file in files, kind in ("call", "juxtapose"), node in forms(file, kind)
         discarded(node) || continue
         bounds = span(file, node)
@@ -58,7 +60,8 @@ function statements(files::AbstractVector{SyntaxFile})::Dict{Tuple{String, Int, 
 end
 
 """Function name that call `node` of `file` spells, module prefix dropped; product `2x` calls `*`."""
-spelled_callee(file::SyntaxFile, node::SyntaxNode)::String = kind_name(node) == "juxtapose" ? "*" : last(split(source(file, callee_node(node)), '.'))
+spelled_callee(file::SyntaxFile, node::SyntaxNode)::String =
+    kind_name(node) == "juxtapose" ? "*" : last(split(source(file, callee_node(node)), '.'))
 
 """
 Findings for each call statement of package method that has no effect and whose value Julia drops. Call span must
@@ -66,21 +69,27 @@ be exact: only discarded call statement that spells IR callee reference gets one
 """
 function findings(facts::FactSet)::Vector{Finding}
     effects = facts.effects
-    isnothing(effects) && return Finding[]
     found, sources = Finding[], statements(facts.files)
     for method in effects.methods, call in method.calls
         no_effect(call) && call.span.precision == Precision.exact || continue
-        site = get(sources, (call.span.file, call.span.first_byte, call.span.last_byte), nothing)
+        site = get(
+            sources, (call.span.file, call.span.first_byte, call.span.last_byte), nothing
+        )
         isnothing(site) && continue
         name = spelled_callee(site...)
         sure = method.complete && !call.open_dispatch && !call.stand_in
         push!(
-            found, Finding(
-                NAME, :no_effect, sure ? Confidence.definite : Confidence.possible, "call to `$name` has no effect",
-                Label(call.span, "result dropped; call writes nothing and cannot throw"), Label[],
+            found,
+            Finding(
+                NAME,
+                :no_effect,
+                sure ? Confidence.definite : Confidence.possible,
+                "call to `$name` has no effect",
+                Label(call.span, "result dropped; call writes nothing and cannot throw"),
+                Label[],
                 "call does nothing but compute value, and code drops value; assignment is probably missing",
                 manual_fix("assign result, or delete call"),
-            )
+            ),
         )
     end
     return found

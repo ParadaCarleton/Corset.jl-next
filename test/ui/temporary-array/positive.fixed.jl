@@ -1,5 +1,5 @@
 # ==> src/TemporaryArrayPositive.jl
-# runic: off
+#! format: off
 """Fixture of `temporary-array`: arrays that method builds only for one reduction."""
 module TemporaryArrayPositive
 

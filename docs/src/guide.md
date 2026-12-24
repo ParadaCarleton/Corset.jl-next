@@ -64,9 +64,11 @@ reason = "name what the value holds"
 | `fix_tier` | `safe`, `likely`, `breaking` | from the kind |
 | `levels` | group or rule name to `allow`, `warn`, `deny` | from the kind |
 | `banned` | list of tables with `pattern` or `name`, and `reason` | no bans |
+| `effects` | `true`, `false` | `false` |
 
 A `[Corset]` table in `LocalPreferences.toml` overrides the same keys for one machine.
 `levels` merge name by name. A `banned` list replaces the full list.
+`effects = true` turns on the effects engine. Its rules (`effects` and `lifecycle` stages) report nothing while it is off.
 
 Each `banned` entry has exactly one of two keys:
 
@@ -116,6 +118,7 @@ New findings fail the run as usual.
 A baseline entry has no line number. It records the rule, the file, the enclosing definition and a hash of the code.
 Edits in other parts of the file keep the entry valid.
 An entry that matches no finding is stale and fails the run. Run `corset baseline` again to remove it.
+An entry of a rule that the run leaves at `allow` is not stale: the run did not check that rule.
 
 ## Fixes
 

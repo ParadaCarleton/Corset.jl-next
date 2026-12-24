@@ -11,7 +11,17 @@ module HardArrays
 
 using ..Facts: Exit, tuple_parameters
 using ..StandIns: Templated, array_stand_in
-using ..Widening: Swap, converted!, breaks, exit_statement, type_branch, statement_call, argument_type, statement_type, resolved, code_argextype
+using ..Widening:
+    Swap,
+    converted!,
+    breaks,
+    exit_statement,
+    type_branch,
+    statement_call,
+    argument_type,
+    statement_type,
+    resolved,
+    code_argextype
 
 const CC = Core.Compiler
 
@@ -55,14 +65,22 @@ function templates(instance::Core.MethodInstance)::Vector{Int}
 end
 
 """Whether `call` of typed `code` builds hard-coded `Array`: constructor in `FILLS`, `similar(Vector{T}, n)` or `Vector{T}(undef, n)`."""
-function constructs(code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState})::Bool
+function constructs(
+    code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState}
+)::Bool
     callee = code_argextype(call.args[1], code, parameters)
     callee isa Core.Const || return false
     callee.val in FILLS && return true
     length(call.args) >= 2 || return false
     first = code_argextype(call.args[2], code, parameters)
-    callee.val === similar && return first isa Core.Const && first.val isa Type && first.val !== Union{} && first.val <: Array
-    return callee.val isa Type && callee.val !== Union{} && callee.val <: Array && CC.widenconst(first) === UndefInitializer
+    callee.val === similar && return first isa Core.Const &&
+           first.val isa Type &&
+           first.val !== Union{} &&
+           first.val <: Array
+    return callee.val isa Type &&
+           callee.val !== Union{} &&
+           callee.val <: Array &&
+           CC.widenconst(first) === UndefInitializer
 end
 
 """
@@ -83,7 +101,11 @@ function template_of(code::Core.CodeInfo, call::Expr, slots::AbstractVector{<:In
 end
 
 """Hard-coded constructions of typed `code` with `slots` as templates."""
-function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}, slots::AbstractVector{<:Integer})::Vector{Construction}
+function constructions(
+    code::Core.CodeInfo,
+    parameters::AbstractVector{CC.VarState},
+    slots::AbstractVector{<:Integer},
+)::Vector{Construction}
     found = Construction[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
@@ -91,16 +113,32 @@ function constructions(code::Core.CodeInfo, parameters::AbstractVector{CC.VarSta
         constructs(code, call, parameters) || continue
         array = statement_type(code, index)
         (array !== Union{} && array <: Array) || continue
-        push!(found, Construction(index, (code_argextype(call.args[1], code, parameters)::Core.Const).val, template_of(code, call, slots), array))
+        push!(
+            found,
+            Construction(
+                index,
+                (code_argextype(call.args[1], code, parameters)::Core.Const).val,
+                template_of(code, call, slots),
+                array,
+            ),
+        )
     end
     return found
 end
 
 """Replacements that give `chosen` stand-in array type of their template in `instance`."""
-function swaps(instance::Core.MethodInstance, chosen::AbstractVector{Construction})::Vector{Swap}
+function swaps(
+    instance::Core.MethodInstance, chosen::AbstractVector{Construction}
+)::Vector{Swap}
     arguments = tuple_parameters(instance.specTypes)
     wrapper(slot::Integer)::UnionAll = Base.unwrap_unionall(arguments[slot]).name.wrapper
-    return Swap[(index = construction.index, position = 1, value = Templated{wrapper(construction.template)}(construction.callee)) for construction in chosen]
+    return Swap[
+        (
+            index=construction.index,
+            position=1,
+            value=Templated{wrapper(construction.template)}(construction.callee),
+        ) for construction in chosen
+    ]
 end
 
 """
@@ -108,15 +146,27 @@ First call of typed `left` that takes value whose type differs in `baseline` and
 `code`; `nothing` when none. One value can be both: tuple of construction and input. Builtins (`tuple`, `getfield`)
 only move values.
 """
-function meeting(left::Core.CodeInfo, baseline::Core.CodeInfo, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState})::Union{Nothing, Int}
+function meeting(
+    left::Core.CodeInfo,
+    baseline::Core.CodeInfo,
+    code::Core.CodeInfo,
+    parameters::AbstractVector{CC.VarState},
+)::Union{Nothing,Int}
     for (index, statement) in enumerate(left.code)
         call = statement_call(statement)
         isnothing(call) && continue
         callee = code_argextype(call.args[1], left, parameters)
         callee isa Core.Const && callee.val isa Core.Builtin && continue
         arguments = call.args[2:end]
-        any(argument -> argument_type(left, argument, parameters) != argument_type(baseline, argument, parameters), arguments) || continue
-        any(argument -> holds_array(argument_type(code, argument, parameters)), arguments) && return index
+        any(
+            argument ->
+                argument_type(left, argument, parameters) !=
+                argument_type(baseline, argument, parameters),
+            arguments,
+        ) || continue
+        any(
+            argument -> holds_array(argument_type(code, argument, parameters)), arguments
+        ) && return index
     end
     return nothing
 end
@@ -126,7 +176,9 @@ Changes typed `code` of `instance` makes by hard-coded constructions (`Change`),
 tests type (`Widening.type_branch`). Construction whose conversion makes statement throw is dropped: callee takes
 `Array` only there. Adds compiler edges of every inference scan runs to `edges`.
 """
-function changes!(edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo)::Tuple{Vector{Change}, Bool}
+function changes!(
+    edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo
+)::Tuple{Vector{Change},Bool}
     parameters, slots = CC.sptypes_from_meth_instance(instance), templates(instance)
     isempty(slots) && return Change[], false
     found = constructions(code, parameters, slots)
@@ -139,7 +191,8 @@ function changes!(edges::AbstractVector{Any}, instance::Core.MethodInstance, cod
             isnothing(alone) || breaks(alone, code) || push!(kept, construction)
         end
         found = kept
-        baseline = isempty(found) ? nothing : converted!(edges, instance, swaps(instance, found))
+        baseline =
+            isempty(found) ? nothing : converted!(edges, instance, swaps(instance, found))
         (isnothing(baseline) || breaks(baseline, code)) && return Change[], false
     end
     arguments, changed = Int(instance.def.nargs), Change[]
@@ -155,7 +208,7 @@ function changes!(edges::AbstractVector{Any}, instance::Core.MethodInstance, cod
         end
         push!(changed, Change(construction, last(exit), first(exit)))
     end
-    return changed, type_branch(code, parameters)
+    return changed, type_branch(code, instance)
 end
 
 end

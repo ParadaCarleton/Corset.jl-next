@@ -1,4 +1,4 @@
-# runic: off
+#! format: off
 struct Halfplane{T} <: ContinuousMultivariateDistribution
     x::Vector{T}
 end

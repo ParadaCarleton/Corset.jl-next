@@ -30,7 +30,8 @@ using ...Facts
 const NAME = :docstring
 
 """Whether `node` carries docstring: parent is `doc` node."""
-documented(node::SyntaxNode)::Bool = (parent = parent_of(node); !isnothing(parent) && kind_name(parent) == "doc")
+documented(node::SyntaxNode)::Bool =
+    (parent=parent_of(node); !isnothing(parent) && kind_name(parent) == "doc")
 
 """Whether line above byte `first`, where comment block starts, holds code; `false` at file start."""
 function code_above(text::String, first::Integer)::Bool
@@ -41,16 +42,24 @@ function code_above(text::String, first::Integer)::Bool
 end
 
 """Comment text `line` as string source with same value: backslash, dollar sign and quote that could close string get escaped."""
-escaped(line::AbstractString)::String = replace(line, '\\' => "\\\\", '$' => "\\\$", r"\"(?=\"|$)" => "\\\"")
+escaped(line::AbstractString)::String =
+    replace(line, '\\' => "\\\\", '$' => "\\\$", r"\"(?=\"|$)" => "\\\"")
 
 """Text of byte range `line` of `text`; range ends on last byte of character, which `thisind` turns into its index."""
-line_text(text::String, line::UnitRange{<:Integer})::String = text[first(line):thisind(text, last(line))]
+line_text(text::String, line::UnitRange{<:Integer})::String =
+    text[first(line):thisind(text, last(line))]
 
 """Docstring text built from comment lines `lines` of `text`, with indentation `indent`."""
-function as_docstring(text::String, lines::AbstractVector{<:UnitRange{<:Integer}}, indent::String)::String
-    body = [escaped(lstrip(chopprefix(lstrip(line_text(text, line)), "#"))) for line in lines]
+function as_docstring(
+    text::String, lines::AbstractVector{<:UnitRange{<:Integer}}, indent::String
+)::String
+    body = [
+        escaped(lstrip(chopprefix(lstrip(line_text(text, line)), "#"))) for line in lines
+    ]
     return length(body) == 1 ? "$indent\"\"\"$(only(body))\"\"\"" :
-        "$indent\"\"\"\n" * join((indent * line for line in body), "\n") * "\n$indent\"\"\""
+           "$indent\"\"\"\n" *
+           join((indent * line for line in body), "\n") *
+           "\n$indent\"\"\""
 end
 
 """Findings for definitions under comment block where docstring attaches, and modules without docstring."""
@@ -64,26 +73,44 @@ function findings(facts::FactSet)::Vector{Finding}
             indent = String(match(r"^[ \t]*", line_text(file.text, lines[1])).match)
             block = Span(file.path, first(lines[1]), last(lines[end]), Precision.exact)
             # String statement right above new docstring would document it; blank line keeps them apart.
-            docstring = (code_above(file.text, first(lines[1])) ? "\n" : "") * as_docstring(file.text, lines, indent)
+            docstring =
+                (code_above(file.text, first(lines[1])) ? "\n" : "") *
+                as_docstring(file.text, lines, indent)
             push!(
-                found, finding(
-                    NAME, file, definition; kind = :comment_above, confidence = Confidence.definite,
-                    message = "comment above definition is not docstring", label = "definition without docstring",
-                    why = "help mode, Documenter and language server show docstrings; comments stay invisible",
-                    fix = Fix("turn comment into docstring", [Edit(block, docstring)], Tier.safe),
-                    causes = [Label(block, "comment")],
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    definition;
+                    kind=:comment_above,
+                    confidence=Confidence.definite,
+                    message="comment above definition is not docstring",
+                    label="definition without docstring",
+                    why="help mode, Documenter and language server show docstrings; comments stay invisible",
+                    fix=Fix(
+                        "turn comment into docstring", [Edit(block, docstring)], Tier.safe
+                    ),
+                    causes=[Label(block, "comment")],
+                ),
             )
         end
         for definition in forms(file, "module")
             documented(definition) && continue
             push!(
-                found, finding(
-                    NAME, file, definition; kind = :module_without_docstring, confidence = Confidence.definite,
-                    message = "module `$(source(file, children_of(definition)[1]))` has no docstring",
-                    label = "undocumented module", why = "users reach package through module help first",
-                    fix = manual_fix("add docstring above `module`: what package does, main entry points"),
-                )
+                found,
+                finding(
+                    NAME,
+                    file,
+                    definition;
+                    kind=:module_without_docstring,
+                    confidence=Confidence.definite,
+                    message="module `$(source(file, children_of(definition)[1]))` has no docstring",
+                    label="undocumented module",
+                    why="users reach package through module help first",
+                    fix=manual_fix(
+                        "add docstring above `module`: what package does, main entry points"
+                    ),
+                ),
             )
         end
     end
