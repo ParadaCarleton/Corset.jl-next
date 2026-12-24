@@ -25,28 +25,41 @@ function spelled_constructions!(
     return true
 end
 
-"""Whether `node` of `file` spells `type` in `mod`: name, dotted name, or type application with parameters that spell its own."""
+"""Type of `node` when no local shadows its leftmost name."""
+function unshadowed_type(
+    mod::Module, file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{String}
+)::Union{Nothing,Type}
+    root = node
+    while kind_name(root) == "."
+        root = first(children_of(root))
+    end
+    identifier_name(root) in locals && return nothing
+    return resolve_type(mod, file, node)
+end
+
+"""Whether `node` spells `type` through a name, dotted name, or type application."""
 function spells_type(
-    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(type::Any)
+    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(type::Any),
+    locals::AbstractSet{String},
 )::Bool
     kind_name(node) in Facts.LITERAL_LEAVES && return node.val === type
     isnothing(type) && return false
-    kind_name(node) == "curly" || return resolve_type(mod, file, node) === type
+    kind_name(node) == "curly" || return unshadowed_type(mod, file, node, locals) === type
     name, parameters... = children_of(node)
-    head = resolve_type(mod, file, name)
+    head = unshadowed_type(mod, file, name, locals)
     isnothing(head) && return false
     if head === Union
         type isa Union || return false
         members = Base.uniontypes(type)
         return length(members) == length(parameters) && all(
-            member -> any(part -> spells_type(mod, file, part, member), parameters),
+            member -> any(part -> spells_type(mod, file, part, member, locals), parameters),
             members,
         )
     end
     type isa DataType && type <: head || return false
     if head === Tuple
         return length(type.parameters) == length(parameters) && all(
-            ((part, parameter),) -> spells_type(mod, file, part, parameter),
+            ((part, parameter),) -> spells_type(mod, file, part, parameter, locals),
             zip(parameters, type.parameters),
         )
     end
@@ -57,7 +70,7 @@ function spells_type(
         head isa UnionAll || return false
         position = findfirst(Base.Fix2(===, head.var), body.parameters)
         isnothing(position) && return false
-        spells_type(mod, file, part, type.parameters[position]) || return false
+        spells_type(mod, file, part, type.parameters[position], locals) || return false
         head = head.body
     end
     return !(head isa UnionAll)
@@ -65,12 +78,13 @@ end
 
 """Whether `node` spells construction of container type `declared` in `mod`."""
 function spells_construction(
-    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(declared::Type)
+    mod::Module, file::SyntaxFile, node::SyntaxNode, @nospecialize(declared::Type),
+    locals::AbstractSet{String},
 )::Bool
-    kind_name(node) == "call" && return spells_type(mod, file, callee_node(node), declared)
+    kind_name(node) == "call" && return spells_type(mod, file, callee_node(node), declared, locals)
     held = kind_name(node) == "ref" ? Vector : Array
     return declared isa DataType && declared <: held &&
-           spells_type(mod, file, children_of(node)[1], declared.parameters[1])
+           spells_type(mod, file, children_of(node)[1], declared.parameters[1], locals)
 end
 
 """
@@ -116,6 +130,14 @@ function construction_nodes(
     candidates = SyntaxNode[]
     spelled_constructions!(candidates, last(children_of(site.node))) || return found
     filter!(node -> !(Facts.span(file, node) in taken), candidates)
+    locals = Set{String}()
+    for binding in file.bindings
+        binding.kind == Facts.BindingKind.field && continue
+        site.span.first_byte <= Facts.span(file, binding.name).first_byte <= site.span.last_byte ||
+            continue
+        name = identifier_name(binding.name)
+        isnothing(name) || push!(locals, name)
+    end
     statement_of(node::SyntaxNode)::Int =
         searchsortedlast(statements, Facts.span(file, node).first_byte)
     for group in unique(
@@ -132,7 +154,7 @@ function construction_nodes(
         nodes = filter(
             node ->
                 get(statements, statement_of(node), 0) == start &&
-                spells_construction(mod, file, node, declared),
+                spells_construction(mod, file, node, declared, locals),
             candidates,
         )
         length(nodes) == length(same) || continue

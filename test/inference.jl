@@ -366,6 +366,7 @@ module PlacementCases
     abstract type Marker end
     Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
     const Flipped{Value,Key} = Dict{Key,Value}
+    const Different = Float64
     anchor(x) = x
 end
 
@@ -389,26 +390,39 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     @test isempty(placed_fixture(source, [empty_construction(1), empty_construction(2)], [2, 2]))
 end
 
+@testset "construction placement respects local type shadowing" begin
+    source = """
+    function anchor(x)
+        Real = Float64
+        Different = Base.Real
+        (Real[x], Different[x])
+    end
+    """
+    @test isempty(placed_fixture(source, [empty_construction(1)], [4]))
+end
+
 @testset "construction placement reads array type parameters" begin
     file = Corset.Syntax.parse_file("placement.jl", "Marker[]", Role.package)
     node = only(Corset.Facts.forms(file, "ref"))
-    @test Corset.Inference.spells_construction(PlacementCases, file, node, Vector{PlacementCases.Marker})
+    @test Corset.Inference.spells_construction(PlacementCases, file, node, Vector{PlacementCases.Marker}, Set{String}())
 end
 
 @testset "construction placement checks literal parameters" begin
     file = Corset.Syntax.parse_file("placement.jl", "Array{Real,1}(); Val{Unbound}()[]", Role.package)
     array, unknown = Corset.Facts.forms(file, "curly")
-    @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real})
-    @test !Corset.Inference.spells_type(PlacementCases, file, array, Matrix{Real})
-    @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing})
+    locals = Set{String}()
+    @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real}, locals)
+    @test !Corset.Inference.spells_type(PlacementCases, file, array, Matrix{Real}, locals)
+    @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing}, locals)
 end
 
 @testset "construction placement follows alias binder order" begin
     file = Corset.Syntax.parse_file("placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package)
     node, abstract_call = Corset.Facts.forms(file, "call")
-    @test Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Int,Real})
-    @test !Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Real,Int})
-    @test !Corset.Inference.spells_construction(PlacementCases, file, abstract_call, Vector{Real})
+    locals = Set{String}()
+    @test Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Int,Real}, locals)
+    @test !Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Real,Int}, locals)
+    @test !Corset.Inference.spells_construction(PlacementCases, file, abstract_call, Vector{Real}, locals)
 end
 
 @testset "inference stage" begin
