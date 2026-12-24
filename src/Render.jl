@@ -11,14 +11,16 @@ using ..Baseline: Baseline
 const HEADER = Dict(Level.deny => "error", Level.warn => "warning")
 
 """Line and code-point column of byte `byte` in source `file` of `report`; `byte` may sit one past end."""
-function line_column(report::Report, file::String, byte::Integer)::Tuple{Int,Int}
+function line_column(report::Report, file::AbstractString, byte::Integer)::Tuple{Int,Int}
     text, starts = report.sources[file], report.starts[file]
     line = searchsortedlast(starts, byte)
     return line, length(text, starts[line], prevind(text, byte)) + 1
 end
 
 """Text of line `line` without its newline."""
-function line_text(text::String, starts::AbstractVector{<:Integer}, line::Integer)::String
+function line_text(
+    text::AbstractString, starts::AbstractVector{<:Integer}, line::Integer
+)::String
     # Index into `starts` is line number.
     Base.require_one_based_indexing(starts)
     stop = line < lastindex(starts) ? starts[line + 1] - 2 : ncodeunits(text)
@@ -41,7 +43,7 @@ column(text::String, line_start::Integer, byte::Integer)::Int =
 
 """Line, column and underline width of `span`; multi-line span underlines to end of first line."""
 function placement(
-    text::String, starts::AbstractVector{<:Integer}, span::Span
+    text::AbstractString, starts::AbstractVector{<:Integer}, span::Span
 )::Tuple{Int,Int,Int}
     # Index into `starts` is line number.
     Base.require_one_based_indexing(starts)
@@ -91,7 +93,7 @@ end
 Path of `file` as text output prints it: relative to package `root` inside it, else absolute with home as `~`, so
 dependency file reads from any folder.
 """
-function shown_path(file::String, root::String)::String
+function shown_path(file::AbstractString, root::AbstractString)::String
     relative = relpath(file, root)
     return first(splitpath(relative)) == ".." ?
            Base.Filesystem.contractuser(abspath(file)) : relative
@@ -231,7 +233,7 @@ function render_coverage(io::IO, report::Report)::Nothing
 end
 
 """Write message for baseline entries no finding matches."""
-function render_stale(io::IO, stale::AbstractVector{Baseline.Key})::Nothing
+function render_stale(io::IO, stale::AbstractVector{<:Baseline.Key})::Nothing
     println(
         io,
         "error[baseline]: ",

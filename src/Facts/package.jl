@@ -1,23 +1,24 @@
 # Facts of `package` stage (`architecture.md`): sites of package methods and structs, and argument uses.
 
+using ConcreteStructs: @concrete
 """
 Method package code defines, in analyzed `file`. `node` is its definition node, when exactly one definition of that
 name starts on method line; `nothing` otherwise (`@eval` loops, macro output), and `span` then has line precision.
 """
-struct MethodSite
+@concrete struct MethodSite
     method::Method
-    file::SyntaxFile
-    node::Union{Nothing,SyntaxNode}
+    file <: SyntaxFile
+    node <: Union{Nothing,JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}
     span::Span
 end
 
 """
 Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`.
 """
-struct StructSite
+@concrete struct StructSite
     type::Type
-    file::SyntaxFile
-    node::SyntaxNode
+    file <: SyntaxFile
+    node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
 end
 
 """Problem with declared type of struct field: `Concrete` type, or `Vague` type (abstract or missing)."""
@@ -30,10 +31,10 @@ end
 Field of package struct whose declared type is not type parameter: `concrete-field` and `vague-field` read it.
 `parameter` names new type parameter for fix, free in struct and its module.
 """
-struct FieldIssue
-    site::StructSite
+@concrete struct FieldIssue
+    site <: StructSite
     field::Symbol
-    node::SyntaxNode
+    node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     # Declared type: `Type`, `TypeVar` or `Union`; `Any` written out, as rule allows.
     type::Any
     annotated::Bool
@@ -43,6 +44,9 @@ end
 
 """Field selector by name or position."""
 const FieldName = Union{Symbol,Int}
+
+"""Wide form of `FieldName` for argument annotations."""
+const AbstractFieldName = Union{Integer,Symbol}
 
 """
 Field writes after construction (`written_fields`). `selectors`: field names and positions of writes
@@ -57,11 +61,14 @@ Structs that struct fix gives new type parameters, and their field issues once i
 `written` holds field writes after construction (`written_fields`). `blocked` holds manual fix reasons for structs
 excluded by opt-outs or alias conflicts (`opted_out`, `alias_conflicts`).
 """
-const Growth = @NamedTuple{
-    grown::Base.IdSet{Core.TypeName},
-    issues::Vector{FieldIssue},
-    written::FieldWrites,
-    blocked::IdDict{Core.TypeName,String},
+const Growth = NamedTuple{
+    (:grown, :issues, :written, :blocked),
+    <:Tuple{
+        IdSet{Core.TypeName},
+        Vector{<:FieldIssue},
+        @NamedTuple{selectors::Set{Union{Int64,Symbol}},computed::Bool},
+        IdDict{Core.TypeName,String},
+    },
 }
 
 """
@@ -76,10 +83,10 @@ Closure field has type of value its capture site holds.
 Blind spot: open callee, splat, vararg and keyword value; element of argument; argument that value holds (tuple,
 named tuple, array, `Pair`, `Ref`); function argument that other call runs.
 """
-struct ArgumentUse
-    stored::Vector{Any}
-    properties::Vector{Symbol}
-    fields::Vector{FieldName}
+@concrete struct ArgumentUse
+    stored <: AbstractVector{Any}
+    properties <: AbstractVector{Symbol}
+    fields <: AbstractVector{<:Union{Integer,Symbol}}
     written::Bool
 end
 
@@ -134,18 +141,36 @@ method with keywords runs there; `methods` keeps wrapper that fills defaults.
 `world`: world age after package load. Rules look up dispatch and infer there (`matching_methods`, `invoked_method`,
 `trait_type`), so methods that later stages define stay out.
 """
-struct PackageFacts
-    world::UInt
-    modules::Vector{Module}
-    public::Base.IdSet{Any}
-    methods::Vector{MethodSite}
-    keyword_bodies::Vector{MethodSite}
-    overwrites::Vector{Tuple{MethodSite,MethodSite}}
-    structs::Vector{StructSite}
-    fields::Vector{FieldIssue}
-    growth::Growth
-    probed::Probes
-    uses::IdDict{Method,Dict{Int,ArgumentUse}}
+@concrete struct PackageFacts
+    world <: Integer
+    modules <: AbstractVector{Module}
+    public <: AbstractSet{Any}
+    methods <: AbstractVector{<:MethodSite}
+    keyword_bodies <: AbstractVector{<:MethodSite}
+    overwrites <: AbstractVector{<:Tuple{MethodSite,MethodSite}}
+    structs <: AbstractVector{<:StructSite}
+    fields <: AbstractVector{<:FieldIssue}
+    growth <: NamedTuple{
+        (:grown, :issues, :written, :blocked),
+        <:Tuple{
+            AbstractSet{Core.TypeName},
+            AbstractVector{<:FieldIssue},
+            NamedTuple{
+                (:selectors, :computed),<:Tuple{AbstractSet{<:Union{Integer,Symbol}},Bool}
+            },
+            AbstractDict{Core.TypeName,<:AbstractString},
+        },
+    }
+    probed <: NamedTuple{
+        (:values, :calls),
+        <:Tuple{
+            AbstractSet{Any},
+            AbstractVector{
+                <:NamedTuple{(:caller, :statement, :callee),<:Tuple{Method,Integer,Any}}
+            },
+        },
+    }
+    uses <: AbstractDict{Method,<:AbstractDict{<:Integer,<:ArgumentUse}}
 end
 
 """
@@ -179,7 +204,7 @@ function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{M
 end
 
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
-invoked_method(@nospecialize(signature::Type), world::UInt)::Method =
+invoked_method(@nospecialize(signature::Type), world::Integer)::Method =
     Base._which(signature; world).method
 
 """Property `name` of `object`, as `x.name` reads it: `property_kept` infers it with constant name."""
@@ -200,8 +225,8 @@ function property_kept(
     read::Union{typeof(property_read),typeof(field_read)},
     @nospecialize(declared::Type),
     @nospecialize(wide::Type),
-    name::FieldName,
-    world::UInt,
+    name::AbstractFieldName,
+    world::Integer,
 )::Bool
     interp = Interpreter(world)
     for member in Base.uniontypes(wide)

@@ -32,12 +32,14 @@ const GENERATED_ARRAY = "generated method allocates or loads array"
 Merge key of array over units: allocation span bytes, source statement, and loaded field. Mapping can give two
 allocations one span; units of abstract argument can load field of other struct at one statement.
 """
-@auto_hash_equals struct ArrayKey
-    file::String
-    first_byte::Int
-    last_byte::Int
-    statement::Int
-    field::Union{Nothing,FieldKey,OpenLoad}
+@auto_hash_equals struct ArrayKey{
+    F<:AbstractString,F2<:Integer,L<:Integer,S<:Integer,F3<:Union{Nothing,FieldKey,OpenLoad}
+}
+    file::F
+    first_byte::F2
+    last_byte::L
+    statement::S
+    field::F3
 end
 
 """Merge key of `array` (`ArrayKey`)."""
@@ -65,16 +67,18 @@ end
 Merge key of event over units: every field but path. Concrete struct, so hash table code compiles once for any mix of
 `nothing` fields; tuple key would compile once per mix.
 """
-@auto_hash_equals struct EventKey
+@auto_hash_equals struct EventKey{
+    I<:AbstractVector{<:Integer},P<:Union{Nothing,Integer},O<:Integer
+}
     span::Span
     kind::ArrayEventKind.T
     coverage::Coverage.T
-    indices::Vector{Int}
+    indices::I
     callee::Union{Nothing,Symbol}
-    position::Union{Nothing,Int}
+    position::P
     operator::Union{Nothing,Symbol}
     view::Bool
-    order::Int
+    order::O
 end
 
 """Merge key of `event` over units (`EventKey`)."""
@@ -91,7 +95,9 @@ event_key(event::ArrayEvent)::EventKey = EventKey(
 )
 
 """Rebind pair that every unit gives (`nothing` when one gives none); each condition holds only when it does in each."""
-function merged_rebind(pairs::AbstractVector{Union{Nothing,Rebind}})::Union{Nothing,Rebind}
+function merged_rebind(
+    pairs::AbstractVector{<:Union{Nothing,Rebind}}
+)::Union{Nothing,Rebind}
     any(isnothing, pairs) && return nothing
     earlier = unique(pair.earlier for pair in pairs)
     length(earlier) == 1 || return nothing
@@ -107,7 +113,7 @@ end
 One array from its facts in each unit of method: events of all units, each once with worst path; event that some unit
 lacks is `branch` at best, since that unit skips it. Dimensions and rebind pair only when units agree.
 """
-function merged_array(units::AbstractVector{ArrayLife})::ArrayLife
+function merged_array(units::AbstractVector{<:ArrayLife})::ArrayLife
     events, present = Dict{EventKey,ArrayEvent}(), Dict{EventKey,BitSet}()
     for (position, unit) in enumerate(units), event in unit.events
         key = event_key(event)
@@ -211,9 +217,9 @@ fails, as does field not declared `Array`: write that proof cannot see can chang
 read before refill sees it.
 """
 function scratch_fields(
-    methods::AbstractVector{MethodArrays},
-    unproven::AbstractVector{MethodSite},
-    structs::AbstractVector{StructSite},
+    methods::AbstractVector{<:MethodArrays},
+    unproven::AbstractVector{<:MethodSite},
+    structs::AbstractVector{<:StructSite},
 )::Vector{FieldKey}
     found = [
         (field=array.field, full=refilled(array)) for method in methods for
@@ -271,7 +277,8 @@ end
 as do generated methods and methods without units. Arrays of generated method give one blind spot.
 """
 function lifecycle_facts(
-    package::PackageFacts, records::AbstractVector{Pair{Method,Union{Nothing,UnitEffects}}}
+    package::PackageFacts,
+    records::AbstractVector{<:Pair{Method,<:Union{Nothing,UnitEffects}}},
 )::LifecycleFacts
     found, generated, unverified = IdDict{Method,Dict{ArrayKey,Vector{ArrayLife}}}(),
     Base.IdSet{Method}(),

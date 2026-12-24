@@ -1,5 +1,6 @@
 # Unit records and method facts of name tier (`effects.md`, Units and IR, Facts).
 
+using ConcreteStructs: @concrete
 using ..Timings: Sink, spawn, timed
 
 """Blind spot cause of unit that always throws on stand-ins: it shows no behavior of declared signature."""
@@ -15,7 +16,9 @@ const UNSPANNED_CALL = "call without effect lacks exact span"
 const DISPATCH_LIMIT = 3
 
 """Name tier record and offset edges of one unit."""
-const UnitEffectsResult = @NamedTuple{record::UnitEffects, edges::OffsetEdges.Type}
+const UnitEffectsResult = NamedTuple{
+    (:record, :edges),<:Tuple{UnitEffects,OffsetEdges.Type}
+}
 
 """
 Effects record of unit `typed` (`effects.md`, Units and IR): events of each IR statement, result aliases and call
@@ -27,7 +30,7 @@ spot. Own interpreter in `world`: units run on several tasks at once (`name_reco
 function unit_effects(
     typed::TypedCode,
     modules::AbstractSet{Module},
-    world::UInt,
+    world::Integer,
     journal::Union{Nothing,Inference.Journal},
     alone::Bool,
 )::UnitEffectsResult
@@ -159,7 +162,10 @@ Walk of unit `typed` before `walk_values!`, source line of each IR statement, us
 claims `:effect_free` (`frame_walk`).
 """
 unit_walk(
-    typed::TypedCode, modules::AbstractSet{Module}, interpreter::Interpreter, world::UInt
+    typed::TypedCode,
+    modules::AbstractSet{Module},
+    interpreter::CC.AbstractInterpreter,
+    world::UInt,
 )::Tuple{Walk,Vector{Int},Vector{Bool},Bool} =
     frame_walk(typed.frame, typed.site.method, modules, interpreter, world)
 
@@ -171,7 +177,7 @@ function frame_walk(
     frame::CC.InferenceState,
     method::Method,
     modules::AbstractSet{Module},
-    interpreter::Interpreter,
+    interpreter::CC.AbstractInterpreter,
     world::UInt,
 )::Tuple{Walk,Vector{Int},Vector{Bool},Bool}
     ir, lines, used = frame_ir(
@@ -205,7 +211,7 @@ function call_fact(
     walk::Walk,
     index::Integer,
     events::AbstractVector{Event},
-    writes::AbstractVector{ClosureWrite},
+    writes::AbstractVector{<:ClosureWrite},
     span::Span,
     used::Bool,
 )::CallFact
@@ -241,7 +247,7 @@ end
 
 """Kinds of closure `writes` at any certainty, and kinds of exact writes."""
 function closure_kinds(
-    writes::AbstractVector{ClosureWrite}
+    writes::AbstractVector{<:ClosureWrite}
 )::Tuple{Vector{EffectKind.T},Vector{EffectKind.T}}
     return sort!(unique!([write.kind for write in writes])),
     sort!(unique!([write.kind for write in writes if write.exact]))
@@ -357,7 +363,7 @@ hold_key(hold::UnguardedHold)::Tuple{String,Int,Int,Int,String} = (
 )
 
 """Index facts of method from facts of its units: surest unproven index per call, each contract and call once."""
-function merged_indices(units::AbstractVector{IndexFacts})::IndexFacts
+function merged_indices(units::AbstractVector{<:IndexFacts})::IndexFacts
     unproven, contracts, calls = UnprovenIndex[], IndexContract[], IndexCall[]
     for unit in units
         append!(unproven, unit.unproven)
@@ -373,7 +379,10 @@ index_key(unproven::UnprovenIndex)::Tuple{String,Int,Int,Int,String} =
     (unproven.site.file, unproven.site.first_byte, unproven.site.last_byte, 0, "")
 
 """Call facts of one method by source statement and span."""
-const Calls = Dict{Tuple{Int,Span},CallFact}
+const Calls = Dict{Tuple{Int64,Span},<:CallFact}
+
+(::Type{Calls})(arguments::Any...; keywords...)::Calls =
+    (Dict{Tuple{Int64,Span},CallFact})(arguments...; keywords...)
 
 """Fact of call statement over two units of method: unit that may throw, writes, uses result or lacks proof decides."""
 function merge_calls(first::CallFact, second::CallFact)::CallFact
@@ -400,7 +409,9 @@ function merge_calls(first::CallFact, second::CallFact)::CallFact
 end
 
 """Add call facts `found` of unit to `calls` of its method (`merge_calls`)."""
-function add_calls!(calls::Calls, found::UnitCalls)::Nothing
+function add_calls!(
+    calls::Calls, found::Vector{<:Pair{<:Tuple{Integer,Span},<:CallFact}}
+)::Nothing
     for (key, fact) in found
         calls[key] = haskey(calls, key) ? merge_calls(calls[key], fact) : fact
     end
@@ -408,7 +419,7 @@ function add_calls!(calls::Calls, found::UnitCalls)::Nothing
 end
 
 """Call facts of `calls` in source order."""
-call_order(calls::Calls)::Vector{CallFact} = [
+call_order(calls::Dict{<:Tuple{Integer,Span},<:CallFact})::Vector{CallFact} = [
     fact for (_, fact) in sort!(
         collect(calls);
         by=(((line, span), _),) -> (span.file, span.first_byte, span.last_byte, line),
@@ -426,11 +437,11 @@ claimed_effects(method::Method)::Vector{Symbol} = (
 """Facts of all units of one method: holds throws skip, call facts, loop writes, self aliases, stateful reuses, index facts."""
 const Collected = Tuple{
     Vector{UnguardedHold},
-    Calls,
-    Vector{LoopWrite},
-    Vector{SelfAlias},
-    Vector{StatefulReuse},
-    Vector{IndexFacts},
+    Dict{Tuple{Int64,Span},<:CallFact},
+    Vector{<:LoopWrite},
+    Vector{<:SelfAlias},
+    Vector{<:StatefulReuse},
+    Vector{<:IndexFacts},
 }
 
 """
@@ -442,8 +453,8 @@ effect-free when compiler proves every unit effect-free. Method with record but 
 function method_facts(
     package::PackageFacts,
     incomplete::AbstractSet{Method},
-    records::AbstractVector{Pair{Method,Union{Nothing,UnitEffects}}},
-    verdicts::AbstractVector{Summaries.MethodVerdict},
+    records::AbstractVector{<:Pair{Method,<:Union{Nothing,UnitEffects}}},
+    verdicts::AbstractVector{<:Summaries.MethodVerdict},
 )::Tuple{EffectsFacts,Vector{BlindSpot}}
     spots, verdict_of = BlindSpot[],
     IdDict{Method,Summaries.MethodVerdict}(
@@ -531,20 +542,21 @@ Duplicate instances have no new record. `edges` holds offset inference edges for
 `ordered` pairs name tier records of all units with their methods in inference order (`ordered_records`).
 `library` holds new library entries. `hits` holds keys of library entries that hit.
 """
-struct StageRun
-    facts::EffectsFacts
-    spots::Vector{BlindSpot}
-    fresh::Vector{Union{Nothing,UnitEffects}}
-    verdicts::Vector{Union{Nothing,Summaries.UnitVerdict}}
-    edges::Vector{OffsetEdges.Type}
-    ordered::Vector{Pair{Method,Union{Nothing,UnitEffects}}}
-    library::Summaries.Library
-    hits::Set{String}
+@concrete struct StageRun
+    facts <: EffectsFacts
+    spots <: AbstractVector{<:BlindSpot}
+    fresh <: AbstractVector{<:Union{Nothing,UnitEffects}}
+    verdicts <: AbstractVector{<:Union{Nothing,Summaries.UnitVerdict}}
+    edges <: AbstractVector{OffsetEdges.Type}
+    ordered <: AbstractVector{<:Pair{Method,<:Union{Nothing,UnitEffects}}}
+    library <: Summaries.Library
+    hits <: AbstractSet{<:AbstractString}
 end
 
 """Name tier records and offset edges in typed unit order."""
-const NameRecords = @NamedTuple{
-    fresh::Vector{Union{Nothing,UnitEffects}}, edges::Vector{OffsetEdges.Type}
+const NameRecords = NamedTuple{
+    (:fresh, :edges),
+    <:Tuple{Array{<:Union{Nothing,UnitEffects},1},Array{OffsetEdges.Type,1}},
 }
 
 """
@@ -553,7 +565,7 @@ Name records of `units` (`unit_effects`), each with compiler edges of its effect
 each unit of one-thread run. Others run on all threads at once, as `Inference.infer_wave!` runs inference.
 """
 function name_records(
-    units::AbstractVector{TypedCode},
+    units::AbstractVector{<:TypedCode},
     modules::AbstractSet{Module},
     world::UInt,
     journal::Union{Nothing,Inference.Journal},
@@ -606,7 +618,7 @@ function effects_facts(
         () -> stored_records(units.stored, world, Cache.package_roots(package.modules)),
         timings,
         "effects records",
-    )::Vector{KeptRecord}
+    )::Vector{<:KeptRecord}
     stored = Union{Nothing,UnitEffects}[
         isnothing(pair) ? nothing : first(pair) for pair in kept
     ]
@@ -625,7 +637,7 @@ function effects_facts(
         () -> method_facts(package, units.incomplete, ordered, verdicts),
         timings,
         "effects facts",
-    )::Tuple{EffectsFacts,Vector{BlindSpot}}
+    )::Tuple{EffectsFacts,Vector{<:BlindSpot}}
     return StageRun(
         facts,
         unique!([spots; engine_spots]),

@@ -43,10 +43,10 @@ using SHA: sha256
 using TOML: TOML
 
 """Finding with level from settings. `source` says where level was set."""
-struct Diagnostic
-    finding::Finding
+@concrete struct Diagnostic
+    finding <: Finding
     level::Level.T
-    source::String
+    source <: AbstractString
 end
 
 """
@@ -110,7 +110,7 @@ end
 
 """Diagnostics for `findings` under `settings`: drops `allow` findings and findings below confidence setting."""
 function diagnostics(
-    findings::AbstractVector{Finding}, settings::Settings
+    findings::AbstractVector{<:Finding}, settings::Settings
 )::Vector{Diagnostic}
     reported = Diagnostic[]
     for finding in findings
@@ -124,7 +124,7 @@ function diagnostics(
 end
 
 """`leveled` with repairs of each fix joined to its edits (`Fixes.repaired`), as fix run at tier of `settings` applies them."""
-function repaired(leveled::Vector{Diagnostic}, settings::Settings)::Vector{Diagnostic}
+function repaired(leveled::Vector{<:Diagnostic}, settings::Settings)::Vector{Diagnostic}
     findings = Fixes.repaired(
         Finding[diagnostic.finding for diagnostic in leveled], settings.tier
     )
@@ -148,10 +148,15 @@ function drops_use(edit::Edit, name::Symbol, use::Span)::Bool
 end
 
 """Applicable edits in module of import (`scoped`), and edits Corset cannot place in any module (`uncertain`)."""
-const ImportEdits = @NamedTuple{scoped::Vector{Edit}, uncertain::Vector{Edit}}
+const ImportEdits = NamedTuple{(:scoped, :uncertain),<:Tuple{Vector{<:Edit},Vector{<:Edit}}}
 
 """Whether replacement of edit in `edits` names `name` bare."""
-names_bare(edits::ImportEdits, name::Symbol)::Bool =
+names_bare(
+    edits::NamedTuple{
+        (:scoped, :uncertain),<:Tuple{AbstractVector{<:Edit},AbstractVector{<:Edit}}
+    },
+    name::Symbol,
+)::Bool =
     any(edit -> names_bare(edit, name), edits.scoped) ||
     any(edit -> names_bare(edit, name), edits.uncertain)
 
@@ -192,7 +197,7 @@ function revived(
     imported::ExplicitImport,
     file::SyntaxFile,
     others::ImportEdits,
-    sole::AbstractSet{UnusedImport.PackageLoad},
+    sole::AbstractSet{<:NamedTuple{(:role, :package),<:Tuple{Facts.Role.T,AbstractString}}},
 )::Diagnostic
     statement = UnusedImport.statement_node(file, imported)
     unused = UnusedImport.unused_paths(file, statement, imported)
@@ -209,13 +214,31 @@ Import fix that fixes of diagnostics at `contributors` need: they drop uses of n
 gives `fix`: `unused-import` removal, or `misplaced-import` move; `reason` names what fixes leave. `deleted` lists
 packages whose loader `fix` deletes (`UnusedImport.deleted_loads`).
 """
-const FollowUp = @NamedTuple{
-    contributors::Vector{Int},
-    statement::Span,
-    rule::Symbol,
-    fix::Fix,
-    reason::String,
-    deleted::Vector{UnusedImport.PackageLoad},
+const FollowUp = NamedTuple{
+    (:contributors, :statement, :rule, :fix, :reason, :deleted),
+    <:Tuple{
+        Vector{Int64},
+        Span,
+        Symbol,
+        Fix,
+        String,
+        Vector{@NamedTuple{role::Facts.Role.T,package::String}},
+    },
+}
+
+"""Wide form of `FollowUp` for argument annotations."""
+const AbstractFollowUp = NamedTuple{
+    (:contributors, :statement, :rule, :fix, :reason, :deleted),
+    <:Tuple{
+        AbstractVector{<:Integer},
+        Span,
+        Symbol,
+        Fix,
+        AbstractString,
+        AbstractVector{
+            <:NamedTuple{(:role, :package),<:Tuple{Facts.Role.T,AbstractString}}
+        },
+    },
 }
 
 """
@@ -227,14 +250,16 @@ that edit in `others` (`revived`) names bare stays: fixed code uses it.
 function import_follow_up(
     imported::ExplicitImport,
     file::SyntaxFile,
-    files::AbstractDict{String,SyntaxFile},
-    leveled::AbstractVector{Diagnostic},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
+    leveled::AbstractVector{<:Diagnostic},
     applicable::AbstractVector{Int},
-    others::ImportEdits,
-    sole::AbstractSet{UnusedImport.PackageLoad},
+    others::NamedTuple{
+        (:scoped, :uncertain),<:Tuple{AbstractVector{<:Edit},AbstractVector{<:Edit}}
+    },
+    sole::AbstractSet{<:NamedTuple{(:role, :package),<:Tuple{Facts.Role.T,AbstractString}}},
     settings::Settings,
 )::Union{Nothing,FollowUp}
-    edits(index::Int)::Vector{Edit} = something(leveled[index].finding.fix).edits
+    edits(index::Integer)::Vector{Edit} = something(leveled[index].finding.fix).edits
     dropped = Dict{Symbol,Vector{Int}}()
     kept = @NamedTuple{name::Symbol, span::Span}[]
     for (name, use) in imported.uses
@@ -305,8 +330,8 @@ end
 """Attach import fixes in `follows` and their contributors. Keep the original diagnostic if the combined edits conflict."""
 function followed(
     diagnostic::Diagnostic,
-    follows::AbstractVector{FollowUp},
-    leveled::AbstractVector{Diagnostic},
+    follows::AbstractVector{<:AbstractFollowUp},
+    leveled::AbstractVector{<:Diagnostic},
 )::Diagnostic
     own = something(diagnostic.finding.fix)
     fixes = Fix[
@@ -335,7 +360,7 @@ use carries edits of every other: import changes only when all apply. Opt-out of
 First, `unused-import` fixes keep names other fixes start to use (`revived`), and `misplaced-import` fixes wait (`held`).
 """
 function import_follow_ups(
-    facts::FactSet, leveled::Vector{Diagnostic}, settings::Settings
+    facts::FactSet, leveled::Vector{<:Diagnostic}, settings::Settings
 )::Vector{Diagnostic}
     external = facts.external
     applies(diagnostic::Diagnostic)::Bool =
@@ -550,7 +575,7 @@ end
 function store_key(
     path::String,
     package::PackageFacts,
-    files::AbstractVector{Facts.SyntaxFile},
+    files::AbstractVector{<:Facts.SyntaxFile},
     cache::String,
 )::String
     root = realpath(something(project_root(path)))
@@ -574,7 +599,7 @@ Key of method store of checked `path` with `package` and analyzed `files` in cac
 function read_store(
     path::String,
     package::PackageFacts,
-    files::AbstractVector{Facts.SyntaxFile},
+    files::AbstractVector{<:Facts.SyntaxFile},
     cache::String,
 )::StoreRead
     key = store_key(path, package, files, cache)
@@ -597,13 +622,13 @@ Stage times go to `timings` unless `nothing`.
 function stage_facts(
     path::String,
     package::Union{Nothing,PackageFacts},
-    files::AbstractVector{Facts.SyntaxFile},
+    files::AbstractVector{<:Facts.SyntaxFile},
     inference::Bool,
     effects::Bool,
     lifecycle::Bool,
     cache::Union{Nothing,String},
     shipped::Union{Nothing,Function},
-    directory::Union{Nothing,String},
+    directory::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{
     Union{Nothing,InferenceFacts},
@@ -641,7 +666,7 @@ function stage_facts(
         merge(
             timed(
                 something(shipped), timings, "shipped library read"
-            )::Dict{String,Cache.Stamped},
+            )::Dict{String,<:Cache.Stamped},
             cached_library,
         ) : cached_library,
     )
@@ -697,7 +722,7 @@ library instances, and records run generators. Stage times go to `timings` unles
 """
 function run_stages(
     package::PackageFacts,
-    files::AbstractVector{Facts.SyntaxFile},
+    files::AbstractVector{<:Facts.SyntaxFile},
     store::Union{Nothing,Inference.StoreRequest},
     keep::Bool,
     effects::Bool,
@@ -754,7 +779,9 @@ Facts that `stages(journal, sink)` gives with journal of crash journal `director
 so Julia abort report of crash stays there; return or Julia exception copies log text of this run to stderr. Stage
 lines of `timings` on stderr go to copy of stderr from before redirect, so caller sees them while stage runs.
 """
-function journaled(stages::Function, directory::String, timings::Union{Nothing,Sink})::Tuple
+function journaled(
+    stages::Function, directory::AbstractString, timings::Union{Nothing,Sink}
+)::Tuple
     log = Inference.log_file(directory)
     start = isfile(log) ? filesize(log) : 0
     journal = Inference.open_journal(directory)
@@ -784,7 +811,7 @@ External facts of `package` that `project` loads, with analyzed `files`, when `s
 function external_facts(
     project::Union{Nothing,ProjectFacts},
     package::Union{Nothing,PackageFacts},
-    files::AbstractVector{Facts.SyntaxFile},
+    files::AbstractVector{<:Facts.SyntaxFile},
     settings::Settings,
 )::Union{Nothing,ExternalFacts}
     return isnothing(package) || !wants(settings, Stage.external) ? nothing :
@@ -792,7 +819,7 @@ function external_facts(
 end
 
 """Project facts of package run on `path` with `flags` loads; `nothing` when run loads no package."""
-function load_target(path::String, flags::Flags)::Union{Nothing,ProjectFacts}
+function load_target(path::AbstractString, flags::Flags)::Union{Nothing,ProjectFacts}
     root = project_root(path)
     project = isnothing(root) ? nothing : Discovery.project_facts(root; environment=nothing)
     return loads(project, Config.settings(root, flags, REGISTRY)) ? project : nothing
@@ -802,13 +829,13 @@ end
 Analysis of checked path that disk cache stores: baseline root, analyzed files, leveled diagnostics with their baseline
 keys, always-on check problems and blind spots.
 """
-struct Analysis
-    root::String
-    files::Vector{String}
-    leveled::Vector{Diagnostic}
-    keys::Vector{Baseline.Key}
-    problems::Vector{Diagnostic}
-    blind_spots::Vector{BlindSpot}
+@concrete struct Analysis
+    root <: AbstractString
+    files <: AbstractVector{<:AbstractString}
+    leveled <: AbstractVector{<:Diagnostic}
+    keys <: AbstractVector{<:Baseline.Key}
+    problems <: AbstractVector{<:Diagnostic}
+    blind_spots <: AbstractVector{<:BlindSpot}
 end
 
 """
@@ -817,11 +844,11 @@ directory `cache` keeps method store and library summaries unless `nothing`; cra
 Stage times go to `timings` unless `nothing`. Methods of package copies go after rules run (`Package.retire!`).
 """
 function analyze(
-    path::String,
+    path::AbstractString,
     settings::Settings,
     sources::Discovery.Sources,
-    cache::Union{Nothing,String},
-    journal::Union{Nothing,String},
+    cache::Union{Nothing,AbstractString},
+    journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{FactSet,Analysis}
     loaded = stage(() -> load_package(sources, settings), timings, "package load")
@@ -841,7 +868,7 @@ function analyze_loaded(
     path::String,
     settings::Settings,
     cache::Union{Nothing,String},
-    journal::Union{Nothing,String},
+    journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
     loaded::Package.Loaded,
 )::Tuple{FactSet,Analysis}
@@ -929,8 +956,8 @@ function cache_key(
     path::String,
     flags::Flags,
     sources::Discovery.Sources,
-    load_path::AbstractVector{String},
-    cache::String,
+    load_path::AbstractVector{<:AbstractString},
+    cache::AbstractString,
 )::Tuple{String,Union{Nothing,String}}
     flags_hash = bytes2hex(sha256(Cache.serialized(flags)))
     return Cache.key(
@@ -947,7 +974,9 @@ end
 Real `path`, settings from config of enclosing project and command-line `flags`, and sources `Discovery.discover` picks.
 Project facts come from active environment, which package stage loads package from.
 """
-function inputs(path::String, flags::Flags)::Tuple{String,Settings,Discovery.Sources}
+function inputs(
+    path::AbstractString, flags::Flags
+)::Tuple{String,Settings,Discovery.Sources}
     # Relaunch develops package at real path, so Julia records method files there; analyzed files must match.
     path = realpath(path)
     return path,
@@ -963,10 +992,10 @@ Crash `journal` directory of relaunched process records inferences (`stage_facts
 Stage times go to `timings` unless `nothing`.
 """
 analysis(
-    path::String,
+    path::AbstractString,
     flags::Flags,
     cache::Union{Nothing,String},
-    journal::Union{Nothing,String},
+    journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{Settings,Analysis} = analysis(
     timed(() -> inputs(path, flags), timings, "discovery"),
@@ -981,7 +1010,7 @@ function analysis(
     found::Tuple{String,Settings,Discovery.Sources},
     flags::Flags,
     cache::Union{Nothing,String},
-    journal::Union{Nothing,String},
+    journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{Settings,Analysis}
     real, settings, sources = found
@@ -1005,7 +1034,10 @@ Settings and analysis that cache directory `cache` holds for run on `path` with 
 `nothing` when cache misses. Relaunching process asks before it relaunches: hit loads no package.
 """
 function cached(
-    path::String, flags::Flags, cache::String, load_path::AbstractVector{String}
+    path::String,
+    flags::Flags,
+    cache::AbstractString,
+    load_path::AbstractVector{<:AbstractString},
 )::Union{Nothing,Tuple{Settings,Analysis}}
     path = realpath(path)
     sources = Discovery.discover(path; environment=nothing)
@@ -1063,7 +1095,7 @@ check(
     path::String;
     flags::Flags=Flags(),
     cache::Union{Nothing,String}=nothing,
-    journal::Union{Nothing,String}=nothing,
+    journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
 )::Report = report(analysis(path, flags, cache, journal, timings)...)
 
@@ -1094,7 +1126,7 @@ function fix!(
     path::String;
     flags::Flags=Flags(),
     cache::Union{Nothing,String}=nothing,
-    journal::Union{Nothing,String}=nothing,
+    journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
 )::@NamedTuple{count::Int, stale::Bool, settings::Settings, analyzed::Analysis}
     found = timed(() -> inputs(path, flags), timings, "discovery")

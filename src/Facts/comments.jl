@@ -29,7 +29,7 @@ function next_code(file::SyntaxFile, index::Integer, stop::Integer)::Int
 end
 
 """Whether no code comes before `comment` of `file` on its line."""
-function own_line(file::SyntaxFile, comment::UnitRange{<:Integer})::Bool
+function own_line(file::SyntaxFile, comment::AbstractVector{<:Integer})::Bool
     line =
         something(findprev(==(UInt8('\n')), codeunits(file.text), first(comment) - 1), 0) +
         1

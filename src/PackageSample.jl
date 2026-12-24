@@ -4,6 +4,7 @@ reductions, broadcasting, matrices, structs, iterator and array interfaces, and 
 """
 module PackageSample
 
+using ConcreteStructs: @concrete
 """Disk with radius of any real type."""
 struct Disk{T<:Real}
     radius::T
@@ -80,19 +81,19 @@ function matrices(grid::AbstractMatrix{<:Real})::Real
 end
 
 """Countdown from `start` to one."""
-struct Countdown
-    start::Int
+@concrete struct Countdown
+    start <: Integer
 end
 
 Base.iterate(
     countdown::Countdown, state::Int=countdown.start
 )::Union{Nothing,Tuple{Int,Int}} = state <= 0 ? nothing : (state, state - 1)
 Base.length(countdown::Countdown)::Int = countdown.start
-Base.eltype(::Type{Countdown})::Type{Int} = Int
+Base.eltype(::Type{<:Countdown})::Type{Int} = Int
 
 """Vector of `length` ones."""
-struct Ones <: AbstractVector{Float64}
-    length::Int
+@concrete struct Ones <: AbstractVector{Float64}
+    length <: Integer
 end
 
 Base.size(ones::Ones)::Tuple{Int} = (ones.length,)

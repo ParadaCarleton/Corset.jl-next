@@ -49,7 +49,7 @@ end
 Whether method of `trait` in `world` other than Base defaults covers every value `x` of `type`, as `trait(typeof(x))` or
 `trait(x)`.
 """
-function own_method(trait::Union{Function,Type}, type::Type, world::UInt)::Bool
+function own_method(trait::Union{Function,Type}, type::Type, world::Integer)::Bool
     head = Core.Typeof(trait)
     defaults = (
         invoked_method(Tuple{head,Type}, world), invoked_method(Tuple{head,Any}, world)

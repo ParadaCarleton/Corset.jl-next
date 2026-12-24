@@ -43,7 +43,7 @@ const PATTERN = IndexedPattern(
 const TEST_MACROS = ("@test", "@test_broken", "@test_skip")
 
 """Whether `node` is expression of test macro call that passes `atol`, as in `@test x ≈ 0 atol = 1e-8`."""
-function test_atol(node::SyntaxNode)::Bool
+function test_atol(node::JS.AbstractSyntaxNode)::Bool
     call = parent_of(node)
     (isnothing(call) || base_macro(call) ∉ TEST_MACROS || children_of(call)[2] !== node) &&
         return false

@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using AutoHashEquals: @auto_hash_equals
 using Moshi.Derive: @derive
 
@@ -45,6 +46,9 @@ limit: blind spot only).
 """Sources of `code` doubt as bits, and bits of `Doubt`."""
 const Sources = UInt32
 
+"""Wide form of `Sources` for argument annotations."""
+const AbstractSources = Integer
+
 """Bit of `Doubt` for `blind` level; sources use bits below it."""
 const BLIND = Sources(1) << (8 * sizeof(Sources) - 1)
 
@@ -56,7 +60,7 @@ of parameter `p`; caller decides. Packed in 4 bytes, since targets and effects c
 """
 struct Doubt
     bits::Sources
-    function Doubt(level::Level.T, sources::Sources)::Doubt
+    function Doubt(level::Level.T, sources::AbstractSources)::Doubt
         (level == Level.code) == (sources != 0) || throw(
             ArgumentError("doubt has sources exactly at `code` level: $level, $sources")
         )
@@ -130,14 +134,17 @@ through collapsed path or merged call result. Two chains to one origin keep less
 """
 const Targets = Dict{Origin.Type,Doubt}
 
+"""Wide form of `Targets` for argument annotations."""
+const AbstractTargets = AbstractDict{Origin.Type,Doubt}
+
 """
 Effect on one place: doubt, IR statement where it starts in instance that summary describes, and blind spot cause when
 doubt is `blind` (empty otherwise).
 """
-struct Effect
+@concrete struct Effect
     doubt::Doubt
-    cause::Int
-    reason::String
+    cause <: Integer
+    reason <: AbstractString
 end
 
 """
@@ -187,8 +194,14 @@ end
 """Nodes value may point to, each with doubt as in `Targets`."""
 const Nodes = Dict{Node.Type,Doubt}
 
+"""Wide form of `Nodes` for argument annotations."""
+const AbstractNodes = AbstractDict{Node.Type,Doubt}
+
 """Effects by place, whether they cover places below, and kind."""
-const Accesses = Dict{Tuple{Place.Type,Bool,EffectKind.T},Effect}
+const Accesses = Dict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
+
+(::Type{Accesses})(arguments::Any...; keywords...)::Accesses =
+    (Dict{Tuple{Place.Type,Bool,EffectKind.T},Effect})(arguments...; keywords...)
 
 """Stores of exported graph by holder node and slot."""
 const Edges = Dict{Tuple{Node.Type,Step.Type},Nodes}
@@ -237,6 +250,9 @@ loses field.
 """
 const Variant = Tuple{Core.MethodInstance,Vector{Pair{Int,Any}}}
 
+"""Wide form of `Variant` for argument annotations."""
+const AbstractVariant = Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}
+
 """Constant that makes variant: slot name (`Symbol`, `Int`, `Module`) or branch condition (`Bool`)."""
 const VariantConstant = Union{Symbol,Int,Module,Bool}
 
@@ -252,22 +268,29 @@ read can come before reseed; `site`: library line that draws (`engine.md`, Effec
 `through`: nearest package methods outside closures that draws go through (`draw_paths!`); `direct`: statement of
 first draw that goes through none of them, 0 when none. Caller reads only whether it is 0.
 """
-@auto_hash_equals struct DefaultRng
+@auto_hash_equals struct DefaultRng{T<:AbstractVector{Method},D<:Integer}
     seeds::Bool
     draws::Bool
     site::Union{Nothing,LineNumberNode}
-    through::Vector{Method}
-    direct::Int
+    through::T
+    direct::D
 end
 
 """
 Release balance of instance: hold counts at normal exit (`held`) and throw exit (`thrown`), and holds own throws skip
 (`unguarded`, local resources too).
 """
-@auto_hash_equals struct Balance
-    held::HoldCounts
-    thrown::HoldCounts
-    unguarded::Dict{Tuple{Node.Type,Resource.T},Unguarded}
+@auto_hash_equals struct Balance{
+    H<:AbstractDict{Tuple{Node.Type,Resource.T},HoldCount},
+    T<:AbstractDict{Tuple{Node.Type,Resource.T},HoldCount},
+    U<:AbstractDict{
+        Tuple{Node.Type,Resource.T},
+        <:NamedTuple{(:hold, :throws),<:Tuple{HoldCount,Integer}},
+    },
+}
+    held::H
+    thrown::T
+    unguarded::U
 end
 
 """Release balance of instance that holds nothing."""
@@ -282,21 +305,29 @@ for global binding); callback records whose accesses caller applies; result node
 stand-ins cut reaches it, so its "writes nothing" holds for stand-ins only; `returns`: instance can return normally.
 Places need parameters and globals only. `balance`: release balance; `rng`: default RNG facts.
 """
-struct Summary
-    writes::Accesses
-    reads::Accesses
-    edges::Edges
-    backing::Holds
-    spread::Holds
-    bound::Dict{GlobalRef,Nodes}
-    callbacks::Set{Callback}
-    result::Nodes
-    fresh::Int
+@concrete struct Summary
+    writes <: AbstractDict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
+    reads <: AbstractDict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
+    edges <: AbstractDict{Tuple{Node.Type,Step.Type},<:AbstractDict{Node.Type,Doubt}}
+    backing <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,Doubt}}
+    spread <: AbstractDict{Node.Type,<:AbstractDict{Node.Type,Doubt}}
+    bound <: AbstractDict{GlobalRef,<:AbstractDict{Node.Type,Doubt}}
+    callbacks <: AbstractSet{
+        <:NamedTuple{
+            (:variant, :parameters),
+            <:Tuple{
+                Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},
+                AbstractVector{<:AbstractDict{Node.Type,Doubt}},
+            },
+        },
+    }
+    result <: AbstractDict{Node.Type,Doubt}
+    fresh <: Integer
     closed_world::Bool
     cut::Bool
     returns::Bool
-    balance::Balance
-    rng::DefaultRng
+    balance <: Balance
+    rng <: DefaultRng
 end
 
 """
@@ -323,6 +354,11 @@ empty_summary(seeds::Bool, returns::Bool)::Summary = Summary(
 """Package methods draws of instance go through, and statement of first draw that goes through none (`DefaultRng`)."""
 const DrawPaths = @NamedTuple{through::Vector{Method}, direct::Int}
 
+"""Wide form of `DrawPaths` for argument annotations."""
+const AbstractDrawPaths = NamedTuple{
+    (:through, :direct),<:Tuple{AbstractVector{Method},Integer}
+}
+
 """Earlier of statements `first` and `second`; 0 stands for none."""
 first_statement(first::Integer, second::Integer)::Int =
     if iszero(first)
@@ -344,17 +380,21 @@ const UNSETTLED = "unsettled call cycle"
 const ALIAS = "alias"
 
 """Union of `old` and `new` nodes; less doubt wins (`least`)."""
-union_nodes(old::Nodes, new::Nodes)::Nodes = mergewith(least, old, new)
+union_nodes(old::Nodes, new::AbstractNodes)::Nodes = mergewith(least, old, new)
 
 """Union of `old` and `new` stores by holder."""
 function (
-    union_stores(old::AbstractDict{K,Nodes}, new::AbstractDict{K,Nodes})::Dict{K,Nodes}
+    union_stores(
+        old::AbstractDict{K,<:AbstractNodes}, new::AbstractDict{K,<:AbstractNodes}
+    )::Dict{K,Nodes}
 ) where {K}
     mergewith(union_nodes, old, new)
 end
 
 """Union of `old` and `new` accesses: access that differs between them becomes blind (`UNSETTLED`)."""
-widen_accesses(old::Accesses, new::Accesses)::Accesses = mergewith(
+widen_accesses(
+    old::Accesses, new::AbstractDict{Tuple{Place.Type,Bool,EffectKind.T},<:Effect}
+)::Accesses = mergewith(
     (first, second) ->
         first == second ? first : Effect(BLIND_DOUBT, first.cause, UNSETTLED),
     old,
@@ -430,13 +470,13 @@ Library summary cache (`engine.md`, Solve and cache): serialized `LibraryEntry` 
 `instance_entry_key!`), and instance keys of entries (`instance_key!`). Entry deserializes on hit only, since it can
 name modules that other environments lack.
 """
-struct Library
-    entries::Dict{String,Cache.Stamped}
-    instances::Set{String}
+@concrete struct Library
+    entries <: AbstractDict{<:AbstractString,<:Cache.Stamped}
+    instances <: AbstractSet{<:AbstractString}
 end
 
 """Library cache of `entries`."""
-Library(entries::AbstractDict{String,Cache.Stamped})::Library =
+Library(entries::AbstractDict{String,<:Cache.Stamped})::Library =
     Library(entries, Set{String}(stamped.instance for stamped in values(entries)))
 
 """Library cache without entries."""
@@ -449,9 +489,9 @@ Base.isempty(library::Library)::Bool = isempty(library.entries)
 Library cache entry: summary of variant (no callback record), variant parameters of instance, or whether
 stand-ins cut its code; and throw helper verdict of each callee whose verdict solve read (`helper!`).
 """
-struct LibraryEntry
-    value::Union{Summary,Set{Int},Bool}
-    helpers::Vector{Pair{Any,Bool}}
+@concrete struct LibraryEntry
+    value <: Union{Bool,Summary,AbstractSet{<:Integer}}
+    helpers <: AbstractVector{Pair{Any,Bool}}
 end
 
 """

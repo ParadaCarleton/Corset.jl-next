@@ -1,13 +1,14 @@
 # Opt-out comments as syntax stage reads them; `OptOuts` checks rule names and applies them to findings.
 
+using ConcreteStructs: @concrete
 """
 Parsed opt-out directive (`opt_out_reads`). Store rule names, comment bytes and scope bytes.
 Opt-out check (`OptOuts.apply`) validates rule names.
 """
-struct OptOut
-    rules::Vector{Symbol}
-    comment::UnitRange{Int}
-    scope::UnitRange{Int}
+@concrete struct OptOut
+    rules <: AbstractVector{Symbol}
+    comment <: AbstractVector{<:Integer}
+    scope <: AbstractVector{<:Integer}
 end
 
 """Problem with Corset comment. `rules` holds names from misplaced directive."""

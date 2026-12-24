@@ -18,7 +18,9 @@ using ..CLI: CLI
 Whether Julia options change optimized code of files under `root`: coverage mode `coverage` or allocation mode `malloc`
 (0 off, 1 user code, 2 all code, 3 code under `tracked` path). Path test is prefix test, as Julia's.
 """
-tracking(coverage::Integer, malloc::Integer, tracked::String, root::String)::Bool = any(
+tracking(
+    coverage::Integer, malloc::Integer, tracked::AbstractString, root::AbstractString
+)::Bool = any(
     mode ->
         mode in (1, 2) ||
         (mode == 3 && (startswith(root, tracked) || startswith(tracked, root))),
@@ -43,16 +45,16 @@ session_cache()::String = get_scratch!(Base.moduleroot(@__MODULE__), "session-an
 Name prefix of crash journal directories of in-process runs on real `path`; source revision (`revision`) ends name.
 Journal outlives session, so run after Julia abort skips crash; edit makes new revision, which infers again.
 """
-journal_prefix(path::String)::String = "session-$(path_key(path))-"
+journal_prefix(path::AbstractString)::String = "session-$(path_key(path))-"
 
 """Key of real `path` in names of its crash journals and their lock."""
-path_key(path::String)::String = bytes2hex(sha256(path))[1:16]
+path_key(path::AbstractString)::String = bytes2hex(sha256(path))[1:16]
 
 """
 File that session locks (`file_locked`) while it reads and writes crash journals of real `path`. Other session waits:
 start record of inference in flight reads as crash.
 """
-journal_lock(path::String)::String = joinpath(
+journal_lock(path::AbstractString)::String = joinpath(
     get_scratch!(Base.moduleroot(@__MODULE__), "session-locks"),
     "$(path_key(path)).lock",
 )
@@ -86,7 +88,7 @@ journal_lock(path::String)::String = joinpath(
     # COV_EXCL_STOP
 else
     """Whether this process now holds exclusive lock on file of `io`; false when other open file holds it (`flock`)."""
-    function try_lock(io::IOStream)::Bool
+    function try_lock(io::IO)::Bool
         # LOCK_EX | LOCK_NB: same values on Linux and macOS.
         @ccall(flock(fd(io)::RawFD, 6::Cint)::Cint) == 0 && return true
         Libc.errno() == Libc.EAGAIN || throw(SystemError("flock"))
@@ -98,7 +100,9 @@ end
 Value of `body`, run while this process holds exclusive lock on file `path`, as Cargo locks build directory. Kernel frees
 lock when holder process ends, abort too, so lock never goes stale. Lock of other holder: `note` to `err`, then wait.
 """
-function file_locked(body::Function, path::String, note::String, err::IO)::Any
+function file_locked(
+    body::Function, path::AbstractString, note::AbstractString, err::IO
+)::Any
     return open(path; write=true, create=true, truncate=false) do io
         if !try_lock(io)
             println(err, note)
@@ -117,7 +121,7 @@ end
 Note on crash of earlier session that unfinished `crash` records of journal `directory` show, as `Launch.supervise`
 prints: crash of lone inference skips it; crash beside other inferences runs each alone.
 """
-function crash_note(crash::AbstractVector{Record}, directory::String)::String
+function crash_note(crash::AbstractVector{<:Record}, directory::AbstractString)::String
     what =
         last(crash).alone ?
         "crashed inferring $(last(crash).label); check skips it (blind spot)" :
@@ -138,7 +142,7 @@ file. Checks of one path in several sessions take turns (`journal_lock`). Check 
 function check(
     path::AbstractString;
     flags::Flags=Flags(),
-    cache::Union{Nothing,String}=session_cache(),
+    cache::Union{Nothing,AbstractString}=session_cache(),
     timings::Bool=false,
 )::Report
     real = realpath(path)

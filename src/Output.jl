@@ -165,7 +165,7 @@ stale_result(key::Baseline.Key)::Dict{String,Any} = record(
 )
 
 """SARIF 2.1.0 log of `report`, produced by Corset `version`."""
-function sarif_report(report::Report, version::String)::Dict{String,Any}
+function sarif_report(report::Report, version::AbstractString)::Dict{String,Any}
     groups = Dict(string(entry.name) => string(entry.group) for entry in REGISTRY)
     names = sort!(
         unique(

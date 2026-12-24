@@ -1,9 +1,10 @@
 # Package closures a call can invoke, and writes of their bodies (`effects.md`, Writes, source 5).
 
+using ConcreteStructs: @concrete
 """Package closure that IR operand holds: its type, and operands its `new` statement captures, by field position."""
-struct HeldClosure
-    type::DataType
-    captures::Vector{Any}
+@concrete struct HeldClosure
+    type <: Type
+    captures <: AbstractVector{Any}
 end
 
 """
@@ -147,7 +148,7 @@ end
 Captured fields of closure `type` that its methods in `world` write, by field position: `!` call or builtin store on
 captured field or below it, in lowered code. Lowered code has no types: callable skip reads constant callees.
 """
-function closure_writes(type::DataType, world::UInt)::Vector{ClosureWrite}
+function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
     found = ClosureWrite[]
     # `methods(type)` lists constructors; call methods match call signature of closure instance.
     matches = Base._methods_by_ftype(Tuple{type,Vararg{Any}}, -1, world)
@@ -198,7 +199,7 @@ binding written operand names to `globals`.
 """
 function closure_scan!(
     code::Core.CodeInfo,
-    type::DataType,
+    type::Type,
     captured::AbstractDict{<:Integer,<:AbstractSet{<:Integer}},
     slots::AbstractDict{<:Integer,<:AbstractSet{<:Integer}},
     assignments::AbstractDict{<:Integer,<:Integer},
@@ -248,7 +249,7 @@ field, statement in `captured`, or local in `slots`.
 """
 function held_fields(
     code::Core.CodeInfo,
-    type::DataType,
+    type::Type,
     captured::AbstractDict{<:Integer,<:AbstractSet{<:Integer}},
     slots::AbstractDict{<:Integer,<:AbstractSet{<:Integer}},
     @nospecialize(expression::Any),
@@ -321,7 +322,7 @@ function lowered_constant(code::Core.CodeInfo, @nospecialize(operand::Any))::Any
 end
 
 """Position of field of closure `type` that lowered field operand `name` names; `nothing` for other operand."""
-function captured_field(type::DataType, @nospecialize(name::Any))::Union{Nothing,Int}
+function captured_field(type::Type, @nospecialize(name::Any))::Union{Nothing,Int}
     name isa QuoteNode && (name = name.value)
     name isa Symbol || return nothing
     position = findfirst(==(name), fieldnames(type))

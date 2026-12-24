@@ -6,7 +6,7 @@ atomic_field(statement::SyntaxNode)::Bool =
     leaf_value(children_of(statement)[1]) == "@atomic"
 
 """Whether macro wrappers of `definition` include `@concrete`, as written."""
-function concrete_field_syntax(definition::SyntaxNode)::Bool
+function concrete_field_syntax(definition::JuliaSyntax.AbstractSyntaxNode)::Bool
     wrapper = parent_of(definition)
     while !isnothing(wrapper) && kind_name(wrapper) == "macrocall"
         final_name(first(children_of(wrapper))) === Symbol("@concrete") && return true
@@ -501,7 +501,7 @@ Fields of package `structs` whose declared type is not type parameter, in struct
 structs (`struct_growth`), field that names one gets issue too (`grown_problem`): fix of grown struct makes it abstract.
 """
 function field_issues(
-    structs::AbstractVector{StructSite}, grown::Base.IdSet{Core.TypeName}
+    structs::AbstractVector{<:StructSite}, grown::AbstractSet{Core.TypeName}
 )::Vector{FieldIssue}
     found = FieldIssue[]
     for site in structs
@@ -563,7 +563,7 @@ written_type(issue::FieldIssue)::String = source(issue.site.file, annotation(iss
 Bound of new parameter for `issue`: widened declared type, with parameters that name `grown` structs open
 (`opened_grown`); `nothing` when field has no type.
 """
-function bound_type(issue::FieldIssue, grown::Base.IdSet{Core.TypeName})::Any
+function bound_type(issue::FieldIssue, grown::AbstractSet{Core.TypeName})::Any
     issue.annotated || return nothing
     return opened_grown(widened_type(issue.type), grown)
 end
@@ -609,9 +609,9 @@ Import macro above module code when needed. Return no edit for wrapped structs, 
 `@concrete` bindings.
 """
 function concrete_edits(
-    chosen::AbstractVector{FieldIssue},
+    chosen::AbstractVector{<:FieldIssue},
     site::StructSite,
-    bounds::AbstractVector{<:Union{Nothing,String}},
+    bounds::AbstractVector{<:Union{Nothing,AbstractString}},
 )::Vector{Edit}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit[]
@@ -682,7 +682,7 @@ Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor 
 Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
 function struct_fix(
-    chosen::AbstractVector{FieldIssue},
+    chosen::AbstractVector{<:FieldIssue},
     site::StructSite,
     concrete::Bool,
     grown::Base.IdSet{Core.TypeName},
@@ -756,7 +756,7 @@ Inner constructor `new` calls need parameters. Opened bounds need names in their
 Mutable field parameters take their type from first value. Later writes of other types can then fail.
 """
 function manual_reason(
-    issues::AbstractVector{FieldIssue},
+    issues::AbstractVector{<:FieldIssue},
     site::StructSite,
     grown::Base.IdSet{Core.TypeName},
     written::FieldWrites,
@@ -802,7 +802,7 @@ end
 
 """Field `issues` by struct node, in field order."""
 function issue_groups(
-    issues::AbstractVector{FieldIssue}
+    issues::AbstractVector{<:FieldIssue}
 )::IdDict{SyntaxNode,Vector{FieldIssue}}
     groups = IdDict{SyntaxNode,Vector{FieldIssue}}()
     for issue in issues
@@ -816,14 +816,21 @@ Wide alias `wider` for the widened `type` of package alias `name`.
 `expression` represents the widened type before the definition loads. `edits` define the alias and its dependencies.
 `loaded` is load key of alias definition (`load_key`): code with greater key loads after wide alias.
 """
-const WideAlias = @NamedTuple{
+const WideAlias = NamedTuple{
+    (:name, :wider, :type, :expression, :edits, :loaded),
+    <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
+}
+
+(::Type{WideAlias})(arguments::Any...; keywords...)::WideAlias = (@NamedTuple{
     name::Symbol,
     wider::Symbol,
-    type::Any,
-    expression::Any,
+    type,
+    expression,
     edits::Vector{Edit},
-    loaded::Vector{Int},
-}
+    loaded::Vector{Int64},
+})(
+    arguments...; keywords...
+)
 
 """
 Place of code in package load order: path of file that no plain include loads (`root`), then start byte of each
@@ -841,15 +848,45 @@ const AliasKey = @NamedTuple{owner::Module, name::Symbol}
 Memo of `wide_alias!` over package `files`: answer by module and alias name (`found`; `nothing`: no wide alias).
 `includes` lists include sites of each file path. `siblings` memoizes `sibling_aliases` of aliases of other modules.
 """
-const WideAliases = @NamedTuple{
-    files::Vector{SyntaxFile},
-    found::Dict{AliasKey,Union{Nothing,WideAlias}},
-    includes::Dict{String,Vector{IncludeSite}},
-    siblings::Dict{AliasKey,Vector{Sibling}},
+const WideAliases = NamedTuple{
+    (:files, :found, :includes, :siblings),
+    <:Tuple{
+        Array{<:SyntaxFile,1},
+        Dict{
+            @NamedTuple{owner::Module,name::Symbol},
+            <:Union{
+                Nothing,
+                NamedTuple{
+                    (:name, :wider, :type, :expression, :edits, :loaded),
+                    <:Tuple{Symbol,Symbol,Any,Any,Array{<:Edit,1},Array{Int64,1}},
+                },
+            },
+        },
+        Dict{
+            String,
+            <:Array{
+                <:NamedTuple{
+                    (:file, :call),
+                    <:Tuple{SyntaxFile,JuliaSyntax.TreeNode{JuliaSyntax.SyntaxData}},
+                },
+                1,
+            },
+        },
+        Dict{
+            @NamedTuple{owner::Module,name::Symbol},
+            Array{
+                @NamedTuple{
+                    name::Symbol,
+                    loaded::Union{Nothing,@NamedTuple{root::String,key::Array{Int64,1}}},
+                },
+                1,
+            },
+        },
+    },
 }
 
 """Empty `WideAliases` of `files`, with their include index (`include_sites`)."""
-function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
+function wide_aliases(files::AbstractVector{<:SyntaxFile})::WideAliases
     return (
         files=collect(files),
         found=Dict{AliasKey,Union{Nothing,WideAlias}}(),
@@ -859,7 +896,20 @@ function wide_aliases(files::AbstractVector{SyntaxFile})::WideAliases
 end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
-const AliasName = @NamedTuple{text::String, type::Any, wide::Union{Nothing,WideAlias}}
+const AliasName = NamedTuple{
+    (:text, :type, :wide),
+    <:Tuple{
+        String,
+        Any,
+        Union{
+            Nothing,
+            NamedTuple{
+                (:name, :wider, :type, :expression, :edits, :loaded),
+                <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
+            },
+        },
+    },
+}
 
 """Whether constant binding `name` of `mod` holds type under other name: alias (`const Counts = Dict{Symbol, Int}`)."""
 function type_alias(mod::Module, name::Symbol)::Bool
@@ -883,7 +933,7 @@ function bare_names(node::JS.TreeNode{<:JS.AbstractSyntaxData})::Vector{SyntaxNo
 end
 
 """`expression` with name of each of `aliases` replaced by its `expression`: text holds before fix defines them."""
-function inlined_aliases(expression::Any, aliases::AbstractVector{WideAlias})::Any
+function inlined_aliases(expression::Any, aliases::AbstractVector{<:WideAlias})::Any
     if expression isa Symbol
         index = findfirst(alias -> alias.wider === expression, aliases)
         return isnothing(index) ? expression : aliases[index].expression
@@ -900,7 +950,7 @@ function names_type(
     mod::Module,
     text::AbstractString,
     type::Any,
-    aliases::AbstractVector{WideAlias},
+    aliases::AbstractVector{<:WideAlias},
     roots::AbstractVector{Module},
     variables::AbstractDict{Symbol,TypeVar},
 )::Bool
@@ -1112,7 +1162,29 @@ function aliased_naming(
     naming::Naming,
     type::Any,
     mod::Module,
-    names::AbstractVector{AliasName},
+    names::AbstractVector{
+        <:NamedTuple{
+            (:text, :type, :wide),
+            <:Tuple{
+                AbstractString,
+                Any,
+                Union{
+                    Nothing,
+                    NamedTuple{
+                        (:name, :wider, :type, :expression, :edits, :loaded),
+                        <:Tuple{
+                            Symbol,
+                            Symbol,
+                            Any,
+                            Any,
+                            AbstractVector{<:Edit},
+                            AbstractVector{<:Integer},
+                        },
+                    },
+                },
+            },
+        },
+    },
     variables::AbstractDict{Symbol,TypeVar},
 )::@NamedTuple{text::String, imports::Vector{Module}, aliases::Vector{WideAlias}}
     # Declared type keeps `replace` result `String`: inference gives up on it, and conversion of `Any` invalidates.
@@ -1168,7 +1240,7 @@ follows when code follows. `nothing` when other code or a trailing block comment
 function insertion_after(
     file::SyntaxFile,
     node::JS.TreeNode{<:JS.AbstractSyntaxData},
-    lines::AbstractVector{String},
+    lines::AbstractVector{<:AbstractString},
 )::Union{Nothing,Edit}
     whole, bytes = span(file, node), codeunits(file.text)
     owned = owned_lines(file, whole)

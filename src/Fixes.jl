@@ -18,7 +18,7 @@ Main edits of `findings` in every file whose fix tier is at most `tier`; `manual
 Fix whose edits overlap other edit chosen earlier, in any file, is skipped whole; next fix run applies it.
 Equal edits apply once: two fixes, or one, can add same import, or carry same edit of other finding.
 """
-function chosen_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit}
+function chosen_edits(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Edit}
     chosen = Edit[]
     for finding in findings
         applies(finding.fix, tier) || continue
@@ -36,7 +36,7 @@ end
 Join repairs to edits of each finding. Select main edits first with `chosen_edits`. Check repairs in finding order.
 Skip a whole repair when it overlaps another chosen edit. Fixes outside chosen edits lose their repairs.
 """
-function repaired(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Finding}
+function repaired(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Finding}
     any(finding -> !isnothing(finding.fix) && !isempty(finding.fix.repairs), findings) ||
         return findings
     chosen = chosen_edits(findings, tier)
@@ -70,11 +70,11 @@ function repaired(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Findi
 end
 
 """Edits of `findings` that fix run applies at `tier`: `chosen_edits` of findings with their repairs joined (`repaired`)."""
-applicable_edits(findings::AbstractVector{Finding}, tier::Tier.T)::Vector{Edit} =
+applicable_edits(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Edit} =
     chosen_edits(repaired(findings, tier), tier)
 
 """`text` of one file with its `edits` applied. Overlapping edits throw: two fixes would fight over same bytes."""
-function apply_edits(text::String, edits::AbstractVector{Edit})::String
+function apply_edits(text::String, edits::AbstractVector{<:Edit})::String
     allequal(edit.span.file for edit in edits) ||
         throw(ArgumentError("edits of several files"))
     # Insertion (empty span) before edit at same byte goes first.

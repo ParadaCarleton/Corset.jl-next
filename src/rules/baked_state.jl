@@ -110,7 +110,7 @@ top_level(node::SyntaxNode, global_assignment::Bool)::Bool =
     (kind_name(node) == "macrocall" && !opaque_macro(node))
 
 """Target of outermost assignment whose value `read` computes, when it sets global at module top level; else `nothing`."""
-function baked_target(read::SyntaxNode)::Union{Nothing,SyntaxNode}
+function baked_target(read::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode}
     assignment, child = nothing, read
     for ancestor in ancestors(read)
         (kind_name(ancestor) in DEFERRED || opaque_macro(ancestor)) && return nothing

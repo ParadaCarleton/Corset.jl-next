@@ -10,6 +10,7 @@ unconverted alone: changed type of returned or stored value is escape; changed n
 """
 module Widening
 
+using ConcreteStructs: @concrete
 using ..Facts: Weak, Exit, tuple_parameters
 using ..StandIns: StandIns, FloatStandIn
 using ..Signatures: TUPLE_LENGTH, chosen_length, counts_length!
@@ -31,34 +32,37 @@ Weak value at statement `index`: call argument `position` (1 is callee), or 0 fo
 `value` is number, or number type for name. `replacement` takes its place: `value` converted to float stand-in, or
 float stand-in itself for name. `site` is first statement where weak value meets input.
 """
-struct Origin
-    index::Int
-    position::Int
+@concrete struct Origin
+    index <: Integer
+    position <: Integer
     kind::Weak.T
     value::Any
     replacement::Any
-    site::Int
+    site <: Integer
 end
 
 """Replacement in lowered code: `value` takes argument `position` of statement `index`; 0 is right side of assignment."""
 const Swap = @NamedTuple{index::Int, position::Int, value::Any}
+
+"""Wide form of `Swap` for argument annotations."""
+const AbstractSwap = NamedTuple{(:index, :position, :value),<:Tuple{Integer,Integer,Any}}
 
 """Replacement of `origin`: its converted value at its position."""
 swap(origin::Origin)::Swap =
     (index=origin.index, position=origin.position, value=origin.replacement)
 
 """Replacements of `origins`."""
-swaps(origins::AbstractVector{Origin})::Vector{Swap} =
+swaps(origins::AbstractVector{<:Origin})::Vector{Swap} =
     Swap[swap(origin) for origin in origins]
 
 """
 Effect of leaving `origin` unconverted while other weak values convert: type changes at statement `at`, as `exit` says.
 `found` is type there with `origin` unconverted; `expected` is type with every weak value converted.
 """
-struct Change
-    origin::Origin
+@concrete struct Change
+    origin <: Origin
     exit::Exit.T
-    at::Int
+    at <: Integer
     found::Type
     expected::Type
 end
@@ -79,7 +83,7 @@ end
 swapped(@nospecialize(type::Any))::Any = swapped!(IdDict{TypeVar,TypeVar}(), type)
 
 """`swapped` of `type`; `variables` maps each type variable to one with swapped bounds."""
-function swapped!(variables::IdDict{TypeVar,TypeVar}, @nospecialize(type::Any))::Any
+function swapped!(variables::AbstractDict{TypeVar,TypeVar}, @nospecialize(type::Any))::Any
     type === FloatStandIn && return Float64
     type isa TypeVar && return get(variables, type, type)
     if type isa Union
@@ -204,6 +208,11 @@ temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool =
 """Weak value assigned to variable at `statement` (`variable_origins`), with its kind."""
 const AssignmentOrigin = @NamedTuple{statement::Int, value::Any, kind::Weak.T}
 
+"""Wide form of `AssignmentOrigin` for argument annotations."""
+const AbstractAssignmentOrigin = NamedTuple{
+    (:statement, :value, :kind),<:Tuple{Integer,Any,Weak.T}
+}
+
 """
 Weak values each variable of `code` takes from assignment (`AssignmentOrigin`): `s = 0` makes `s` weak. Kind is
 `Weak.variable`; lowering temporary has no source name, so it keeps kind of its value. Variable without weak assignment
@@ -234,7 +243,7 @@ without weak assignment. Caller reads result only: it may be list of `variables`
 """
 function held_origins(
     code::Core.CodeInfo,
-    variables::AbstractDict{<:Integer,<:AbstractVector{AssignmentOrigin}},
+    variables::AbstractDict{<:Integer,<:AbstractVector{<:AbstractAssignmentOrigin}},
     @nospecialize(argument::Any),
     empty_origins::AbstractVector{AssignmentOrigin},
 )::AbstractVector{AssignmentOrigin}
@@ -338,7 +347,7 @@ Input must also absorb them: with input swapped to `Float64`, conversion changes
 skips them. Adds instances meeting test infers to compiler `edges`.
 """
 function meetings!(
-    found::AbstractDict{<:Tuple{Integer,Integer},Origin},
+    found::AbstractDict{<:Tuple{Integer,Integer},<:Origin},
     dropped::AbstractSet{<:Tuple{Integer,Integer}},
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
@@ -456,7 +465,9 @@ Typed code of `instance` with each of `swaps` applied to copy of lowered code; `
 Adds compiler edges of inference to `edges`.
 """
 function converted!(
-    edges::AbstractVector{Any}, instance::Core.MethodInstance, swaps::AbstractVector{Swap}
+    edges::AbstractVector{Any},
+    instance::Core.MethodInstance,
+    swaps::AbstractVector{<:AbstractSwap},
 )::Union{Nothing,Core.CodeInfo}
     interpreter = Interpreter(Base.get_world_counter())
     source = CC.retrieve_code_info(instance, CC.get_inference_world(interpreter))
@@ -775,7 +786,7 @@ function reads!(
     values::AbstractVector{<:Integer},
     slots::AbstractVector{<:Integer},
     @nospecialize(argument::Any),
-    lengths::BitSet,
+    lengths::AbstractSet{<:Integer},
 )::Bool
     argument isa Core.SSAValue && (push!(values, argument.id); return false)
     argument isa Core.SlotNumber && (push!(slots, argument.id); return false)

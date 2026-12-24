@@ -6,6 +6,7 @@ command-line flags. Rule level beats group level.
 """
 module Config
 
+using ConcreteStructs: @concrete
 using Configurations:
     Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
@@ -19,8 +20,8 @@ using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, Stage
 @enumx Kind library application script
 
 """Bad config file or flag. Command line exits with code 2."""
-struct ConfigError <: Exception
-    message::String
+@concrete struct ConfigError <: Exception
+    message <: AbstractString
 end
 
 Base.showerror(io::IO, error::ConfigError)::Nothing =
@@ -89,8 +90,8 @@ end
 Command-line settings; each beats config file value. `syntax_only` sets each rule whose findings read later stage to
 `allow`. `effects` turns effects engine on or off (`nothing`: config decides).
 """
-@kwdef struct Flags
-    levels::Vector{Pair{String,Level.T}} = Pair{String,Level.T}[]
+@kwdef struct Flags{L<:AbstractVector{<:Pair{<:AbstractString,Level.T}}}
+    levels::L = Pair{String,Level.T}[]
     kind::Union{Nothing,Kind.T} = nothing
     confidence::Union{Nothing,Confidence.T} = nothing
     tier::Union{Nothing,Tier.T} = nothing
@@ -100,9 +101,9 @@ Command-line settings; each beats config file value. `syntax_only` sets each rul
 end
 
 """Level that config or flags give one group or rule, and where it was set."""
-struct LevelSetting
+@concrete struct LevelSetting
     level::Level.T
-    source::String
+    source <: AbstractString
 end
 
 """
@@ -110,15 +111,17 @@ Resolved settings for one run. `levels` maps group or rule name to its setting. 
 rules that read syntax report findings, and fixes of later stages stay out. `effects` runs effects engine
 (`EFFECTS_STAGES`).
 """
-@kwdef struct Settings
+@kwdef struct Settings{
+    L<:AbstractDict{<:AbstractString,<:LevelSetting},B<:AbstractVector{<:Ban}
+}
     kind::Kind.T
     confidence::Confidence.T
     tier::Tier.T
-    levels::Dict{String,LevelSetting}
+    levels::L
     deny_warnings::Bool
     syntax_only::Bool
     effects::Bool
-    bans::Vector{Ban}
+    bans::B
 end
 
 """Groups each kind enables, and highest fix tier it applies. No kind enables `restriction`: its rules are opt-in."""
@@ -148,7 +151,7 @@ function preset_level(kind::Kind.T, group::Group.T)::Level.T
 end
 
 """Parsed TOML `file`; syntax error becomes config error."""
-function parse_toml(file::String)::Dict{String,Any}
+function parse_toml(file::AbstractString)::Dict{String,Any}
     try
         return TOML.parsefile(file)
     catch error
@@ -158,7 +161,9 @@ function parse_toml(file::String)::Dict{String,Any}
 end
 
 """TOML data under `keys` in `file`; empty when file or key is missing. Key holding other value is config error."""
-function table_data(file::String, keys::Tuple{Vararg{String}})::Dict{String,Any}
+function table_data(
+    file::AbstractString, keys::Tuple{Vararg{AbstractString}}
+)::Dict{String,Any}
     isfile(file) || return Dict{String,Any}()
     data = parse_toml(file)
     for (depth, key) in enumerate(keys)
@@ -174,11 +179,13 @@ function table_data(file::String, keys::Tuple{Vararg{String}})::Dict{String,Any}
 end
 
 """Table under `keys` in TOML `file`; empty table when file or key is missing."""
-read_table(file::String, keys::Tuple{Vararg{String}})::Table =
+read_table(file::AbstractString, keys::Tuple{Vararg{AbstractString}})::Table =
     parse_table(table_data(file, keys), file)
 
 """Table of TOML `data`; error names `source`."""
-function parse_table(data::AbstractDict{String,Any}, source::String)::Table
+function parse_table(
+    data::AbstractDict{<:AbstractString,Any}, source::AbstractString
+)::Table
     # `from_dict` embeds one default object per field in generated code: tables would share collection that key omits.
     # Typed stores: `Dict` of mixed pairs converts keys by `convert(String, ::Any)`, which loaded packages extend.
     fields = Dict{String,Any}()
@@ -200,7 +207,7 @@ end
 Config error with `text` and exception message `detail`. Barrier: `print` of abstract string compiles against all
 string types, so package that adds one would invalidate callers.
 """
-config_error(text::String, detail::AbstractString)::ConfigError =
+config_error(text::AbstractString, detail::AbstractString)::ConfigError =
     ConfigError(Base.inferencebarrier(string)(text, detail)::String)
 
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
@@ -218,7 +225,7 @@ function ban(entry::BanTable)::Ban
 end
 
 """Regex that matches whole binding name `text`; bad regex is config error, unbalanced one included."""
-function name_regex(text::String)::Regex
+function name_regex(text::AbstractString)::Regex
     try
         # Compile alone first: `a)|(b` would close anchoring group and match any name starting with `a`.
         Regex(text)
@@ -233,7 +240,7 @@ end
 bans(table::Table)::Vector{Ban} = map(ban, table.banned)
 
 """Value of enum `T` named `name`; error names config `key` and valid choices."""
-function parse_enum(::Type{T}, name::String, key::String)::T where {T<:Enum}
+function parse_enum(::Type{T}, name::AbstractString, key::AbstractString)::T where {T<:Enum}
     index = findfirst(value -> string(value) == name, instances(T))
     isnothing(index) && throw(
         ConfigError(
@@ -244,7 +251,9 @@ function parse_enum(::Type{T}, name::String, key::String)::T where {T<:Enum}
 end
 
 """Kind from `setting`; without setting, `script` outside any project (`root` is `nothing`) and `application` for nameless project."""
-function project_kind(setting::Union{Nothing,String}, root::Union{Nothing,String})::Kind.T
+function project_kind(
+    setting::Union{Nothing,AbstractString}, root::Union{Nothing,AbstractString}
+)::Kind.T
     isnothing(setting) || return parse_enum(Kind.T, setting, "kind")
     isnothing(root) && return Kind.script
     haskey(parse_toml(joinpath(root, "Project.toml")), "name") || return Kind.application
@@ -256,7 +265,7 @@ function project_kind(setting::Union{Nothing,String}, root::Union{Nothing,String
 end
 
 """Directory of nearest Project.toml at or above `path`; `nothing` when no project encloses it."""
-function project_root(path::String)::Union{Nothing,String}
+function project_root(path::AbstractString)::Union{Nothing,String}
     directory = abspath(isdir(path) ? path : dirname(abspath(path)))
     while !isfile(joinpath(directory, "Project.toml"))
         parent = dirname(directory)
@@ -270,7 +279,7 @@ end
 Config table of project at `root`: LocalPreferences.toml table merges over Project.toml table, as in Preferences.jl.
 Nested table (`levels`) merges key by key; list (`banned`) replaces whole list. Each file parses alone first: error names it.
 """
-function project_table(root::String)::Table
+function project_table(root::AbstractString)::Table
     project_file, preferences_file = joinpath(root, "Project.toml"),
     joinpath(root, "LocalPreferences.toml")
     project, preferences = table_data(project_file, ("preferences", "Corset")),
@@ -290,7 +299,7 @@ const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(
-    root::Union{Nothing,String}, flags::Flags, rules::AbstractVector{<:RuleEntry}
+    root::Union{Nothing,AbstractString}, flags::Flags, rules::AbstractVector{<:RuleEntry}
 )::Settings
     table = isnothing(root) ? Table() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)

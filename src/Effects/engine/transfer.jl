@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using ..Effects: IO_FUNCTIONS, stream_positions
 
 """Builtins that move no object: tests, type queries, throws and no-op markers."""
@@ -30,9 +31,9 @@ Result of builtin that writes slot: `stored` value, `object` operand, `old` cont
 @enumx Returns stored object old pair replaced flag
 
 """Builtin that writes slot: operand position of stored value, of `modify` operator (0 without one), and result."""
-struct Shape
-    stored::Int
-    operator::Int
+@concrete struct Shape
+    stored <: Integer
+    operator <: Integer
     returns::Returns.T
 end
 
@@ -187,7 +188,10 @@ Kinds of `writes` of call statement `index` with `outcome`, at any certainty, an
 leave at normal exit: lock gives synchronization, file gives IO.
 """
 function call_kinds(
-    outcome::Outcome.Type, writes::OriginAccesses, callees::Callees, index::Integer
+    outcome::Outcome.Type,
+    writes::AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect},
+    callees::Callees,
+    index::Integer,
 )::Set{EffectKind.T}
     kinds = Set{EffectKind.T}(kind for (_, _, kind) in keys(writes))
     dispatched = @match outcome begin
@@ -523,7 +527,7 @@ Blind access counts as absent beside exact one: blind spot of one member leaves 
 """
 function join_accesses!(
     table::OriginAccesses,
-    members::AbstractVector{OriginAccesses},
+    members::AbstractVector{<:AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}},
     methods::AbstractVector{Method},
     vacant::AbstractVector{<:AbstractSet{Origin.Type}},
     returns::AbstractVector{Bool},
@@ -547,7 +551,9 @@ function join_accesses!(
             method for (member, method) in zip(members, methods) if makes(member)
         )
         covered(
-            member::OriginAccesses, method::Method, lacks::AbstractSet{Origin.Type}
+            member::AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect},
+            method::Method,
+            lacks::AbstractSet{Origin.Type},
         )::Bool = makes(member) || (first(key) in lacks && method in made)
         all(
             covered(member, method, lacks) for
@@ -773,7 +779,9 @@ function global_write!(
 end
 
 """Result of statement `index` is fresh immutable object holding `fields` (`Pair`, named tuple)."""
-function pack!(flow::Flow, index::Integer, fields::Pair{<:Step.Type,Targets}...)::Nothing
+function pack!(
+    flow::Flow, index::Integer, fields::Pair{<:Step.Type,<:AbstractTargets}...
+)::Nothing
     allocate!(flow, index)
     foreach(((step, targets),) -> store!(flow, flow.values[index], step, targets), fields)
     return nothing
@@ -1034,7 +1042,7 @@ Sources of open type of value with `targets`: parameter of each caller place, so
 `INHERENT` for global or fresh object merge. Fresh object has concrete type: its contents decide. Value whose objects
 give no source takes its `derived` sources: type value and computed number hold no object.
 """
-function type_sources(flow::Flow, targets::Targets, derived::Sources)::Sources
+function type_sources(flow::Flow, targets::Targets, derived::AbstractSources)::Sources
     count(fresh_origin, keys(targets)) > 1 && return INHERENT
     sources = Sources(0)
     for (origin, doubt) in beneath(flow, targets)

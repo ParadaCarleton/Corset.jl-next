@@ -33,7 +33,7 @@ const NAME = Symbol("orphan-task")
 const SPAWNING = Set(["@spawn", "@async"])
 
 """Whether `node` sits inside `@sync`, which waits for tasks started in its body."""
-synced(node::SyntaxNode)::Bool =
+synced(node::JS.AbstractSyntaxNode)::Bool =
     any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
 
 """Findings for task-starting macros whose task is discarded outside `@sync`."""

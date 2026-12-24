@@ -1,5 +1,6 @@
 # Method store: compiler edges, package methods and names they reach, method and generator digests, store entries.
 
+using ConcreteStructs: @concrete
 using Moshi.Match: @match
 
 """
@@ -7,19 +8,19 @@ Package `modules`, real project `root` that store paths count from (`stored_path
 (`meanings`), their roots for store reads (`Cache.Roots`), and memos of method store work in one run: answers of `names_package!`, `method_id` of each method of
 `method_index`, and digests by method id or staged key.
 """
-struct StoreMemo
-    modules::Set{Module}
-    root::String
-    meanings::Dict{String,String}
-    roots::Cache.Roots
-    named::IdDict{Any,Bool}
-    ids::IdDict{Method,String}
-    codes::Dict{String,String}
+@concrete struct StoreMemo
+    modules <: AbstractSet{Module}
+    root <: AbstractString
+    meanings <: AbstractDict{<:AbstractString,<:AbstractString}
+    roots <: AbstractDict{Base.PkgId,Module}
+    named <: AbstractDict{Any,Bool}
+    ids <: AbstractDict{Method,<:AbstractString}
+    codes <: AbstractDict{<:AbstractString,<:AbstractString}
 end
 
 """Store memo of `package` at project `root` that starts with id of each method of `index` (`method_index`)."""
 StoreMemo(
-    package::PackageFacts, index::AbstractDict{String,Method}, root::String
+    package::PackageFacts, index::AbstractDict{<:AbstractString,Method}, root::String
 )::StoreMemo = StoreMemo(
     Set(package.modules),
     root,
@@ -53,7 +54,7 @@ Whether `type` names type or function of package `modules`, parameters included;
 form no cycle: Julia rejects bound that names own type variable.
 """
 function names_package!(
-    named::IdDict{Any,Bool}, @nospecialize(type::Any), modules::AbstractSet{Module}
+    named::AbstractDict{Any,Bool}, @nospecialize(type::Any), modules::AbstractSet{Module}
 )::Bool
     haskey(named, type) && return named[type]
     answer = if type isa Union
@@ -85,7 +86,9 @@ specializations that name package type (`map(f, xs)` with package `f`). `nothing
 back (`holds_gensym`).
 """
 function dependency_methods!(
-    memo::StoreMemo, edges::AbstractVector{Any}, files::AbstractDict{String,SyntaxFile}
+    memo::StoreMemo,
+    edges::AbstractVector{Any},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Union{
     Nothing,
     Tuple{
@@ -196,7 +199,7 @@ Add each package type `type` names to `found`, field types of package structs in
 """
 function package_types!(
     found::AbstractSet{Core.TypeName},
-    named::IdDict{Any,Bool},
+    named::AbstractDict{Any,Bool},
     @nospecialize(type::Any),
     modules::AbstractSet{Module},
 )::Nothing
@@ -675,7 +678,7 @@ module leaves its methods live under same ids, so methods of other modules stay 
 method table keeps replaced and deleted methods (`dispatch_status` 0), which have old code.
 """
 function method_index(
-    files::AbstractDict{String,SyntaxFile}, modules::AbstractSet{Module}
+    files::AbstractDict{<:AbstractString,<:SyntaxFile}, modules::AbstractSet{Module}
 )::Dict{String,Method}
     index = Dict{String,Method}()
     Base.visit(
@@ -701,8 +704,8 @@ function entry!(
     signature::Type,
     inferred::Inferred,
     edges::AbstractVector{Any},
-    files::AbstractDict{String,SyntaxFile},
-    hashes::AbstractDict{String,String},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
+    hashes::AbstractDict{<:AbstractString,<:AbstractString},
     journal::Union{Nothing,Journal},
 )::Union{Nothing,Entry}
     haskey(memo.ids, site.method) || return nothing
@@ -753,7 +756,7 @@ function statement_at(file::SyntaxFile, start::Integer)::Union{Nothing,SyntaxNod
             findnext(==(UInt8('\n')), codeunits(file.text), start),
             ncodeunits(file.text) + 1,
         ) - 1
-    touches(node::SyntaxNode)::Bool =
+    touches(node::JS.AbstractSyntaxNode)::Bool =
         JS.first_byte(node) <= stop && start <= JS.last_byte(node)
     modules = filter(touches, Facts.forms(file, "module"))
     body = isempty(modules) ? file.tree : last(children_of(last(modules)))
@@ -765,11 +768,11 @@ end
 Name of analyzed file `path` in method store: relative to project `root` (`Cache.ROOT_LABEL`), so copy of project
 reads entries of original. `run_path` inverts.
 """
-stored_path(path::String, root::String)::String =
+stored_path(path::String, root::AbstractString)::String =
     Cache.anchored(path, [root => Cache.ROOT_LABEL])
 
 """Path in this run of store path `stored` (`stored_path`) below project `root`."""
-run_path(stored::String, root::String)::String =
+run_path(stored::String, root::AbstractString)::String =
     Cache.unanchored(stored, [root => Cache.ROOT_LABEL])
 
 """Digest of `bytes` of `text`."""
@@ -786,7 +789,7 @@ function entry_frame(source::Source, site::MethodSite)::Frame
 end
 
 """Source and serialized bytes of inferred result (`framed_result`)."""
-const FramedResult = @NamedTuple{source::Source, bytes::Vector{UInt8}}
+const FramedResult = NamedTuple{(:source, :bytes),<:Tuple{Source,Vector{UInt8}}}
 
 """
 Source and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), else file
@@ -797,7 +800,7 @@ below owned root.
 function framed_result(
     site::MethodSite,
     inferred::Inferred,
-    hashes::AbstractDict{String,String},
+    hashes::AbstractDict{<:AbstractString,<:AbstractString},
     owned::Cache.Owned,
 )::Union{Nothing,FramedResult}
     path, lines = site.file.path, region(site)
@@ -833,8 +836,8 @@ function method_digests!(
 end
 
 """Method and generator digests that store entry reads (`entry_digests!`)."""
-const EntryDigests = @NamedTuple{
-    methods::Vector{Pair{String,String}}, staged::Vector{Staged}
+const EntryDigests = NamedTuple{
+    (:methods, :staged),<:Tuple{Vector{Pair{String,String}},Vector{<:Staged}}
 }
 
 """
@@ -921,8 +924,8 @@ function journaled_entry!(
     signature::Type,
     inferred::Inferred,
     edges::AbstractVector{Any},
-    files::AbstractDict{String,SyntaxFile},
-    hashes::AbstractDict{String,String},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
+    hashes::AbstractDict{<:AbstractString,<:AbstractString},
 )::Union{Nothing,Entry}
     isnothing(journal) &&
         return entry!(memo, site, signature, inferred, edges, files, hashes, journal)
@@ -943,7 +946,7 @@ function with_edges!(
     memo::StoreMemo,
     entry::Entry,
     edges::AbstractVector{Any},
-    files::AbstractDict{String,SyntaxFile},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
     journal::Union{Nothing,Journal},
 )::Union{Nothing,Entry}
     isempty(edges) && return entry
@@ -965,4 +968,4 @@ Vector of `Any` compiles serializer once; tuple of types would compile it once p
 digest(@nospecialize(data::Any))::String = bytes2hex(sha256(digest_bytes(Any[data])))
 
 """Leading 16 hex digits of `digest`: name meaning (`meanings`) only has to change when name changes."""
-short(digest::String)::String = first(digest, 16)
+short(digest::AbstractString)::String = first(digest, 16)

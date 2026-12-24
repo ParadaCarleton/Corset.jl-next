@@ -26,6 +26,7 @@ Fix for `@async` writes `Threads.@spawn` with tier `breaking`: task then runs in
 """
 module PinnedTask
 
+using ConcreteStructs: @concrete
 using ...Facts
 
 const NAME = Symbol("pinned-task")
@@ -33,7 +34,7 @@ const NAME = Symbol("pinned-task")
 const MACROS = Dict("@async" => :async, "@task" => :task, "@threads" => :static_schedule)
 
 """Nearest block or file around `node`, where statements run in order; `return x.sticky = false` still runs in it."""
-statement_block(node::SyntaxNode)::SyntaxNode = first(
+statement_block(node::JS.AbstractSyntaxNode)::SyntaxNode = first(
     ancestor for
     ancestor in ancestors(node) if kind_name(ancestor) in ("block", "toplevel")
 )
@@ -42,9 +43,9 @@ statement_block(node::SyntaxNode)::SyntaxNode = first(
 const STARTS = ("schedule", "yield", "yieldto")
 
 """Opt-out sites of file: bytes of `name.sticky = false` by block identity and name; bytes of calls that start task `name`."""
-struct Unpins
-    sticky_off::Dict{Tuple{UInt,String},Vector{Int}}
-    starts::Dict{String,Vector{Int}}
+@concrete struct Unpins
+    sticky_off <: AbstractDict{<:Tuple{Integer,AbstractString},<:AbstractVector{<:Integer}}
+    starts <: AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}}
 end
 
 """Opt-out sites of `file`, in source order."""
@@ -71,7 +72,7 @@ function unpins(file::SyntaxFile)::Unpins
 end
 
 """Whether task from `node` is assigned to name that same block sets `name.sticky = false` for before any call starts it."""
-function opted_out(file::SyntaxFile, node::SyntaxNode, unpins::Unpins)::Bool
+function opted_out(file::SyntaxFile, node::JS.AbstractSyntaxNode, unpins::Unpins)::Bool
     assignment = parent_of(node)
     kind_name(assignment) == "=" && children_of(assignment)[end] === node || return false
     name = identifier_name(children_of(assignment)[1])
@@ -94,7 +95,7 @@ function static_schedule(node::SyntaxNode)::Bool
 end
 
 """Finding for sticky task created by `node`, `Task(f)` call or `@task`, written as `name`."""
-task_finding(file::SyntaxFile, node::SyntaxNode, name::String)::Finding = finding(
+task_finding(file::SyntaxFile, node::SyntaxNode, name::AbstractString)::Finding = finding(
     NAME,
     file,
     node;

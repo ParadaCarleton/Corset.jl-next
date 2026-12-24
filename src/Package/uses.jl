@@ -1,10 +1,17 @@
+using ConcreteStructs: @concrete
 using Random: AbstractRNG
 
 """Argument a value of lowered code comes from: position, or field name of closure object."""
 const Origin = Union{Int,Symbol}
 
+"""Wide form of `Origin` for argument annotations."""
+const AbstractOrigin = Union{Integer,Symbol}
+
 """Argument uses of one method during `argument_uses`, by position and by captured field name."""
-const Uses = Dict{Origin,ArgumentUse}
+const Uses = Dict{Union{Int64,Symbol},<:ArgumentUse}
+
+(::Type{Uses})(arguments::Any...; keywords...)::Uses =
+    (Dict{Union{Int64,Symbol},ArgumentUse})(arguments...; keywords...)
 
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[], false)
@@ -20,10 +27,10 @@ Locals of one lowered body, by slot: values each gets (`assigned`), origins (`Or
 value it gets, and value of each constant local (`constants`, see `constant_value`), `#self#` included. `body_locals`
 builds index once per body, so slot read scans no statement.
 """
-struct Locals
-    assigned::Dict{Int,Vector{Any}}
-    origins::Dict{Int,Vector{Origin}}
-    constants::Dict{Int,Some{Any}}
+@concrete struct Locals
+    assigned <: AbstractDict{<:Integer,<:AbstractVector{Any}}
+    origins <: AbstractDict{<:Integer,<:AbstractVector{<:Union{Integer,Symbol}}}
+    constants <: AbstractDict{<:Integer,Some{Any}}
 end
 
 """
@@ -98,7 +105,7 @@ Declared type of argument `origin` of `method`: tuple for vararg argument. Closu
 gives (`captured`); `nothing` without one.
 """
 function declared_type(
-    method::Method, origin::Origin, captured::AbstractDict{Symbol,<:Type}
+    method::Method, origin::AbstractOrigin, captured::AbstractDict{Symbol,<:Type}
 )::Union{Nothing,Type}
     origin isa Int || return get(captured, origin, nothing)
     parameters = Facts.tuple_parameters(method.sig)
@@ -117,7 +124,7 @@ function operand_type(
     code::AbstractVector{Any},
     method::Method,
     @nospecialize(operand::Any),
-    held::AbstractVector{<:Origin},
+    held::AbstractVector{<:AbstractOrigin},
     captured::AbstractDict{Symbol,<:Type},
 )::Type
     declared = length(held) == 1 ? declared_type(method, only(held), captured) : nothing
@@ -237,7 +244,7 @@ function capture_types!(
     name::Core.TypeName,
     sites::IdDict{Core.TypeName,Vector{CaptureSite}},
     bodies::AbstractVector{<:Tuple{Method,AbstractVector{Any},Type}},
-    locals::AbstractVector{Locals},
+    locals::AbstractVector{<:Locals},
     closures::AbstractDict{Core.TypeName,<:AbstractVector{Method}},
 )::Captures
     haskey(captured, name) && return captured[name]
@@ -267,7 +274,7 @@ function capture_types!(
 end
 
 """Join `use` into entry `key` of `uses`; return whether entry grew."""
-function record!(uses::Uses, key::Origin, use::ArgumentUse)::Bool
+function record!(uses::Uses, key::AbstractOrigin, use::ArgumentUse)::Bool
     old = get(uses, key, NO_USE)
     stored, properties, fields = union(old.stored, use.stored),
     union(old.properties, use.properties),
@@ -288,9 +295,9 @@ Record declared field types required by operands of package struct constructor.
 Skip closures, foreign types, fields with free type variables and calls without one operand per field.
 """
 function push_field_uses!(
-    fixed::AbstractVector{Tuple{Origin,ArgumentUse}},
+    fixed::AbstractVector{<:Tuple{Origin,ArgumentUse}},
     @nospecialize(type::Any),
-    held::AbstractVector{<:AbstractVector{Origin}},
+    held::AbstractVector{<:AbstractVector{<:AbstractOrigin}},
     modules::AbstractSet{Module},
 )::Nothing
     wrapper = Base.unwrap_unionall(type)
@@ -314,11 +321,11 @@ Package methods by callee type for `argument_uses`: `exact` by concrete callee t
 `inexact_methods` for other keys, and `reached` by each callee type `targets!` saw. Calls repeat callee types, so
 subtype tests run once per type.
 """
-struct Targets
-    exact::IdDict{Type,Vector{Method}}
-    inexact_keys::Vector{Type}
-    inexact_methods::Vector{Method}
-    reached::IdDict{Type,Vector{Method}}
+@concrete struct Targets
+    exact <: AbstractDict{<:Type,<:AbstractVector{Method}}
+    inexact_keys <: AbstractVector{<:Type}
+    inexact_methods <: AbstractVector{Method}
+    reached <: AbstractDict{<:Type,<:AbstractVector{Method}}
 end
 
 """Package methods call of `callee` value can run (`Targets`); first call of each callee type stores them in `reached`."""

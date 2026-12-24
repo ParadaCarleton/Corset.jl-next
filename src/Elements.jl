@@ -10,6 +10,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 """
 module Elements
 
+using ConcreteStructs: @concrete
 using ..Facts: Facts, Contents
 using Moshi.Data: isa_variant
 using ..Widening:
@@ -239,10 +240,10 @@ function contents!(
 end
 
 """Statements reading each SSA value or slot, and assignment count of each slot."""
-struct UseIndex
-    value_users::Vector{Vector{Int}}
-    slot_users::Vector{Vector{Int}}
-    assignments::Vector{Int}
+@concrete struct UseIndex
+    value_users <: AbstractVector{<:AbstractVector{<:Integer}}
+    slot_users <: AbstractVector{<:AbstractVector{<:Integer}}
+    assignments <: AbstractVector{<:Integer}
 end
 
 """Index reads and assignments in unoptimized `code` once per unit."""
@@ -328,7 +329,7 @@ Else `Promoting`: without element type, array takes type that values at run time
 function filled(
     code::Core.CodeInfo,
     parameters::AbstractVector{CC.VarState},
-    declared::DataType,
+    declared::Type,
     own::AbstractVector{<:Integer},
 )::Contents.Type
     values = Type[

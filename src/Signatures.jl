@@ -4,6 +4,7 @@ Generic argument gets stand-ins that fit its bound; package abstract type gets e
 """
 module Signatures
 
+using ConcreteStructs: @concrete
 using EnumX: @enumx
 using ..StandIns: StandIns, ArrayStandIn, DenseStandIn, FunctionStandIn
 using ..Facts: tuple_parameters
@@ -15,10 +16,10 @@ const LIMIT = 8
 Stand-in signatures of package `method`, at most `LIMIT`; `over_limit` when more combinations exist. `bare` lists
 argument positions (1 is first argument after callee) that keep declared type, since no stand-in fits it.
 """
-struct MethodSignatures
+@concrete struct MethodSignatures
     method::Method
-    signatures::Vector{Type}
-    bare::Vector{Int}
+    signatures <: AbstractVector{<:Type}
+    bare <: AbstractVector{<:Integer}
     over_limit::Bool
 end
 
@@ -84,7 +85,7 @@ function stand_ins(bound::Type, structs::AbstractVector{<:Type})::Vector{Type}
 end
 
 """`type` with `value` for its outer type variable; `nothing` when struct parameter bound inside `type` rejects `value`."""
-function applied(type::UnionAll, @nospecialize(value::Any))::Union{Nothing,Type}
+function applied(type::Type, @nospecialize(value::Any))::Union{Nothing,Type}
     return try
         type{value}
     catch error

@@ -9,6 +9,7 @@ and array from input is meeting.
 """
 module HardArrays
 
+using ConcreteStructs: @concrete
 using ..Facts: Exit, tuple_parameters
 using ..StandIns: Templated, array_stand_in
 using ..Widening:
@@ -32,18 +33,18 @@ const FILLS = Base.IdSet{Any}([zeros, ones, fill])
 Hard-coded construction at statement `index` of typed code: `callee` value, and argument slot of `template` whose array
 type fix takes; `array` is type construction builds.
 """
-struct Construction
-    index::Int
+@concrete struct Construction
+    index <: Integer
     callee::Any
-    template::Int
+    template <: Integer
     array::Type
 end
 
 """Effect of leaving `construction` unconverted while others convert: type differs at statement `at`, as `exit` says."""
-struct Change
-    construction::Construction
+@concrete struct Change
+    construction <: Construction
     exit::Exit.T
-    at::Int
+    at <: Integer
 end
 
 """
@@ -128,7 +129,7 @@ end
 
 """Replacements that give `chosen` stand-in array type of their template in `instance`."""
 function swaps(
-    instance::Core.MethodInstance, chosen::AbstractVector{Construction}
+    instance::Core.MethodInstance, chosen::AbstractVector{<:Construction}
 )::Vector{Swap}
     arguments = tuple_parameters(instance.specTypes)
     wrapper(slot::Integer)::UnionAll = Base.unwrap_unionall(arguments[slot]).name.wrapper

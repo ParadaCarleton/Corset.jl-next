@@ -90,10 +90,11 @@ const NAMED = ("function", "macro", "struct", "abstract", "primitive", "module")
 
 """Names code in `forms` binds: parameters, assignment targets, loop variables, then definition names and struct fields."""
 function binding_sites(
-    forms::AbstractDict{Kind,<:AbstractVector{SyntaxNode}}
+    forms::AbstractDict{Kind,<:AbstractVector{<:JS.AbstractSyntaxNode}}
 )::Vector{BindingSite}
     sites = BindingSite[]
-    nodes(kind::String)::Vector{SyntaxNode} = get(forms, JS.Kind(kind), SyntaxNode[])
+    nodes(kind::AbstractString)::Vector{SyntaxNode} =
+        get(forms, JS.Kind(kind), SyntaxNode[])
     site!(node::SyntaxNode, kind::BindingKind.T)::Nothing = (
         foreach(name -> push!(sites, BindingSite(name, kind)), bound_identifiers(node));
         nothing
@@ -137,7 +138,7 @@ function binding_sites(
 end
 
 """Label of parse error `diagnostic`; empty range (missing token) widens to byte there, or to last byte at end of file."""
-function error_label(path::String, text::String, diagnostic::JS.Diagnostic)::Label
+function error_label(path::String, text::AbstractString, diagnostic::JS.Diagnostic)::Label
     first_byte = clamp(JS.first_byte(diagnostic), 1, max(ncodeunits(text), 1))
     last_byte = min(max(first_byte, JS.last_byte(diagnostic)), max(ncodeunits(text), 1))
     return Label(Span(path, first_byte, last_byte, Precision.exact), diagnostic.message)
@@ -162,7 +163,7 @@ Record in `found` bytes of grouping parentheses that wrap only one child of `nod
 JuliaSyntax keeps them as `parens` green children of parent and drops them from `SyntaxNode` tree.
 """
 function groups!(
-    found::IdDict{SyntaxNode,<:UnitRange{<:Integer}}, text::String, node::SyntaxNode
+    found::AbstractDict{SyntaxNode,<:UnitRange{<:Integer}}, text::String, node::SyntaxNode
 )::Nothing
     JS.is_leaf(node) && return nothing
     children, index, offset = JS.children(node), 1, JS.first_byte(node)

@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using AutoHashEquals: @auto_hash_equals
 
 # Facts of `lifecycle` stage (`lifecycle.md`): arrays that package methods allocate, and events on each.
@@ -26,17 +27,17 @@ statement calls (`nothing`: other callee or no call), first position of array am
 no call or splat), Base function call takes as first operand (`operator`: `vcat` in `reduce(vcat, a)`), whether event
 acts through view or wrapper of array (`view`), and source statement that orders events (`order`).
 """
-struct ArrayEvent
+@concrete struct ArrayEvent
     span::Span
     kind::ArrayEventKind.T
     coverage::Coverage.T
-    indices::Vector{Int}
+    indices <: AbstractVector{<:Integer}
     path::ArrayPath.T
     callee::Union{Nothing,Symbol}
-    position::Union{Nothing,Int}
+    position <: Union{Nothing,Integer}
     operator::Union{Nothing,Symbol}
     view::Bool
-    order::Int
+    order <: Integer
 end
 
 """
@@ -55,8 +56,8 @@ end
 Field of package struct (`lifecycle.md`, Field arrays): name of struct family (`type_key`) and field name. Load with
 field name that is no constant has name `nothing`: it can load any field.
 """
-@auto_hash_equals struct FieldKey
-    type::String
+@auto_hash_equals struct FieldKey{T<:AbstractString}
+    type::T
     name::Union{Nothing,Symbol}
 end
 
@@ -88,30 +89,30 @@ Array allocation or field load in package method. Span and source statement loca
 across units. Field is `nothing` for allocation and `OpenLoad` for receiver of several structs. Events follow source
 statement order. Rebind pair is `nothing` when absent.
 """
-struct ArrayLife
+@concrete struct ArrayLife
     site::Span
-    statement::Int
+    statement <: Integer
     kind::AllocationKind.T
-    field::Union{Nothing,FieldKey,OpenLoad}
+    field <: Union{Nothing,FieldKey,OpenLoad}
     dimensions::Dimensions.Type
-    events::Vector{ArrayEvent}
+    events <: AbstractVector{<:ArrayEvent}
     rebind::Union{Nothing,Rebind}
 end
 
 """Arrays that one package method allocates, over its units."""
-struct MethodArrays
-    site::MethodSite
-    arrays::Vector{ArrayLife}
+@concrete struct MethodArrays
+    site <: MethodSite
+    arrays <: AbstractVector{<:ArrayLife}
 end
 
 """
 `lifecycle` stage facts: arrays of each package method that allocates or loads one, scratch fields of package
 (`lifecycle.md`, Field arrays) in key order, and blind spots of stage.
 """
-struct LifecycleFacts
-    methods::Vector{MethodArrays}
-    scratch::Vector{FieldKey}
-    blind_spots::Vector{BlindSpot}
+@concrete struct LifecycleFacts
+    methods <: AbstractVector{<:MethodArrays}
+    scratch <: AbstractVector{<:FieldKey}
+    blind_spots <: AbstractVector{<:BlindSpot}
 end
 
 """Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""

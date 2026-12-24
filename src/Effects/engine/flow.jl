@@ -1,11 +1,20 @@
+using ConcreteStructs: @concrete
 """Effects by origin, whether they cover objects below, and kind at access statement."""
-const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}
+const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+
+(::Type{OriginAccesses})(arguments::Any...; keywords...)::OriginAccesses =
+    (Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect})(arguments...; keywords...)
 
 """Targets by holder origin, for one slot kind: memory backing or unknown slot."""
 const OriginHolds = Dict{Origin.Type,Targets}
 
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
 const Deferred = @NamedTuple{variant::Variant, arguments::Vector{Targets}}
+
+"""Wide form of `Deferred` for argument annotations."""
+const AbstractDeferred = NamedTuple{
+    (:variant, :arguments),<:Tuple{AbstractVariant,AbstractVector{<:AbstractTargets}}
+}
 
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
 const TraceDependency = Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}
@@ -14,11 +23,11 @@ const TraceDependency = Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}
 const TRACE_MEMBERSHIP_LIMIT = 10_000
 
 """Cached trace, its dependencies, and its work; `generation` holds cache generation that last charged that work."""
-struct Follow
-    targets::Targets
-    dependencies::Vector{TraceDependency}
-    work::Int
-    generation::Base.RefValue{Int}
+@concrete struct Follow
+    targets <: AbstractDict{Origin.Type,Doubt}
+    dependencies <: AbstractVector{<:Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}}
+    work <: Integer
+    generation <: Ref{<:Integer}
 end
 
 """
@@ -54,37 +63,57 @@ variants each call statement resolves in settled round (`resolve!`).
 `below` keeps caller place one step below caller place (`caller_below!`).
 `coarse` holds traces beyond `TRACE_MEMBERSHIP_LIMIT`; any heap growth invalidates them.
 """
-struct Flow
+@concrete struct Flow
     ir::CC.IRCode
-    outcomes::Vector{Union{Nothing,Outcome.Type}}
-    message::Vector{Bool}
-    primitives::Vector{Union{Nothing,Primitive}}
-    values::Vector{Targets}
-    derived::Vector{Sources}
-    statics::Vector{Sources}
-    arguments::Vector{Targets}
-    heap::Dict{Origin.Type,Dict{Step.Type,Targets}}
-    backing::OriginHolds
-    spread::OriginHolds
-    bound::Dict{GlobalRef,Targets}
-    result::Targets
-    writes::OriginAccesses
-    reads::OriginAccesses
-    callbacks::Dict{Int,Vector{Deferred}}
-    referent::IdDict{Any,Bool}
+    outcomes <: AbstractVector{<:Union{Nothing,Outcome.Type}}
+    message <: AbstractVector{Bool}
+    primitives <: AbstractVector{<:Union{Nothing,Primitive}}
+    values <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    derived <: AbstractVector{<:Integer}
+    statics <: AbstractVector{<:Integer}
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    heap <:
+    AbstractDict{Origin.Type,<:AbstractDict{Step.Type,<:AbstractDict{Origin.Type,Doubt}}}
+    backing <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,Doubt}}
+    spread <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,Doubt}}
+    bound <: AbstractDict{GlobalRef,<:AbstractDict{Origin.Type,Doubt}}
+    result <: AbstractDict{Origin.Type,Doubt}
+    writes <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+    reads <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+    callbacks <: AbstractDict{
+        <:Integer,
+        <:AbstractVector{
+            <:NamedTuple{
+                (:variant, :arguments),
+                <:Tuple{
+                    Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},
+                    AbstractVector{<:AbstractDict{Origin.Type,Doubt}},
+                },
+            },
+        },
+    }
+    referent <: AbstractDict{Any,Bool}
     flush::Bool
     record::Bool
     scheduler::Bool
-    call_kinds::Dict{Int,Set{EffectKind.T}}
-    draws::BitSet
-    resolved::Dict{Int,Vector{Variant}}
-    follows::Dict{Tuple{Origin.Type,Step.Type},Follow}
-    below::Dict{Tuple{Place.Type,Step.Type},Union{Nothing,Place.Type}}
-    dependents::Dict{TraceDependency,Set{Tuple{Origin.Type,Step.Type}}}
-    coarse::Set{Tuple{Origin.Type,Step.Type}}
-    caught::BitSet
-    limit::Int
-    progress::FlowProgress
+    call_kinds <: AbstractDict{<:Integer,<:AbstractSet{EffectKind.T}}
+    draws <: AbstractSet{<:Integer}
+    resolved <: AbstractDict{
+        <:Integer,
+        <:AbstractVector{
+            <:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}
+        },
+    }
+    follows <: AbstractDict{Tuple{Origin.Type,Step.Type},<:Follow}
+    below <: AbstractDict{Tuple{Place.Type,Step.Type},<:Union{Nothing,Place.Type}}
+    dependents <: AbstractDict{
+        <:Tuple{Origin.Type,Union{Nothing,Step.Type},Bool},
+        <:AbstractSet{Tuple{Origin.Type,Step.Type}},
+    }
+    coarse <: AbstractSet{Tuple{Origin.Type,Step.Type}}
+    caught <: AbstractSet{<:Integer}
+    limit <: Integer
+    progress <: FlowProgress
 end
 
 """
@@ -182,7 +211,9 @@ end
 Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-function held_summary(slots::AbstractDict{Variant,Slot}, variant::Variant)::Summary
+function held_summary(
+    slots::AbstractDict{<:AbstractVariant,Slot}, variant::AbstractVariant
+)::Summary
     summary = slots[variant].summary
     isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
     return something(summary)
@@ -192,14 +223,17 @@ end
 Callee summaries for one instance solve: variants each call statement reaches, one per matching method; solve slot by
 variant (`Slot`); and variants whose summaries solve read, so call cycle reruns readers when they change.
 """
-struct Callees
-    variants::Vector{Vector{Variant}}
-    slots::Dict{Variant,Slot}
-    read::Set{Variant}
+@concrete struct Callees
+    variants <: AbstractVector{
+        <:AbstractVector{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}}
+    }
+    slots <:
+    AbstractDict{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},Slot}
+    read <: AbstractSet{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}}
 end
 
 """Summary of `variant` from `callees`, recorded as read."""
-function summary!(callees::Callees, variant::Variant)::Summary
+function summary!(callees::Callees, variant::AbstractVariant)::Summary
     push!(callees.read, variant)
     return held_summary(callees.slots, variant)
 end
@@ -223,7 +257,7 @@ function union_targets(parts::Any)::Targets
 end
 
 """Targets of `targets` with each doubt raised to at least `doubt`."""
-raised(targets::Targets, doubt::Doubt)::Targets =
+raised(targets::AbstractTargets, doubt::Doubt)::Targets =
     Targets(origin => most(flag, doubt) for (origin, flag) in targets)
 
 """
@@ -268,7 +302,7 @@ end
 
 """Add targets stored under `key` of `table`, as `add_all!` adds `source`; absent key adds none."""
 function add_all!(
-    found::Targets, table::AbstractDict{K,Targets}, key::K, doubt::Doubt
+    found::Targets, table::AbstractDict{K,<:AbstractTargets}, key::K, doubt::Doubt
 )::Nothing where {K}
     source = get(table, key, nothing)
     isnothing(source) || add_all!(found, source, doubt)
@@ -851,7 +885,7 @@ function pass!(flow::Flow, index::Integer, @nospecialize(value::Any))::Nothing
 end
 
 """Add `sources` to derived type sources of statement `index`; mark `flow` changed when they grow."""
-function derive!(flow::Flow, index::Integer, sources::Sources)::Nothing
+function derive!(flow::Flow, index::Integer, sources::AbstractSources)::Nothing
     grown = flow.derived[index] | sources
     grown == flow.derived[index] && return nothing
     flow.derived[index], flow.progress.changed = grown, true

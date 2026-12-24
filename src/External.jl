@@ -10,6 +10,7 @@ it skips code (`include` it cannot follow, file it cannot parse); each becomes b
 """
 module External
 
+using ConcreteStructs: @concrete
 using ..Facts:
     ExternalFacts,
     PackageFacts,
@@ -101,13 +102,13 @@ kept_lines(text::String)::Vector{Int} =
 Analyzed files by path, and source line of each line ExplicitImports.jl numbers (`kept_lines`) for each file that holds
 `EXPLICIT_OFF`, in strings too. Construction scans each text once; other files keep their numbering.
 """
-struct ImportFiles
-    files::Dict{String,SyntaxFile}
-    lines::Dict{String,Vector{Int}}
+@concrete struct ImportFiles
+    files <: AbstractDict{<:AbstractString,<:SyntaxFile}
+    lines <: AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}}
 end
 
 """`ImportFiles` of analyzed `files`."""
-ImportFiles(files::AbstractVector{SyntaxFile})::ImportFiles = ImportFiles(
+ImportFiles(files::AbstractVector{<:SyntaxFile})::ImportFiles = ImportFiles(
     Dict{String,SyntaxFile}(file.path => file for file in files),
     Dict{String,Vector{Int}}(
         file.path => kept_lines(file.text) for
@@ -125,7 +126,7 @@ Macro call location points after `@`, and `var"@name"` at `@`; string macro `@r_
 prefix `r`. `nothing` outside analyzed files; location away from name throws.
 """
 function location_span(
-    location::String, name::String, files::ImportFiles
+    location::AbstractString, name::AbstractString, files::ImportFiles
 )::Union{Nothing,Span}
     path, line, column = rsplit(location, ':'; limit=3)
     file = get(files.files, path, nothing)
@@ -151,7 +152,7 @@ end
 
 """`accesses` in source order, each chain merged: segment that follows `.` right after earlier segment joins it."""
 function merged(
-    accesses::AbstractVector{InternalAccess}, files::ImportFiles
+    accesses::AbstractVector{<:InternalAccess}, files::ImportFiles
 )::Vector{InternalAccess}
     found = InternalAccess[]
     for access in sort(accesses; by=access -> (access.span.file, access.span.first_byte))
@@ -186,12 +187,18 @@ it adds parse of each submodule file it lacks (`fill_cache!`).
 """
 const Analyses = Dict{String,ExplicitImports.FileAnalysis}
 
+"""Wide form of `Analyses` for argument annotations."""
+const AbstractAnalyses = AbstractDict{<:AbstractString,ExplicitImports.FileAnalysis}
+
 """
 Accesses of package with module file `entry` to names other modules neither export nor declare `public`, in analyzed
 `files`. Module that ExplicitImports.jl cannot analyze fully (dynamic `include`, module macro writes) gives no import rows.
 """
 function internal_accesses!(
-    analyses::Analyses, package::PackageFacts, entry::String, files::ImportFiles
+    analyses::AbstractAnalyses,
+    package::PackageFacts,
+    entry::AbstractString,
+    files::ImportFiles,
 )::Vector{InternalAccess}
     root = first(package.modules)
     # Extension reaching parent package is access to own package.
@@ -222,7 +229,7 @@ Push accesses to internal names onto `found` from `qualified`, ExplicitImports.j
 Access from `own` module or of module to itself passes.
 """
 function qualified_accesses!(
-    found::AbstractVector{InternalAccess},
+    found::AbstractVector{<:InternalAccess},
     qualified::AbstractVector{<:Pair{Module}},
     own::AbstractSet{Module},
     files::ImportFiles,
@@ -244,7 +251,7 @@ end
 
 """Push accesses to internal names onto `found` from `explicit`, ExplicitImports.jl rows of explicit imports by module."""
 function explicit_accesses!(
-    found::AbstractVector{InternalAccess},
+    found::AbstractVector{<:InternalAccess},
     explicit::AbstractVector{<:Pair{Module}},
     files::ImportFiles,
 )::Nothing
@@ -295,6 +302,11 @@ end
 """ExplicitImports.jl locations of global uses of each name, by module path (innermost first) and name."""
 const Uses = Dict{Tuple{Vector{Symbol},Symbol},Vector{String}}
 
+"""Wide form of `Uses` for argument annotations."""
+const AbstractUses = AbstractDict{
+    <:Tuple{AbstractVector{Symbol},Symbol},<:AbstractVector{<:AbstractString}
+}
+
 """
 Unqualified global uses ExplicitImports.jl `analysis` finds, in row order. First use of name in scope decides whether
 name is global there; later uses in scope follow it.
@@ -319,7 +331,7 @@ end
 
 """Spans of global uses of `names` in module at `path`; `nothing` marks use outside analyzed `files`."""
 located(
-    uses::Uses,
+    uses::AbstractUses,
     path::AbstractVector{Symbol},
     names::AbstractVector{Symbol},
     files::ImportFiles,
@@ -337,7 +349,11 @@ order: ExplicitImports.jl names them and locates statement, `uses` gives first u
 package pass. Statement outside analyzed `files`, and module ExplicitImports.jl cannot analyze fully, give no entry.
 """
 function bare_usings!(
-    analyses::Analyses, package::PackageFacts, entry::String, files::ImportFiles, uses::Uses
+    analyses::Dict{<:AbstractString,ExplicitImports.FileAnalysis},
+    package::PackageFacts,
+    entry::AbstractString,
+    files::ImportFiles,
+    uses::Uses,
 )::Vector{BareUsing}
     # Barrier, as in `internal_accesses!`.
     imports = Base.inferencebarrier(ExplicitImports.explicit_imports)(
@@ -399,7 +415,7 @@ names it binds in its module, in source order. Statement with `as`, statement or
 ExplicitImports.jl cannot analyze fully give no entry.
 """
 function explicit_imports(
-    analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::Uses
+    analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::AbstractUses
 )::Vector{ExplicitImport}
     by_path, statements = files.files, Dict{Span,Tuple{Vector{Symbol},Vector{Symbol}}}()
     for row in analysis.per_usage_info
@@ -460,7 +476,7 @@ end
 Span of first `include` call in analyzed `files`, path order, that loads file `target`; branch Julia skips counts, as
 ExplicitImports.jl parses it. `nothing` when none does.
 """
-function include_site(target::String, files::ImportFiles)::Union{Nothing,Span}
+function include_site(target::AbstractString, files::ImportFiles)::Union{Nothing,Span}
     for path in sort!(collect(keys(files.files))), call in forms(files.files[path], "call")
         call_head(call) == "include" &&
             include_target(files.files[path], call) == target &&
@@ -521,7 +537,7 @@ end
 
 """External facts of loaded `package` with module file `entry` and analyzed `files`."""
 function external_facts(
-    package::PackageFacts, entry::String, files::AbstractVector{SyntaxFile}
+    package::PackageFacts, entry::String, files::AbstractVector{<:SyntaxFile}
 )::ExternalFacts
     # ExplicitImports.jl warnings become blind spots; record of other module passes on.
     outer, captured = current_logger(), TestLogger(; min_level=Warn)
@@ -541,7 +557,7 @@ end
 
 """Internal accesses, bare `using` statements and explicit imports of `external_facts`."""
 function import_facts(
-    package::PackageFacts, entry::String, files::ImportFiles
+    package::PackageFacts, entry::AbstractString, files::ImportFiles
 )::Tuple{Vector{InternalAccess},Vector{BareUsing},Vector{ExplicitImport}}
     # Barrier, as in `internal_accesses!`.
     analyses = Analyses(

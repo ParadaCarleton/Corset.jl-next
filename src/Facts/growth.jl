@@ -8,7 +8,9 @@ Add names of `grown` structs in `type` to `found`. Skip parameters of `Type{…}
 Each grown struct name stands for `UnionAll` after its fix applies.
 """
 function grown_names!(
-    found::Vector{Core.TypeName}, @nospecialize(type::Any), grown::Base.IdSet{Core.TypeName}
+    found::Vector{Core.TypeName},
+    @nospecialize(type::Any),
+    grown::AbstractSet{Core.TypeName},
 )::Vector{Core.TypeName}
     isempty(grown) && return found
     if type isa UnionAll
@@ -30,7 +32,7 @@ function grown_names!(
 end
 
 """Whether `type` names struct of `grown` (`grown_names!`)."""
-names_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Bool =
+names_grown(@nospecialize(type::Any), grown::AbstractSet{Core.TypeName})::Bool =
     !isempty(grown_names!(Core.TypeName[], type, grown))
 
 """
@@ -38,7 +40,7 @@ Open invariant parameters in `type` that name `grown` structs. For example, `Vec
 Open nested parameters from inside out. Keep `Tuple` and `Union` members in place. New variables nest inside old ones
 of `type`; `ordered_variables` puts them in parameter order, so text reads `Pair{<:Leaf, <:Integer}`.
 """
-function opened_grown(@nospecialize(type::Any), grown::Base.IdSet{Core.TypeName})::Any
+function opened_grown(@nospecialize(type::Any), grown::AbstractSet{Core.TypeName})::Any
     names_grown(type, grown) || return type
     if type isa UnionAll
         binders, body = TypeVar[], type
@@ -81,7 +83,7 @@ end
 `Union{Nothing, Span}`. Invariant references can lose their values, such as `Some{Span}`.
 """
 function grown_problem(
-    @nospecialize(type::Any), annotated::Bool, grown::Base.IdSet{Core.TypeName}
+    @nospecialize(type::Any), annotated::Bool, grown::AbstractSet{Core.TypeName}
 )::Union{Nothing,FieldProblem.Type}
     problem = field_problem(type, annotated)
     isnothing(problem) || return problem
@@ -120,7 +122,7 @@ end
 Field writes after construction in `files` (`FieldWrites`). Literal names and positions count as selectors.
 Write call with other selector, as variable or `QuoteNode(:name)`, counts as computed.
 """
-function written_fields(files::AbstractVector{SyntaxFile})::FieldWrites
+function written_fields(files::AbstractVector{<:SyntaxFile})::FieldWrites
     found, computed = Set{FieldName}(), false
     for file in files
         for kind in ("=", "op="), assignment in forms(file, kind)
@@ -171,7 +173,7 @@ Manual fix reasons for structs covered by field-rule opt-outs (`SyntaxFile.opt_o
 Any overlap keeps struct out of growth. Growth uses directives before registry validation.
 Opt-out check reports unknown rule names.
 """
-function opted_out(structs::AbstractVector{StructSite})::IdDict{Core.TypeName,String}
+function opted_out(structs::AbstractVector{<:StructSite})::IdDict{Core.TypeName,String}
     found = IdDict{Core.TypeName,String}()
     for site in structs
         bytes = JS.first_byte(site.node):JS.last_byte(site.node)
@@ -190,7 +192,7 @@ Compute fixed point of package struct growth. Exclude manual fixes, field-rule o
 Growth can expose further field issues in holders. `written` holds field writes after construction (`written_fields`).
 """
 function struct_growth(
-    structs::AbstractVector{StructSite},
+    structs::AbstractVector{<:StructSite},
     written::FieldWrites,
     modules::AbstractVector{Module},
 )::Growth
@@ -238,13 +240,13 @@ Open nested parameters from inside out. Skip bounds and `where` variables. Add g
 `Type` and `Val` hold one value and stay.
 """
 function opening_edits!(
-    edits::AbstractVector{Edit},
+    edits::AbstractVector{<:Edit},
     names::AbstractVector{Core.TypeName},
     mod::Module,
     file::SyntaxFile,
     node::SyntaxNode,
     variables::AbstractDict{Symbol,TypeVar},
-    grown::Base.IdSet{Core.TypeName},
+    grown::AbstractSet{Core.TypeName},
 )::Nothing
     parts = children_of(node)
     kind = kind_name(node)
@@ -331,7 +333,7 @@ end
 Whether value at `::` node `node` converts to its type: result annotation, typed local or typed global (`x::T = v`,
 `local x::T`). Typeassert, and argument or default argument of nested function, do not convert.
 """
-function converting_annotation(node::SyntaxNode)::Bool
+function converting_annotation(node::JuliaSyntax.AbstractSyntaxNode)::Bool
     chain, owner = node, parent_of(node)
     destructured = false
     while !isnothing(owner) && kind_name(owner) in ("tuple", "parameters")
@@ -355,7 +357,7 @@ end
 """Whether `convert` method in `world` takes grown form of `type`. Check elements of Base containers too."""
 function converts_opened(
     @nospecialize(type::Type),
-    grown::Base.IdSet{Core.TypeName},
+    grown::AbstractSet{Core.TypeName},
     @nospecialize(declared::Type),
     world::UInt,
 )::Bool
@@ -391,9 +393,9 @@ Bind static parameters from `declared`. Look up `convert` in `world`, for tuple 
 function converts_grown(
     mod::Module,
     file::SyntaxFile,
-    node::SyntaxNode,
+    node::JuliaSyntax.AbstractSyntaxNode,
     variables::AbstractDict{Symbol,TypeVar},
-    grown::Base.IdSet{Core.TypeName},
+    grown::AbstractSet{Core.TypeName},
     @nospecialize(declared::Type),
     world::UInt,
 )::Bool
@@ -462,7 +464,7 @@ end
 
 """Whether type syntax at `node` can read local binding in place of module binding."""
 function reads_annotation_local(
-    file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{Symbol}
+    file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode, locals::AbstractSet{Symbol}
 )::Bool
     isempty(locals) && return false
     return any(in(locals), type_identifiers(Meta.parse(source(file, node); raise=false)))
@@ -584,7 +586,7 @@ Whether identifier `node` uses its value outside type syntax: call (`Runs()`), a
 (`ctor = Runs`). Annotation, type parameter, bound, `where`, `Runs[]`, import, export and own `const` definition name
 type alone. Qualified name (`Boxes.Runs`) counts where it stands.
 """
-function value_use(node::SyntaxNode)::Bool
+function value_use(node::JuliaSyntax.AbstractSyntaxNode)::Bool
     child, parent = node, parent_of(node)
     while !isnothing(parent) &&
           kind_name(parent) in (".", "importpath") &&
@@ -620,7 +622,7 @@ end
 
 """Names of `names` that identifier in `files` uses as value (`value_use`): alias that needs method for old type."""
 function value_names(
-    files::AbstractVector{SyntaxFile}, names::AbstractSet{Symbol}
+    files::AbstractVector{<:SyntaxFile}, names::AbstractSet{Symbol}
 )::Set{Symbol}
     used = Set{Symbol}()
     for file in files, node in leaves(file, "Identifier")
@@ -632,7 +634,7 @@ end
 
 """Package aliases of `modules` that open once `grown` structs grow: old type and opened type (`opened_grown`)."""
 function alias_candidates(
-    modules::AbstractVector{Module}, grown::Base.IdSet{Core.TypeName}
+    modules::AbstractVector{Module}, grown::AbstractSet{Core.TypeName}
 )::Vector{@NamedTuple{mod::Module,name::Symbol,type::Type,opened::Type}}
     candidates = @NamedTuple{mod::Module, name::Symbol, type::Type, opened::Type}[]
     isempty(grown) && return candidates
@@ -658,7 +660,7 @@ other old types that open to one type would need two methods of one signature: `
 `load_key` orders code of one module.
 """
 function alias_conflicts(
-    modules::AbstractVector{Module}, grown::Base.IdSet{Core.TypeName}
+    modules::AbstractVector{Module}, grown::AbstractSet{Core.TypeName}
 )::IdDict{Core.TypeName,String}
     blocked = IdDict{Core.TypeName,String}()
     candidates = alias_candidates(modules, grown)
@@ -735,8 +737,8 @@ has no place after first definition.
 """
 function alias_units(
     package::PackageFacts,
-    files::AbstractVector{SyntaxFile},
-    grown::Base.IdSet{Core.TypeName},
+    files::AbstractVector{<:SyntaxFile},
+    grown::AbstractSet{Core.TypeName},
 )::@NamedTuple{
     units::Vector{@NamedTuple{edits::Vector{Edit},names::Vector{Core.TypeName}}},
     blocked::IdDict{Core.TypeName,String},
@@ -825,7 +827,7 @@ affected structs and annotations (`annotation_units`).
 `concrete`: package depends on ConcreteStructs.jl (`concrete_structs`).
 """
 function struct_fixes(
-    package::PackageFacts, files::AbstractVector{SyntaxFile}, concrete::Bool
+    package::PackageFacts, files::AbstractVector{<:SyntaxFile}, concrete::Bool
 )::IdDict{SyntaxNode,Fix}
     grown = package.growth.grown
     groups = issue_groups(package.growth.issues)

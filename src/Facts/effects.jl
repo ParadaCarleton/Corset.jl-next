@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 using Random: Random, AbstractRNG
 
 """Step of access path: named `Field`, tuple `Position`, or `Element` of array memory."""
@@ -115,7 +116,7 @@ Base.hash(place::Place.Type, seed::UInt)::UInt = @match place begin
 end
 
 """Hash of `steps` after `seed`, one step at a time."""
-function steps_hash(steps::AbstractVector{Step.Type}, seed::UInt)::UInt
+function steps_hash(steps::AbstractVector{Step.Type}, seed::Integer)::UInt
     for step in steps
         seed = hash(step, seed)
     end
@@ -285,7 +286,7 @@ RNG (`site`, `nothing` otherwise). Default RNG access names signatures of packag
 through (`through`, `engine.md`, Effect kinds); empty when some draw goes through none. `possible` access: value can hold
 more than one object, or foreign call. Callable argument access: unit runs callable that caller passes (`map(f, xs)`).
 """
-struct Access
+@concrete struct Access
     place::Place.Type
     below::Bool
     kind::EffectKind.T
@@ -293,7 +294,7 @@ struct Access
     callback::Bool
     cause::Span
     site::Union{Nothing,DrawSite}
-    through::Vector{Type}
+    through <: AbstractVector{<:Type}
 end
 
 """
@@ -312,10 +313,10 @@ end
 Write to collection inside loop that iterates it (`effects` stage fact, F48): span of loop start, span of write, name of
 writing function, and confidence: size change of same object gives `definite`.
 """
-struct LoopWrite
+@concrete struct LoopWrite
     loop::Span
     write::Span
-    callee::String
+    callee <: AbstractString
     confidence::Confidence.T
 end
 
@@ -323,9 +324,9 @@ end
 `!` call that writes operand while it reads same memory through other operand (`effects` stage fact, F50): call span,
 name of writing function, and confidence: same object to function in `ALIAS_BREAKS` gives `definite`.
 """
-struct SelfAlias
+@concrete struct SelfAlias
     call::Span
-    callee::String
+    callee <: AbstractString
     confidence::Confidence.T
 end
 
@@ -334,13 +335,13 @@ Iterator that package method starts twice, or lets escape after start (`effects`
 later event, whether each escapes (`false`: starts iteration), whether later event is earlier event on next loop pass,
 source name of iterator (`nothing`: no name), and confidence: definite starts of one object give `definite`.
 """
-struct StatefulReuse
+@concrete struct StatefulReuse
     earlier::Span
     later::Span
     earlier_escapes::Bool
     later_escapes::Bool
     repeats::Bool
-    iterator::Union{Nothing,String}
+    iterator <: Union{Nothing,AbstractString}
     confidence::Confidence.T
 end
 
@@ -349,10 +350,10 @@ Index into array argument with offset axes that has no proof it comes from those
 span of indexing call, span where index comes from (`nothing`: literal, argument or compiler value), source name of
 array (`nothing`: no name), and confidence: absolute index or index of other array gives `definite`.
 """
-struct UnprovenIndex
+@concrete struct UnprovenIndex
     site::Span
     source::Union{Nothing,Span}
-    array::Union{Nothing,String}
+    array <: Union{Nothing,AbstractString}
     confidence::Confidence.T
 end
 
@@ -360,12 +361,12 @@ end
 Index argument contract (`effects` stage fact, F36): parameter `index` (its elements when `element`) indexes array
 parameter `array` at index position `position` of `count`, in indexing call `site`. Callers must pass index of that array.
 """
-struct IndexContract
-    index::Int
+@concrete struct IndexContract
+    index <: Integer
     element::Bool
-    array::Int
-    position::Int
-    count::Int
+    array <: Integer
+    position <: Integer
+    count <: Integer
     site::Span
 end
 
@@ -379,37 +380,37 @@ of other array.
 Index claim of call operand `operand` (its elements when `element`): index of operand `target` in `dimension` (0:
 linear), parameter `target` of caller (0: arithmetic of several), absolute number or index of other array (`target` 0).
 """
-struct OperandIndex
-    operand::Int
+@concrete struct OperandIndex
+    operand <: Integer
     element::Bool
     source::IndexSource.T
-    target::Int
-    dimension::Int
+    target <: Integer
+    dimension <: Integer
 end
 
 """Array operand of package call whose axes can start anywhere: position, dimension count (`nothing`: open), and caller parameter it is (0: other value)."""
-struct ArrayOperand
-    operand::Int
-    dimensions::Union{Nothing,Int}
-    parameter::Int
+@concrete struct ArrayOperand
+    operand <: Integer
+    dimensions <: Union{Nothing,Integer}
+    parameter <: Integer
 end
 
 """
 Package call with array operand whose axes can start anywhere (`effects` stage fact, F36): call span, signatures of
 package methods it can run, such array operands, and index claims of operands.
 """
-struct IndexCall
+@concrete struct IndexCall
     site::Span
-    callees::Vector{Type}
-    arrays::Vector{ArrayOperand}
-    claims::Vector{OperandIndex}
+    callees <: AbstractVector{<:Type}
+    arrays <: AbstractVector{<:ArrayOperand}
+    claims <: AbstractVector{<:OperandIndex}
 end
 
 """Index facts of unit or method (F36): indices without proof, index argument contracts, and package calls that pass indices."""
-struct IndexFacts
-    unproven::Vector{UnprovenIndex}
-    contracts::Vector{IndexContract}
-    calls::Vector{IndexCall}
+@concrete struct IndexFacts
+    unproven <: AbstractVector{<:UnprovenIndex}
+    contracts <: AbstractVector{<:IndexContract}
+    calls <: AbstractVector{<:IndexCall}
 end
 
 """Index facts without entries."""
@@ -474,13 +475,13 @@ no write caller sees; claim of callee voids it), `throws` (may throw) and `termi
 not concrete, so compiler effects join methods loaded now. Units of method merge: any unit that may throw, writes, uses
 result or lacks proof decides.
 """
-struct CallFact
+@concrete struct CallFact
     span::Span
     callee::Callee.Type
-    kinds::Vector{EffectKind.T}
-    definite::Vector{EffectKind.T}
-    closure_kinds::Vector{EffectKind.T}
-    closure_definite::Vector{EffectKind.T}
+    kinds <: AbstractVector{EffectKind.T}
+    definite <: AbstractVector{EffectKind.T}
+    closure_kinds <: AbstractVector{EffectKind.T}
+    closure_definite <: AbstractVector{EffectKind.T}
     effect_free::Bool
     throws::Bool
     terminates::Bool
@@ -510,31 +511,31 @@ sees), `new_result` (some unit returns value other than `nothing`, argument, or 
 trust lets calls of its function write: `!` name, or Base IO, synchronization, RNG or `iterate` function), and effects its
 `@assume_effects` claims.
 """
-struct MethodEffects
-    site::MethodSite
-    writes::Vector{Access}
-    reads::Vector{Access}
-    aliases::Vector{Place.Type}
-    unguarded::Vector{UnguardedHold}
-    calls::Vector{CallFact}
-    loop_writes::Vector{LoopWrite}
-    self_aliases::Vector{SelfAlias}
-    stateful_reuses::Vector{StatefulReuse}
-    indices::IndexFacts
+@concrete struct MethodEffects
+    site <: MethodSite
+    writes <: AbstractVector{<:Access}
+    reads <: AbstractVector{<:Access}
+    aliases <: AbstractVector{Place.Type}
+    unguarded <: AbstractVector{UnguardedHold}
+    calls <: AbstractVector{<:CallFact}
+    loop_writes <: AbstractVector{<:LoopWrite}
+    self_aliases <: AbstractVector{<:SelfAlias}
+    stateful_reuses <: AbstractVector{<:StatefulReuse}
+    indices <: IndexFacts
     complete::Bool
     effect_free::Bool
     new_result::Bool
     name_writes::Bool
-    claims::Vector{Symbol}
+    claims <: AbstractVector{Symbol}
 end
 
 """
 `effects` stage facts: facts per package method with units. `keyword_bodies`: facts of keyword bodies (`#f#1`) of
 package methods with keywords. Method with keywords calls its body, so rules follow calls into it; no rule reports it.
 """
-struct EffectsFacts
-    methods::Vector{MethodEffects}
-    keyword_bodies::Vector{MethodEffects}
+@concrete struct EffectsFacts
+    methods <: AbstractVector{<:MethodEffects}
+    keyword_bodies <: AbstractVector{<:MethodEffects}
 end
 
 """Effects facts of run without `effects` stage: no method effects."""

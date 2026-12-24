@@ -43,7 +43,7 @@ function discarded_nodes(
     code::Core.CodeInfo,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     lines::AbstractVector{<:Integer},
-    candidates::AbstractDict{<:Integer,<:AbstractVector{SyntaxNode}},
+    candidates::AbstractDict{<:Integer,<:AbstractVector{<:JS.AbstractSyntaxNode}},
 )::Tuple{Dict{Int,SyntaxNode},BitSet}
     Base.require_one_based_indexing(nodes, lines)
     found, unmapped = Dict{Int,SyntaxNode}(), BitSet()

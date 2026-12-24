@@ -63,10 +63,13 @@ const DERIVED = [
 const CONTRACT = (==, isequal, hash, isless)
 
 """Package method sites on `CONTRACT` functions for one type, by function name."""
-const Sites = Dict{Symbol,Vector{MethodSite}}
+const Sites = Dict{Symbol,<:Vector{<:MethodSite}}
+
+(::Type{Sites})(arguments::Any...; keywords...)::Sites =
+    (Dict{Symbol,Vector{MethodSite}})(arguments...; keywords...)
 
 """Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
-fallbacks(world::UInt)::NTuple{3,Method} = (
+fallbacks(world::Integer)::NTuple{3,Method} = (
     invoked_method(Tuple{typeof(==),Any,Any}, world),
     invoked_method(Tuple{typeof(isequal),Any,Any}, world),
     invoked_method(Tuple{typeof(hash),Any,UInt}, world),
@@ -107,7 +110,10 @@ Method `isequal` reaches for two values of `type`: `isequal`, else `==`, other t
 compare by `===`. Diagonal package method (`a::Point{T}, b::Point{T}`) covers no mixed pair, so it counts from `sites`.
 """
 function equality(
-    type::Type, sites::Sites, skipped::NTuple{3,Method}, world::UInt
+    type::Type,
+    sites::AbstractDict{Symbol,<:AbstractVector{<:MethodSite}},
+    skipped::NTuple{3,Method},
+    world::UInt,
 )::Union{Nothing,Method}
     name = Base.unwrap_unionall(type).name
     for compare in (isequal, ==)
@@ -246,7 +252,7 @@ field_list(fields::AbstractSet{Symbol})::String =
     join(("`$field`" for field in sort!(collect(fields))), ", ")
 
 """Site of `method` among package `sites`; `nothing` for method package code does not define."""
-site_of(method::Method, sites::AbstractVector{MethodSite})::Union{Nothing,MethodSite} = (
+site_of(method::Method, sites::AbstractVector{<:MethodSite})::Union{Nothing,MethodSite} = (
     index=findfirst(site -> site.method === method, sites);
     isnothing(index) ? nothing : sites[index]
 )
@@ -268,7 +274,7 @@ end
 
 """Finding for equality `sites` on package `type` that `hash` does not cover; fix adds `isequal` when compared fields hold floats."""
 function unhashed_finding(
-    type::Type, sites::AbstractVector{MethodSite}, floats::Bool
+    type::Type, sites::AbstractVector{<:MethodSite}, floats::Bool
 )::Finding
     name = nameof(Base.unwrap_unionall(type))
     fix =
@@ -383,7 +389,7 @@ end
 function contract_findings(
     type::Type,
     sites::Sites,
-    all_sites::AbstractVector{MethodSite},
+    all_sites::AbstractVector{<:MethodSite},
     skipped::NTuple{3,Method},
     world::UInt,
 )::Vector{Finding}

@@ -73,7 +73,7 @@ Fix that turns assignment of broadcast at `site` into in-place broadcast: `x = f
 buffer at `earlier` and broadcast are values of assignments to one plain name, and broadcast is dot syntax.
 """
 function in_place_fix(
-    files::AbstractDict{String,SyntaxFile}, site::Span, earlier::Span
+    files::AbstractDict{<:AbstractString,<:SyntaxFile}, site::Span, earlier::Span
 )::Fix
     text = "assign in place with `.=`: broadcast writes into buffer"
     file = get(files, site.file, nothing)

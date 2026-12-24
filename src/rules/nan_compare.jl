@@ -70,7 +70,7 @@ chain_operator(node::SyntaxNode)::String =
     something(identifier_name(node), "")
 
 """Operator without broadcast dot: `"=="` for `".=="`."""
-plain(operator::String)::String = chopprefix(operator, ".")
+plain(operator::AbstractString)::String = chopprefix(operator, ".")
 
 """Whether `node` names NaN constant."""
 is_nan(node::SyntaxNode)::Bool = base_name(node) in NANS

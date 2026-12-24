@@ -61,7 +61,7 @@ end
 
 """Finding for `imported` when only one file other than its own uses its names; `nothing` otherwise."""
 function misplaced_finding(
-    files::AbstractDict{String,SyntaxFile}, imported::ExplicitImport
+    files::AbstractDict{<:AbstractString,<:SyntaxFile}, imported::ExplicitImport
 )::Union{Nothing,Finding}
     users = unique(use.file for (_, use) in imported.uses)
     length(users) == 1 && only(users) != imported.statement.file || return nothing

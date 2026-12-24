@@ -1,3 +1,4 @@
+using ConcreteStructs: @concrete
 """
 Throw helper verdict on `callee`, with compiler edges of inferences it ran. Helper: `throw`, or function each of whose
 methods throws for every argument type it declares (`error`, `rethrow`, `Base.Enums.enum_argument_error`). Fallback
@@ -51,7 +52,7 @@ function package_call(
     code::Core.CodeInfo,
     call::Expr,
     parameters::AbstractVector{CC.VarState},
-    files::AbstractDict{String,SyntaxFile},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Bool
     types = Any[
         CC.widenconst(code_argextype(argument, code, parameters)) for argument in call.args
@@ -66,9 +67,9 @@ end
 Throw-helper verdict with its compiler edges by callee (`throw_helper`), shared by inference threads; `lock` guards
 `verdicts`. Verdicts are written and read as stored, so field types stay concrete.
 """
-struct HelperVerdicts
-    lock::ReentrantLock
-    verdicts::IdDict{Any,Tuple{Bool,Vector{Any}}}
+@concrete struct HelperVerdicts
+    lock <: Base.AbstractLock
+    verdicts <: AbstractDict{Any,<:Tuple{Bool,AbstractVector{Any}}}
 end
 
 HelperVerdicts()::HelperVerdicts =
@@ -92,7 +93,7 @@ Typed code of `method` on `signature` from `codes`, inferred on first use: each 
 per statement. Adds compiler edges of inference to `edges`; `nothing` without code.
 """
 function typed_code!(
-    codes::IdDict{Any,Union{Nothing,Core.CodeInfo}},
+    codes::AbstractDict{Any,Union{Nothing,Core.CodeInfo}},
     edges::AbstractVector{Any},
     method::Method,
     signature::Type,
@@ -109,7 +110,7 @@ without code. Generated code differs per signature, so its index names no statem
 `codes` keeps typed code per signature (`typed_code!`) and adds compiler edges of inference to `edges`.
 """
 function statement_type!(
-    codes::IdDict{Any,Union{Nothing,Core.CodeInfo}},
+    codes::AbstractDict{Any,Union{Nothing,Core.CodeInfo}},
     edges::AbstractVector{Any},
     method::Method,
     own::Type,
@@ -154,8 +155,8 @@ Verdict on call statement `index` that never returns, with callee that inference
 failure; `nothing` when call returns once stand-ins become their models. `own` call of package method gets no fact or
 spot: its own frame reports failure inside it.
 """
-struct CallVerdict
-    index::Int
+@concrete struct CallVerdict
+    index <: Integer
     callee::Any
     own::Bool
     confidence::Union{Nothing,Confidence.T}
@@ -171,7 +172,7 @@ function call_verdicts!(
     method::Method,
     signature::Type,
     output::Output,
-    files::AbstractDict{String,SyntaxFile},
+    files::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Tuple{Vector{CallVerdict},Vector{Any}}
     verdicts, edges, codes = CallVerdict[],
     Any[],
@@ -208,7 +209,7 @@ spot where call returns once stand-ins become their models. Also gives index of 
 stand-in cuts (`cuts!`).
 """
 function call_failures(
-    typed::TypedCode, verdicts::AbstractVector{CallVerdict}
+    typed::TypedCode, verdicts::AbstractVector{<:CallVerdict}
 )::Tuple{Vector{Pair{Int,Union{FailingCall,BlindSpot}}},Vector{Int}}
     found, failing = Pair{Int,Union{FailingCall,BlindSpot}}[], Int[]
     for verdict in verdicts
@@ -255,7 +256,7 @@ method (`declared`), only for code with dead calls. Declared signature without c
 counts as cut; nor can generated code, whose statements differ per signature.
 """
 function cuts!(
-    declared::IdDict{Method,Union{Nothing,Core.CodeInfo}},
+    declared::AbstractDict{Method,Union{Nothing,Core.CodeInfo}},
     method::Method,
     signature::Type,
     code::Core.CodeInfo,
@@ -308,8 +309,14 @@ Endless units of each package method: method site, its confidence, and for each 
 that never return (call span => call signature).
 """
 const EndlessUnits = IdDict{
-    Method,Tuple{MethodSite,Confidence.T,Vector{Tuple{Type,Vector{Pair{Span,Type}}}}}
+    Method,<:Tuple{MethodSite,Confidence.T,Array{Tuple{Type,Array{Pair{Span,Type},1}},1}}
 }
+
+(::Type{EndlessUnits})(arguments::Any...; keywords...)::EndlessUnits = (IdDict{
+    Method,Tuple{MethodSite,Confidence.T,Array{Tuple{Type,Array{Pair{Span,Type},1}},1}}
+})(
+    arguments...; keywords...
+)
 
 """
 Units that call of `signature` reaches, as indices of `nodes` (method and signature): unit of same signature, else
@@ -350,7 +357,16 @@ Endless cycles (`EndlessCycle`) of package `units`. Cycle of units reports when 
 endless unit only inherits it. Units, not methods, make cycle: `f(x::Real) = x isa Int ? g(x) : f(x)` with endless `g`
 loops on its own for float stand-in. One fact per first method of cycle.
 """
-function endless_cycles(units::EndlessUnits)::Vector{EndlessCycle}
+function endless_cycles(
+    units::IdDict{
+        Method,
+        <:Tuple{
+            MethodSite,
+            Confidence.T,
+            AbstractVector{<:Tuple{Type,AbstractVector{<:Pair{Span,<:Type}}}},
+        },
+    },
+)::Vector{EndlessCycle}
     ordered = sort!(collect(keys(units)); by=method -> source_position(units[method][1]))
     nodes = Tuple{Method,Type}[
         (method, signature) for method in ordered for (signature, _) in units[method][3]

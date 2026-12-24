@@ -77,12 +77,15 @@ function loaded_packages(file::SyntaxFile, statement::SyntaxNode)::Vector{String
 end
 
 """Manual fix that removes import, unless loading `packages` has intended effect."""
-load_fix(packages::AbstractVector{String})::Fix = manual_fix(
+load_fix(packages::AbstractVector{<:AbstractString})::Fix = manual_fix(
     "remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect",
 )
 
 """Package load tracked by file role and package name."""
 const PackageLoad = @NamedTuple{role::Role.T, package::String}
+
+"""Wide form of `PackageLoad` for argument annotations."""
+const AbstractPackageLoad = NamedTuple{(:role, :package),<:Tuple{Role.T,AbstractString}}
 
 """
 Fix removing `unused` paths of `statement`: rewrite with kept paths, or delete lines of statement with none kept.
@@ -92,8 +95,8 @@ Manual when unused path binds package, or when deleted statement is only import 
 function removal_fix(
     file::SyntaxFile,
     statement::SyntaxNode,
-    unused::AbstractVector{SyntaxNode},
-    sole::AbstractSet{PackageLoad},
+    unused::AbstractVector{<:JS.AbstractSyntaxNode},
+    sole::AbstractSet{<:AbstractPackageLoad},
 )::Fix
     loads = [source(file, path) for path in unused if binds_package(file, statement, path)]
     isempty(loads) || return load_fix(loads)
@@ -125,7 +128,7 @@ statement_node(file::SyntaxFile, imported::ExplicitImport)::SyntaxNode = only(
 )
 
 """Import statements of `files` that load each package, by file role: package code and scripts count apart."""
-function loader_counts(files::AbstractVector{SyntaxFile})::Dict{PackageLoad,Int}
+function loader_counts(files::AbstractVector{<:SyntaxFile})::Dict{PackageLoad,Int}
     counts = Dict{PackageLoad,Int}()
     for file in files,
         kind in ("using", "import"), statement in forms(file, kind),
@@ -139,12 +142,12 @@ function loader_counts(files::AbstractVector{SyntaxFile})::Dict{PackageLoad,Int}
 end
 
 """Packages that only one import of `files` loads, with file role (`loader_counts`)."""
-sole_loaders(files::AbstractVector{SyntaxFile})::Set{PackageLoad} =
+sole_loaders(files::AbstractVector{<:SyntaxFile})::Set{PackageLoad} =
     Set(key for (key, count) in loader_counts(files) if count == 1)
 
 """Packages that `statement` of `file` loads, by file role, when removal of `unused` paths deletes whole statement."""
 function deleted_loads(
-    file::SyntaxFile, statement::SyntaxNode, unused::AbstractVector{SyntaxNode}
+    file::SyntaxFile, statement::SyntaxNode, unused::AbstractVector{<:JS.AbstractSyntaxNode}
 )::Vector{PackageLoad}
     length(unused) == length(bound_paths(statement)) || return PackageLoad[]
     return PackageLoad[
@@ -157,7 +160,7 @@ Finding for `imported` statement of `file` with names its module never uses; `no
 packages only one import of file role loads.
 """
 function unused_finding(
-    file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{PackageLoad}
+    file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{<:AbstractPackageLoad}
 )::Union{Nothing,Finding}
     statement = statement_node(file, imported)
     unused = unused_paths(file, statement, imported)

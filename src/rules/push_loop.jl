@@ -42,6 +42,7 @@ names array (top-level method of any analyzed file for global array), or `try` a
 """
 module PushLoop
 
+using ConcreteStructs: @concrete
 using ...Facts
 
 const NAME = Symbol("push-loop")
@@ -67,7 +68,7 @@ function where_names(node::SyntaxNode)::Vector{String}
 end
 
 """Whether Base binds `name` to type."""
-base_type(name::String)::Bool = (
+base_type(name::AbstractString)::Bool = (
     symbol=Symbol(name);
     isdefined(Base, symbol) &&
         !Base.isdeprecated(Base, symbol) &&
@@ -79,7 +80,9 @@ Whether `node` names type: curly type, `where` parameter of enclosing method, ty
 type whose name is not in `bound`.
 """
 function type_name(
-    node::SyntaxNode, defined::AbstractSet{String}, bound::AbstractSet{String}
+    node::SyntaxNode,
+    defined::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Bool
     kind_name(node) == "curly" && return true
     name = identifier_name(node)
@@ -101,8 +104,8 @@ for other value.
 function element_text(
     file::SyntaxFile,
     node::SyntaxNode,
-    defined::AbstractSet{String},
-    bound::AbstractSet{String},
+    defined::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Union{Nothing,String}
     kind, children = kind_name(node), children_of(node)
     kind == "vect" && isempty(children) && return "Any"
@@ -154,7 +157,7 @@ Names that any file of package binds: binding sites other than struct fields, `w
 and `import` statements. With `baremodule`, also each `TYPE_NAMES` name Core does not export: no implicit `using Base`
 clashes with name that `using` supplies.
 """
-function bound_names(files::AbstractVector{SyntaxFile})::Set{String}
+function bound_names(files::AbstractVector{<:SyntaxFile})::Set{String}
     found = Set{String}()
     for file in files
         union!(
@@ -184,11 +187,12 @@ root_name(node::SyntaxNode)::Union{Nothing,String} =
     kind_name(node) == "." ? root_name(children_of(node)[1]) : identifier_name(node)
 
 """Base name that `node` names (`base_name`) when `bound` lacks its leftmost name: package can define own `Base`."""
-trusted_name(node::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
-    root_name(node) in bound ? nothing : base_name(node)
+trusted_name(
+    node::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::Union{Nothing,String} = root_name(node) in bound ? nothing : base_name(node)
 
 """Identifier names in `nodes` and their descendants."""
-names_in(nodes::AbstractVector{SyntaxNode})::Set{String} = Set(
+names_in(nodes::AbstractVector{<:JS.AbstractSyntaxNode})::Set{String} = Set(
     identifier_name(leaf) for node in nodes for
     leaf in descendants(node) if !isnothing(identifier_name(leaf))
 )
@@ -219,9 +223,9 @@ end
 """Bindings of `name` inside `root`, from `binding_positions`."""
 function binding_count(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
     root::SyntaxNode,
-    name::String,
+    name::AbstractString,
 )::Int
     found, whole = get(positions, name, Int[]), span(file, root)
     return max(
@@ -232,7 +236,7 @@ function binding_count(
 end
 
 """Outermost scope around `node` whose locals closure can capture; `nothing` at top level, where names are globals."""
-scope_root(node::SyntaxNode)::Union{Nothing,SyntaxNode} = (
+scope_root(node::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode} = (
     scopes=filter(ancestor -> kind_name(ancestor) in SCOPES, ancestors(node));
     isempty(scopes) ? nothing : last(scopes)
 )
@@ -240,9 +244,9 @@ scope_root(node::SyntaxNode)::Union{Nothing,SyntaxNode} = (
 """Captured `names` that scope `root` binds twice: comprehension closure boxes them. Closure never boxes global."""
 boxed(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
-    root::Union{Nothing,SyntaxNode},
-    names::AbstractSet{String},
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
+    root::Union{Nothing,JS.AbstractSyntaxNode},
+    names::AbstractSet{<:AbstractString},
 )::Vector{String} =
     isnothing(root) ? String[] :
     sort!([name for name in names if binding_count(file, positions, root, name) > 1])
@@ -252,6 +256,12 @@ const DEFERRED = ("function", "->", "do", "generator")
 
 """Deferred code nodes (`DEFERRED`) inside function by scope root (`scope_root`), then by name they read."""
 const Deferred = IdDict{SyntaxNode,Dict{String,Vector{SyntaxNode}}}
+
+"""Wide form of `Deferred` for argument annotations."""
+const AbstractDeferred = AbstractDict{
+    <:JS.AbstractSyntaxNode,
+    <:AbstractDict{<:AbstractString,<:AbstractVector{<:JS.AbstractSyntaxNode}},
+}
 
 """Deferred code of `file` by scope root and name it reads."""
 function deferred_names(file::SyntaxFile)::Deferred
@@ -270,7 +280,10 @@ end
 
 """Whether deferred code in scope `root` outside `loop` names `target`; code around loop runs loop and is no reader."""
 function read_elsewhere(
-    index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::String
+    index::AbstractDeferred,
+    root::JS.AbstractSyntaxNode,
+    loop::JS.AbstractSyntaxNode,
+    target::AbstractString,
 )::Bool
     around = ancestors(loop)
     return any(
@@ -291,13 +304,13 @@ end
 
 """Whether `target` names global in scope `root` of loop: loop at top level, or `global` declaration in scope names it."""
 global_target(
-    globals::IdDict{SyntaxNode,<:AbstractSet{String}},
-    root::Union{Nothing,SyntaxNode},
-    target::String,
+    globals::AbstractDict{<:JS.AbstractSyntaxNode,<:AbstractSet{<:AbstractString}},
+    root::Union{Nothing,JS.AbstractSyntaxNode},
+    target::AbstractString,
 )::Bool = isnothing(root) || target in get(globals, root, Set{String}())
 
 """Whether `try` between `loop` and its scope `root` can catch throw inside loop."""
-function guarded(loop::SyntaxNode, root::SyntaxNode)::Bool
+function guarded(loop::JS.AbstractSyntaxNode, root::JS.AbstractSyntaxNode)::Bool
     around = ancestors(loop)
     inside = something(findfirst(ancestor -> ancestor === root, around)) - 1
     return any(ancestor -> kind_name(ancestor) == "try", @view(around[1:inside]))
@@ -307,11 +320,17 @@ end
 Per-file indexes: binding first bytes by name (`binding_positions`), names deferred code reads (`deferred_names`), names
 `global` declarations name (`declared_globals`). Package-wide: names any file binds (`bound_names`).
 """
-struct FileIndex
-    positions::Dict{String,Vector{Int}}
-    deferred::Deferred
-    globals::IdDict{SyntaxNode,Set{String}}
-    bound::Set{String}
+@concrete struct FileIndex
+    positions <: AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}}
+    deferred <: AbstractDict{
+        <:JS.TreeNode{<:JS.AbstractSyntaxData},
+        <:AbstractDict{
+            <:AbstractString,<:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}
+        },
+    }
+    globals <:
+    AbstractDict{<:JS.TreeNode{<:JS.AbstractSyntaxData},<:AbstractSet{<:AbstractString}}
+    bound <: AbstractSet{<:AbstractString}
 end
 
 """Annotation heads whose values iterate as 1-based vector or without shape: comprehension over them gives `Vector`."""
@@ -355,7 +374,9 @@ const BITS = (
 )
 
 """Annotation of parameter `name` in signature `parts` of method; `nothing` when none binds `name` with type."""
-function parameter_annotation(parts::NamedTuple, name::String)::Union{Nothing,SyntaxNode}
+function parameter_annotation(
+    parts::NamedTuple, name::AbstractString
+)::Union{Nothing,SyntaxNode}
     for argument in parts.arguments,
         parameter in
         (kind_name(argument) == "parameters" ? children_of(argument) : [argument])
@@ -380,7 +401,9 @@ Whether one of `names` is parameter of method around `loop` with `PER_VALUE` ann
 such values; comprehension closure capturing one compiles once per value.
 """
 function captures_per_value(
-    loop::SyntaxNode, names::AbstractSet{String}, bound::AbstractSet{String}
+    loop::JS.AbstractSyntaxNode,
+    names::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Bool
     for ancestor in ancestors(loop)
         parts = kind_name(ancestor) == "function" ? signature(ancestor) : nothing
@@ -397,8 +420,8 @@ end
 """Annotation of parameter `node` of method around `loop`, when method never rebinds it; else `nothing`."""
 function stable_annotation(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
-    loop::SyntaxNode,
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
+    loop::JS.AbstractSyntaxNode,
     node::SyntaxNode,
 )::Union{Nothing,SyntaxNode}
     name = identifier_name(node)
@@ -412,13 +435,14 @@ function stable_annotation(
 end
 
 """Head name of `annotation` (`trusted_name`): `Vector` for `Vector{Int}`."""
-annotation_head(annotation::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
-    trusted_name(
-        kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound
-    )
+annotation_head(
+    annotation::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::Union{Nothing,String} = trusted_name(
+    kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound
+)
 
 """Whether `annotation` names `BITS` type without parameters (`trusted_name`): `MutableInteger{Int}` is not."""
-bits_type(annotation::SyntaxNode, bound::AbstractSet{String})::Bool =
+bits_type(annotation::SyntaxNode, bound::AbstractSet{<:AbstractString})::Bool =
     kind_name(annotation) != "curly" && trusted_name(annotation, bound) in BITS
 
 """
@@ -426,7 +450,7 @@ Whether `node` is number or character literal of bits type, or parameter typed `
 rebinds. Integer literal past `Int128` parses as mutable `BigInt`.
 """
 function bits_value(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, node::SyntaxNode
+    file::SyntaxFile, index::FileIndex, loop::JS.AbstractSyntaxNode, node::SyntaxNode
 )::Bool
     kind_name(node) == "char" && return true
     kind_name(node) in Facts.LITERAL_LEAVES && return isbits(node.val)
@@ -436,7 +460,7 @@ end
 
 """`ONE_BASED` head that tells how loop `source` iterates: `UnitRange` for range literal, or head of `stable_annotation`."""
 function source_head(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile, index::FileIndex, loop::JS.AbstractSyntaxNode, source::SyntaxNode
 )::Union{Nothing,String}
     call_head(source) == ":" && return "UnitRange"
     annotation = stable_annotation(file, index.positions, loop, source)
@@ -449,7 +473,7 @@ Whether no code can change length of loop `source`: `FIXED` parameter, range par
 literal whose bounds are each `bits_value`. Range over `BigInt` or mutable `Integer` changes length when bound changes.
 """
 function fixed_length(
-    file::SyntaxFile, index::FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile, index::FileIndex, loop::JS.AbstractSyntaxNode, source::SyntaxNode
 )::Bool
     call_head(source) == ":" &&
         return all(limit -> bits_value(file, index, loop, limit), call_arguments(source))
@@ -477,13 +501,13 @@ can read global by computed name, as `getglobal(@__MODULE__, Symbol("out"))` doe
 function comprehension_fix(
     file::SyntaxFile,
     index::FileIndex,
-    target::String,
+    target::AbstractString,
     empty::SyntaxNode,
     loop::SyntaxNode,
     text::String,
     filtered::Bool,
     source_node::SyntaxNode,
-    captured::AbstractSet{String},
+    captured::AbstractSet{<:AbstractString},
 )::Fix
     replaced = Span(
         file.path, span(file, empty).first_byte, span(file, loop).last_byte, Precision.exact
@@ -520,7 +544,7 @@ function push_finding(
     index::FileIndex,
     assignment::SyntaxNode,
     loop::SyntaxNode,
-    defined::AbstractSet{String},
+    defined::AbstractSet{<:AbstractString},
 )::Union{Nothing,Finding}
     kind_name(assignment) == "=" || return nothing
     target, empty = target_name(children_of(assignment)[1]), children_of(assignment)[2]

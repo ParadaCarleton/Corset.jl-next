@@ -35,7 +35,7 @@ const SOURCE = "opt-out check, always on"
 """Problem finding at comment `bytes` of `file`."""
 problem(
     file::SyntaxFile,
-    bytes::UnitRange{<:Integer},
+    bytes::AbstractVector{<:Integer},
     kind::Symbol,
     message::String,
     why::String,
@@ -54,8 +54,16 @@ problem(
 """File and rule whose opt-outs share one interval tree."""
 const OptOutKey = @NamedTuple{file::String, rule::Symbol}
 
+"""Wide form of `OptOutKey` for argument annotations."""
+const AbstractOptOutKey = NamedTuple{(:file, :rule),<:Tuple{AbstractString,Symbol}}
+
 """Interval tree of scopes with opt-out positions in comment order."""
 const ScopeTree = IntervalTree{Int,IntervalValue{Int,Int}}
+
+"""Wide form of `ScopeTree` for argument annotations."""
+const AbstractScopeTree = IntervalTree{
+    <:Integer,<:IntervalTrees.AbstractInterval{<:Integer}
+}
 
 """Index of opt-out scopes by file and rule."""
 const OptOutIndex = Dict{OptOutKey,ScopeTree}
@@ -68,7 +76,7 @@ Index `optouts` by file and rule. Keep first directive for each repeated scope.
 Skip empty scopes.
 """
 function opt_out_index(
-    optouts::AbstractDict{<:AbstractString,<:AbstractVector{OptOut}}
+    optouts::AbstractDict{<:AbstractString,<:AbstractVector{<:OptOut}}
 )::OptOutIndex
     intervals = Dict{OptOutKey,Vector{IntervalValue{Int,Int}}}()
     for (path, listed) in optouts,
@@ -91,7 +99,7 @@ end
 
 """Iterator over scopes meeting `bytes`, or `nothing` for empty query or absent tree."""
 function intersecting_scopes(
-    index::AbstractDict{OptOutKey,ScopeTree},
+    index::AbstractDict{<:AbstractOptOutKey,<:AbstractScopeTree},
     file::AbstractString,
     rule::Symbol,
     bytes::AbstractUnitRange{<:Integer},
@@ -103,7 +111,7 @@ end
 
 """Position in comment order of first opt-out meeting `bytes`, or `nothing` on miss."""
 function first_covering(
-    index::AbstractDict{OptOutKey,ScopeTree},
+    index::AbstractDict{<:AbstractOptOutKey,<:AbstractScopeTree},
     file::AbstractString,
     rule::Symbol,
     bytes::AbstractUnitRange{<:Integer},
@@ -121,7 +129,9 @@ end
 `finding` with manual fix when opt-out covers its main edits (opt-outs in `index`). Fix can carry edits of other findings.
 Opt-out that covers repair unit drops unit: waived holder keeps declared types, and its constructor converts.
 """
-function guarded(finding::Finding, index::AbstractDict{OptOutKey,ScopeTree})::Finding
+function guarded(
+    finding::Finding, index::AbstractDict{<:AbstractOptOutKey,<:AbstractScopeTree}
+)::Finding
     fix = finding.fix
     (isnothing(fix) || fix.tier == Tier.manual) && return finding
     function kept_code(edit::Facts.Edit, rules::AbstractVector{Symbol})::Bool
@@ -171,7 +181,7 @@ Findings no opt-out covers, each fix `guarded`, and problems: bad comments plus 
 """
 function apply(
     facts::FactSet,
-    findings::AbstractVector{Finding},
+    findings::AbstractVector{<:Finding},
     known::AbstractSet{Symbol},
     checked::AbstractSet{Symbol},
 )::Tuple{Vector{Finding},Vector{Finding}}

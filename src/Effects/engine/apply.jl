@@ -1,16 +1,17 @@
+using ConcreteStructs: @concrete
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
 of every callee fresh node (empty: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
-struct CallSite
-    arguments::Vector{Targets}
-    derived::Vector{Sources}
-    index::Int
-    fresh::Targets
-    places::Dict{Place.Type,Targets}
-    below::Dict{Place.Type,Targets}
-    sources::Dict{Int,Sources}
+@concrete struct CallSite
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,Doubt}}
+    derived <: AbstractVector{<:Integer}
+    index <: Integer
+    fresh <: AbstractDict{Origin.Type,Doubt}
+    places <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,Doubt}}
+    below <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,Doubt}}
+    sources <: AbstractDict{<:Integer,<:Integer}
 end
 
 """
@@ -199,7 +200,7 @@ function apply!(
     reads::OriginAccesses,
     index::Integer,
     summary::Summary,
-    variant::Variant,
+    variant::AbstractVariant,
     operands::AbstractVector{Operand.Type},
     defers::Bool,
     callees::Callees,
@@ -387,7 +388,7 @@ function resolve!(
 end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""
-function defer!(flow::Flow, index::Integer, record::Deferred)::Nothing
+function defer!(flow::Flow, index::Integer, record::AbstractDeferred)::Nothing
     push!(
         get!(Vector{Deferred}, flow.callbacks, index),
         (variant=record.variant, arguments=map(copy, record.arguments)),
@@ -399,7 +400,7 @@ end
 Whether call with callee parameter `arguments` (callable first) leaves accesses to caller: callable holds object below
 caller parameter, and no argument holds fresh object. Caller merges fresh objects of instance into one (`map_node!`).
 """
-function deferred(arguments::AbstractVector{Targets})::Bool
+function deferred(arguments::AbstractVector{<:AbstractTargets})::Bool
     any(parameter_origin, keys(first(arguments))) || return false
     return !any(targets -> any(fresh_origin, keys(targets)), arguments)
 end

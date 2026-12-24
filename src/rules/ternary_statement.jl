@@ -36,7 +36,7 @@ using ...Facts
 const NAME = Symbol("ternary-statement")
 
 """Whether `node` is branch of ternary around it, so outer ternary stands for it."""
-function branch(node::SyntaxNode)::Bool
+function branch(node::JS.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     return !isnothing(parent) && kind_name(parent) == "?" && children_of(parent)[1] !== node
 end

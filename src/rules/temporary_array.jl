@@ -103,14 +103,16 @@ function keyword_names(file::SyntaxFile, call::SyntaxNode)::Vector{String}
 end
 
 """Whether `node` is only argument of `call`, without keyword arguments."""
-only_argument(call::SyntaxNode, node::SyntaxNode)::Bool =
+only_argument(call::SyntaxNode, node::JS.AbstractSyntaxNode)::Bool =
     (arguments=call_arguments(call); length(arguments) == 1 && only(arguments) === node)
 
 """
 Replacement text for array `node` that reduction call takes as argument; `nothing` when no form fits. `mapping`: node
 is first argument of reduction that also takes function and source, so `f.(x)` becomes `f, x`.
 """
-function lazy_text(file::SyntaxFile, node::SyntaxNode, mapping::Bool)::Union{Nothing,String}
+function lazy_text(
+    file::SyntaxFile, node::JS.AbstractSyntaxNode, mapping::Bool
+)::Union{Nothing,String}
     kind = kind_name(node)
     # Generator outside sole-argument position needs its parentheses.
     parent = parent_of(node)
@@ -134,7 +136,7 @@ end
 
 """Reduction call node of `read` and its file; `nothing` when span of `read` is no such node."""
 function reduction_call(
-    files::AbstractDict{String,SyntaxFile}, read::ArrayEvent
+    files::AbstractDict{<:AbstractString,<:SyntaxFile}, read::ArrayEvent
 )::Union{Nothing,Tuple{SyntaxFile,SyntaxNode}}
     file = get(files, read.span.file, nothing)
     isnothing(file) && return nothing

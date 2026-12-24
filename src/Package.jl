@@ -50,7 +50,7 @@ function package_id(project::ProjectFacts)::Base.PkgId
 end
 
 """Package `id` loaded from `entry`; environment that loads package from other file is config error."""
-function load_module(id::Base.PkgId, entry::String)::Module
+function load_module(id::Base.PkgId, entry::AbstractString)::Module
     located = Base.locate_package(id)
     if isnothing(located) || realpath(located) != realpath(entry)
         where =
@@ -93,7 +93,7 @@ Loaded root modules whose file is in `entries`: package `root` for its module fi
 other file checks its include closure only.
 """
 function entry_modules(
-    root::Module, project::ProjectFacts, entries::AbstractVector{String}
+    root::Module, project::ProjectFacts, entries::AbstractVector{<:AbstractString}
 )::Vector{Module}
     loaded = (
         Base.get_extension(root, Symbol(extension.name)) for
@@ -265,7 +265,7 @@ function keyword_body(method::Method)::Union{Nothing,Method}
 end
 
 """Sites of keyword bodies of method `sites`: each body at site of its wrapper, since both come from one definition."""
-keyword_body_sites(sites::AbstractVector{MethodSite})::Vector{MethodSite} = unique!(
+keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{MethodSite} = unique!(
     site -> site.method,
     [
         MethodSite(body, site.file, site.node, site.span) for site in sites for
@@ -285,7 +285,7 @@ end
 
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
 function method_sites(
-    methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile}
+    methods::AbstractVector{Method}, files::AbstractVector{<:SyntaxFile}
 )::Vector{MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
@@ -336,8 +336,8 @@ Macro that builds struct (`@concrete struct`) gives constructors its own file; t
 package `modules` ties.
 """
 function struct_sites(
-    sites::AbstractVector{MethodSite},
-    files::AbstractVector{SyntaxFile},
+    sites::AbstractVector{<:MethodSite},
+    files::AbstractVector{<:SyntaxFile},
     modules::AbstractVector{Module},
 )::Vector{StructSite}
     built = Dict{String,Vector{Tuple{Int,Core.TypeName}}}()
@@ -383,7 +383,9 @@ end
 Pairs (earlier, later) of `sites` where later definition replaced earlier one with same signature.
 Julia keeps replaced method in method table with `dispatch_status` 0 and numbers definitions by `primary_world`.
 """
-function overwrites(sites::AbstractVector{MethodSite})::Vector{Tuple{MethodSite,MethodSite}}
+function overwrites(
+    sites::AbstractVector{<:MethodSite}
+)::Vector{Tuple{MethodSite,MethodSite}}
     ordered = sort(sites; by=site -> site.method.primary_world)
     found = Tuple{MethodSite,MethodSite}[]
     for (index, earlier) in enumerate(ordered)
@@ -410,7 +412,7 @@ root module name, which anonymous module lacks, so `using` resolves from environ
 Result is `nothing` when load succeeds here.
 """
 function reproduce(
-    entry::String, id::Union{Nothing,Base.PkgId}
+    entry::AbstractString, id::Union{Nothing,Base.PkgId}
 )::Union{Nothing,Tuple{Any,Vector{Base.StackTraces.StackFrame}}}
     container = Module()
     # Module form inherits container uuid, as package module inherits uuid Base sets on `__toplevel__`.
@@ -448,10 +450,10 @@ Primary span: line of innermost frame in analyzed file; first line of `entry` wh
 function load_error(
     error::Any,
     frames::AbstractVector{Base.StackTraces.StackFrame},
-    entry::String,
-    files::AbstractVector{SyntaxFile},
-    subject::String,
-    missed::String,
+    entry::AbstractString,
+    files::AbstractVector{<:SyntaxFile},
+    subject::AbstractString,
+    missed::AbstractString,
 )::Finding
     by_path = Dict(file.path => file for file in files)
     index = findfirst(frame -> haskey(by_path, string(frame.file)), frames)
@@ -547,8 +549,8 @@ Findings and blind spots of extensions of `mod` in `project`, whose triggers loa
 function load_extensions(
     mod::Module,
     project::ProjectFacts,
-    files::AbstractVector{SyntaxFile},
-    spots::AbstractVector{Union{Nothing,BlindSpot}},
+    files::AbstractVector{<:SyntaxFile},
+    spots::AbstractVector{<:Union{Nothing,BlindSpot}},
 )::Tuple{Vector{Finding},Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
     for (extension, spot) in zip(project.extensions, spots)
@@ -660,7 +662,10 @@ end
 
 """`Loaded` of package module `mod` of `sources`: facts of its modules, with method sites in files load included."""
 function module_loaded(
-    mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}
+    mod::Module,
+    sources::Sources,
+    errors::Vector{<:Finding},
+    blind_spots::Vector{<:BlindSpot},
 )::Loaded
     project = sources.project::ProjectFacts
     return loaded(
@@ -677,10 +682,10 @@ end
 function loaded(
     sources::Sources,
     modules::Vector{Module},
-    included::AbstractVector{String},
-    errors::Vector{Finding},
-    blind_spots::Vector{BlindSpot},
-    copies::Vector{Copy},
+    included::AbstractVector{<:AbstractString},
+    errors::AbstractVector{<:Finding},
+    blind_spots::AbstractVector{<:BlindSpot},
+    copies::AbstractVector{<:Copy},
 )::Loaded
     resolved = Discovery.resolve(sources, included)
     return Loaded(
@@ -809,9 +814,9 @@ Record that lowered `code` of `method` tests `operand` for methods: argument add
 `key` to `exact` (concrete `key`) or `inexact`, other operand adds its value to `found`. Return whether positions grew.
 """
 function tested!(
-    found::Base.IdSet{Any},
-    exact::IdDict{<:Type,<:AbstractSet{<:Integer}},
-    inexact::IdDict{<:Type,<:AbstractSet{<:Integer}},
+    found::AbstractSet{Any},
+    exact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
+    inexact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
     key::Type,
     method::Method,
     code::AbstractVector{Any},
@@ -839,8 +844,8 @@ Argument positions call of `callee` tests for methods: reflection tests first; p
 """
 function tested_positions(
     callee::Any,
-    exact::IdDict{<:Type,<:AbstractSet{<:Integer}},
-    inexact::IdDict{<:Type,<:AbstractSet{<:Integer}},
+    exact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
+    inexact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
 )::Vector{Int}
     callee isa REFLECTION && return [1]
     positions = Int[]
@@ -939,7 +944,7 @@ include("Package/uses.jl")
 
 """Facts of loaded package `modules`, root module first, with method and struct sites in `files`."""
 function package_facts(
-    modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}
+    modules::AbstractVector{Module}, files::AbstractVector{<:SyntaxFile}
 )::PackageFacts
     methods = module_methods(modules)
     sites = method_sites(methods, files)

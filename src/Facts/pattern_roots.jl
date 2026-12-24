@@ -93,7 +93,7 @@ end
 
 """Push match of `indexed` at `node` to `found` when pattern matches."""
 function try_match!(
-    found::AbstractVector{Match}, indexed::IndexedPattern, node::SyntaxNode
+    found::AbstractVector{<:Match}, indexed::IndexedPattern, node::SyntaxNode
 )::Nothing
     result = Base.inferencebarrier(syntax_match)(indexed.pattern, node)
     result isa BindingSet && push!(found, Match(node, result))

@@ -1,5 +1,6 @@
 # Facts of `inference` stage on containers built with element type that is not concrete (`types.md`, Element types from values).
 
+using ConcreteStructs: @concrete
 """Container type names, each with count of leading parameters that name what it holds: element, or key and value."""
 const HELD = Dict{Core.TypeName,Int}(
     Base.unwrap_unionall(Array).name => 1,
@@ -54,12 +55,12 @@ and writes: return, array-valued read, or unknown use.
 `chosen`: unit signature is narrower than method signature. Other callers can give other values and writes.
 Units of one method can disagree, so each unit keeps own fact.
 """
-struct ElementValues
+@concrete struct ElementValues
     span::Span
     declared::Type
     contents::Contents.Type
-    written::Vector{Type}
-    converted::Vector{Type}
+    written <: AbstractVector{<:Type}
+    converted <: AbstractVector{<:Type}
     escapes::Bool
     chosen::Bool
 end

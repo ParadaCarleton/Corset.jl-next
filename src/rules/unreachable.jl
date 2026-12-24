@@ -158,7 +158,9 @@ end
 Exit that `statement` makes in `block`, or `nothing`. Top-level code and module body run each statement apart,
 so only throwing calls leave them.
 """
-function exit_name(block::SyntaxNode, statement::SyntaxNode)::Union{Nothing,String}
+function exit_name(
+    block::JS.AbstractSyntaxNode, statement::SyntaxNode
+)::Union{Nothing,String}
     apart = kind_name(block) == "toplevel" || kind_name(parent_of(block)) == "module"
     kind_name(statement) in JUMPS && return apart ? nothing : kind_name(statement)
     head = call_head(statement)
