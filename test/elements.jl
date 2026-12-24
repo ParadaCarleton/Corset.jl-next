@@ -252,6 +252,11 @@ applied(f::Function, items) = f(items)
 grown_by_name(x::Int) = applied(grow!, Real[x])
 tapped(items; tap) = (tap(items); length(items))
 grown_by_keyword(x::Int) = tapped(Real[x]; tap=items -> push!(items, 0.5))
+function grown_by_reduction(x::Int, values::Vector{Float64})
+    out = Real[x]
+    foldl(push!, values; init=out)
+    return length(out)
+end
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -592,6 +597,9 @@ end
         @test Any in found.written
         @test found.escapes
     end
+    reduced = only(built(ElementCases.grown_by_reduction, Tuple{Int,Vector{Float64}}))
+    @test Any in reduced.written
+    @test reduced.escapes
 end
 
 @testset "variadic writer checks each delegated write after narrowing" begin

@@ -494,7 +494,8 @@ function keeps_arguments(
     callee isa Type ||
         (callee isa Function && !(callee isa Core.Builtin) && !can_write(typeof(callee))) ||
         return false
-    callee in ELEMENTWISE && return true
+    # Keyword `init` can pass the whole container to reduction callback.
+    first == 2 && callee in ELEMENTWISE && return true
     types = Type[
         argument_type(code, operand, parameters) for operand in @view(call.args[first:end])
     ]
