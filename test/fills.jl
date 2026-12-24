@@ -188,6 +188,9 @@ end
         """
 using Printf: @sprintf
 using Base: @goto as @views
+import Base.@goto as @inbounds
+import Base.@show
+import Other.@assert
 using Tools: @view, @other as @coalesce
 macro r_str(text)
     return :(return 0)
@@ -197,8 +200,9 @@ isodd(x) = Flag()
         Role.package,
     )
     bound = bound_names([file])
-    @test filter(startswith('@'), bound) ==
-        Set(["@view", "@other", "@coalesce", "@goto", "@views", "@r_str"])
+    @test filter(startswith('@'), bound) == Set([
+        "@view", "@other", "@coalesce", "@goto", "@views", "@inbounds", "@assert", "@r_str"
+    ])
     for value in ("@view(xs[1:1])", "r\"a\"", "@coalesce(x, 1)")
         loop = "for x in xs\n    push!(out, $value)\nend"
         @test !isnothing(fill_text(loop))
@@ -212,4 +216,32 @@ isodd(x) = Flag()
     @test isnothing(fill_text(guarded; bound=Set(["!"])))
     argument = Corset.Syntax.parse_file("not.jl", "f(!, x) = !x\n", Role.package)
     @test "!" in bound_names([argument])
+end
+
+@testset "keyword argument is no assignment" begin
+    for value in (
+        "g(x; k=1)",
+        "g(k=x)",
+        "g(x, k=1)",
+        "A.g(k=x)",
+        "T{Int}(k=x)",
+        "g.(k=x)",
+        "(k=x, l=1)",
+        "(; k=x)",
+    )
+        body = "for x in xs\n    push!(out, $value)\nend"
+        @test fill_text(body).text == "$value for x in xs"
+    end
+    for value in (
+        "g((k = x))",
+        "g(x, (k = 1))",
+        "[k = x]",
+        "((k = x), 1)",
+        "x + (k = 1)",
+        "!(k = x)",
+        "-(k = x)",
+    )
+        body = "for x in xs\n    push!(out, $value)\nend"
+        @test isnothing(fill_text(body))
+    end
 end

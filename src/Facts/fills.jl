@@ -46,10 +46,14 @@ where it renames one (`@goto as @view`).
 function bound_macros(file::SyntaxFile)::Set{String}
     found = Set("@" * source(file, definition_name(node)) for node in forms(file, "macro"))
     for statement in [forms(file, "using"); forms(file, "import")],
-        list in filter(node -> kind_name(node) == ":", children_of(statement))
+        entry in children_of(statement)
 
-        known = source(file, first(children_of(list))) in MACRO_MODULES
-        names = known ? filter(node -> kind_name(node) == "as", children_of(list)) : [list]
+        kind = kind_name(entry)
+        origin =
+            kind == ":" ? source(file, first(children_of(entry))) :
+            first(rsplit(source(file, entry), '.'; limit=2))
+        renamed = filter(node -> kind_name(node) == "as", children_of(entry))
+        names = kind != "as" && origin in MACRO_MODULES ? renamed : [entry]
         union!(
             found,
             (
@@ -775,6 +779,28 @@ function part_comments(
 end
 
 """
+Whether `node` (`k=1`) gives keyword argument or field of named tuple. Tree drops parentheses, so character before `node`
+tells it from assignment that is argument (`f((k = 1))`).
+"""
+function passes_keyword(file::SyntaxFile, node::SyntaxNode)::Bool
+    around = parent_of(node)
+    (kind_name(node) == "=" && !isnothing(around)) || return false
+    kind = kind_name(around)
+    kind in ("call", "dotcall", "tuple", "parameters") || return false
+    start = span(file, node).first_byte
+    before = findprev(!isspace, file.text, prevind(file.text, start))
+    isnothing(before) && return false
+    file.text[before] in (',', ';') && return true
+    file.text[before] == '(' || return false
+    kind == "tuple" && return before == span(file, around).first_byte
+    callee = first(children_of(around))
+    # Operator before parenthesis takes assignment as operand: `!(k = 1)`.
+    return kind_name(callee) in ("Identifier", ".", "curly") &&
+           !Base.isoperator(Symbol(source(file, callee))) &&
+           before == span(file, callee).last_byte + (kind == "dotcall" ? 2 : 1)
+end
+
+"""
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
@@ -800,7 +826,9 @@ function fill_of(
         end
     end
     any(
-        node -> kind_name(node) in ("=", "op=", "local", "global", "const"),
+        node ->
+            kind_name(node) in ("=", "op=", "local", "global", "const") &&
+            !passes_keyword(file, node),
         (inner for expression in expressions for inner in descendants(expression)),
     ) && return nothing
     # `for outer i in xs` assigns local of code around loop.
