@@ -402,7 +402,7 @@ for `Vector{Real}`. Adds first byte of each such element type to `starts`. Types
 `nothing` when part of annotation has no known type.
 """
 function opened_type!(
-    starts::AbstractVector{Int},
+    starts::AbstractVector{<:Integer},
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
