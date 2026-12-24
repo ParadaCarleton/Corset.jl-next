@@ -401,6 +401,17 @@ end
     @test isempty(placed_fixture(source, [empty_construction(1)], [4]))
 end
 
+@testset "construction placement groups independent statements by line" begin
+    lines = 2:41
+    source = "function anchor(x)\n" *
+             join(("    Real[$line]\n" for line in lines)) * "end"
+    matches = placed_fixture(source, empty_construction.(eachindex(lines)), lines)
+    @test length(matches) == length(lines)
+    file = Corset.Syntax.parse_file("placement.jl", source, Role.package)
+    @test [Corset.Facts.source(file, matches[index]) for index in eachindex(lines)] ==
+        ["Real[$line]" for line in lines]
+end
+
 @testset "construction placement reads array type parameters" begin
     file = Corset.Syntax.parse_file("placement.jl", "Marker[]", Role.package)
     node = only(Corset.Facts.forms(file, "ref"))

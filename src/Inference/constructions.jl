@@ -118,10 +118,15 @@ function construction_nodes(
 )::Dict{Int,SyntaxNode}
     Base.require_one_based_indexing(spans)
     found = Dict{Int,SyntaxNode}()
-    open = filter(
-        construction -> spans[construction.index].precision == Precision.line, built
-    )
-    (isempty(open) || isnothing(site.node)) && return found
+    isnothing(site.node) && return found
+    groups = Dict{Int,IdDict{Type,Vector{Elements.Built}}}()
+    for construction in built
+        span = spans[construction.index]
+        span.precision == Precision.line || continue
+        types = get!(IdDict{Type,Vector{Elements.Built}}, groups, span.first_byte)
+        push!(get!(Vector{Elements.Built}, types, construction.declared), construction)
+    end
+    isempty(groups) && return found
     file, mod = site.file, site.method.module
     taken = Set(spans[construction.index] for construction in built)
     statements = sort!(
@@ -129,7 +134,14 @@ function construction_nodes(
     )
     candidates = SyntaxNode[]
     spelled_constructions!(candidates, last(children_of(site.node))) || return found
-    filter!(node -> !(Facts.span(file, node) in taken), candidates)
+    by_start = Dict{Int,Vector{SyntaxNode}}()
+    for node in candidates
+        span = Facts.span(file, node)
+        span in taken && continue
+        start = get(statements, searchsortedlast(statements, span.first_byte), 0)
+        haskey(groups, start) || continue
+        push!(get!(Vector{SyntaxNode}, by_start, start), node)
+    end
     locals = Set{String}()
     for binding in file.bindings
         binding.kind == Facts.BindingKind.field && continue
@@ -138,24 +150,12 @@ function construction_nodes(
         name = identifier_name(binding.name)
         isnothing(name) || push!(locals, name)
     end
-    statement_of(node::SyntaxNode)::Int =
-        searchsortedlast(statements, Facts.span(file, node).first_byte)
-    for group in unique(
-        (spans[construction.index].first_byte, construction.declared) for
-        construction in open
-    )
-        start, declared = group
-        same = filter(
-            construction ->
-                spans[construction.index].first_byte == start &&
-                construction.declared === declared,
-            open,
-        )
+    for (start, types) in groups, (declared, same) in types
+        nearby = get(by_start, start, nothing)
+        isnothing(nearby) && continue
         nodes = filter(
-            node ->
-                get(statements, statement_of(node), 0) == start &&
-                spells_construction(mod, file, node, declared, locals),
-            candidates,
+            node -> spells_construction(mod, file, node, declared, locals),
+            nearby,
         )
         length(nodes) == length(same) || continue
         length(nodes) > 1 && any(node -> runs_early(node, site.node), nodes) && continue
