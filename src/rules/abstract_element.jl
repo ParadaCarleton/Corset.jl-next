@@ -358,13 +358,13 @@ written_type(fact::ElementValues)::Union{Nothing,Type} = @match fact.contents be
 end
 
 """
-Whether fill loop can give container of `fact` its type (`written_type`), and each `convert` keeps it. Unit with chosen
-argument types takes one write only: other callers can give second write value of other type.
+Whether a fill loop can narrow its container without adding conversions.
+Narrower inference units cannot prove dispatch for writes and reads of containers from other inputs.
 """
 function filled_by_writes(fact::ElementValues)::Bool
     type = written_type(fact)
     return !isnothing(type) &&
-           !(fact.chosen && length(fact.written) > 1) &&
+           !fact.chosen &&
            all(target -> type <: target, fact.converted)
 end
 
