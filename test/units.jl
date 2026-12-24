@@ -2837,17 +2837,18 @@ level(settings::Settings, name::String)::Level.T =
         # Missing key means defaults; key holding other value than table is error.
         project_file = joinpath(directory, "Project.toml")
         write(project_file, "name = \"P\"\n")
-        @test Config.read_table(project_file, ("preferences", "Corset")) == Config.Table()
+        @test Config.read_table(project_file, ("preferences", "Corset")) ==
+            Config.WrittenTable()
         # Field of wrong TOML type is config error: text field, level, ban text.
-        for text in (
-            "kind = 1\n",
-            "levels = 1\n",
-            "levels = { readability = 1 }\n",
-            "banned = [{ name = 1, reason = \"r\" }]\n",
-            "precompile_workload = 1\n",
+        for (text, message) in (
+            "kind = 1\n" => "`kind` holds Int64, needs String",
+            "levels = 1\n" => "`levels` holds Int64, needs Dict{String, String}",
+            "levels = { readability = 1 }\n" => "`levels` holds Int64, needs String",
+            "banned = [{ name = 1, reason = \"r\" }]\n" => "`name` holds Int64, needs String",
+            "precompile_workload = 1\n" => "`precompile_workload` holds Int64, needs Bool",
         )
             write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n" * text)
-            @test_throws "FieldTypeConversionError" Config.read_table(
+            @test_throws message Config.read_table(
                 joinpath(directory, "LocalPreferences.toml"), ("Corset",)
             )
         end

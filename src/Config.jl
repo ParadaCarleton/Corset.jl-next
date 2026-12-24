@@ -28,41 +28,64 @@ Base.showerror(io::IO, error::ConfigError)::Nothing =
     print(io, "config error: ", error.message)
 
 """One `banned` entry as written: Argus `pattern` or binding `name` regex, and `reason`."""
-@option struct BanTable
-    pattern::Union{Nothing,String} = nothing
-    name::Union{Nothing,String} = nothing
-    reason::String
+@option struct BanTable{
+    P<:Union{Nothing,AbstractString},N<:Union{Nothing,AbstractString},R<:AbstractString
+}
+    pattern::P = nothing
+    name::N = nothing
+    reason::R
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
-    BanTable(
-        pattern::Union{Nothing,String}, name::Union{Nothing,String}, reason::String
-    )::BanTable = new(pattern, name, reason)
+    BanTable{P,N,R}(pattern::P, name::N, reason::R) where {P,N,R} =
+        new{P,N,R}(pattern, name, reason)
 end
+
+function BanTable(pattern::P, name::N, reason::R) where {P,N,R}
+    BanTable{P,N,R}(pattern, name, reason)
+end
+
+"""`BanTable` as TOML file gives it."""
+const WrittenBan = BanTable{Union{Nothing,String},Union{Nothing,String},String}
 
 """
 One preferences table as written. `nothing` marks key left out: setting takes its default.
 Table holds preferences of package Corset, so PrecompileTools reads `precompile_workload` there; config ignores it.
 """
-@option struct Table
-    kind::Union{Nothing,String} = nothing
-    confidence::Union{Nothing,String} = nothing
-    fix_tier::Union{Nothing,String} = nothing
-    levels::Dict{String,String} = Dict{String,String}()
-    banned::Vector{BanTable} = BanTable[]
+@option struct Table{
+    K<:Union{Nothing,AbstractString},
+    C<:Union{Nothing,AbstractString},
+    F<:Union{Nothing,AbstractString},
+    L<:AbstractDict{<:AbstractString,<:AbstractString},
+    B<:AbstractVector{<:BanTable},
+}
+    kind::K = nothing
+    confidence::C = nothing
+    fix_tier::F = nothing
+    levels::L = Dict{String,String}()
+    banned::B = WrittenBan[]
     precompile_workload::Union{Nothing,Bool} = nothing
     effects::Union{Nothing,Bool} = nothing
     # Typed constructor alone: default converting one compiles `convert(T, ::Any)` that later packages invalidate.
-    function Table(
-        kind::Union{Nothing,String},
-        confidence::Union{Nothing,String},
-        fix_tier::Union{Nothing,String},
-        levels::Dict{String,String},
-        banned::Vector{BanTable},
+    Table{K,C,F,L,B}(
+        kind::K,
+        confidence::C,
+        fix_tier::F,
+        levels::L,
+        banned::B,
         precompile_workload::Union{Nothing,Bool},
         effects::Union{Nothing,Bool},
-    )::Table
-        return new(kind, confidence, fix_tier, levels, banned, precompile_workload, effects)
-    end
+    ) where {K,C,F,L,B} = new{K,C,F,L,B}(
+        kind, confidence, fix_tier, levels, banned, precompile_workload, effects
+    )
 end
+
+"""`Table` as TOML file gives it."""
+const WrittenTable = Table{
+    Union{Nothing,String},
+    Union{Nothing,String},
+    Union{Nothing,String},
+    Dict{String,String},
+    Vector{WrittenBan},
+}
 
 # Typed field reads: Configurations default ends in `convert(T, ::Any)`, which later packages invalidate.
 """Text or switch field `name` of option type `O`; other TOML value is conversion error."""
@@ -75,13 +98,13 @@ end
 
 """Table `levels` as TOML parses it: each level is text field."""
 function Configurations.from_dict(
-    ::Type{Table}, field::OptionField{:levels}, ::Type{Dict{String,String}}, levels::Any
-)::Dict{String,String}
+    ::Type{O}, field::OptionField{:levels}, ::Type{Dict{String,String}}, levels::Any
+)::Dict{String,String} where {O<:Table}
     levels isa Dict{String,Any} ||
-        throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String,String}, Table))
+        throw(FieldTypeConversionError(typeof(levels), :levels, Dict{String,String}, O))
     read = Dict{String,String}()
     for (key, level) in levels
-        read[key] = from_dict(Table, field, String, level)
+        read[key] = from_dict(O, field, String, level)
     end
     return read
 end
@@ -179,13 +202,13 @@ function table_data(
 end
 
 """Table under `keys` in TOML `file`; empty table when file or key is missing."""
-read_table(file::AbstractString, keys::Tuple{Vararg{AbstractString}})::Table =
+read_table(file::AbstractString, keys::Tuple{Vararg{AbstractString}})::WrittenTable =
     parse_table(table_data(file, keys), file)
 
 """Table of TOML `data`; error names `source`."""
 function parse_table(
     data::AbstractDict{<:AbstractString,Any}, source::AbstractString
-)::Table
+)::WrittenTable
     # `from_dict` embeds one default object per field in generated code: tables would share collection that key omits.
     # Typed stores: `Dict` of mixed pairs converts keys by `convert(String, ::Any)`, which loaded packages extend.
     fields = Dict{String,Any}()
@@ -197,8 +220,14 @@ function parse_table(
     end
     try
         # Barrier: package that later adds `convert` to array type invalidates Configurations internals, not callers here.
-        return Base.inferencebarrier(from_dict)(Table, fields)::Table
+        return Base.inferencebarrier(from_dict)(WrittenTable, fields)::WrittenTable
     catch error
+        # Exception prints whole option type.
+        error isa FieldTypeConversionError && throw(
+            ConfigError(
+                "$source: `$(error.fieldname)` holds $(error.type), needs $(error.fieldtype)",
+            ),
+        )
         throw(ConfigError("$source: $(sprint(showerror, error))"))
     end
 end
@@ -279,7 +308,7 @@ end
 Config table of project at `root`: LocalPreferences.toml table merges over Project.toml table, as in Preferences.jl.
 Nested table (`levels`) merges key by key; list (`banned`) replaces whole list. Each file parses alone first: error names it.
 """
-function project_table(root::AbstractString)::Table
+function project_table(root::AbstractString)::WrittenTable
     project_file, preferences_file = joinpath(root, "Project.toml"),
     joinpath(root, "LocalPreferences.toml")
     project, preferences = table_data(project_file, ("preferences", "Corset")),
@@ -301,7 +330,7 @@ const EFFECTS_DEFAULT = false
 function settings(
     root::Union{Nothing,AbstractString}, flags::Flags, rules::AbstractVector{<:RuleEntry}
 )::Settings
-    table = isnothing(root) ? Table() : project_table(root)
+    table = isnothing(root) ? WrittenTable() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)
     names = Set(
         [map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]]
