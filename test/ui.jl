@@ -406,6 +406,7 @@ end
     lists = Vector{Real}
     for (text, declared, given, result) in (
         ("Vector{Real}", lists, Vector{Int}, "Vector{<:Real}"),
+        ("(Vector{Real})", lists, Vector{Int}, "Vector{<:Real}"),
         ("Array{Real, 1}", lists, Vector{Int}, "Array{<:Real, 1}"),
         ("Dict{Int, Real}", Dict{Int,Real}, Dict{Int,Int}, "Dict{Int, <:Real}"),
         (

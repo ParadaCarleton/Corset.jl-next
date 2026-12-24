@@ -462,7 +462,8 @@ function annotation_edits(
             given_type(fact) <: opened && all(type -> type <: opened, fact.result.returned),
         returned,
     ) || return nothing
-    place, text = span(file, annotation), source(file, annotation)
+    place = span(file, annotation)
+    text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
     pieces, start = String[], 1
     for position in sort!(starts)
         stop = position - place.first_byte + 1
