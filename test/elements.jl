@@ -176,6 +176,19 @@ struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
+annotated_early(x::Int, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
+annotated_filled(xs::Vector{Int})::Vector{Real} = (
+    out=Real[];
+    foreach(identity, xs);
+    for x in xs
+        push!(out, x)
+    end;
+    out
+)
+function annotated_local(x::Int)::Vector{Real}
+    y::Vector{Real} = Real[x]
+    return y
+end
 function converted_copy(x::Int)
     out = Real[x]
     copied = convert(Vector{Int}, out)
@@ -505,7 +518,9 @@ end
 
 @testset "result annotation records conversion target" begin
     annotated = only(built(ElementCases.annotated, Tuple{Int}))
-    @test annotated.converted == [Vector{Integer}]
+    @test isempty(annotated.converted)
+    @test annotated.result.type == Vector{Integer}
+    @test annotated.result.returned == [Vector{Integer}]
     # Concrete target fixes result type, so conversion alone is no escape.
     @test !annotated.escapes
     kept = only(built(ElementCases.converted_copy, Tuple{Int}))
@@ -514,19 +529,24 @@ end
     @test isempty(only(built(ElementCases.literal, Tuple{Int})).converted)
     # Abstract target passes narrowed type on to caller.
     widened = only(built(ElementCases.widened, Tuple{Int}))
-    @test widened.converted == [AbstractVector]
+    @test isempty(widened.converted)
+    @test widened.result.type == AbstractVector
     @test widened.escapes
     # Annotation that converts: result leaves through temporary and return only.
     narrowed = only(built(ElementCases.narrowed, Tuple{Float64}))
-    @test narrowed.converted == [Vector{Float64}]
+    @test isempty(narrowed.converted)
+    @test narrowed.result.type == Vector{Float64}
+    @test narrowed.result.returned == [Vector{Real}]
     @test isempty(narrowed.written)
     @test !narrowed.escapes
     halved = only(built(ElementCases.halved, Tuple{Vector{Int}}))
-    @test halved.converted == [Dict{Int,Float64}]
+    @test isempty(halved.converted)
+    @test halved.result.type == Dict{Int,Float64}
     @test !halved.escapes
     # Declared variable keeps conversion result: fix could turn that copy into alias.
     declared_local = only(built(ElementCases.declared_local, Tuple{Float64}))
     @test declared_local.converted == [Vector{Float64}]
+    @test isnothing(declared_local.result)
     @test declared_local.written == [Any]
     @test declared_local.escapes
     # Asserted conversion result only leaves through return; length of result keeps nothing.
@@ -548,11 +568,12 @@ end
     @test isempty(stable.written)
     @test !stable.escapes
     # Target with bound on its parameter has no constant in inferred code, but its type is known.
-    for f in (ElementCases.converted_abstract, ElementCases.annotated_abstract)
-        bounded = only(built(f, Tuple{Int}))
-        @test bounded.converted == [AbstractVector{<:Real}]
-        @test bounded.escapes
-    end
+    called = only(built(ElementCases.converted_abstract, Tuple{Int}))
+    @test called.converted == [AbstractVector{<:Real}]
+    @test called.escapes
+    bounded = only(built(ElementCases.annotated_abstract, Tuple{Int}))
+    @test bounded.result.type == AbstractVector{<:Real}
+    @test bounded.escapes
     @test only(built(ElementCases.unknown_target, Tuple{Int,Type})).converted == [Any]
 end
 
@@ -607,7 +628,21 @@ function narrows(f::Function)::Bool
     found = only(built(f, Tuple{Int}))
     return isa_variant(found.contents, Contents.Untyped) &&
            isempty(found.written) &&
-           all(target -> found.contents.type <: target, found.converted)
+           all(target -> found.contents.type <: target, found.converted) &&
+           (isnothing(found.result) || found.contents.type <: found.result.type)
+end
+
+@testset "result annotation lists types of all returned values" begin
+    early = only(built(ElementCases.annotated_early, Tuple{Int,Bool}))
+    @test early.result.type == Vector{Real}
+    @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
+    filled = only(built(ElementCases.annotated_filled, Tuple{Vector{Int}}))
+    @test filled.contents.type == Vector{Int}
+    @test filled.result.type == Vector{Real}
+    # Typed local converts apart from result.
+    kept = only(built(ElementCases.annotated_local, Tuple{Int}))
+    @test kept.converted == [Vector{Real}]
+    @test kept.result.type == Vector{Real}
 end
 
 @testset "container inside returned tuple or struct escapes without unknown write" begin

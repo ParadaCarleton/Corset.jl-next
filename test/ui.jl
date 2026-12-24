@@ -363,6 +363,7 @@ end
         Contents.Untyped(Vector{Sample}),
         Type[Sample],
         Type[],
+        nothing,
         false,
         false,
     )
@@ -372,6 +373,7 @@ end
         Contents.Untyped(Dict{Int,Sample}),
         Type[Pair{Int,Sample}],
         Type[],
+        nothing,
         false,
         false,
     )
@@ -412,10 +414,17 @@ end
     exact = Span("elements.jl", 3, 9, Precision.exact)
     line = Span(exact.file, 1, 1, Precision.line)
     known = ElementValues(
-        exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], Type[], false, false
+        exact,
+        Vector{Real},
+        Contents.Untyped(Vector{Int}),
+        Type[],
+        Type[],
+        nothing,
+        false,
+        false,
     )
     ambiguous = ElementValues(
-        line, Vector{Real}, Contents.Promoting(), Type[], Type[], false, false
+        line, Vector{Real}, Contents.Promoting(), Type[], Type[], nothing, false, false
     )
     by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
     head = Base.unwrap_unionall(Array).name
