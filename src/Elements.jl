@@ -944,7 +944,8 @@ function writes!(
         narrowed,
         held=Set{Union{Core.SSAValue,Core.SlotNumber}}(),
         open=BitSet(),
-        done=BitSet([index; own]),
+        # Packages add number methods of `vcat`: `[index; own]` would lose compiled code when they load.
+        done=push!(BitSet(own), index),
     )
     result!(trace, index)
     # Use can add later uses: take first open one each time.
