@@ -81,7 +81,7 @@ Names that any file of package binds: binding sites other than struct fields, `w
 `import` statements, and macros (`bound_macros`). With `baremodule`, also each `TYPE_NAMES` name Core does not export: no implicit `using Base`
 clashes with name that `using` supplies.
 """
-function bound_names(files::AbstractVector{SyntaxFile})::Set{String}
+function bound_names(files::AbstractVector{<:SyntaxFile})::Set{String}
     found = Set{String}()
     for file in files
         union!(
