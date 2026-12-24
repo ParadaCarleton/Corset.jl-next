@@ -444,9 +444,8 @@ function opened_type!(
 end
 
 """
-Edits that let result annotation pass container that fix gives each of `facts`. None when it passes already. Else `<:` goes
-before element types of annotation. `nothing` when opened annotation would still convert container, or other value that
-method returns: its conversion must not go.
+Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
+Return `nothing` if an existing return needs conversion or if the opened annotation needs conversion.
 """
 function annotation_edits(
     scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
@@ -459,7 +458,9 @@ function annotation_edits(
     isnothing(opened) && return nothing
     all(
         fact ->
-            given_type(fact) <: opened && all(type -> type <: opened, fact.result.returned),
+            given_type(fact) <: opened &&
+            !isempty(fact.result.returned) &&
+            all(type -> type <: fact.result.type && type <: opened, fact.result.returned),
         returned,
     ) || return nothing
     place = span(file, annotation)

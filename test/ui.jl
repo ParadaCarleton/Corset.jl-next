@@ -441,6 +441,7 @@ end
     @test isnothing(opened("Vector{T}", lists, Vector{Int}))
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
