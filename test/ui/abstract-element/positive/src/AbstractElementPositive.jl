@@ -2,7 +2,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -33,6 +33,12 @@ pair(x::Float64)::Vector{Float64} = Real[x, 2x]
 
 """Count of positive values, from list kept in method."""
 function positives(values::Vector{Int})::Int
+    kept = Integer[value for value in values if value > 0]
+    return length(kept)
+end
+
+"""Count of positive values: other callers can give other argument types."""
+function tally(values::AbstractVector{<:Integer})::Int
     kept = Integer[value for value in values if value > 0]
     return length(kept)
 end

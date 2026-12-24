@@ -779,7 +779,7 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays <code>manual</code>.</li>
 <li>Constructor fix edits callee whose parameter count equals held count (<code>Dict{K, V}</code>, <code>Vector{T}</code>); <code>Array{T, 1}(xs)</code> stays <code>manual</code>.</li>
 <li>Fix, values present: drop element type when <code>Untyped</code> type is concrete, holds written parameters as subtypes, and each write stores its element type.</li>
-<li>Tier <code>safe</code> without escape; <code>breaking</code> with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.</li>
+<li>Tier <code>safe</code> without escape, or <code>likely</code> when unit has chosen argument types: package method for type that other callers give can take over. Tier <code>breaking</code> with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.</li>
 <li>Write in unit with chosen argument types (stand-ins) keeps fix <code>manual</code>: other callers can write values that narrowed type rejects (<code>InexactError</code>).</li>
 <li><code>convert</code> of container to type that new type does not subtype keeps fix <code>manual</code>: it would copy container back.</li>
 <li>Result annotation <code>::Vector{Real}</code> would convert container back too. Same fix opens it: <code>::Vector{&lt;:Real}</code>, tier <code>breaking</code>.</li>

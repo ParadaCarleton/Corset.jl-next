@@ -169,7 +169,7 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
 - Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
-- Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
+- Tier `safe` without escape, or `likely` when unit has chosen argument types: package method for type that other callers give can take over. Tier `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
 - `convert` of container to type that new type does not subtype keeps fix `manual`: it would copy container back.
 - Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.

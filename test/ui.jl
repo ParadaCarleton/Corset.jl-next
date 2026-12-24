@@ -485,6 +485,24 @@ end
     end
 end
 
+@testset "abstract-element claims no proof for unseen callers" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for (escapes, chosen, tier) in (
+        (false, false, Tier.safe),
+        (false, true, Tier.likely),
+        (true, false, Tier.breaking),
+        (true, true, Tier.breaking),
+    )
+        contents = Contents.Untyped(Vector{Int})
+        fact = ElementValues(
+            span, Vector{Real}, contents, Type[], Type[], nothing, escapes, chosen
+        )
+        @test rule.element_tier([fact]) == tier
+    end
+end
+
 @testset "abstract-element trusts Base methods only" begin
     rule = Corset.Rules.AbstractElement
     world = Base.get_world_counter()

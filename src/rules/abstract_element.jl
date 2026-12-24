@@ -28,8 +28,8 @@ tuple of such types pass. Code outside method bodies passes.
 ## Fix
 Drops element type where values give concrete one in every inferred unit (`types.md`, Element types from values).
 `Real[result for result in results]` becomes `[result for result in results]`. `Dict{Int, Real}(pairs)` becomes
-`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `breaking`
-for returned one because callers see narrowed element type. A breaking fix can also open result annotation.
+`Dict(pairs)`. Later writes must store that element type. Fix is `safe` for container that stays in method, `likely`
+when Corset chose argument types, and `breaking` for returned container: callers see narrowed element type. A breaking fix can also open result annotation.
 Fix stays `manual` if opening would remove conversion from another return or inference can miss a return.
 Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
@@ -482,10 +482,18 @@ function annotation_edits(
 end
 
 """
+Tier of fix that narrows container of `facts`: `breaking` when container escapes, since callers see it. `likely` when
+other callers can give argument types that no unit shows: package method for their narrowed type can take over.
+"""
+function element_tier(facts::AbstractVector{ElementValues})::Tier.T
+    any(fact -> fact.escapes, facts) && return Tier.breaking
+    return any(fact -> fact.chosen, facts) ? Tier.likely : Tier.safe
+end
+
+"""
 Fix of construction `node` from element `facts` of its units: drop written element type when values type it in every
 unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
-other callers can write values that narrowed type rejects. `safe` when container stays in method; `breaking` when it
-escapes (return), since callers see narrowed element type and can no longer store other types.
+other callers can write values that narrowed type rejects. `element_tier` gives tier.
 Container that starts empty takes values of its fill loop (`fill_edits`); `indexes` holds index of each file with one.
 """
 function construction_fix(
@@ -519,8 +527,7 @@ function construction_fix(
         [edits; opened],
         Tier.breaking,
     )
-    tier = any(fact -> fact.escapes, facts) ? Tier.breaking : Tier.safe
-    return Fix("$text: values give element type", edits, tier)
+    return Fix("$text: values give element type", edits, element_tier(facts))
 end
 
 """
