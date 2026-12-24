@@ -365,6 +365,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
 module PlacementCases
     abstract type Marker end
     Base.eltype(::Type{Vector{Marker}}) = error("placement must not run package eltype")
+    const Flipped{Value,Key} = Dict{Key,Value}
 end
 
 @testset "construction placement reads array type parameters" begin
@@ -379,6 +380,14 @@ end
     @test Corset.Inference.spells_type(PlacementCases, file, array, Vector{Real})
     @test !Corset.Inference.spells_type(PlacementCases, file, array, Matrix{Real})
     @test !Corset.Inference.spells_type(PlacementCases, file, unknown, Val{nothing})
+end
+
+@testset "construction placement follows alias binder order" begin
+    file = Corset.Syntax.parse_file("placement.jl", "Flipped{Real,Int}(); AbstractArray{Real,1}()", Role.package)
+    node, abstract_call = Corset.Facts.forms(file, "call")
+    @test Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Int,Real})
+    @test !Corset.Inference.spells_construction(PlacementCases, file, node, Dict{Real,Int})
+    @test !Corset.Inference.spells_construction(PlacementCases, file, abstract_call, Vector{Real})
 end
 
 @testset "inference stage" begin

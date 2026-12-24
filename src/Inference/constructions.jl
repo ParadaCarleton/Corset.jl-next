@@ -30,24 +30,32 @@ function spells_type(
     name, parameters... = children_of(node)
     head = resolve_type(mod, file, name)
     isnothing(head) && return false
-    spelled = if head === Union
+    if head === Union
         type isa Union || return false
         members = Base.uniontypes(type)
         return length(members) == length(parameters) && all(
             member -> any(part -> spells_type(mod, file, part, member), parameters),
             members,
         )
-    elseif type isa DataType && type <: head
-        type.parameters
-    else
-        return false
     end
-    # `Vector{T}` leaves out parameters that its name fixes (`N` of `Array{T, N}`).
-    head === Tuple && length(spelled) != length(parameters) && return false
-    return length(parameters) <= length(spelled) && all(
-        ((part, parameter),) -> spells_type(mod, file, part, parameter),
-        zip(parameters, spelled),
-    )
+    type isa DataType && type <: head || return false
+    if head === Tuple
+        return length(type.parameters) == length(parameters) && all(
+            ((part, parameter),) -> spells_type(mod, file, part, parameter),
+            zip(parameters, type.parameters),
+        )
+    end
+    # Written parameters follow alias binders, which can fix or reorder underlying parameters.
+    body = Base.unwrap_unionall(head)
+    body isa DataType && body.name === type.name || return false
+    for part in parameters
+        head isa UnionAll || return false
+        position = findfirst(Base.Fix2(===, head.var), body.parameters)
+        isnothing(position) && return false
+        spells_type(mod, file, part, type.parameters[position]) || return false
+        head = head.body
+    end
+    return !(head isa UnionAll)
 end
 
 """Whether `node` spells construction of container type `declared` in `mod`."""
