@@ -27,6 +27,54 @@ const CC = Core.Compiler
 """Calls that store values into container at their first argument: their types count as written."""
 const WRITERS = Base.IdSet{Any}([push!, pushfirst!, append!, prepend!, insert!, setindex!])
 
+"""Calls that drop or move elements of container and return it: no new element type. Predicate or index can come first."""
+const REORDERERS = Base.IdSet{Any}([
+    sort!,
+    unique!,
+    filter!,
+    reverse!,
+    permute!,
+    deleteat!,
+    keepat!,
+    delete!,
+    empty!,
+    sizehint!,
+])
+
+"""Calls that take element out of container and return it."""
+const TAKERS = Base.IdSet{Any}([pop!, popfirst!, popat!])
+
+"""Calls that give function argument elements of container, never container itself."""
+const ELEMENTWISE = Base.IdSet{Any}([
+    map,
+    foreach,
+    filter,
+    sum,
+    prod,
+    any,
+    all,
+    count,
+    maximum,
+    minimum,
+    extrema,
+    argmax,
+    argmin,
+    findfirst,
+    findlast,
+    findall,
+    reduce,
+    mapreduce,
+    foldl,
+    foldr,
+    mapfoldl,
+    mapfoldr,
+    sort,
+    sortperm,
+    unique,
+    allunique,
+    allequal,
+])
+
 """Calls that only read container at their arguments: container stays tracked."""
 const READERS = Base.IdSet{Any}([
     iterate,
@@ -161,14 +209,22 @@ base_dispatch!(
     edges, Tuple{(argument_type(code, operand, parameters) for operand in call.args)...}
 )
 
-"""Whether all known dispatch of call with `signature` uses Base or Core methods. Record lookup edge."""
-function base_methods!(edges::AbstractVector{Any}, @nospecialize(signature::Type))::Bool
+"""Methods that call with `signature` can reach; none for open lookup. Record lookup edge."""
+function reached!(
+    edges::AbstractVector{Any}, @nospecialize(signature::Type)
+)::Vector{Method}
     # Method added later for these types changes answer: lookup edge invalidates cached facts.
     push!(edges, signature)
     matches = Base._methods_by_ftype(signature, MATCHES, Base.get_world_counter())
-    matches isa Vector || return false
-    isempty(matches) && return false
-    return all(match -> (match::Core.MethodMatch).method.module in (Base, Core), matches)
+    matches isa Vector || return Method[]
+    return Method[(match::Core.MethodMatch).method for match in matches]
+end
+
+"""Whether all known dispatch of call with `signature` uses Base or Core methods. Record lookup edge."""
+function base_methods!(edges::AbstractVector{Any}, @nospecialize(signature::Type))::Bool
+    found = reached!(edges, signature)
+    return !isempty(found) &&
+           all(method -> Base.moduleroot(method.module) in (Base, Core), found)
 end
 
 """
@@ -406,38 +462,53 @@ variadic(@nospecialize(callee::Any), call::Expr)::Bool =
     length(call.args) > 3 && callee in (push!, pushfirst!, append!, prepend!)
 
 """
-Whether value of statement `position` only reaches `return`, directly or through `typeassert`, as result annotation
-lowers: `convert(T, x)`, then `typeassert` into lowering temporary, then `return` of that temporary.
-Value that statement assigns to variable does not qualify.
+Function that `call` reaches, and position of its first argument. Keyword call `sort!(xs; by=f)` lowers to
+`Core.kwcall((by=f,), sort!, xs)`: function is `sort!`. Function is `nothing` when inference gives no constant.
 """
-function returned_only(code::Core.CodeInfo, uses::UseIndex, position::Integer)::Bool
-    statement = code.code[position]
-    if Meta.isexpr(statement, :(=))
-        slot = statement.args[1]
-        # Variable (`copied = convert(T, x)`) keeps value where SSA users miss it.
-        slot isa Core.SlotNumber || return false
-        temporary(code, slot) || return false
-        later = filter(>(position), uses.slot_users[slot.id])
-        return all(
-            read ->
-                code.code[read] == slot &&
-                all(user -> code.code[user] isa Core.ReturnNode, uses.value_users[read]),
-            later,
-        )
-    end
-    for user in uses.value_users[position]
-        statement = code.code[user]
-        statement isa Core.ReturnNode && continue
-        call = statement_call(statement)
-        (
-            !isnothing(call) &&
-            call.args[1] == GlobalRef(Core, :typeassert) &&
-            call.args[2] == Core.SSAValue(position)
-        ) || return false
-        returned_only(code, uses, user) || return false
-    end
-    return true
+function called(
+    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+)::@NamedTuple{callee::Any, first::Int}
+    callee = constant(call.args[1], code, parameters)
+    callee === Core.kwcall && length(call.args) >= 3 || return (callee=callee, first=2)
+    return (callee=constant(call.args[3], code, parameters), first=4)
 end
+
+"""Whether value of `type` can be function that writes its argument: closure, unknown function, or name that ends in `!`."""
+function can_write(@nospecialize(type::Type))::Bool
+    typeintersect(type, Function) === Union{} && return false
+    Base.issingletontype(type) || return true
+    name = string(nameof(type.instance))
+    return startswith(name, '#') || endswith(name, '!')
+end
+
+"""
+Whether `call` keeps its arguments unwritten by its name (`bang-convention`): `tuple`, constructor, or named function
+without `!`. Function argument that `can_write` takes proof away, unless callee gives it elements only (`ELEMENTWISE`).
+Builtin (`setfield!`, splat) gives no proof.
+"""
+function keeps_arguments(
+    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+)::Bool
+    (; callee, first) = called(call, code, parameters)
+    callee === tuple && return true
+    callee isa Type ||
+        (callee isa Function && !(callee isa Core.Builtin) && !can_write(typeof(callee))) ||
+        return false
+    callee in ELEMENTWISE && return true
+    types = Type[
+        argument_type(code, operand, parameters) for operand in @view(call.args[first:end])
+    ]
+    if first == 4
+        keywords = argument_type(code, call.args[2], parameters)
+        keywords isa DataType && isconcretetype(keywords) || return false
+        append!(types, fieldtypes(keywords))
+    end
+    return !any(can_write, types)
+end
+
+"""Whether value of `type` cannot hold container: number, text, symbol or `nothing`."""
+holds_none(@nospecialize(type::Any))::Bool =
+    type <: Union{Nothing,Number,AbstractString,AbstractChar,Symbol}
 
 """
 Statement where lowering temporary `slot` takes declared conversion of its own value:
@@ -478,19 +549,330 @@ function reconverted(
 end
 
 """
+Uses of one container that scan follows (`writes!`). `held`: values and variables that hold container. `users`:
+statements that use them, `done` ones included. `kept`: reads of lowering temporary that holds container before its declared
+conversion. `own`: statements that build container. Other fields as in `writes!`.
+"""
+@kwdef mutable struct Trace{E<:AbstractVector{Any},P<:AbstractVector{CC.VarState}}
+    const edges::E
+    const code::Core.CodeInfo
+    const parameters::P
+    const uses::UseIndex
+    const narrowed::Union{Nothing,Type}
+    const held::Set{Union{Core.SSAValue,Core.SlotNumber}}
+    const users::BitSet
+    const done::BitSet
+    const kept::Set{Core.SSAValue} = Set{Core.SSAValue}()
+    const written::Vector{Type} = Type[]
+    const converted::Vector{Type} = Type[]
+    escapes::Bool = false
+    overloaded::Bool = false
+    annotated::Bool = false
+end
+
+"""Whether `operand` is container of `trace`."""
+tracked(trace::Trace, @nospecialize(operand::Any))::Bool =
+    operand isa Union{Core.SlotNumber,Core.SSAValue} && operand in trace.held
+
+"""Container leaves view of scan at use that can write into it."""
+function lose!(trace::Trace)::Nothing
+    push!(trace.written, Any)
+    trace.escapes = true
+    return nothing
+end
+
+"""Follow reads of variable `slot`, up to statement `last`: it holds container. Reads go to `reads` too."""
+function follow!(
+    trace::Trace,
+    slot::Core.SlotNumber,
+    reads::AbstractSet{Core.SSAValue},
+    last::Integer=length(trace.code.code),
+)::Nothing
+    push!(trace.held, slot)
+    for position in trace.uses.slot_users[slot.id]
+        position > last && continue
+        if trace.code.code[position] === slot
+            push!(trace.held, Core.SSAValue(position))
+            push!(reads, Core.SSAValue(position))
+            union!(trace.users, trace.uses.value_users[position])
+        else
+            push!(trace.users, position)
+        end
+    end
+    return nothing
+end
+
+"""
+Follow `slot` that statement `position` binds to container: variable with one assignment, or lowering temporary up to its declared
+conversion (`reconverted`). Other slot can hold other value: container is lost.
+"""
+function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
+    assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
+    if assignments == 1
+        return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
+    end
+    last =
+        assignments == 2 && short ?
+        reconverted(trace.code, trace.parameters, slot, position) : nothing
+    isnothing(last) && return lose!(trace)
+    return follow!(trace, slot, trace.kept, last)
+end
+
+"""Follow result of statement `position`, which is container itself (`push!`, `sort!`)."""
+function result!(trace::Trace, position::Integer)::Nothing
+    statement = trace.code.code[position]
+    Meta.isexpr(statement, :(=)) && return statement.args[1] isa Core.SlotNumber ?
+           bound!(trace, statement.args[1], position) : lose!(trace)
+    push!(trace.held, Core.SSAValue(position))
+    union!(trace.users, trace.uses.value_users[position])
+    return nothing
+end
+
+"""Whether `call` reaches Base or Core methods, at types it has and at `narrowed` type after fix."""
+base_call!(trace::Trace, call::Expr)::Bool =
+    base_dispatch!(trace.edges, call, trace.code, trace.parameters)
+
+"""Record that fix changes behavior of `call` unless it reaches Base or Core methods at `narrowed` type too."""
+function check_narrowed!(trace::Trace, call::Expr)::Nothing
+    narrowed_base!(
+        trace.edges,
+        call,
+        trace.code,
+        trace.parameters,
+        operand -> tracked(trace, operand),
+        trace.narrowed,
+    ) || (trace.overloaded = true)
+    return nothing
+end
+
+"""
+Result type of `call` at statement `position` once operands that `holds` accepts take type `narrowed`, as after fix. Mark
+construction overloaded when call then reaches other methods or cannot return: callee can take declared type only.
+"""
+function result_after!(
+    trace::Trace,
+    call::Expr,
+    position::Integer,
+    holds::Function,
+    @nospecialize(narrowed::Type),
+)::Type
+    before = Type[
+        argument_type(trace.code, operand, trace.parameters) for operand in call.args
+    ]
+    after = Type[
+        holds(operand) ? narrowed : type for (operand, type) in zip(call.args, before)
+    ]
+    called(call, trace.code, trace.parameters).callee === tuple &&
+        return Tuple{after[2:end]...}
+    methods = reached!(trace.edges, Tuple{before...})
+    result = call_result!(trace.edges, Any[after...])
+    (
+        !isempty(methods) &&
+        methods == reached!(trace.edges, Tuple{after...}) &&
+        (result !== Union{} || statement_type(trace.code, position) === Union{})
+    ) || (trace.overloaded = true)
+    return result
+end
+
+"""Value that only `return` can take (`only_returned!`): its statement, and its type after fix when that differs."""
+const Handed = @NamedTuple{position::Int, after::Union{Nothing,Type}}
+
+"""
+Whether value of statement `position` only reaches `return`: directly, inside tuple or struct that code builds, or as
+result annotation lowers (`typeassert(convert(T, x), T)` and lowering temporary). Read (`READERS`) that gives number or
+text is fine; other read can give container back (`(out, 1)[1]`). `after` is its type after fix. Annotation type that
+does not hold `after` counts as conversion. Value that statement assigns to variable does not qualify.
+"""
+function only_returned!(
+    trace::Trace, position::Integer, @nospecialize(after::Union{Nothing,Type})
+)::Bool
+    (; code, parameters, uses) = trace
+    pending, seen = Handed[(position=position, after=after)], BitSet()
+    while !isempty(pending)
+        current = pop!(pending)
+        current.position in seen && continue
+        push!(seen, current.position)
+        statement, users = code.code[current.position], uses.value_users[current.position]
+        if Meta.isexpr(statement, :(=))
+            slot = statement.args[1]
+            # Variable (`copied = convert(T, x)`) keeps value for later writes.
+            slot isa Core.SlotNumber && temporary(code, slot) || return false
+            users = uses.slot_users[slot.id]
+        end
+        for user in users
+            follower = code.code[user]
+            follower isa Core.ReturnNode && continue
+            call = statement_call(follower)
+            if isnothing(call)
+                # Read of temporary, or temporary that takes value.
+                follower isa Core.SlotNumber ||
+                    Meta.isexpr(follower, :(=)) && follower.args[2] isa Core.SSAValue ||
+                    return false
+                push!(pending, (position=user, after=current.after))
+                continue
+            end
+            callee = called(call, code, parameters).callee
+            if callee in (isa, convert) && length(call.args) == 3
+                target = constant(call.args[callee === isa ? 3 : 2], code, parameters)
+                target isa Type || return false
+                isnothing(current.after) ||
+                    current.after <: target ||
+                    push!(trace.converted, target)
+            end
+            if callee in READERS
+                holds_none(statement_type(code, user)) || return false
+            elseif callee in (convert, Core.typeassert)
+                push!(pending, (position=user, after=current.after))
+            elseif callee === tuple || callee isa Type
+                holds =
+                    operand ->
+                        operand == Core.SSAValue(current.position) ||
+                        Meta.isexpr(statement, :(=)) && operand == statement.args[1]
+                result =
+                    isnothing(current.after) ? nothing :
+                    result_after!(trace, call, user, holds, current.after)
+                push!(pending, (position=user, after=result))
+            else
+                return false
+            end
+        end
+    end
+    return true
+end
+
+"""Conversion of container at statement `position`: `convert(T, container)`."""
+function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
+    target = constant(call.args[2], trace.code, trace.parameters)
+    push!(trace.converted, target isa Type ? target : Any)
+    # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
+    fixed = target isa Type && isconcretetype(target)
+    fixed || (trace.escapes = true)
+    # Fix can turn copy into alias: result that code keeps can write into container.
+    only_returned!(trace, position, fixed ? nothing : trace.narrowed) || lose!(trace)
+    isnothing(trace.narrowed) && return nothing
+    base_call!(trace, call) || (trace.overloaded = true)
+    return check_narrowed!(trace, call)
+end
+
+"""Write of `callee` into container at statement `position`; result is container."""
+function store!(
+    trace::Trace, @nospecialize(callee::Any), call::Expr, position::Integer
+)::Nothing
+    base_call!(trace, call) || return lose!(trace)
+    append!(
+        trace.written,
+        written_types!(trace.edges, callee, call, trace.code, trace.parameters),
+    )
+    check_narrowed!(trace, call)
+    isnothing(trace.narrowed) || !variadic(callee, call) || (trace.overloaded = true)
+    return result!(trace, position)
+end
+
+"""Read of container at statement `position`. Overloaded read can write or keep container; array-valued read shares element type."""
+function read!(
+    trace::Trace, @nospecialize(callee::Any), call::Expr, position::Integer
+)::Nothing
+    callee isa Core.Builtin && return nothing
+    if !base_call!(trace, call)
+        trace.escapes = true
+        isnothing(trace.narrowed) || (trace.overloaded = true)
+        return nothing
+    end
+    check_narrowed!(trace, call)
+    callee === getindex &&
+        typeintersect(statement_type(trace.code, position), AbstractArray) !== Union{} &&
+        (trace.escapes = true)
+    return nothing
+end
+
+"""
+Container goes to `call` at statement `position` that keeps its arguments unwritten (`keeps_arguments`). Callee can
+store it, so it escapes. Result that can hold container must only reach `return` (`only_returned!`).
+"""
+function handed!(trace::Trace, call::Expr, position::Integer)::Nothing
+    trace.escapes = true
+    narrowed = trace.narrowed
+    after =
+        isnothing(narrowed) ? nothing :
+        result_after!(trace, call, position, operand -> tracked(trace, operand), narrowed)
+    holds_none(statement_type(trace.code, position)) ||
+        only_returned!(trace, position, after) ||
+        lose!(trace)
+    return nothing
+end
+
+"""Record use of container at statement `position` (`writes!`)."""
+function use!(trace::Trace, position::Integer)::Nothing
+    (; code, parameters) = trace
+    statement = code.code[position]
+    call = statement_call(statement)
+    if isnothing(call)
+        Meta.isexpr(statement, :(=)) &&
+            tracked(trace, statement.args[2]) &&
+            statement.args[1] isa Core.SlotNumber &&
+            return bound!(trace, statement.args[1], position)
+        # Field store or closure can take writes this scan does not see.
+        statement isa Core.ReturnNode || return lose!(trace)
+        # Annotation test already decided escape of value that leaves through declared conversion.
+        trace.annotated && statement.val in trace.kept || (trace.escapes = true)
+        return nothing
+    end
+    (; callee, first) = called(call, code, parameters)
+    operands = @view(call.args[first:end])
+    if callee === isa &&
+        length(call.args) == 3 &&
+        call.args[2] in trace.kept &&
+        code.ssavaluetypes[position] == Core.Const(true)
+        target = constant(call.args[3], code, parameters)
+        push!(trace.converted, target isa Type ? target : Any)
+        (target isa Type && isconcretetype(target)) || (trace.escapes = true)
+        trace.annotated = true
+    elseif callee === convert &&
+        length(call.args) == 3 &&
+        tracked(trace, call.args[3]) &&
+        !tracked(trace, call.args[2])
+        conversion!(trace, call, position)
+    elseif callee in WRITERS &&
+        first == 2 &&
+        length(call.args) >= 2 &&
+        tracked(trace, call.args[2]) &&
+        !any(operand -> tracked(trace, operand), @view(call.args[3:end]))
+        store!(trace, callee, call, position)
+    elseif callee in REORDERERS && count(operand -> tracked(trace, operand), operands) == 1
+        base_call!(trace, call) || return lose!(trace)
+        check_narrowed!(trace, call)
+        result!(trace, position)
+    elseif callee in TAKERS &&
+        first == 2 &&
+        tracked(trace, call.args[2]) &&
+        !any(operand -> tracked(trace, operand), @view(call.args[3:end]))
+        base_call!(trace, call) || return lose!(trace)
+        check_narrowed!(trace, call)
+    elseif callee in READERS && first == 2
+        read!(trace, callee, call, position)
+    elseif keeps_arguments(call, code, parameters)
+        handed!(trace, call, position)
+    else
+        # Unknown callee (`_apply_iterate` of splat too) can write into container.
+        lose!(trace)
+    end
+    return nothing
+end
+
+"""
 Types that statements of `code` write into container at statement `index`.
 Use `uses` to check whether container escapes beyond known reads and writes: return, array-valued read, or other use.
-Use other than known read, write, conversion or return (unknown call, alias slot, splat) can write unseen: it adds `Any`
-to `written`. Container in reassigned slot does too, since later writes can reach it.
+Call that keeps its arguments unwritten by its name (`keeps_arguments`) escapes only. Its result can hold container, so it
+must reach `return` alone (`only_returned!`). Use other than known read, write, conversion, such call or return can write
+unseen: it adds `Any` to `written`. Container in reassigned slot does too, since later writes can reach it.
 `converted` holds target types of `convert` calls on container, as result annotation makes. Call to abstract target
 escapes: its result keeps narrowed type.
-Used result of writer can alias container. Record unknown write until scan can follow that result.
-Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`.
-Otherwise mark construction `overloaded`.
+Result of writer (`push!`) and of call that moves elements (`sort!`) is container: scan follows it, and variables that
+statements bind to it once.
+Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`. Other
+call must reach same methods. Otherwise mark construction `overloaded`.
 Statements `own` store values of comprehension as it builds container (`fills`): they are no writes of unit.
-Variable that statement of its own binds to construction once (`out = T[f(x) for x in xs]`) holds container as
-variable of `out = T[]` does. Result annotation `f(x)::T` keeps container in lowering temporary, tests
-`temporary isa T`, and converts only when test
+Result annotation `f(x)::T` keeps container in lowering temporary, tests `temporary isa T`, and converts only when test
 fails. Inference removes conversion that never runs, so test counts as conversion to `T`. Return of that temporary
 then escapes as conversion does: only when `T` is not concrete. When test fails, temporary takes conversion result
 (`reconverted`): its reads before that statement are container, and reads after it are result.
@@ -506,136 +888,24 @@ function writes!(
 )::@NamedTuple{
     written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool
 }
-    written, converted = Type[], Type[]
-    held = Set{Union{Core.SSAValue,Core.SlotNumber}}([Core.SSAValue(index)])
-    users = Set{Int}(uses.value_users[index])
-    # Reads of lowering temporary that holds container before its declared conversion.
-    kept = Set{Core.SSAValue}()
-    function follow!(
-        slot::Core.SlotNumber, reads::AbstractSet, last::Integer=length(code.code)
-    )::Nothing
-        push!(held, slot)
-        for position in uses.slot_users[slot.id]
-            position > last && continue
-            if code.code[position] === slot
-                push!(held, Core.SSAValue(position))
-                push!(reads, Core.SSAValue(position))
-                union!(users, uses.value_users[position])
-            else
-                push!(users, position)
-            end
-        end
-        return nothing
+    trace = Trace(;
+        edges,
+        code,
+        parameters,
+        uses,
+        narrowed,
+        held=Set{Union{Core.SSAValue,Core.SlotNumber}}(),
+        users=BitSet(),
+        done=BitSet([index; own]),
+    )
+    result!(trace, index)
+    # Use can add later uses: take first open one each time.
+    while !issubset(trace.users, trace.done)
+        position = first(setdiff(trace.users, trace.done))
+        push!(trace.done, position)
+        use!(trace, position)
     end
-    statement = code.code[index]
-    if statement isa Expr && statement.head === :(=)
-        slot = statement.args[1]
-        (slot isa Core.SlotNumber && uses.assignments[slot.id] == 1) ||
-            return (written=Type[Any], converted=converted, escapes=true, overloaded=false)
-        follow!(slot, Set{Core.SSAValue}())
-    end
-    tracked(@nospecialize(operand::Any))::Bool =
-        operand isa Union{Core.SlotNumber,Core.SSAValue} && operand in held
-    # Lowering can bind value of construction in statement of its own: variable of comprehension, annotation temporary.
-    for position in sort!(collect(users))
-        alias = code.code[position]
-        (
-            Meta.isexpr(alias, :(=)) &&
-            alias.args[2] == Core.SSAValue(index) &&
-            alias.args[1] isa Core.SlotNumber
-        ) || continue
-        slot = alias.args[1]
-        if uses.assignments[slot.id] == 1
-            delete!(users, position)
-            follow!(slot, temporary(code, slot) ? kept : Set{Core.SSAValue}())
-        elseif uses.assignments[slot.id] == 2 && temporary(code, slot)
-            last = reconverted(code, parameters, slot, position)
-            isnothing(last) && continue
-            delete!(users, position)
-            follow!(slot, kept, last)
-        end
-    end
-    escapes, overloaded, annotated = false, false, false
-    for position in sort!(collect(users))
-        (position == index || position in own) && continue
-        statement = code.code[position]
-        call = statement_call(statement)
-        if isnothing(call)
-            # Annotation test already decided escape of value that leaves through declared conversion.
-            statement isa Core.ReturnNode && annotated && statement.val in kept && continue
-            escapes = true
-            # Alias slot or field store can take writes this scan does not see.
-            statement isa Core.ReturnNode || push!(written, Any)
-            continue
-        end
-        callee = constant(call.args[1], code, parameters)
-        if callee === isa &&
-            length(call.args) == 3 &&
-            call.args[2] in kept &&
-            code.ssavaluetypes[position] == Core.Const(true)
-            target = constant(call.args[3], code, parameters)
-            push!(converted, target isa Type ? target : Any)
-            (target isa Type && isconcretetype(target)) || (escapes = true)
-            annotated = true
-        elseif callee === convert &&
-            length(call.args) == 3 &&
-            tracked(call.args[3]) &&
-            !tracked(call.args[2])
-            target = constant(call.args[2], code, parameters)
-            push!(converted, target isa Type ? target : Any)
-            # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
-            (target isa Type && isconcretetype(target)) || (escapes = true)
-            # Fix can turn copy into alias: result that code keeps can write into container.
-            if !returned_only(code, uses, position)
-                push!(written, Any)
-                escapes = true
-            end
-            if !isnothing(narrowed)
-                (
-                    base_dispatch!(edges, call, code, parameters) &&
-                    narrowed_base!(edges, call, code, parameters, tracked, narrowed)
-                ) || (overloaded = true)
-            end
-        elseif callee in WRITERS &&
-            length(call.args) >= 2 &&
-            tracked(call.args[2]) &&
-            !any(tracked, @view(call.args[3:end]))
-            if base_dispatch!(edges, call, code, parameters)
-                append!(written, written_types!(edges, callee, call, code, parameters))
-                (
-                    narrowed_base!(edges, call, code, parameters, tracked, narrowed) &&
-                    (isnothing(narrowed) || !variadic(callee, call))
-                ) || (overloaded = true)
-                if !isempty(uses.value_users[position]) ||
-                    Meta.isexpr(code.code[position], :(=))
-                    push!(written, Any)
-                    escapes = true
-                end
-            else
-                push!(written, Any)
-                escapes = true
-            end
-        elseif callee in READERS
-            if !(callee isa Core.Builtin)
-                if !base_dispatch!(edges, call, code, parameters)
-                    escapes = true
-                    isnothing(narrowed) || (overloaded = true)
-                else
-                    narrowed_base!(edges, call, code, parameters, tracked, narrowed) ||
-                        (overloaded = true)
-                    if callee === getindex &&
-                        typeintersect(statement_type(code, position), AbstractArray) !==
-                       Union{}
-                        escapes = true
-                    end
-                end
-            end
-        else
-            # Unknown callee (`_apply_iterate` of splat too) can write into container.
-            push!(written, Any)
-            escapes = true
-        end
-    end
+    (; written, converted, escapes, overloaded) = trace
     return (; written, converted, escapes, overloaded)
 end
 

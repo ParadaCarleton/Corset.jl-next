@@ -48,7 +48,7 @@ end
 Construction in package unit of container whose element type is not `settled` (`inference` stage fact).
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
-`written` holds types that writes of unit store; `Any` stands for use that can write unseen (unknown call, alias).
+`written` holds types that writes of unit store; `Any` stands for use that can write unseen (unknown call, closure).
 `converted` holds target types of `convert` calls on it. `escapes` marks use that sees container beyond known reads
 and writes: return, array-valued read, or unknown use.
 `chosen`: unit signature is narrower than method signature. Other callers can give other values and writes.

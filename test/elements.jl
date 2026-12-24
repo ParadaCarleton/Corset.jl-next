@@ -200,6 +200,57 @@ function written_through_push_result(x::Int)
     push!(alias, 0.5)
     return length(out)
 end
+# Calls that move elements return container; keyword call hides function behind `Core.kwcall`.
+function reordered(x::Int)
+    out = Real[x]
+    sort!(out; by=abs)
+    unique!(out)
+    return length(out)
+end
+returned_sorted(x::Int) = sort!(Real[x])
+function emptied(x::Int)
+    out = Real[x]
+    last = pop!(out)
+    return last
+end
+# Container inside tuple or struct that only returns.
+struct Report{V<:AbstractVector{<:Real}}
+    items::V
+end
+struct RealReport
+    items::Vector{Real}
+end
+paired(x::Int) = (Real[x], x)
+reported(x::Int) = Report(Real[x])
+nested_report(x::Int) = (Report(Real[x]), x)
+real_report(x::Int) = RealReport(Real[x])
+annotated_pair(x::Int)::Tuple{Vector{Real},Int} = (Real[x], x)
+open_pair(x::Int)::Tuple{Vector{<:Real},Int} = (Real[x], x)
+function unpacked(x::Int)
+    alias = (Real[x], 1)[1]
+    push!(alias, 0.5)
+    return length(alias)
+end
+function kept_report(x::Int)
+    report = Report(Real[x])
+    push!(report.items, 0.5)
+    return report
+end
+# Named functions without `!` keep their arguments; closure given whole container does not prove that.
+total(items) = sum(items)
+exact_total(items::Vector{Real}) = sum(items)
+forwarded_total(items) = exact_total(items)
+summed(x::Int) = total(Real[x])
+exactly_summed(x::Int) = exact_total(Real[x])
+forwarded(x::Int) = forwarded_total(Real[x])
+piped(x::Int) = Real[x] |> items -> length(push!(items, 0.5))
+piped_name(x::Int) = Real[x] |> total
+grow!(items) = push!(items, 0.5)
+grown(x::Int) = (out=Real[x]; grow!(out); length(out))
+applied(f::Function, items) = f(items)
+grown_by_name(x::Int) = applied(grow!, Real[x])
+tapped(items; tap) = (tap(items); length(items))
+grown_by_keyword(x::Int) = tapped(Real[x]; tap=items -> push!(items, 0.5))
 end
 
 """Constructions of `f` called with `types`, from its unoptimized typed code."""
@@ -313,10 +364,10 @@ end
 @testset "aliased or captured containers escape" begin
     @test all(found -> found.escapes, built(ElementCases.reassigned, Tuple{Bool}))
     @test only(built(ElementCases.captured, Tuple{Vector{Int}})).escapes
-    # Second variable for same container: its uses stay unseen.
+    # Scan follows second variable for same container.
     renamed = only(built(ElementCases.renamed, Tuple{Int}))
-    @test renamed.escapes
-    @test renamed.written == [Any]
+    @test !renamed.escapes
+    @test isempty(renamed.written)
     # Temporary that two branches assign holds either container: each one escapes.
     either = built(ElementCases.either, Tuple{Bool,Int})
     @test length(either) == 2
@@ -328,11 +379,11 @@ end
     handed = only(built(ElementCases.handed, Tuple{Vector{Int}}))
     @test handed.escapes
     @test handed.contents.type == Vector{ElementCases.Holder{Int}}
-    @test handed.written == [Any]
+    @test isempty(handed.written)
     escaped = only(built(ElementCases.written_after_escape, Tuple{}))
     @test escaped.escapes
-    # Unknown call `retain` can write unseen: `Any` first, then known write.
-    @test escaped.written == [Any, ElementCases.Holder{Float64}]
+    # Name `retain` has no `!`: call keeps container and writes nothing.
+    @test escaped.written == [ElementCases.Holder{Float64}]
 end
 
 @testset "write scan infers iterable element types without calling user methods" begin
@@ -437,14 +488,14 @@ end
     @test declared_local.converted == [Vector{Float64}]
     @test declared_local.written == [Any]
     @test declared_local.escapes
-    # Asserted conversion result only leaves through return; result that other call takes can alias container after fix.
+    # Asserted conversion result only leaves through return; length of result keeps nothing.
     asserted = only(built(ElementCases.asserted, Tuple{Int}))
     @test asserted.converted == [Vector{Int}]
     @test isempty(asserted.written)
     @test !asserted.escapes
     measured = only(built(ElementCases.measured, Tuple{Int}))
-    @test measured.written == [Any]
-    @test measured.escapes
+    @test isempty(measured.written)
+    @test !measured.escapes
     # Test that code writes is read, not conversion.
     checked = only(built(ElementCases.checked, Tuple{Int}))
     @test isempty(checked.converted)
@@ -478,10 +529,65 @@ end
     @test sliced.escapes
 end
 
-@testset "used writer result can alias container" begin
+@testset "scan follows result of writer and of call that moves elements" begin
     aliased = only(built(ElementCases.written_through_push_result, Tuple{Int}))
-    @test aliased.written == [Int, Any]
-    @test aliased.escapes
+    @test aliased.written == [Int, Float64]
+    @test !aliased.escapes
+    for f in (ElementCases.reordered, ElementCases.emptied)
+        found = only(built(f, Tuple{Int}))
+        @test isa_variant(found.contents, Contents.Untyped)
+        @test isempty(found.written)
+        @test !found.escapes
+    end
+    returned = only(built(ElementCases.returned_sorted, Tuple{Int}))
+    @test isempty(returned.written)
+    @test returned.escapes
+end
+
+"""Whether scan of `f(::Int)` finds container that fix can narrow: no unknown write, no method that needs declared type."""
+function narrows(f::Function)::Bool
+    found = only(built(f, Tuple{Int}))
+    return isa_variant(found.contents, Contents.Untyped) &&
+           isempty(found.written) &&
+           all(target -> found.contents.type <: target, found.converted)
+end
+
+@testset "container inside returned tuple or struct escapes without unknown write" begin
+    for f in (
+        ElementCases.paired,
+        ElementCases.reported,
+        ElementCases.nested_report,
+        ElementCases.open_pair,
+    )
+        @test narrows(f)
+        @test only(built(f, Tuple{Int})).escapes
+    end
+    # Annotation of tuple with declared container type would copy narrowed container back.
+    @test !narrows(ElementCases.annotated_pair)
+    # Constructor for declared type alone takes narrowed container through other method.
+    @test !narrows(ElementCases.real_report)
+    # Read of tuple gives container back; field of struct in variable takes later writes.
+    @test Any in first(built(ElementCases.unpacked, Tuple{Int})).written
+    @test Any in only(built(ElementCases.kept_report, Tuple{Int})).written
+end
+
+@testset "named function without bang keeps its arguments" begin
+    @test narrows(ElementCases.summed)
+    @test narrows(ElementCases.piped_name)
+    # Method for declared type alone, reached directly or through other function, would throw after fix.
+    @test !narrows(ElementCases.exactly_summed)
+    @test !narrows(ElementCases.forwarded)
+    # Closure, function with `!` name and such function as argument can write.
+    for f in (
+        ElementCases.piped,
+        ElementCases.grown,
+        ElementCases.grown_by_name,
+        ElementCases.grown_by_keyword,
+    )
+        found = only(built(f, Tuple{Int}))
+        @test Any in found.written
+        @test found.escapes
+    end
 end
 
 @testset "variadic writer checks each delegated write after narrowing" begin
