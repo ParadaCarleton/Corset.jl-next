@@ -427,6 +427,9 @@ function settle_claims!(proof::Proof)::Bool
     return false
 end
 
+"""Index facts and blind spots of one scan."""
+const IndexScan = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}}
+
 """
 Index facts of unit `walk` of `method_site` inferred with offset stand-ins (`types.md`, Index proof). Facts: unproven
 indices into arrays with offset axes, contracts of index arguments, and package calls that pass offset arrays. `lines`
@@ -434,14 +437,14 @@ gives source statement of each IR statement. `spans` gives span of each source s
 one fact: its first unproven index. Update reads and writes one element (`one_per_element`). Call that compiler
 inserts gives none. Blind spots come from claims that do not settle (`settle_claims!`) and from `index_contracts`.
 """
-function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::Tuple{IndexFacts, Vector{BlindSpot}}
+function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span})::IndexScan
     Base.require_one_based_indexing(lines, spans)
     method, file = method_site.method, method_site.file
     span_of(index::Integer)::Union{Nothing, Span} = lines[index] in eachindex(spans) ? spans[lines[index]] : nothing
     count = length(walk.ir.stmts)
     proof = Proof(walk, fill(ClaimState.Pending(), count), Dict{Any, Any}(), IdDict{Any, Bool}())
     # A later back edge can still invalidate an apparent proof.
-    settle_claims!(proof) || return IndexFacts(), [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)]
+    settle_claims!(proof) || return (; facts = IndexFacts(), spots = [BlindSpot(INDEX_CLAIM_LIMIT, method_site.span)])
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks), one_based_guards(proof), axes_agreements(proof)
     found, contracts, calls, spots = Tuple{UnprovenIndex, Any, Any}[], IndexContract[], IndexCall[], BlindSpot[]
     for index in 1:count
@@ -461,7 +464,7 @@ function index_facts(walk::Walk, method_site::MethodSite, lines::AbstractVector{
         cause = source isa Core.SSAValue ? span_of(source.id) : nothing
         push!(found, (UnprovenIndex(site, cause == site ? nothing : cause, value_text(walk, method, array), confidence), array, operands))
     end
-    return IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls), unique!(spots)
+    return (; facts = IndexFacts(unique!(one_per_element(found, file)), unique!(contracts), calls), spots = unique!(spots))
 end
 
 """
@@ -887,22 +890,39 @@ function same_lowered(unit::Core.MethodInstance, offset::Core.MethodInstance, wo
 end
 
 """
-Index facts of unit `typed` with `walk` (`index_facts`), and blind spots: method infers again with offset
-stand-ins (`offset_inference` with `journal` and `alone`), and proof runs on that code. Method without indexing or package call
-with array stand-in, in typed or lowered code, and method that rejects offset stand-ins give none. Generated method always infers again: one-based inference can
-drop its indexing branch.
+Compiler edges of offset inference of unit (`unit_indices`). `Known` holds edges from completed inference.
+`Skipped` means offset inference did not run. `Failed` leaves callees unknown and prevents storing record.
 """
-function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::Tuple{IndexFacts, Vector{BlindSpot}, Union{Nothing, Vector{Any}}}
+@data OffsetEdges begin
+    struct Known
+        edges::Vector{Any}
+    end
+    Skipped()
+    Failed()
+end
+
+"""Index proof results and offset edges of one unit."""
+const UnitIndexResult = @NamedTuple{facts::IndexFacts, spots::Vector{BlindSpot}, edges::OffsetEdges.Type}
+
+"""
+Index facts, blind spots and offset edges of unit `typed` with `walk`.
+Infer eligible methods on offset stand-ins (`offset_inference` with `journal` and `alone`).
+Run `index_facts` on resulting code.
+Skip methods without indexing or package calls with array stand-ins in typed or lowered code.
+Skip methods that reject offset stand-ins.
+Always infer generated methods again because one-based inference can drop indexing branch.
+"""
+function unit_indices(typed::TypedCode, walk::Walk, interpreter::Interpreter, journal::Union{Nothing, Inference.Journal}, alone::Bool)::UnitIndexResult
     method = typed.site.method
     reaches = indexes_stand_in(walk) || passes_stand_in(walk) || lowered_reaches(method, typed.signature, walk.modules)
-    (Base.hasgenerator(method) || reaches) || return IndexFacts(), BlindSpot[], Any[]
+    (Base.hasgenerator(method) || reaches) || return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Skipped())
     signature = offset_signature(method, typed.signature)
-    isnothing(signature) && return IndexFacts(), BlindSpot[], Any[]
-    signature isa String && return IndexFacts(), [BlindSpot(signature, typed.site.span)], Any[]
+    isnothing(signature) && return (; facts = IndexFacts(), spots = BlindSpot[], edges = OffsetEdges.Skipped())
+    signature isa String && return (; facts = IndexFacts(), spots = [BlindSpot(signature, typed.site.span)], edges = OffsetEdges.Skipped())
     inferred = offset_inference(typed, signature, journal, walk.world, alone)
-    # Failed offset inference leaves its callees unknown, so store cannot check record: no edges.
-    inferred isa String && return IndexFacts(), [BlindSpot(inferred, typed.site.span)], nothing
+    inferred isa String && return (; facts = IndexFacts(), spots = [BlindSpot(inferred, typed.site.span)], edges = OffsetEdges.Failed())
     offset_walk, lines = frame_walk(inferred.frame, method, walk.modules, interpreter, walk.world)
     walk_values!(offset_walk, 2 * length(offset_walk.ir.stmts) + 10)
-    return index_facts(offset_walk, typed.site, lines, typed.spans)..., inferred.edges
+    (; facts, spots) = index_facts(offset_walk, typed.site, lines, typed.spans)
+    return (; facts, spots, edges = OffsetEdges.Known(inferred.edges))
 end

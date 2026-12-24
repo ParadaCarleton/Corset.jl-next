@@ -20,7 +20,7 @@ export Precision, Tier, Confidence, Group, Stage, Role, BindingKind, TestDeps, T
 export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
-export JS, SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, FieldName, RESIZE_FUNCTIONS, PackageFacts, matching_methods, invoked_method, binding_owner, FailingCall, EndlessCycle, Disruption, HardArray, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, Dimensions, FieldKey, OpenLoad, type_key, MethodArrays, LifecycleFacts, Callee, callee_name, known_methods, ordered_methods, place_text, place_root, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
+export JS, SyntaxFile, SyntaxNode, FactSet, IndexedPattern, Match, BindingSite, Ban, MethodSite, StructSite, ArgumentUse, FieldName, RESIZE_FUNCTIONS, PackageFacts, matching_methods, invoked_method, binding_owner, FailingCall, EndlessCycle, Disruption, HardArray, ElementValues, Contents, NarrowingLoss, AnnotationGuess, StatefulIterate, InferenceFacts, Step, Root, Place, Access, DrawSite, UnguardedHold, LoopWrite, SelfAlias, StatefulReuse, UnprovenIndex, IndexContract, IndexSource, OperandIndex, ArrayOperand, IndexCall, IndexFacts, AllocationKind, ArrayEventKind, Coverage, ArrayPath, ArrayEvent, Rebind, ArrayLife, Dimensions, FieldKey, OpenLoad, type_key, MethodArrays, LifecycleFacts, Callee, callee_name, known_methods, ordered_methods, place_text, place_root, step_child, current_objects, takes_rng, rng_positions, rng_keyword, reads_argument, takes_every_rng, default_rng_type, root_global, CallFact, no_effect, MethodEffects, EffectsFacts, InternalAccess, BareUsing, ExplicitImport, ExternalFacts, Extension, ProjectFacts
 export @pattern, matches, binding, span, source, all_nodes, forms, leaves, children_of, kind_name
 export name_span, tuple_parameters, source_arguments, lowered_value, argument_type, subject_position, trait_type, call_text, finding, replace_fix, manual_fix, weak_words, weak_label, weak_fix, weak_causes, identifier_name, base_name, base_macro, infix_operator, parent_of, ancestors, descendants, call_head, leaf_value
 export definition_name, signature, callee_node, call_arguments, argument_annotations, resolve_type, struct_fields, include_calls, include_target, normalized_source, macro_name, macro_span
@@ -372,11 +372,15 @@ struct AnnotationGuess
     tier::Tier.T
 end
 
+include("Facts/elements.jl")
+
 """
-`inference` stage facts: calls that never return, one per statement, without explicit throws and calls of package
-methods (their own frame reports); package methods that never return nor throw, one per cycle; weak values that change input type, one per span; hard-coded arrays, one per span;
-type tests whose narrowing guard drops, one per test; annotation guesses, one per cause; `iterate` calls on
-`Iterators.Stateful`, one per span. Typed code stays inside stage.
+`inference` stage facts. Typed code stays inside stage.
+`failing` holds nonreturning calls by statement. Explicit throws and calls of package methods stay out.
+`endless` holds package methods that neither return nor throw, one per cycle.
+Report weak values, hard-coded arrays, and `Iterators.Stateful` calls by span.
+Keep lost narrowing by type test and annotation guesses by cause.
+`element_values` holds facts about each construction with unsettled element type, one per unit.
 """
 struct InferenceFacts
     failing::Vector{FailingCall}
@@ -386,10 +390,11 @@ struct InferenceFacts
     narrowings::Vector{NarrowingLoss}
     guesses::Vector{AnnotationGuess}
     stateful_iterates::Vector{StatefulIterate}
+    element_values::Vector{ElementValues}
 end
 
 """Inference facts of run without `inference` stage: no inferred method."""
-InferenceFacts()::InferenceFacts = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[])
+InferenceFacts()::InferenceFacts = InferenceFacts(FailingCall[], EndlessCycle[], Disruption[], HardArray[], NarrowingLoss[], AnnotationGuess[], StatefulIterate[], ElementValues[])
 
 include("Facts/effects.jl")
 include("Facts/lifecycle.jl")

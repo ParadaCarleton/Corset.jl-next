@@ -73,6 +73,10 @@ mutable struct Counter
 end
 Base.hash(counter::Counter, h::UInt) = hash(objectid(counter), h)
 
+"""One possible key; hash needs no fields."""
+struct SingletonKey end
+Base.hash(::SingletonKey, h::UInt) = hash(SingletonKey, h)
+
 """Label compared by text; hash reads fewer fields than equality."""
 struct Label
     text::String
@@ -80,6 +84,15 @@ struct Label
 end
 Base.:(==)(a::Label, b::Label) = a.text == b.text && a.color == b.color
 Base.hash(label::Label, h::UInt) = hash(label.text, h)
+
+"""Record compared and hashed by integer ID."""
+struct Reading
+    id::Int
+    measurement::Float64
+end
+reading_id(reading::Reading) = reading.id
+Base.:(==)(a::Reading, b::Reading) = reading_id(a) == reading_id(b)
+Base.hash(reading::Reading, h::UInt) = hash(reading.id, h)
 
 """Frame compared by pixel; `hash` rebinds argument, so fields it reads after belong to pixel."""
 struct Frame
@@ -90,4 +103,14 @@ function Base.hash(frame::Frame, h::UInt)
     frame = frame.pixel
     return hash(frame.x, hash(frame.y, h))
 end
+
+"""Version ordered through helper: `isless` passes argument whole, so fields it reads stay unknown."""
+struct Version
+    major::Int
+    minor::Int
+end
+version_key(version::Version) = (version.major, version.minor)
+Base.:(==)(a::Version, b::Version) = a.major == b.major && a.minor == b.minor
+Base.hash(version::Version, h::UInt) = hash(version.minor, hash(version.major, h))
+Base.isless(a::Version, b::Version) = isless(version_key(a), version_key(b))
 end

@@ -975,6 +975,15 @@ stage = "inference"
 note = "Empty input takes element type from inference: abstract or `UnionAll` result gives `Vector{Any}`. Non-empty input takes typejoin of values, which can drop bounds: `[Dict(k => Effect(1)), Dict{K, Effect}()]` is `Vector{Dict{K}}`. Typed callee then throws `MethodError`, often on empty input only. Same for `map`, `collect` of generator, and array literal of mixed types. Rust takes element type from code alone. Inferred element type that is not concrete reports. Fix `likely`: prefix inferred element type (`Key[k for k in keys]`). Non-empty result then holds that type in place of typejoin of values. F21 covers empty literal."
 
 [[footgun]]
+id = 121
+area = "containers"
+text = "`nothing` beside collection"
+example = "`tags::Union{Nothing, Vector{String}}`: each reader checks `isnothing`, then iterates"
+group = "composability"
+stage = "package"
+note = "Union of `Nothing` and array, dict or set: each reader must tell `nothing` from empty collection, and missed check throws `MethodError` on `nothing` only. Where `nothing` means none, empty collection needs no check. Where it means unknown or failed (over limit, cache miss, unset key), Moshi `@data` sum type names each case (owner, 2026-12-18). `@match` makes each reader handle each case. Range holds position, not elements: passes. Alias reports at first use. Effective Java Item 54: return empty collections, not nulls."
+
+[[footgun]]
 id = 122
 area = "containers"
 text = "Container built with abstract element type loses element type"

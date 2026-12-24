@@ -48,6 +48,7 @@ include("rules/never_succeeds.jl")
 include("rules/one_based_range.jl")
 include("rules/one_letter.jl")
 include("rules/operator_consistency.jl")
+include("rules/optional_collection.jl")
 include("rules/orphan_task.jl")
 include("rules/overspecified_type.jl")
 include("rules/pinned_task.jl")
@@ -125,6 +126,7 @@ const REGISTRY = RuleEntry[
     OneBasedRange.ENTRY,
     OneLetter.ENTRY,
     OperatorConsistency.ENTRY,
+    OptionalCollection.ENTRY,
     OrphanTask.ENTRY,
     OverspecifiedType.ENTRY,
     PinnedTask.ENTRY,

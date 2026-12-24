@@ -214,6 +214,7 @@ Core.eval(
         producers = Set(first(splitext(first(splitpath(relpath(file, source))))) for file in files)
         @test Set(found[1] for file in files for found in eachmatch(r"\.\.+([A-Z]\w*)", read(file, String))) ⊆ producers
         @test "Inference" in producers && "Effects" in producers && isdisjoint(producers, ("Rules", "Engine", "CLI", "Launch"))
+        @test joinpath(source, "Elements.jl") in files
         @test joinpath(source, "Inference", "failures.jl") in files && Cache.producer_digest() == Cache.producer_digest()
         # Warm call parses no file: it allocates 2.6 MiB; parse of every file allocates 30 MiB.
         @test (@allocated Cache.producer_digest()) < 10 * 2^20
@@ -639,7 +640,7 @@ Core.eval(
                     source = first(held.value)
                     source.path == "@root/src/b.jl" || continue
                     fake = Corset.Facts.FailingCall(span, span, reads_first in held.dependencies ? "faker" : "fake", Corset.Facts.Confidence.definite)
-                    bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[]))
+                    bytes = Cache.serialized(Corset.Inference.Inferred(Union{}, Tuple{Type, Type}[], Type[], [1 => fake], nothing, Pair{Corset.Facts.Span, Type}[], true, false, Corset.Facts.Disruption[], Corset.Facts.HardArray[], Corset.Facts.NarrowingLoss[], Corset.Facts.StatefulIterate[], Corset.Facts.ElementValues[]))
                     held.value = (inference.Source(source.path, inference.Scope.file, source.digest), bytes)
                 end
                 forged = IOBuffer()
