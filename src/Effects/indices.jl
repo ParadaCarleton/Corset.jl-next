@@ -639,13 +639,15 @@ end
 Group of index fact in `one_per_element`: array value, index values, first byte of source line. Struct key compiles table
 code once; tuple key took concrete type of its IR values, so table code compiled once per operand type.
 """
-struct ElementGroup
+struct ElementGroup{L<:Integer}
     array::Any
     operands::Any
-    line::Int
-    ElementGroup(
-        @nospecialize(array::Any), @nospecialize(operands::Any), line::Integer
-    )::ElementGroup = new(array, operands, line)
+    line::L
+    function ElementGroup(
+        @nospecialize(array::Any), @nospecialize(operands::Any), line::L
+    )::ElementGroup{L} where {L<:Integer}
+        return new{L}(array, operands, line)
+    end
 end
 
 """
@@ -656,7 +658,7 @@ other, surer one stays, then earlier one. `x[i] += 1` reads and writes one eleme
 function one_per_element(
     found::AbstractVector{<:Tuple{UnprovenIndex,Any,Any}}, file::SyntaxFile
 )::Vector{UnprovenIndex}
-    groups = Dict{ElementGroup,Vector{Int}}()
+    groups = Dict{ElementGroup{Int},Vector{Int}}()
     for (position, (fact, array, operands)) in pairs(found)
         push!(
             get!(

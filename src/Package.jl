@@ -8,8 +8,10 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
+using ConcreteStructs: @concrete
 using ..Facts:
     Facts,
+    JS,
     tuple_parameters,
     tie_order,
     signature_text,
@@ -159,8 +161,9 @@ defined_name(file::SyntaxFile, node::SyntaxNode)::String =
     unqualified(Facts.source(file, Facts.definition_name(node)))
 
 """Line index of one file: function definition nodes by line where they start. File holds line starts."""
-struct Lines
-    definitions::Dict{Int,Vector{SyntaxNode}}
+@concrete struct Lines
+    definitions <:
+    AbstractDict{<:Integer,<:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}}
 end
 
 function Lines(file::SyntaxFile)::Lines
@@ -478,24 +481,32 @@ include("Package/copies.jl")
 Outcome of package load: sources with files load included (`Discovery.resolve`), facts when root module loads,
 `load-error` findings, parts rules could not see, and package copies (`copy_load!`) that `retire!` takes after run.
 """
-struct Loaded
-    sources::Sources
-    facts::Union{Nothing,PackageFacts}
-    errors::Vector{Finding}
-    blind_spots::Vector{BlindSpot}
-    copies::Vector{Copy}
+struct Loaded{
+    S<:Sources,
+    F<:Union{Nothing,PackageFacts},
+    E<:AbstractVector{<:Finding},
+    B<:AbstractVector{<:BlindSpot},
+    C<:AbstractVector{<:Copy},
+}
+    sources::S
+    facts::F
+    errors::E
+    blind_spots::B
+    copies::C
     function Loaded(
-        sources::Sources,
-        facts::Union{Nothing,PackageFacts},
-        errors::Vector{Finding},
-        blind_spots::Vector{BlindSpot},
-        copies::Vector{Copy},
-    )::Loaded
+        sources::S, facts::F, errors::E, blind_spots::B, copies::C
+    )::Loaded where {
+        S<:Sources,
+        F<:Union{Nothing,PackageFacts},
+        E<:AbstractVector{<:Finding},
+        B<:AbstractVector{<:BlindSpot},
+        C<:AbstractVector{<:Copy},
+    }
         # `external` stage reads entry of project; script run has neither project nor package facts.
         isnothing(facts) ||
             !isnothing(sources.project) ||
             throw(ArgumentError("package facts need project of sources"))
-        return new(sources, facts, errors, blind_spots, copies)
+        return new{S,F,E,B,C}(sources, facts, errors, blind_spots, copies)
     end
 end
 

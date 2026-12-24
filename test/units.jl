@@ -1440,7 +1440,16 @@ end
         io -> Corset.Render.render(
             io,
             Diagnostic(finding, Level.warn, "test"),
-            Report([], settings, ".", texts, 0, 0, [], []),
+            Report(
+                Diagnostic[],
+                settings,
+                ".",
+                texts,
+                0,
+                0,
+                Corset.Baseline.Key[],
+                BlindSpot[],
+            ),
             false,
         ),
     )
@@ -1488,7 +1497,16 @@ end
         shown(sample_finding(2:2), Dict("f.jl" => tabbed)),
     )
     # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
-    long = Report([], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, [], [])
+    long = Report(
+        Diagnostic[],
+        settings,
+        ".",
+        Dict("long.jl" => "x = 1\n"^1000),
+        0,
+        0,
+        Corset.Baseline.Key[],
+        BlindSpot[],
+    )
     @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
     Corset.Render.line_column(long, "long.jl", 3001)
     @test Corset.Render.line_column(long, "long.jl", 3001) == (501, 1) &&
@@ -2831,13 +2849,22 @@ end
         Dict{String,String}(),
         0,
         0,
-        [],
-        [],
+        Corset.Baseline.Key[],
+        BlindSpot[],
     )
     @test !Corset.Engine.failed(warned)
     strict = Config.settings(nothing, Flags(; deny_warnings=true), REGISTRY)
     @test Corset.Engine.failed(
-        Report(warned.diagnostics, strict, @__DIR__, Dict{String,String}(), 0, 0, [], [])
+        Report(
+            warned.diagnostics,
+            strict,
+            @__DIR__,
+            Dict{String,String}(),
+            0,
+            0,
+            Corset.Baseline.Key[],
+            BlindSpot[],
+        ),
     )
 end
 
@@ -2847,13 +2874,13 @@ end
         BlindSpot(cause, Span(path, 2line - 1, 2line - 1, Precision.line))
     spots = [spot(5, "macro"); [spot(line, "include") for line in 1:5]]
     report = Report(
-        [],
+        Diagnostic[],
         Config.settings(nothing, Flags(), REGISTRY),
         @__DIR__,
         Dict(path => "a\nb\nc\nd\ne\n"),
         1,
         0,
-        [],
+        Corset.Baseline.Key[],
         spots,
     )
     @test sprint(Corset.Render.render_coverage, report) == """
@@ -2867,13 +2894,13 @@ end
     # Work limit blind spots add warning: calls to those methods trust names.
     @test isnothing(Corset.CLI.budget_warning(report))
     budget = Report(
-        [],
+        Diagnostic[],
         report.settings,
         @__DIR__,
         report.sources,
         1,
         0,
-        [],
+        Corset.Baseline.Key[],
         [spot(1, "effects budget"), spot(2, "effects budget"), spot(3, "macro")],
     )
     @test Corset.CLI.budget_warning(budget) ==
@@ -2882,13 +2909,13 @@ end
         something(
             Corset.CLI.budget_warning(
                 Report(
-                    [],
+                    Diagnostic[],
                     report.settings,
                     @__DIR__,
                     report.sources,
                     1,
                     0,
-                    [],
+                    Corset.Baseline.Key[],
                     [spot(1, "effects budget")],
                 ),
             ),

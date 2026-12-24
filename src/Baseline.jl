@@ -6,6 +6,7 @@ Edits elsewhere keep matches. Entry that matches no finding is stale and fails r
 """
 module Baseline
 
+using ConcreteStructs: @concrete
 using IntervalTrees: IntervalTree, IntervalValue
 using SHA: sha1
 using TOML: TOML
@@ -53,9 +54,9 @@ function entry(table::AbstractDict{String,Any})::Pair{Key,Int}
 end
 
 """Named definitions of `file` in interval tree over their bytes: lookup cost stays logarithmic in file size."""
-struct Definitions
-    file::SyntaxFile
-    tree::IntervalTree{Int,IntervalValue{Int,SyntaxNode}}
+@concrete struct Definitions
+    file <: SyntaxFile
+    tree <: IntervalTree
 end
 
 function Definitions(file::SyntaxFile)::Definitions

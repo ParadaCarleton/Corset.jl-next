@@ -28,16 +28,16 @@ dependency memberships that traces index (`TRACE_MEMBERSHIP_LIMIT`). `stale` and
 after heap growth. `work` counts links rounds follow (`over_budget`); `traces` counts trace executions.
 `settled`: round after one that changed nothing, so it applies callee accesses and skips callee stores (`apply!`).
 """
-mutable struct FlowProgress
-    memberships::Int
-    generation::Int
+mutable struct FlowProgress{M<:Integer,G<:Integer,W<:Integer,T<:Integer}
+    memberships::M
+    generation::G
     changed::Bool
     stale::Bool
     settled::Bool
     closed_world::Bool
     cut::Bool
-    work::Int
-    traces::Int
+    work::W
+    traces::T
 end
 
 # corset: allow wide-struct -- points-to state of one fixpoint: every field lives exactly as long as that fixpoint

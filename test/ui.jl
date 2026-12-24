@@ -170,8 +170,8 @@ function run_case(name::Symbol, case::String)::Tuple{String,String}
         sources,
         length(sources),
         0,
-        [],
-        [],
+        Corset.Baseline.Key[],
+        Corset.Facts.BlindSpot[],
     )
     # Dependency path prints from home: test folder becomes `$TEST`, so snapshot reads same on every machine.
     rendered = replace(

@@ -290,7 +290,7 @@ const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(
-    root::Union{Nothing,String}, flags::Flags, rules::AbstractVector{RuleEntry}
+    root::Union{Nothing,String}, flags::Flags, rules::AbstractVector{<:RuleEntry}
 )::Settings
     table = isnothing(root) ? Table() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)
@@ -309,9 +309,7 @@ function settings(
         levels[name] = LevelSetting(level, source)
     end
     # Rule whose findings read later stage needs loaded package.
-    later =
-        flags.syntax_only ? filter(entry -> entry.stage != Stage.syntax, rules) :
-        RuleEntry[]
+    later = filter(entry -> flags.syntax_only && entry.stage != Stage.syntax, rules)
     foreach(
         entry -> levels[string(entry.name)] = LevelSetting(Level.allow, "--syntax-only"),
         later,
@@ -356,7 +354,7 @@ function level_of(settings::Settings, entry::RuleEntry)::Tuple{Level.T,String}
 end
 
 """Rules among `rules` that config or flags of `settings` set by name to `warn` or `deny`, though effects engine is off."""
-function unrun_rules(settings::Settings, rules::AbstractVector{RuleEntry})::Vector{Symbol}
+function unrun_rules(settings::Settings, rules::AbstractVector{<:RuleEntry})::Vector{Symbol}
     settings.effects && return Symbol[]
     named(entry::RuleEntry)::Bool =
         haskey(settings.levels, string(entry.name)) &&

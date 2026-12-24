@@ -163,10 +163,10 @@ end
 end
 
 """Reach of fresh resource values of `walk`, kept per value; `users` of each root serve all."""
-mutable struct Reaches
-    const walk::Walk
+mutable struct Reaches{W<:Walk,V<:AbstractDict{<:Integer,<:ValueReach}}
+    const walk::W
     users::RootUsers.Type
-    values::Dict{Int,ValueReach}
+    const values::V
 end
 
 """Reaches of `walk` before any value asks."""

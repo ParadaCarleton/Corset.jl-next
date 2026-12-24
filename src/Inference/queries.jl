@@ -54,7 +54,7 @@ struct StoreContext
     index::Dict{String,Method}
     files::Dict{String,SyntaxFile}
     hashes::Dict{String,String}
-    lines::Dict{String,Package.Lines}
+    lines::Dict{String,<:Package.Lines}
     sites::Dict{Method,MethodSite}
     journal::Union{Nothing,Journal}
     fresh::Dict{String,Tuple{String,Entry}}
@@ -227,7 +227,7 @@ function store_context(
     package::PackageFacts,
     files::Dict{String,SyntaxFile},
     hashes::Dict{String,String},
-    lines::Dict{String,Package.Lines},
+    lines::Dict{String,<:Package.Lines},
     sites::Dict{Method,MethodSite},
     journal::Union{Nothing,Journal},
     root::String,

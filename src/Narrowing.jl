@@ -7,7 +7,9 @@ also carries what each stored condition proves. Read where scan proves narrower 
 """
 module Narrowing
 
+using ConcreteStructs: @concrete
 using ..Facts:
+    JS,
     SyntaxFile,
     SyntaxNode,
     kind_name,
@@ -411,11 +413,11 @@ end
 Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
 chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `nothing`.
 """
-struct Guard
-    term::SyntaxNode
-    chain::SyntaxNode
-    statement::SyntaxNode
-    split::Union{Nothing,String}
+@concrete struct Guard
+    term <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    chain <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    statement <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    split <: Union{Nothing,AbstractString}
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""

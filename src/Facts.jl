@@ -8,6 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive
 using Moshi.Match: @match
@@ -289,25 +290,25 @@ end
 Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{Finding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.
 """
-struct RuleEntry
+struct RuleEntry{F<:AbstractVector{<:Integer}}
     name::Symbol
     group::Group.T
-    footguns::Vector{Int}
+    footguns::F
     stage::Stage.T
     fix_stage::Stage.T
     run::Function  # corset: allow vague-field -- registry holds functions of every rule
     function RuleEntry(
         name::Symbol,
         group::Group.T,
-        footguns::AbstractVector{<:Integer},
+        footguns::F,
         stage::Stage.T,
         fix_stage::Stage.T,
         run::Function,
-    )::RuleEntry
+    )::RuleEntry{F} where {F<:AbstractVector{<:Integer}}
         fix_stage >= stage || throw(
             ArgumentError("fix stage $fix_stage of `$name` comes before its stage $stage"),
         )
-        return new(name, group, footguns, stage, fix_stage, run)
+        return new{F}(name, group, footguns, stage, fix_stage, run)
     end
 end
 

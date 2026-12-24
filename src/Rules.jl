@@ -80,7 +80,7 @@ include("rules/wide_struct.jl")
 include("rules/world_age.jl")
 
 """Every rule, in name order (test enforces order)."""
-const REGISTRY = RuleEntry[
+const REGISTRY = [
     AbstractElement.ENTRY,
     Addlogprob.ENTRY,
     AmbiguousConcat.ENTRY,
