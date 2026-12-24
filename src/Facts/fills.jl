@@ -717,7 +717,7 @@ Text without comment and line break takes one line when it fits.
 function layout(
     value::AbstractString,
     parts::AbstractVector{Clause},
-    comments::AbstractDict{Int,<:AbstractVector{<:AbstractString}},
+    comments::AbstractDict{<:Integer,<:AbstractVector{<:AbstractString}},
     indent::AbstractString,
 )::String
     texts = [value; [part.text for part in parts]]
