@@ -62,6 +62,13 @@ using ..Interpreters: Interpreter
 
 const CC = Core.Compiler
 
+"""
+Whether whole-program engine (`Summaries`) runs on this Julia. Engine reads compiler IR as Julia 1.13 lowers it and has
+no port to Julia 1.14 (new lowering, `foreignglobal` statements): there name tier alone gives effects of each method
+(`name_verdicts`).
+"""
+const ENGINE = VERSION < v"1.14.0-"
+
 # Engine reads Base function contracts of name tier (`IO_FUNCTIONS`).
 include("tables.jl")
 include("engine/Summaries.jl")
