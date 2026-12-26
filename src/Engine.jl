@@ -213,10 +213,8 @@ end
 """
 Inference and effects facts of `package` in analyzed `files`, each with its blind spots, then lifecycle facts:
 inference facts when `inference` holds, effects facts when `effects` holds too, lifecycle facts when `lifecycle` holds
-too; else none. Cache directory `cache` keeps method store of checked `path` and library summaries (`architecture.md`;
-`engine.md`, Solve and cache); `nothing` turns both off. Library entries that `shipped` reads sit below entries of `cache`;
-only effects stage calls it, and `nothing` reads none.
-Crash journal `directory` of relaunched process records each inference (`journaled`); `nothing` records none.
+too; else none. Cache directory `cache` keeps method store of checked `path` (`architecture.md`); `nothing` turns it
+off. Crash journal `directory` of relaunched process records each inference (`journaled`); `nothing` records none.
 Stage times go to `timings` unless `nothing`.
 """
 function stage_facts(
@@ -227,7 +225,6 @@ function stage_facts(
     effects::Bool,
     lifecycle::Bool,
     cache::Union{Nothing,String},
-    shipped::Union{Nothing,Function},
     directory::Union{Nothing,String},
     timings::Union{Nothing,Sink},
 )::Tuple{
@@ -252,35 +249,9 @@ function stage_facts(
             realpath(something(project_root(path)));
             tally=counting,
         )
-    library_directory = isnothing(cache) ? "" : Cache.library_directory(cache)
-    # Library summaries serve effects stage alone: run without it hashes and reads none.
-    partition = isnothing(cache) || !effects ? "" : Cache.library_partition()
-    cached_library =
-        isnothing(cache) || !effects ? Dict{String,Cache.Stamped}() :
-        timed(
-            () -> Cache.read_library(library_directory, partition), timings, "library read"
-        )
-    read_shipped = effects && !isnothing(shipped)
-    library = Effects.Summaries.Library(
-        read_shipped ?
-        merge(
-            timed(
-                something(shipped), timings, "shipped library read"
-            )::Dict{String,Cache.Stamped},
-            cached_library,
-        ) : cached_library,
-    )
     stages(journal::Union{Nothing,Inference.Journal}, sink::Union{Nothing,Sink}) =
         run_stages(
-            package,
-            files,
-            store,
-            !isnothing(cache),
-            effects,
-            lifecycle,
-            library,
-            journal,
-            sink,
+            package, files, store, !isnothing(cache), effects, lifecycle, journal, sink
         )
     facts, spots, runtime, run, lifecycle_found =
         isnothing(directory) ? stages(nothing, timings) :
@@ -296,29 +267,16 @@ function stage_facts(
         timings,
         "method store write",
     )
-    isnothing(cache) ||
-        isnothing(run) ||
-        timed(
-            () -> Cache.keep_library!(
-                library_directory,
-                partition,
-                run.library.entries,
-                run.hits,
-                Cache.LIBRARY_BYTES,
-            ),
-            timings,
-            "library write",
-        )
     return isnothing(run) ? (facts, spots, nothing, BlindSpot[], lifecycle_found) :
            (facts, spots, run.facts, run.spots, lifecycle_found)
 end
 
 """
 Facts and blind spots of `inference` stage on `package` with method `store` request, store runtime of this run
-(`nothing` without `store`), `effects` stage run when `effects` (`Effects.StageRun`) with `library` cache, and
-`lifecycle` stage facts when `lifecycle` too. Runtime takes effects records when run `keep`s store; `keep` without
-`store` throws. Crash `journal` covers effects stage and store records too: index proof infers again, engine infers
-library instances, and records run generators. Stage times go to `timings` unless `nothing`.
+(`nothing` without `store`), `effects` stage run when `effects` (`Effects.StageRun`), and `lifecycle` stage facts when
+`lifecycle` too. Runtime takes effects records when run `keep`s store; `keep` without `store` throws. Crash `journal`
+covers effects stage and store records too: index proof infers again, and records run generators. Stage times go to
+`timings` unless `nothing`.
 """
 function run_stages(
     package::PackageFacts,
@@ -327,7 +285,6 @@ function run_stages(
     keep::Bool,
     effects::Bool,
     lifecycle::Bool,
-    library::Effects.Summaries.Library,
     journal::Union{Nothing,Inference.Journal},
     timings::Union{Nothing,Sink},
 )::Tuple{
@@ -346,9 +303,7 @@ function run_stages(
     print_tally(timings, runtime)
     effects || return facts, spots, runtime, nothing, nothing
     run = stage(
-        () -> Effects.effects_facts(package, units, journal, library; timings),
-        timings,
-        "effects",
+        () -> Effects.effects_facts(package, units, journal; timings), timings, "effects"
     )
     # Run without cache saves no store, so it keeps no records.
     keep && timed(
@@ -438,7 +393,7 @@ end
 
 """
 Facts and analysis of real `path` with discovered `sources` under `settings`. Opt-outs apply before levels. Cache
-directory `cache` keeps method store and library summaries unless `nothing`; crash `journal` directory as in `stage_facts`.
+directory `cache` keeps method store unless `nothing`; crash `journal` directory as in `stage_facts`.
 Stage times go to `timings` unless `nothing`. Methods of package copies go after rules run (`Package.retire!`).
 """
 function analyze(
@@ -471,7 +426,6 @@ function analyze_loaded(
     loaded::Package.Loaded,
 )::Tuple{FactSet,Analysis}
     sources = loaded.sources
-    shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(
         path,
         loaded.facts,
@@ -480,7 +434,6 @@ function analyze_loaded(
         needs_effects(settings),
         needs_lifecycle(settings),
         cache,
-        shipped,
         journal,
         timings,
     )

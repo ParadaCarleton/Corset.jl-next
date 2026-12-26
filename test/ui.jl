@@ -97,9 +97,7 @@ function package_facts(case::String, stage::Stage.T)::FactSet
     inference = isnothing(inferred) ? nothing : first(inferred)
     staged =
         stage in (Stage.effects, Stage.lifecycle) ?
-        Corset.Effects.effects_facts(
-            loaded.facts, inferred[3], nothing, Corset.Effects.Summaries.Library()
-        ) : nothing
+        Corset.Effects.effects_facts(loaded.facts, inferred[3], nothing) : nothing
     effects = isnothing(staged) ? nothing : staged.facts
     lifecycle =
         stage == Stage.lifecycle ?

@@ -1,6 +1,5 @@
 """
-`effects` stage (`effects.md`): engine verdicts (`Summaries`) give method writes, reads and result aliases; name tier
-gives per-unit records and other method facts.
+`effects` stage (`effects.md`): name tier reads each package method alone and gives per-unit records and method facts.
 """
 module Effects
 
@@ -8,6 +7,7 @@ using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
 using ..Facts:
     text_order,
+    tuple_parameters,
     MethodSite,
     argument_type,
     subject_position,
@@ -37,6 +37,7 @@ using ..Facts:
     type_key,
     Callee,
     methods_callee,
+    known_methods,
     CallFact,
     no_effect,
     MethodEffects,
@@ -62,26 +63,9 @@ using ..Interpreters: Interpreter
 
 const CC = Core.Compiler
 
-# Engine reads Base function contracts of name tier (`IO_FUNCTIONS`).
 include("tables.jl")
-include("engine/Summaries.jl")
-# Name tier reads IR through engine helpers: one copy of each.
-using .Summaries:
-    Summaries,
-    stored_callee,
-    loaded_callee!,
-    merge_callees,
-    ordered_records,
-    PLAIN,
-    call_statement,
-    constant,
-    frame_ir,
-    referent,
-    statement_users,
-    value_type,
-    memo_state
-using .Summaries: DispatchLookup, known_candidates
-
+include("ir.jl")
+include("memo.jl")
 include("records.jl")
 include("names.jl")
 include("closures.jl")
@@ -92,6 +76,7 @@ include("indices.jl")
 include("lowered.jl")
 include("balance.jl")
 include("arrays.jl")
+include("package_calls.jl")
 include("units.jl")
 
 end

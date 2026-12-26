@@ -16,8 +16,6 @@ const FILES = [
     "specialize.jl",
     "elements.jl",
     "fills.jl",
-    "effects.jl",
-    "summary_cache.jl",
     "names.jl",
     "indices.jl",
     "lifecycle.jl",
@@ -34,7 +32,7 @@ const FILES = [
 ]
 
 """Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` and `src` trees."""
-const SERIAL = ["cache.jl", "summary_cache.jl", "perf.jl"]
+const SERIAL = ["cache.jl", "perf.jl"]
 
 """Speed tests: in worker, or in child process without coverage instrumentation, which slows code many times."""
 const PERF = quote

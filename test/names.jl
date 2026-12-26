@@ -51,16 +51,12 @@ function case_facts()::Tuple{
         nothing,
     )
     return first(loaded.facts.modules),
-    loaded.facts,
-    units,
-    Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library()),
+    loaded.facts, units, Effects.effects_facts(loaded.facts, units, nothing),
     something(runtime)
 end
 
 const CASES, PACKAGE, UNITS, RUN, RUNTIME = case_facts()
-const FACTS, SPOTS, RECORDS, VERDICTS, EDGES = RUN.facts,
-RUN.spots, RUN.fresh, RUN.verdicts,
-RUN.edges
+const FACTS, SPOTS, RECORDS, EDGES = RUN.facts, RUN.spots, RUN.fresh, RUN.edges
 
 """Effects of fixture method `name`; fixture names are unique."""
 effects(name::Symbol)::MethodEffects =
@@ -93,20 +89,20 @@ EffectKind.memory
 const PROVES = !instrumented(CASE)
 
 @testset "write sources" begin
-    # Field assignment and `push!` write object itself: write covers no place below it.
-    @test shape(effects(:set_value!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+    # Field assignment calls `setproperty!` before inlining: `!` name writes object or below.
+    @test shape(effects(:set_value!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     @test shape(effects(:set_inner!).writes) ==
-        [(parameter(2, Step.Field(:box)), false, MEMORY, DEFINITE)]
+        [(parameter(2, Step.Field(:box)), true, MEMORY, DEFINITE)]
     # Run-time `pick` decides which argument changes: write is `possible` on each.
     @test Set(shape(effects(:set_either!).writes)) == Set([
-        (parameter(2), false, MEMORY, POSSIBLE), (parameter(3), false, MEMORY, POSSIBLE)
+        (parameter(2), true, MEMORY, POSSIBLE), (parameter(3), true, MEMORY, POSSIBLE)
     ])
     @test shape(effects(:store_field!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
-    @test shape(effects(:push_value!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
-    @test shape(effects(:map_into!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+    @test shape(effects(:push_value!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
+    @test shape(effects(:map_into!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     @test Set(shape(effects(:shuffle_with!).writes)) == Set([
-        (parameter(2), false, EffectKind.rng_argument, DEFINITE),
-        (parameter(3), false, MEMORY, DEFINITE),
+        (parameter(2), true, EffectKind.rng_argument, DEFINITE),
+        (parameter(3), true, MEMORY, DEFINITE),
     ])
     # `_rand!` helper of listed owner fills array after sampler; other helper writes first operand.
     @test Effects.fill_call(CASES.__rand!, Set([Base.PkgId(CASES)])) &&
@@ -117,95 +113,176 @@ const PROVES = !instrumented(CASE)
     extension = Base.get_extension(CASES, :NameCasesTestExt)
     @test Effects.fill_call(extension._rand!, Set([Base.PkgId(CASES)])) &&
         !Effects.fill_call(extension._rand!, Effects.FILL_HELPER_OWNERS)
-    # Confidence names object, not whether write runs: write on RNG that is present is `definite`.
+    # Optional RNG operand of library `!` call takes write only when it is present: `possible`.
+    @test Set(shape(effects(:optional_shuffle!).writes)) == Set([
+        (parameter(2), true, EffectKind.rng_argument, POSSIBLE),
+        (parameter(3), true, MEMORY, DEFINITE),
+    ])
+    # Package callee gives its own facts: draw on RNG that is present is `definite`.
     @test Set(shape(effects(:optional_jitter!).writes)) == Set([
         (parameter(2), false, EffectKind.rng_argument, DEFINITE),
-        (parameter(3), false, MEMORY, DEFINITE),
+        (parameter(3), true, MEMORY, DEFINITE),
     ])
-    # Reseed writes default RNG only: audit of `seed!` (`kinds.jl`) gives its seed record that kind.
-    @test shape(effects(:reseed!).writes) ==
-        [(ELSEWHERE, false, EffectKind.default_rng, DEFINITE)]
-    # BLAS solve of `ldiv!` writes right-hand side only.
-    @test shape(effects(:solve_upper!).writes) == [(parameter(3), false, MEMORY, DEFINITE)]
-    @test shape(effects(:call_setter!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
-    # Convention breaker writes; engine follows call, so its caller writes too.
-    @test shape(effects(:sneaky).writes) ==
-        shape(effects(:call_sneaky).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
-    # Foreign table: `memset` writes memory its first operand points at.
-    @test shape(effects(:zero_bytes!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
-    @test shape(effects(:collect_into!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+    # `seed!` without operand writes global state no binding names.
+    @test shape(effects(:reseed!).writes) == [(ELSEWHERE, true, MEMORY, DEFINITE)]
+    # Position table: `ldiv!` writes right-hand side.
+    @test shape(effects(:solve_upper!).writes) == [(parameter(3), true, MEMORY, DEFINITE)]
+    @test shape(effects(:call_setter!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
+    # Convention breaker writes; its caller takes that write (package call).
+    @test shape(effects(:sneaky).writes) == [(parameter(2), true, MEMORY, DEFINITE)] &&
+        shape(effects(:call_sneaky).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
+    # Foreign call: `possible` write on roots of pointer operand.
+    @test shape(effects(:zero_bytes!).writes) == [(parameter(2), true, MEMORY, POSSIBLE)]
+    @test shape(effects(:collect_into!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     # Closure that only escapes writes nothing in method that builds it.
     @test isempty(effects(:make_callback).writes) &&
         isempty(effects(:wrap_callback).writes) &&
         isempty(effects(:hash_callback).writes)
-    @test shape(effects(:register!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+    @test shape(effects(:register!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     # Store into caller place: later load from it can be stored object.
     @test Set(shape(effects(:store_then_fill!).writes)) == Set([
-        (parameter(2), false, MEMORY, DEFINITE),
-        (parameter(2, Step.Element()), false, MEMORY, POSSIBLE),
-        (parameter(3), false, MEMORY, POSSIBLE),
+        (parameter(2), true, MEMORY, DEFINITE),
+        (parameter(2, Step.Element()), true, MEMORY, POSSIBLE),
+        (parameter(3), true, MEMORY, POSSIBLE),
     ])
-    @test shape(effects(:call_callback!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
+    @test shape(effects(:call_callback!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     @test shape(effects(:assumed_foreach!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), true, MEMORY, DEFINITE)]
     @test shape(effects(:claimed_caller!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), true, MEMORY, DEFINITE)]
     @test shape(effects(:keyword_caller!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), true, MEMORY, DEFINITE)]
     # Compiler trusts claim of direct callee, so caller gets no proof.
     @test !effects(:claimed_caller!).effect_free && !effects(:keyword_caller!).effect_free
+    # Keyword tuple can hold other objects too: write is `possible`.
     @test shape(effects(:forward_keyword!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
-    @test shape(effects(:poke!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), true, MEMORY, POSSIBLE)]
+    @test shape(effects(:poke!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     # Element type comes from declared supertype; package `eltype` method throws.
     @test any(
         access -> place_root(access.place) == Root.Parameter(2), effects(:set_first!).writes
     )
-    # Path decides which node changes: each node is `possible`; write at or below `node` is `definite`.
-    @test (parameter(2), true, MEMORY, DEFINITE) in shape(effects(:zero_at!).writes) && all(
-        access ->
-            access.confidence == POSSIBLE || (access.place == parameter(2) && access.below),
-        effects(:zero_at!).writes,
-    )
-    # Steps come from tuple position and `RefValue` field.
+    # Tree walk reaches many exact paths; `Deep` of root covers them.
+    @test Set(shape(effects(:zero_at!).writes)) == Set([
+        (parameter(2), true, MEMORY, POSSIBLE),
+        (Place.Deep(Root.Parameter(2)), true, MEMORY, POSSIBLE),
+    ])
+    # Steps come from tuple position and, for `Ref` load, element.
     @test shape(effects(:zero_left!).writes) ==
-        [(parameter(2, Step.Position(1)), false, MEMORY, DEFINITE)]
+        [(parameter(2, Step.Position(1)), true, MEMORY, DEFINITE)]
     @test shape(effects(:zero_ref!).writes) ==
-        [(parameter(2, Step.Field(:x)), false, MEMORY, DEFINITE)]
+        [(parameter(2, Step.Element()), true, MEMORY, DEFINITE)]
     @test shape(effects(:zero_at_index!).writes) ==
-        [(Place.Deep(Root.Parameter(2)), false, MEMORY, DEFINITE)]
+        [(Place.Deep(Root.Parameter(2)), true, MEMORY, DEFINITE)]
     # Interpolated vector literal is one object: write on it is sure.
-    @test shape(effects(:push_literal!).writes) == [(ELSEWHERE, false, MEMORY, DEFINITE)]
+    @test shape(effects(:push_literal!).writes) == [(ELSEWHERE, true, MEMORY, DEFINITE)]
     # Load from fresh vector can give fresh object, so write is possible.
-    @test shape(effects(:fill_wrapped!).writes) == [(parameter(2), false, MEMORY, POSSIBLE)]
-    # Splat of `Int` elements points at no object: `push!` writes `items` only.
-    @test shape(effects(:push_all!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
-    @test (parameter(2), false, MEMORY, DEFINITE) in shape(effects(:push_all!).writes)
+    @test shape(effects(:fill_wrapped!).writes) == [(parameter(2), true, MEMORY, POSSIBLE)]
+    # Splat hides operand positions: `possible` write below each operand.
+    @test Set(shape(effects(:push_all!).writes)) == Set([
+        (Place.Deep(Root.Parameter(2)), true, MEMORY, POSSIBLE),
+        (Place.Deep(Root.Parameter(3)), true, MEMORY, POSSIBLE),
+    ])
     @test shape(effects(:collect_local!).writes) == [
-        (global_place(:SEEN), false, MEMORY, DEFINITE),
-        (parameter(2), false, MEMORY, DEFINITE),
+        (global_place(:SEEN), true, MEMORY, DEFINITE),
+        (parameter(2), true, MEMORY, DEFINITE),
     ]
+    # Local holds fresh vector or `out`: write on `out` is `possible`.
     @test shape(effects(:swap_local!).writes) ==
-        [(global_place(:SEEN), false, MEMORY, DEFINITE)]
-    # Loop joins fresh vector of round 1 with `out` of round 2, so sure write on `out` reads as `possible`.
-    @test_broken shape(effects(:loop_local!).writes) == [
-        (global_place(:SEEN), false, MEMORY, DEFINITE),
-        (parameter(2), false, MEMORY, DEFINITE),
-    ]
+        shape(effects(:loop_local!).writes) ==
+        [
+            (global_place(:SEEN), true, MEMORY, DEFINITE),
+            (parameter(2), true, MEMORY, POSSIBLE),
+        ]
     @test isempty(effects(:thread_count_address).writes)
+end
+
+@testset "package calls" begin
+    box = [(parameter(2), true, MEMORY, DEFINITE)]
+    # Write of callee without `!` reaches each caller up chain.
+    @test shape(effects(:put).writes) == box
+    @test shape(effects(:put_twice).writes) == box &&
+        shape(effects(:put_chain).writes) == box
+    # Write lands on operand at written parameter of callee.
+    @test shape(effects(:put_count).writes) == [(parameter(3), true, MEMORY, DEFINITE)]
+    @test shape(effects(:put_swapped).writes) == box
+    # Facts of `!` callee replace trust in its name: caller leaves `source` alone.
+    @test shape(effects(:move_to!).writes) == [(parameter(3), true, MEMORY, DEFINITE)]
+    # Steps of callee place follow steps of operand place.
+    @test shape(effects(:put_crated).writes) ==
+        [(parameter(2, Step.Field(:holder), Step.Field(:box)), true, MEMORY, DEFINITE)]
+    # Dispatch picks callee at run time: write of one of two callees is `possible`.
+    @test shape(effects(:sweep_by).writes) == [(parameter(3), true, MEMORY, POSSIBLE)]
+    # Recursion settles: self call, and two methods that call each other.
+    @test shape(effects(:pop_count).writes) == box
+    @test shape(effects(:pop_even).writes) == box && shape(effects(:pop_odd).writes) == box
+    # Ever longer paths collapse to one `possible` access below root; write of method itself stays.
+    below = (Place.Deep(Root.Parameter(2)), true, MEMORY, POSSIBLE)
+    @test Set(shape(effects(:zero_links).writes)) ==
+        Set([(parameter(2), true, MEMORY, DEFINITE), below])
+    @test Set(shape(effects(:zero_leaves).writes)) ==
+        Set([(parameter(2, Step.Field(:leaf)), true, MEMORY, DEFINITE), below])
+    # Vararg callee: tuple position names one operand; element of tuple names each, `possible`.
+    @test shape(effects(:put_first_of).writes) == box
+    @test Set(shape(effects(:put_both).writes)) == Set([
+        (parameter(2), true, MEMORY, POSSIBLE), (parameter(3), true, MEMORY, POSSIBLE)
+    ])
+    # Callee iterates tuple caller cannot see: no read on operands.
+    @test shape(effects(:put_all).reads) ==
+          [(parameter(2), false, EffectKind.iteration, DEFINITE)] &&
+        isempty(effects(:put_both).reads)
+    # Write to object caller made stays inside; fresh holder passes write on to what it holds.
+    @test isempty(effects(:put_fresh).writes)
+    @test shape(effects(:put_wrapped).writes) == [(parameter(2), true, MEMORY, POSSIBLE)]
+    # Global state of callee is global state of caller.
+    @test shape(effects(:count_twice).writes) ==
+        [(global_place(:PUT_COUNT), true, MEMORY, DEFINITE)]
+    # Compiler proves read of plain field effect-free on its operand types: write of lazy `getproperty` drops.
+    filled = [(parameter(2), false, MEMORY, DEFINITE)]
+    @test shape(effects(:getproperty).writes) == filled
+    @test shape(effects(:lazy_cache).writes) == filled
+    @test isempty(effects(:lazy_seed).writes) == PROVES
+    # Callee draws from RNG parameter: default RNG caller chose is global state, drawn through callee.
+    drawn(place::Place.Type, kind::EffectKind.T, confidence::Confidence.T) =
+        [(place, false, kind, confidence)]
+    chosen = only(effects(:roll_default).reads)
+    @test shape([chosen]) == drawn(ELSEWHERE, EffectKind.default_rng, DEFINITE) &&
+        chosen.through == Type[Tuple{typeof(CASES.roll),Random.AbstractRNG}]
+    @test shape(effects(:roll_default).writes) ==
+        drawn(ELSEWHERE, EffectKind.default_rng, DEFINITE)
+    # Default RNG that argument passed in stays at that argument.
+    @test shape(effects(:roll_passed).reads) ==
+        drawn(parameter(2), EffectKind.default_rng, DEFINITE)
+    # Optional RNG: dispatch draws from it, or from default RNG when caller of method passed none.
+    @test Set(shape(effects(:roll_optional).reads)) == Set([
+        only(drawn(parameter(2), EffectKind.default_rng, POSSIBLE)),
+        only(drawn(parameter(2), EffectKind.rng_argument, POSSIBLE)),
+    ])
+    # `nothing` for optional RNG: method draws default RNG.
+    absent = only(effects(:roll_absent).reads)
+    @test shape([absent]) == drawn(ELSEWHERE, EffectKind.default_rng, POSSIBLE) &&
+        absent.through ==
+          Type[Tuple{typeof(CASES.roll_optional),Union{Nothing,Random.AbstractRNG}}]
+    # Random `!` function reads RNG it advances; without RNG operand it draws default RNG.
+    @test shape(effects(:fill_noise!).reads) ==
+        [(parameter(2), true, EffectKind.rng_argument, DEFINITE)]
+    @test shape(effects(:fill_default!).reads) ==
+          drawn(ELSEWHERE, EffectKind.default_rng, DEFINITE) &&
+        isempty(only(effects(:fill_default!).reads).through)
+    @test shape(effects(:shuffle_default!).reads) ==
+        drawn(ELSEWHERE, EffectKind.default_rng, DEFINITE)
+    @test shape(effects(:optional_shuffle!).reads) ==
+        [(parameter(2), true, EffectKind.rng_argument, POSSIBLE)]
 end
 
 @testset "call results" begin
     # Iteration result holds element of iterated container.
     @test shape(effects(:zero_all!).writes) ==
-        [(parameter(2, Step.Element()), false, MEMORY, DEFINITE)]
-    @test shape(effects(:zero_first_pair!).writes) ==
-        [(parameter(2, Step.Position(1)), false, MEMORY, DEFINITE)]
-    # Shallow copy holds same boxes: write lands on element of `boxes`.
+        shape(effects(:zero_first_pair!).writes) ==
+        [(parameter(2, Step.Element()), true, MEMORY, DEFINITE)]
+    # Other result can hold objects below operand, when its type can hold pointing objects.
     @test shape(effects(:zero_copied!).writes) ==
-        [(parameter(2, Step.Element()), false, MEMORY, DEFINITE)]
+        [(Place.Deep(Root.Parameter(2)), true, MEMORY, POSSIBLE)]
     # Copy of integers holds no caller object: push writes and aliases nothing of caller.
     @test isempty(effects(:grow_copy).writes) && isempty(effects(:grow_copy).aliases)
     # Grown block aliases its buffer only: write into block that `length(items)` sizes writes no place of `items`.
@@ -215,48 +292,53 @@ end
         isempty(effects(:grown_ones).writes)
     # Element function result: element of container, or other operand; run-time key decides.
     @test shape(effects(:zero_lookup!).writes) ==
-        [(parameter(2, Step.Element()), false, MEMORY, POSSIBLE)]
-    @test (parameter(2), false, MEMORY, DEFINITE) in shape(effects(:group!).writes) &&
-        (parameter(2, Step.Element()), false, MEMORY, POSSIBLE) in
+        [(parameter(2, Step.Element()), true, MEMORY, POSSIBLE)]
+    @test (parameter(2), true, MEMORY, DEFINITE) in shape(effects(:group!).writes) &&
+        (parameter(2, Step.Element()), true, MEMORY, POSSIBLE) in
           shape(effects(:group!).writes)
     # Pointer to memory data names memory: no write on field `ptr`, which `Dict` lacks.
     @test all(
         access -> access.place != parameter(2, Step.Field(:ptr)), effects(:group!).writes
     )
     @test shape(effects(:push_lookup!).writes) ==
-        [(parameter(2, Step.Element()), false, MEMORY, POSSIBLE)]
+        [(parameter(2, Step.Element()), true, MEMORY, POSSIBLE)]
     @test Set(shape(effects(:push_handler!).writes)) == Set([
-        (parameter(2, Step.Element()), false, MEMORY, POSSIBLE),
-        (parameter(4), false, MEMORY, POSSIBLE),
+        (parameter(2, Step.Element()), true, MEMORY, POSSIBLE),
+        (parameter(4), true, MEMORY, POSSIBLE),
     ])
     @test Set(shape(effects(:push_default!).writes)) == Set([
-        (parameter(2, Step.Element()), false, MEMORY, POSSIBLE),
-        (parameter(3), false, MEMORY, POSSIBLE),
+        (parameter(2, Step.Element()), true, MEMORY, POSSIBLE),
+        (parameter(3), true, MEMORY, POSSIBLE),
     ])
     # Sample advances default RNG only.
     @test shape(effects(:push_sample!).writes) ==
         [(ELSEWHERE, false, EffectKind.default_rng, DEFINITE)]
-    # `take!` empties `io`; byte store lands in buffer that `io` gives up.
-    @test shape(effects(:take_bytes).writes) ==
-        [(parameter(2), false, EffectKind.io, DEFINITE)]
-    @test Set(shape(effects(:zero_larger!).writes)) == Set([
-        (parameter(2), false, MEMORY, POSSIBLE), (parameter(3), false, MEMORY, POSSIBLE)
+    # `take!` writes `io`; its result can share buffer of `io`, so byte store can land below `io`.
+    @test Set(shape(effects(:take_bytes).writes)) == Set([
+        (parameter(2), true, EffectKind.io, DEFINITE),
+        (Place.Deep(Root.Parameter(2)), true, EffectKind.io, POSSIBLE),
     ])
-    @test shape(effects(:zero_chosen!).writes) == [(parameter(3), false, MEMORY, POSSIBLE)]
+    @test Set(shape(effects(:zero_larger!).writes)) == Set([
+        (parameter(2), true, MEMORY, POSSIBLE), (parameter(3), true, MEMORY, POSSIBLE)
+    ])
+    @test shape(effects(:zero_chosen!).writes) == [(parameter(3), true, MEMORY, POSSIBLE)]
     @test Set(shape(effects(:reset_either!).writes)) == Set([
         (parameter(3), false, MEMORY, POSSIBLE), (parameter(4), false, MEMORY, POSSIBLE)
     ])
     @test shape(effects(:stock!).writes) ==
-        [(parameter(2, Step.Field(:items), Step.Element()), false, MEMORY, DEFINITE)]
+        [(parameter(2, Step.Element()), true, MEMORY, DEFINITE)]
     # Vector literal holds `box` itself.
     @test shape(effects(:zero_listed!).writes) ==
         shape(effects(:zero_typed_listed!).writes) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
-    # Conversion and promotion give new box: no write.
-    @test isempty(effects(:zero_converted!).writes) &&
-        isempty(effects(:zero_promoted!).writes)
-    # Package `getindex` of `Same` returns `items` itself.
-    @test shape(effects(:push_same!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), true, MEMORY, DEFINITE)]
+    # Conversion and promotion give operand itself, or new object: `possible` write.
+    @test shape(effects(:zero_converted!).writes) ==
+        [(parameter(2), true, MEMORY, POSSIBLE)]
+    @test Set(shape(effects(:zero_promoted!).writes)) == Set([
+        (parameter(2), true, MEMORY, POSSIBLE), (parameter(3), true, MEMORY, POSSIBLE)
+    ])
+    # Package call result that is operand itself waits for package result roots (`effects.md`, Roots).
+    @test isempty(effects(:push_same!).writes)
 end
 
 """Writing function and confidence of each loop write of fixture method `name`."""
@@ -443,16 +525,7 @@ end
     key, failed = Corset.Inference.entry_key(typed.site.method, typed.signature),
     copy(EDGES)
     failed[position] = Effects.OffsetEdges.Failed()
-    failed_run = Effects.StageRun(
-        RUN.facts,
-        RUN.spots,
-        RUN.fresh,
-        RUN.verdicts,
-        failed,
-        RUN.ordered,
-        RUN.library,
-        RUN.hits,
-    )
+    failed_run = Effects.StageRun(RUN.facts, RUN.spots, RUN.fresh, failed, RUN.ordered)
     salsa = Corset.Inference.Salsa
     recorded()::Bool = haskey(
         last(salsa.Inspect.all_inputs_and_derived_vals(salsa.storage(RUNTIME))),
@@ -460,14 +533,7 @@ end
     )
     @test haskey(Corset.Inference.store_context(RUNTIME).fresh, key)
     short_run = Effects.StageRun(
-        RUN.facts,
-        RUN.spots,
-        RUN.fresh,
-        RUN.verdicts[1:(end - 1)],
-        EDGES,
-        RUN.ordered,
-        RUN.library,
-        RUN.hits,
+        RUN.facts, RUN.spots, RUN.fresh[1:(end - 1)], EDGES, RUN.ordered
     )
     @test_throws DimensionMismatch Effects.store_records!(RUNTIME, UNITS, short_run)
     @test !recorded()
@@ -484,14 +550,7 @@ end
         )...,
     )
     outside_run = Effects.StageRun(
-        RUN.facts,
-        RUN.spots,
-        outside_records,
-        RUN.verdicts,
-        EDGES,
-        RUN.ordered,
-        RUN.library,
-        RUN.hits,
+        RUN.facts, RUN.spots, outside_records, EDGES, RUN.ordered
     )
     Effects.store_records!(RUNTIME, UNITS, outside_run)
     @test !recorded()
@@ -1004,14 +1063,6 @@ end
 memory_writes(name::Symbol)::Set{Tuple{Place.Type,Bool,EffectKind.T,Confidence.T}} =
     Set(entry for entry in shape(effects(name).writes) if entry[3] == MEMORY)
 
-"""Writes of taking element from channel at parameter `position` and `steps`: channel state and its buffer."""
-taken(
-    position::Int, steps::Step.Type...
-)::Set{Tuple{Place.Type,Bool,EffectKind.T,Confidence.T}} = Set([
-    (parameter(position, steps...), false, MEMORY, DEFINITE),
-    (parameter(position, steps..., Step.Field(:data)), false, MEMORY, DEFINITE),
-])
-
 @testset "exception table" begin
     @test shape(effects(:print_value).writes) ==
         [(parameter(2), true, EffectKind.io, DEFINITE)]
@@ -1031,27 +1082,24 @@ taken(
         [(parameter(2), false, EffectKind.synchronization, DEFINITE)]
     @test (parameter(2), false, EffectKind.iteration, DEFINITE) in
         shape(effects(:take_next).reads)
-    # Taking element writes channel and its buffer. Channel wait writes Base scheduler globals as synchronization.
-    consumed = (
-        name => taken(2) for name in (
-            :take_next,
-            :drain,
-            :take_one,
-            :zip_drain,
-            :first_of_channel,
-            :zip_empty,
-            :zip_empty_items,
-            :zip_collect_items,
-        )
+    # Taking element writes stateful iterator or below.
+    for name in (
+        :take_next,
+        :drain,
+        :take_one,
+        :zip_drain,
+        :flatten_drain,
+        :first_of_channel,
+        :zip_empty,
+        :zip_empty_items,
+        :zip_collect_items,
     )
-    # `isempty` of zip with `Stateful` takes element of each part, unless `Stateful` is done.
-    for (name, writes) in (
-        consumed...,
-        :flatten_drain => taken(2, Step.Element()),
-        :zip_maybe_empty => push!(taken(3), (parameter(2), false, MEMORY, DEFINITE)),
-    )
-        @test memory_writes(name) == writes
+        @test memory_writes(name) == Set([(parameter(2), true, MEMORY, DEFINITE)])
     end
+    # `isempty` of zip with `Stateful` takes element of each part, unless `Stateful` is done.
+    @test memory_writes(:zip_maybe_empty) == Set([
+        (parameter(2), true, MEMORY, POSSIBLE), (parameter(3), true, MEMORY, POSSIBLE)
+    ])
     # Vector part of `zip` restarts unchanged: no write.
     @test !any(
         entry -> place_root(entry[1]) == Root.Parameter(3),
@@ -1062,11 +1110,11 @@ end
 @testset "aliases and globals" begin
     @test effects(:first_view).aliases == [parameter(2)] &&
         isempty(effects(:first_view).writes)
-    @test shape(effects(:zero_view!).writes) == [(parameter(2), false, MEMORY, DEFINITE)]
+    @test shape(effects(:zero_view!).writes) == [(parameter(2), true, MEMORY, DEFINITE)]
     @test effects(:wrap).aliases == [parameter(2)] && isempty(effects(:wrap).writes)
     @test isempty(effects(:set_value!).aliases)
     @test shape(effects(:bump!).writes) ==
-        [(global_place(:COUNTER), false, MEMORY, DEFINITE)]
+        [(global_place(:COUNTER), true, MEMORY, DEFINITE)]
     @test (global_place(:COUNTER), false, MEMORY, DEFINITE) in shape(effects(:bump!).reads)
     @test shape(effects(:set_total!).writes) ==
         [(global_place(:total), false, MEMORY, DEFINITE)]
@@ -1074,22 +1122,74 @@ end
         [(global_place(:total), false, MEMORY, DEFINITE)]
 end
 
+"""Root module `GPUToolbox` with lazy value holder and dictionary memo of GPUToolbox shape, under package UUID `uuid` or none."""
+function toolbox_module(uuid::Union{Nothing,Base.UUID})::Module
+    stand_in = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :GPUToolbox, C_NULL)
+    isnothing(uuid) || ccall(
+        :jl_set_module_uuid, Cvoid, (Any, NTuple{2,UInt64}), stand_in, something(uuid)
+    )
+    Core.eval(stand_in, :(using Base))
+    Core.eval(stand_in, :(mutable struct LazyInitialized{T}
+        value::Union{Nothing,Some{T}}
+    end))
+    Core.eval(stand_in, :(mutable struct DictMemo{K,V}
+        dict::Dict{K,V}
+    end))
+    return stand_in
+end
+
+"""Name of constant that `@memoize` expansion defines in caller module."""
+const MEMO_GLOBAL = Symbol("##global_cache#1")
+
+"""Module that holds `DictMemo` of `toolbox` under name of `@memoize` cache, and under written name `CACHE`."""
+function memo_user(toolbox::Module)::Module
+    user = Module(:MemoUser)
+    for name in (MEMO_GLOBAL, :CACHE)
+        Core.eval(user, :(const $name = $toolbox.DictMemo{Int,Int}(Dict{Int,Int}())))
+    end
+    return user
+end
+
+# Top level: test reads bindings in world of its task, so module built mid-call would have none.
+const TOOLBOX, UNKNOWN_TOOLBOX = toolbox_module(something(Effects.GPUTOOLBOX.uuid)),
+toolbox_module(nothing)
+const MEMO_USER, UNKNOWN_USER = memo_user(TOOLBOX), memo_user(UNKNOWN_TOOLBOX)
+
+@testset "memo caches" begin
+    root = Root.Global(GlobalRef(MEMO_USER, MEMO_GLOBAL))
+    # State of `@memoize` cache is holder and its field: lazy init. Cached value sits deeper.
+    @test Effects.memo_state(Place.At(root, Step.Type[])) &&
+        Effects.memo_state(Place.At(root, Step.Type[Step.Field(:dict)]))
+    @test !Effects.memo_state(
+        Place.At(root, Step.Type[Step.Field(:dict), Step.Element()])
+    ) && !Effects.memo_state(Place.Deep(root))
+    # Holder under written name is state code can change at will; holder type of other package is none.
+    @test !Effects.memo_state(
+        Place.At(Root.Global(GlobalRef(MEMO_USER, :CACHE)), Step.Type[])
+    )
+    @test !Effects.memo_state(
+        Place.At(Root.Global(GlobalRef(UNKNOWN_USER, MEMO_GLOBAL)), Step.Type[])
+    )
+    @test Effects.lazy_holder(TOOLBOX.LazyInitialized{Int}) &&
+        Effects.lazy_holder(TOOLBOX.DictMemo)
+    @test !Effects.lazy_holder(UNKNOWN_TOOLBOX.LazyInitialized{Int})
+    @test !Effects.lazy_holder(Some{Int}) && !Effects.lazy_holder(Union{Int,String})
+end
+
 @testset "read kinds" begin
-    # `ScopedValue` read names `LEVEL`; engine reads `Elsewhere` and adds memory read.
-    @test_broken shape(effects(:level).reads) ==
+    # `ScopedValue` read names `LEVEL`.
+    @test shape(effects(:level).reads) ==
         [(global_place(:LEVEL), false, EffectKind.scoped_read, DEFINITE)]
-    @test (ELSEWHERE, false, EffectKind.scoped_read, DEFINITE) in
-        shape(effects(:level).reads)
     @test shape(effects(:task_state).reads) ==
         [(ELSEWHERE, false, EffectKind.task_local, DEFINITE)]
     @test shape(effects(:task_value).reads) ==
         [(ELSEWHERE, false, EffectKind.task_local, DEFINITE)]
     @test (parameter(2), false, EffectKind.iteration, DEFINITE) in
         shape(effects(:finished).reads)
-    # `first` and `sum` of `Vector` read its memory and start no iteration.
+    # `first` and `sum` start iteration of their operand.
     @test shape(effects(:first_of).reads) ==
         shape(effects(:total_of).reads) ==
-        [(parameter(2), false, MEMORY, DEFINITE)]
+        [(parameter(2), false, EffectKind.iteration, DEFINITE)]
     # Generic `isempty` may consume stateful iterator: start is `possible`.
     @test filter(
         entry -> entry[3] == EffectKind.iteration, shape(effects(:emptiness).reads)
@@ -1152,15 +1252,16 @@ end
         fact for fact in effects(:doubled_rest).calls if callee_name(fact.callee) == "map"
     )
     @test !isempty(doubled.kinds) && isempty(doubled.closure_kinds)
-    @test (parameter(2), false, MEMORY, DEFINITE) in shape(effects(:sort_logged!).writes)
-    @test (global_place(:CLOSURE_CALLS), false, MEMORY, DEFINITE) in
+    @test (parameter(2), true, MEMORY, DEFINITE) in shape(effects(:sort_logged!).writes)
+    @test (global_place(:CLOSURE_CALLS), true, MEMORY, DEFINITE) in
         shape(effects(:counted_sum).writes)
-    # Engine follows named function too: its write is caller write.
-    @test (global_place(:CLOSURE_CALLS), false, MEMORY, DEFINITE) in
-        shape(effects(:named_sum).writes)
-    @test (global_place(:CLOSURE_CALLS), false, MEMORY, DEFINITE) in
+    # Named function operand lends no write: name tier follows closures only.
+    @test !any(
+        write -> write[1] == global_place(:CLOSURE_CALLS), shape(effects(:named_sum).writes)
+    )
+    @test (global_place(:CLOSURE_CALLS), true, MEMORY, DEFINITE) in
         shape(effects(:called_in_place).writes)
-    @test (global_place(:tally_count), false, MEMORY, DEFINITE) in
+    @test (global_place(:tally_count), true, MEMORY, DEFINITE) in
         shape(effects(:tallied).writes)
     @test only(
         fact for fact in effects(:seen_once).calls if callee_name(fact.callee) == "filter"
@@ -1360,49 +1461,47 @@ end
     @test !any(position -> Facts.takes_every_rng(method, position), 3:5)
     @test Facts.default_rng_type(Random.default_rng) === typeof(Random.default_rng())
     @test isnothing(Facts.default_rng_type(rand))
+    # Type variable takes RNG by its bound, which can be type variable too; `Any` counts for none.
+    bounded(
+        count::Int, rng::S, other::T, untyped
+    ) where {R<:Random.AbstractRNG,S<:R,T<:Integer} = nothing
+    @test Facts.rng_positions(only(methods(bounded))) == [2]
 end
 
 @testset "unit record round trip" begin
-    lookup = Effects.Summaries.MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
+    lookup = Effects.MethodLookup(Base.get_world_counter(), Corset.Cache.Roots())
     owned = Corset.Cache.Owned(
         Set(typed.site.file.path for typed in UNITS.typed), realpath(CASE)
     )
-    @test length(RECORDS) == length(VERDICTS) == length(UNITS.typed)
-    for (typed, record, verdict) in zip(UNITS.typed, RECORDS, VERDICTS)
-        @test isnothing(record) == isnothing(verdict)
+    @test length(RECORDS) == length(UNITS.typed)
+    for (typed, record) in zip(UNITS.typed, RECORDS)
         isnothing(record) && continue
         # Spans of every record lie in lines of its method, so entry of region scope keeps record.
         frame = Corset.Cache.Frame(
             typed.site.file.path, something(Corset.Inference.region(typed.site))
         )
-        bytes = record_bytes(record, verdict, frame, owned).bytes
-        loaded, loaded_verdict = something(unit_record!(bytes, lookup, frame))
-        @test record_bytes(loaded, loaded_verdict, frame, owned).bytes == bytes
-        @test [fact.callee for (_, fact) in loaded.calls] == [fact.callee for (_, fact) in record.calls]
+        bytes = record_bytes(record, frame, owned).bytes
+        loaded = something(unit_record!(bytes, lookup, frame))
+        @test record_bytes(loaded, frame, owned).bytes == bytes
+        @test [fact.callee for (_, fact) in loaded.calls.facts] == [fact.callee for (_, fact) in record.calls.facts]
         # Method lines that start later move every span with them.
         moved = Corset.Cache.Frame(frame.path, frame.bytes .+ 7)
-        shifted, shifted_verdict = something(unit_record!(bytes, lookup, moved))
-        @test record_bytes(shifted, shifted_verdict, moved, owned).bytes == bytes
-        @test [span.first_byte for ((_, span), _) in shifted.calls] == [span.first_byte + 7 for ((_, span), _) in record.calls]
+        shifted = something(unit_record!(bytes, lookup, moved))
+        @test record_bytes(shifted, moved, owned).bytes == bytes
+        @test [span.first_byte for ((_, span), _) in shifted.calls.facts] == [span.first_byte + 7 for ((_, span), _) in record.calls.facts]
     end
     file = first(UNITS.typed).site.file
     frame = Corset.Cache.Frame(file.path, 1:ncodeunits(file.text))
-    @test isnothing(
-        unit_record!(record_bytes(nothing, nothing, frame, owned).bytes, lookup, frame)
+    @test isnothing(unit_record!(record_bytes(nothing, frame, owned).bytes, lookup, frame))
+    position = findfirst(
+        record -> !isnothing(record) && !isempty(record.calls.facts), RECORDS
     )
-    # Both tiers judge same units: record without verdict fails loud.
-    position = findfirst(record -> !isnothing(record) && !isempty(record.calls), RECORDS)
-    record, verdict = something(RECORDS[position]), something(VERDICTS[position])
-    @test_throws ArgumentError record_bytes(record, nothing, frame, owned)
-    @test_throws ArgumentError record_bytes(nothing, verdict, frame, owned)
+    record = something(RECORDS[position])
     @test_throws ArgumentError unit_record!(UInt8[], lookup, frame)
     # Record with span outside frame stays out of entry.
     @test isa_variant(
         record_bytes(
-            record,
-            verdict,
-            Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0),
-            owned,
+            record, Corset.Cache.Frame(UNITS.typed[position].site.file.path, 1:0), owned
         ),
         Corset.Cache.Framed.Outside,
     )
@@ -1416,11 +1515,11 @@ end
         Corset.Inference.StoredUnit(
             typed.site,
             typed.signature,
-            record_bytes(record, verdict, frame, owned).bytes,
+            record_bytes(record, frame, owned).bytes,
             frame,
             position,
-        ) for (position, (typed, record, verdict, frame)) in
-        enumerate(zip(UNITS.typed, RECORDS, VERDICTS, frames))
+        ) for
+        (position, (typed, record, frame)) in enumerate(zip(UNITS.typed, RECORDS, frames))
     ]
     first_typed = first(UNITS.typed)
     pushfirst!(
@@ -1428,13 +1527,14 @@ end
         Corset.Inference.StoredUnit(
             first_typed.site,
             first_typed.signature,
-            record_bytes(nothing, nothing, first(frames), owned).bytes,
+            record_bytes(nothing, first(frames), owned).bytes,
             first(frames),
             0,
         ),
     )
-    again(kept::Effects.KeptRecord, unit::Corset.Inference.StoredUnit)::Vector{UInt8} =
-        record_bytes((isnothing(kept) ? (nothing, nothing) : kept)..., unit.frame, owned).bytes
+    again(
+        kept::Union{Nothing,Effects.UnitEffects}, unit::Corset.Inference.StoredUnit
+    )::Vector{UInt8} = record_bytes(kept, unit.frame, owned).bytes
     @test [
         again(kept, unit) for (kept, unit) in zip(
             Effects.stored_records(stored, Base.get_world_counter(), Corset.Cache.Roots()),
@@ -1452,22 +1552,20 @@ end
 function state(argument::Any)::Any
     argument isa CASES.Box && return argument.value
     argument isa CASES.Holder && return argument.box.value
+    argument isa CASES.Crate && return argument.holder.box.value
+    argument isa CASES.Lazy && return getfield(argument, :filled)
+    if argument isa CASES.Link
+        next = argument.next
+        return (argument.value, isnothing(next) ? nothing : state(next))
+    end
     argument isa Vector{CASES.Box} && return [box.value for box in argument]
     return argument isa Dict{Symbol,CASES.Box} ?
            Dict(key => box.value for (key, box) in argument) : argument
 end
 
-"""Engine blind writes over units of fixture method `name`: they count on coverage line only."""
-blind_writes(name::Symbol)::Vector{Effects.Summaries.BlindAccess} = [
-    access for (unit, verdict) in zip(UNITS.typed, VERDICTS) if
-    unit.site.method.name == name && !isnothing(verdict) for
-    access in something(verdict).blind_writes
-]
-
-"""Whether fixture method `name` has write fact, or blind write, rooted at parameter `position`."""
+"""Whether fixture method `name` has write fact rooted at parameter `position`."""
 writes_parameter(name::Symbol, position::Int)::Bool = any(
-    access -> place_root(access.place) == Root.Parameter(position),
-    [effects(name).writes; blind_writes(name)],
+    access -> place_root(access.place) == Root.Parameter(position), effects(name).writes
 )
 
 @testset "soundness on fixtures that follow convention" begin
@@ -1505,6 +1603,16 @@ writes_parameter(name::Symbol, position::Int)::Bool = any(
             :grow_copy => (copy(items),),
             :zero_lookup! => (Dict(:a => CASES.Box(number)),),
             :group! => (Dict(:a => copy(items)), :a, number),
+            :put_chain => (CASES.Box(0),),
+            :put_swapped => (copy(items), number),
+            :move_to! => (copy(items), copy(items)),
+            :put_crated => (CASES.Crate(CASES.Holder(CASES.Box(0))),),
+            :sweep_by => (CASES.Sweeper(pick ? CASES.Full() : CASES.Gentle()), copy(items)),
+            :pop_even => (copy(items), 2),
+            :put_both => (CASES.Box(1), CASES.Box(1)),
+            :put_wrapped => (CASES.Box(0),),
+            :zero_links => (CASES.Link(number, CASES.Link(1, nothing)),),
+            :lazy_cache => (CASES.Lazy(number, nothing),),
         )
         return all(cases) do (name, arguments)
             before = map(state ∘ deepcopy, arguments)

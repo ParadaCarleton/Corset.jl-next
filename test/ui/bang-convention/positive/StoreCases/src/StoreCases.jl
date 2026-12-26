@@ -10,4 +10,9 @@ entries()::Vector{Int} = ENTRIES
 """Empty entries: `!` promises write callers see."""
 clear!()::Nothing = (empty!(ENTRIES); nothing)
 
+"""Push `value` onto entries in code of caller: expansion names private global."""
+macro note(value)
+    return :(push!(ENTRIES, $(esc(value))))
+end
+
 end

@@ -44,8 +44,12 @@ export LIMIT
 const LIMIT = Ref(0)
 limit(n::Int) = (LIMIT[] = n; nothing)
 
-# Writes private global of dependency through its accessor: caller of accessor holds it.
+# Limitation: write to private global of dependency through its accessor gives no finding, though caller of accessor
+# holds it.
 clear_entries() = (empty!(StoreCases.entries()); nothing)
+
+# Macro of dependency writes private global of dependency in body of caller.
+note_entry() = (StoreCases.@note 1; nothing)
 
 # Calls dependency `!` function: its name promises write callers see.
 reset_store() = StoreCases.clear!()

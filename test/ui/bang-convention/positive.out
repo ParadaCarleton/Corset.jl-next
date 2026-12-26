@@ -110,32 +110,32 @@ error[bang-convention]: method of `limit` writes `BangConventionPositive.LIMIT`,
    = fix: rename `limit` to `limit!`, with call sites   [manual]
    = docs: corset explain bang-convention
 
-error[bang-convention]: method of `clear_entries` writes `StoreCases.ENTRIES`, but name has no `!`
-  --> src/BangConventionPositive.jl:48:1
+error[bang-convention]: method of `note_entry` writes `StoreCases.ENTRIES`, but name has no `!`
+  --> src/BangConventionPositive.jl:52:1
    |
-48 | clear_entries() = (empty!(StoreCases.entries()); nothing)
-   | ^^^^^^^^^^^^^ name has no `!`
-   |                    ---------------------------- writes `StoreCases.ENTRIES`
+52 | note_entry() = (StoreCases.@note 1; nothing)
+   | ^^^^^^^^^^ name has no `!`
+   | -------------------------------------------- writes `StoreCases.ENTRIES`
    |
    = why: caller reads name without `!` as promise that call changes nothing it can see
-   = fix: rename `clear_entries` to `clear_entries!`, with call sites   [manual]
+   = fix: rename `note_entry` to `note_entry!`, with call sites   [manual]
    = docs: corset explain bang-convention
 
-error[bang-convention]: method of `reset_store` writes `StoreCases.ENTRIES`, but name has no `!`
-  --> src/BangConventionPositive.jl:51:1
+error[bang-convention]: method of `reset_store` writes `global state`, but name has no `!`
+  --> src/BangConventionPositive.jl:55:1
    |
-51 | reset_store() = StoreCases.clear!()
+55 | reset_store() = StoreCases.clear!()
    | ^^^^^^^^^^^ name has no `!`
-   |                 ------------------- writes `StoreCases.ENTRIES`
+   |                 ------------------- writes `global state`
    |
    = why: caller reads name without `!` as promise that call changes nothing it can see
    = fix: rename `reset_store` to `reset_store!`, with call sites   [manual]
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `append_one` writes `items`, but name has no `!`
-  --> src/BangConventionPositive.jl:54:1
+  --> src/BangConventionPositive.jl:58:1
    |
-54 | append_one(items::Vector{Int}) = (push!(items, 1); items)
+58 | append_one(items::Vector{Int}) = (push!(items, 1); items)
    | ^^^^^^^^^^ name has no `!`
    |                                   --------------- writes `items`
    |
@@ -144,9 +144,9 @@ error[bang-convention]: method of `append_one` writes `items`, but name has no `
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `length` writes `counter.hits`, but name has no `!`
-  --> src/BangConventionPositive.jl:60:1
+  --> src/BangConventionPositive.jl:64:1
    |
-60 | Base.length(counter::Counter) = (push!(counter.hits, 1); length(counter.hits))
+64 | Base.length(counter::Counter) = (push!(counter.hits, 1); length(counter.hits))
    | ^^^^^^^^^^^ name has no `!`
    |                                  ---------------------- writes `counter.hits`
    |
@@ -155,9 +155,9 @@ error[bang-convention]: method of `length` writes `counter.hits`, but name has n
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `show` writes `item`, but name has no `!`
-  --> src/BangConventionPositive.jl:66:1
+  --> src/BangConventionPositive.jl:70:1
    |
-66 | Base.show(io::IO, item::Item) = (item.shown += 1; print(io, "Item"))
+70 | Base.show(io::IO, item::Item) = (item.shown += 1; print(io, "Item"))
    | ^^^^^^^^^ name has no `!`
    | -------------------------------------------------------------------- writes `item`
    |
@@ -166,9 +166,9 @@ error[bang-convention]: method of `show` writes `item`, but name has no `!`
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `close` writes `resource`, but name has no `!`
-  --> src/BangConventionPositive.jl:72:1
+  --> src/BangConventionPositive.jl:76:1
    |
-72 | Base.close(resource::Resource) = (resource.open = false; nothing)
+76 | Base.close(resource::Resource) = (resource.open = false; nothing)
    | ^^^^^^^^^^ name has no `!`
    | ----------------------------------------------------------------- writes `resource`
    |
@@ -177,9 +177,9 @@ error[bang-convention]: method of `close` writes `resource`, but name has no `!`
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `scale!` writes nothing, but name ends in `!`
-  --> src/BangConventionPositive.jl:78:1
+  --> src/BangConventionPositive.jl:82:1
    |
-78 | scale!(point::Point, factor::Float64) = Point(point.x * factor)
+82 | scale!(point::Point, factor::Float64) = Point(point.x * factor)
    | ^^^^^^ `!` promises write
    | --------------------------------------------------------------- compiler proves no write; result is new value
    |
@@ -188,9 +188,9 @@ error[bang-convention]: method of `scale!` writes nothing, but name ends in `!`
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `empty!` writes nothing, but name ends in `!`
-  --> src/BangConventionPositive.jl:81:1
+  --> src/BangConventionPositive.jl:85:1
    |
-81 | Base.empty!(point::Point) = Point(0.0)
+85 | Base.empty!(point::Point) = Point(0.0)
    | ^^^^^^^^^^^ `!` promises write
    | -------------------------------------- compiler proves no write; result is new value
    |
@@ -199,9 +199,9 @@ error[bang-convention]: method of `empty!` writes nothing, but name ends in `!`
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `remembered` writes `memo.seen`, but name has no `!`
-  --> src/BangConventionPositive.jl:87:1
+  --> src/BangConventionPositive.jl:91:1
    |
-87 | remembered(memo::Memo, x::Float64) = (seen = memo.seen; previous = seen[1]; seen[1] = x; previous)
+91 | remembered(memo::Memo, x::Float64) = (seen = memo.seen; previous = seen[1]; seen[1] = x; previous)
    | ^^^^^^^^^^ name has no `!`
    | -------------------------------------------------------------------------------------------------- writes `memo.seen`
    |
@@ -210,9 +210,9 @@ error[bang-convention]: method of `remembered` writes `memo.seen`, but name has 
    = docs: corset explain bang-convention
 
 error[bang-convention]: method of `counted` writes `tally`, but name has no `!`
-  --> src/BangConventionPositive.jl:94:1
+  --> src/BangConventionPositive.jl:98:1
    |
-94 | counted(tally::Tally) = tally!!(tally, 1)
+98 | counted(tally::Tally) = tally!!(tally, 1)
    | ^^^^^^^ name has no `!`
    |                         ----------------- writes `tally`
    |

@@ -25,10 +25,9 @@ loaded = Corset.Package.load(sources.project, sources.files)
 inference = @timed Corset.Inference.infer_package(loaded.facts, sources.files, nothing, nothing)
 _, _, units, _ = inference.value
 GC.gc()
-# Each run starts from empty library summaries, so both runs solve same units.
-effects = @timed Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
+effects = @timed Effects.effects_facts(loaded.facts, units, nothing)
 GC.gc()
-warm = @timed Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
+warm = @timed Effects.effects_facts(loaded.facts, units, nothing)
 (; facts, spots, ordered) = effects.value
 GC.gc()
 lifecycle = @timed Corset.Lifecycle.lifecycle_facts(loaded.facts, ordered)
@@ -42,7 +41,7 @@ stages = warm.time + warm_lifecycle.time
 println("lifecycle_s=", round(lifecycle.time; digits = 3), " warm_lifecycle_s=", round(warm_lifecycle.time; digits = 3), " stages_ratio=", round(stages / inference.time; digits = 3))
 println("effects_alloc_mb=", round(warm.bytes / 2^20; digits = 1), " maxrss_mb=", round(Sys.maxrss() / 2^20; digits = 1))
 # Write kinds `bang-convention` exempts (`effects.md`, Effect kinds).
-const EXEMPT = (EffectKind.io, EffectKind.default_rng, EffectKind.rng_argument, EffectKind.lazy_init, EffectKind.audited)
+const EXEMPT = (EffectKind.io, EffectKind.default_rng, EffectKind.rng_argument, EffectKind.lazy_init)
 bang(access) = !(access.kind in EXEMPT)
 println("write=", share(count(found -> !isempty(found.writes), methods)), " bang_write=", share(count(found -> any(bang, found.writes), methods)))
 println("bang_definite=", share(count(found -> any(access -> bang(access) && access.confidence == Confidence.definite, found.writes), methods)), " bang_possible=", share(count(found -> any(access -> bang(access) && access.confidence == Confidence.possible, found.writes), methods)))

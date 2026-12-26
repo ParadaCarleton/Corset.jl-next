@@ -154,15 +154,7 @@ end
 @testset "task starts" begin
     # `Timings.spawn` starts every Corset task, so timed stage counts running time of each one.
     @test !isempty(target_methods([Corset.Timings], TASK_STARTS))
-    # Effects engine compares callee with `threading_run` to model `@threads`; it starts no task.
-    modeled = [
-        "$(method.file):$(method.line)" for
-        method in methods(Corset.Effects.Summaries.resolve)
-    ]
     @test isempty(
-        setdiff(
-            target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS),
-            modeled,
-        ),
+        target_methods(setdiff(modules_of(Corset), [Corset.Timings]), TASK_STARTS)
     )
 end

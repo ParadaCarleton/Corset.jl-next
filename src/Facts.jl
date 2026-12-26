@@ -59,7 +59,6 @@ export SyntaxFile,
     Root,
     Place,
     Access,
-    DrawSite,
     UnguardedHold,
     LoopWrite,
     SelfAlias,
@@ -197,10 +196,10 @@ container, or `intermediate` only.
 @enumx Exit returned stored intermediate
 """
 Kind of access (`effects.md`, Effect kinds): plain `memory`, `io`, `default_rng`, `rng_argument`, `task_local` state,
-`scoped_read` of `ScopedValue`, `synchronization`, `lazy_init` or `audited` internal state. Read of kind `iteration`
+`scoped_read` of `ScopedValue`, `synchronization` or `lazy_init`. Read of kind `iteration`
 starts iteration (`effects.md`, Facts). `default_rng` on argument: caller passed default RNG there. Rules apply exemptions.
 """
-@enumx EffectKind memory io default_rng rng_argument task_local scoped_read synchronization lazy_init audited iteration
+@enumx EffectKind memory io default_rng rng_argument task_local scoped_read synchronization lazy_init iteration
 
 """Byte range `first_byte:last_byte` of `file`, 1-based and inclusive."""
 struct Span
