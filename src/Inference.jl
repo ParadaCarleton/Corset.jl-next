@@ -321,13 +321,26 @@ struct Output
 end
 
 """
+Variable table at entry of each block of inference `frame`; `nothing` for block inference never reached. Julia 1.13
+frame holds tables themselves; Julia 1.14 frame holds entry state per block, table beside slot aliases.
+"""
+block_tables(frame::CC.InferenceState)::Vector{Union{Nothing,Vector{CC.VarState}}} =
+    @static if hasfield(CC.InferenceState, :bb_states)
+        Union{Nothing,Vector{CC.VarState}}[
+            isnothing(state) ? nothing : state.vartable for state in frame.bb_states
+        ]
+    else
+        frame.bb_vartables
+    end
+
+"""
 Control flow of inference `frame` (`Narrowing.Flow`) for narrowing scan only: compiler keeps `nothing` table of
 unreached block, flow empty one.
 """
 block_flow(frame::CC.InferenceState)::Narrowing.Flow = Narrowing.Flow(
     frame.cfg,
     Vector{CC.VarState}[
-        isnothing(table) ? CC.VarState[] : table for table in frame.bb_vartables
+        isnothing(table) ? CC.VarState[] : table for table in block_tables(frame)
     ],
 )
 
@@ -411,6 +424,8 @@ function spells_call(
            Package.unqualified(source(file, callee)) == string(name)
 end
 
+include("Inference/lines.jl")
+
 """Syntax nodes TypedSyntax.jl maps each statement of `code` to; none for generated function output or site without definition node."""
 function mappings(
     code::Core.CodeInfo, instance::Core.MethodInstance, site::MethodSite
@@ -421,6 +436,7 @@ function mappings(
     # would skip call that never returns; unwrapped copy shows those reads.
     unwrapped = copy(code)
     unwrapped.code = Any[Widening.unwrapped(statement) for statement in code.code]
+    unwrapped.debuginfo = line_table(code.debuginfo, length(code.code))
     # Barrier: package that loads later invalidates TypedSyntax.jl line lookup (`promote_rule`), which would take caller too.
     mapped = Base.inferencebarrier(TypedSyntax.map_ssas_to_source)(
         unwrapped, instance, site.node, 0

@@ -584,6 +584,44 @@ function name_records(
     return (; fresh, edges)
 end
 
+# Coverage run is Julia 1.13 only and never reaches this Julia 1.14 code: markers keep it out of line count.
+# COV_EXCL_START
+"""
+Verdict of each method of `package` from name tier records alone (`ordered`), for Julia where engine does not run
+(`ENGINE`): worst write and read of each place over units of method, and aliases of its result. Name tier trusts names
+of callees it cannot read, so verdict has no blind access, unguarded hold or call summary.
+"""
+function name_verdicts(
+    package::PackageFacts, ordered::AbstractVector{Pair{Method,Union{Nothing,UnitEffects}}}
+)::Vector{Summaries.MethodVerdict}
+    collected = IdDict{Method,Tuple{Vector{Access},Vector{Access},Vector{Place.Type}}}()
+    for (method, record) in ordered
+        (isnothing(record) || !record.verdict) && continue
+        writes, reads, aliases = get!(
+            () -> (Access[], Access[], Place.Type[]), collected, method
+        )
+        append!(writes, record.writes)
+        append!(reads, record.reads)
+        append!(aliases, record.aliases)
+    end
+    return Summaries.MethodVerdict[
+        Summaries.MethodVerdict(
+            site,
+            Summaries.worst(collected[site.method][1]),
+            Summaries.worst(collected[site.method][2]),
+            Summaries.BlindAccess[],
+            Summaries.BlindAccess[],
+            text_order(unique(collected[site.method][3]), repr),
+            UnguardedHold[],
+            Summaries.CallSummary[],
+            true,
+            false,
+        ) for
+        site in [package.methods; package.keyword_bodies] if haskey(collected, site.method)
+    ]
+end
+# COV_EXCL_STOP
+
 """
 `effects` stage run on `package` from inference `units` (`StageRun`), with `library` cache of engine summaries
 (`engine.md`, Solve and cache). Stored units give their kept records. Crash `journal` records offset inferences and
@@ -610,6 +648,28 @@ function effects_facts(
     stored = Union{Nothing,UnitEffects}[
         isnothing(pair) ? nothing : first(pair) for pair in kept
     ]
+    ordered = ordered_records(units, fresh, stored)
+    # COV_EXCL_START
+    if !ENGINE
+        facts, spots = timed(
+            () -> method_facts(
+                package, units.incomplete, ordered, name_verdicts(package, ordered)
+            ),
+            timings,
+            "effects facts",
+        )::Tuple{EffectsFacts,Vector{BlindSpot}}
+        return StageRun(
+            facts,
+            unique!(spots),
+            fresh,
+            Union{Nothing,Summaries.UnitVerdict}[nothing for _ in fresh],
+            edges,
+            ordered,
+            library,
+            Set{String}(),
+        )
+    end
+    # COV_EXCL_STOP
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(
         package,
         units,
@@ -620,7 +680,6 @@ function effects_facts(
         library;
         timings,
     )
-    ordered = ordered_records(units, fresh, stored)
     facts, spots = timed(
         () -> method_facts(package, units.incomplete, ordered, verdicts),
         timings,

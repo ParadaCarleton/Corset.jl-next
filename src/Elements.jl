@@ -562,8 +562,10 @@ function reconverted(
         length(conversion.args) == 3 &&
         constant(conversion.args[1], code, parameters) === convert
     ) || return nothing
+    # Julia 1.13 lowering reads slot into statement of its own; Julia 1.14 lowering passes slot itself.
     source = conversion.args[3]
-    return source isa Core.SSAValue && code.code[source.id] == slot ? position : nothing
+    source isa Core.SSAValue && (source = code.code[source.id])
+    return source == slot ? position : nothing
 end
 
 """
