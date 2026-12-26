@@ -13,18 +13,7 @@ end
 const TIMING_ROW = r"^corset: stage (\S+(?: \S+)*) +[\d.]+ s wall +(?:[\d.]+|-) s tasks +[\d.]+ s compile +[\d.]+ s gc +[\d.]+ MiB alloc$"
 
 """Timing rows of `effects` stage: its steps as each ends, then stage."""
-const EFFECTS_ROWS = [
-    "effects name tier",
-    "effects records",
-    "effects start",
-    "effects bodies",
-    "effects reach",
-    "effects solve",
-    "effects verdicts",
-    "effects library",
-    "effects facts",
-    "effects",
-]
+const EFFECTS_ROWS = ["effects name tier", "effects records", "effects facts", "effects"]
 
 """Stage names of `--timings` lines in standard error text `err`, in order."""
 timing_rows(err::String)::Vector{String} = [

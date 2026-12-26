@@ -2,14 +2,11 @@
 Disk cache of analyses: one entry per analysis key, which hashes every analysis input, so changed input misses and run
 analyzes again. Key names files relative to project root and environments (`anchors`), and entry stores paths below
 root relative to it (`CacheSerializer`): copy of project in other directory hits. Method store keeps one entry per checked
-path. Library summaries of `effects` stage share one library file per partition (`partition_key`), whose entries every
-checked path and environment shares.
+path.
 """
 module Cache
 
 using Moshi.Data: @data
-using Moshi.Match: @match
-using Pkg.Artifacts: artifact_exists, artifact_hash, artifact_path
 using Serialization: Serialization, AbstractSerializer, serialize, deserialize
 using SHA: SHA, sha256
 using Scratch: get_scratch!
@@ -22,8 +19,8 @@ corset_root()::String = pkgdir(Base.moduleroot(@__MODULE__))
 corset_uuid()::String = string(Base.PkgId(Base.moduleroot(@__MODULE__)).uuid)
 
 """
-Entry files below `src` of Corset modules that make method store entries and library summaries: `Inference`, `Effects`,
-each module they import, transitively, and `Cache`. Store and library keys hash these and files they include.
+Entry files below `src` of Corset modules that make method store entries: `Inference`, `Effects`, each module they
+import, transitively, and `Cache`. Store key hashes these and files they include.
 """
 const PRODUCERS = (
     "Cache.jl",
@@ -441,45 +438,18 @@ function key(
     return digest(parts, found, named), relocated_root(named)
 end
 
-"""
-Content text of package `id` at `root` for library entry key: name, UUID and preferences. Package in standard library
-or depot gives its relative path (`stdlib/Dates`, `packages/Dates/slug`): Pkg derives slug from Manifest tree hash, so
-path matches on any machine. Path or developed package gives digest of its project files, `src`, `ext` and `deps`.
-"""
-function package_content(
-    id::Base.PkgId, root::AbstractString, depots::AbstractVector{String}
-)::String
-    stores = [
-        "stdlib" => Sys.STDLIB;
-        ["packages" => joinpath(depot, "packages") for depot in depots]
-    ]
-    store = findfirst(store -> startswith(root, joinpath(last(store), "")), stores)
-    # Library entry names files of path package by real path, so its key must too: copy elsewhere would read old files.
-    content = if isnothing(store)
-        projects = String[joinpath(root, name) for name in Base.project_names]
-        digest(String[], found_files(projects, joinpath.(root, ["src", "ext", "deps"]), ""))
-    else
-        first(stores[store]) * "/" * portable_path(relpath(root, last(stores[store])))
-    end
-    preferences = Base.get_preferences(id.uuid)
-    return "$(id.name) $(id.uuid) $content" * (
-        isempty(preferences) ? "" :
-        "\n" * sprint(io -> TOML.print(io, preferences; sorted=true))
-    )
-end
-
 """Relative `path` with `/` between parts on every platform."""
 portable_path(path::String)::String = join(splitpath(path), '/')
 
 """
-Text that library entry holds in place of depot that holds package file (`portable_file`). File name is `Symbol`, which
+Text that cache entry holds in place of depot that holds package file (`portable_file`). File name is `Symbol`, which
 rejects NUL: mark starts with `<`, which starts no absolute path.
 """
 const DEPOT_MARK = "<corset depot>"
 
 """
-`file` for library entry: file below `packages` directory of one of `depots` becomes `DEPOT_MARK/packages/` and its
-path there (`portable_path`), so summary built on other machine names file of local depot. Other file stays.
+`file` for cache entry: file below `packages` directory of one of `depots` becomes `DEPOT_MARK/packages/` and its
+path there (`portable_path`), so entry built on other machine names file of local depot. Other file stays.
 """
 function portable_file(file::String, depots::AbstractVector{String})::String
     for depot in depots
@@ -491,8 +461,8 @@ function portable_file(file::String, depots::AbstractVector{String})::String
 end
 
 """
-File that library entry holds as `file` (`portable_file`): marked file in first of `depots` that holds it. Entry key
-names package by depot path (`package_content`), so hit has its files; marked file no depot holds throws.
+File that cache entry holds as `file` (`portable_file`): marked file in first of `depots` that holds it. Marked file
+no depot holds throws.
 """
 function local_file(file::String, depots::AbstractVector{String})::String
     startswith(file, DEPOT_MARK) || return file
@@ -500,199 +470,10 @@ function local_file(file::String, depots::AbstractVector{String})::String
     found = findfirst(depot -> isfile(joinpath(depot, relative...)), depots)
     isnothing(found) && throw(
         ArgumentError(
-            "library entry names $(join(relative, '/')), which no depot of $depots holds",
+            "cache entry names $(join(relative, '/')), which no depot of $depots holds"
         ),
     )
     return joinpath(depots[found], relative...)
-end
-
-"""
-Content texts that inference of module code depends on: `Known` texts (none for Base), or `Untracked`. Untracked
-module: no package root or project file on disk (`Main`), no precompile cache, or dependency on untracked module.
-"""
-@data OwnerTexts begin
-    struct Known
-        texts::Vector{String}
-    end
-    Untracked()
-end
-
-"""
-Content texts of package of `mod` and of its loaded dependencies (`engine.md`, Solve and cache). Julia version covers
-Base, Core and compiler of system image. Partition key holds Corset source, so Corset gives texts of its dependencies
-only. Extension gives texts of its parent and triggers. `texts` caches answers by root module.
-"""
-function owner_texts!(
-    texts::AbstractDict{Module,OwnerTexts.Type}, mod::Module, depots::AbstractVector{String}
-)::OwnerTexts.Type
-    root = Base.moduleroot(mod)
-    (root === Base || root === Core || root === Base.Compiler) &&
-        return OwnerTexts.Known(String[])
-    haskey(texts, root) && return texts[root]
-    # Placeholder answers cycle, which package loading forbids.
-    texts[root] = OwnerTexts.Untracked()
-    try
-        return texts[root] = collect_owner_texts!(texts, root, depots)
-    catch
-        delete!(texts, root)
-        rethrow()
-    end
-end
-
-"""Owner texts of root module `root` (`owner_texts!`); `texts` keeps answers of its dependencies."""
-function collect_owner_texts!(
-    texts::AbstractDict{Module,OwnerTexts.Type},
-    root::Module,
-    depots::AbstractVector{String},
-)::OwnerTexts.Type
-    id = Base.PkgId(root)
-    extension = haskey(Base.EXT_PRIMED, id)
-    directory = pkgdir(root)
-    isnothing(id.uuid) && return OwnerTexts.Untracked()
-    extension ||
-        (!isnothing(directory) && isdir(directory)) ||
-        return OwnerTexts.Untracked()
-    dependencies = if extension
-        Base.EXT_PRIMED[id]
-    else
-        project = Base.locate_project_file(something(directory))
-        project isa AbstractString || return OwnerTexts.Untracked()
-        dependency_ids(project)
-    end
-    own = root === Base.moduleroot(@__MODULE__)
-    # Package without precompile cache runs its top level at each load, so its constants can take host values.
-    own || precompiled(id) || return OwnerTexts.Untracked()
-    found =
-        extension || own ? String[] : [package_content(id, something(directory), depots)]
-    for dependency in dependencies
-        # Dependency that is not loaded cannot change loaded code.
-        Base.root_module_exists(dependency) || continue
-        @match owner_texts!(texts, Base.root_module(dependency), depots) begin
-            OwnerTexts.Known(; texts=inherited) => append!(found, inherited)
-            OwnerTexts.Untracked() => return OwnerTexts.Untracked()
-        end
-    end
-    return OwnerTexts.Known(sort!(unique!(found)))
-end
-
-"""
-Whether package `id` loaded from precompile cache or system image: constant it computes from host (F100) then holds
-value of build, as content key assumes (`package_content`).
-"""
-function precompiled(id::Base.PkgId)::Bool
-    origin = get(Base.pkgorigins, id, nothing)
-    return Base.in_sysimage(id) || (!isnothing(origin) && !isnothing(origin.cachepath))
-end
-
-"""Packages in `deps` of `project` file."""
-function dependency_ids(project::AbstractString)::Vector{Base.PkgId}
-    deps = get(TOML.parsefile(project), "deps", Dict{String,Any}())::Dict{String,Any}
-    return Base.PkgId[Base.PkgId(Base.UUID(uuid::String), name) for (name, uuid) in deps]
-end
-
-"""Library directory of cache `directory`: one library file per partition (`partition_key`)."""
-library_directory(directory::String)::String = joinpath(directory, "library")
-
-"""
-Partition key of library file: Julia version `julia`, platform `machine` (`Sys.MACHINE`: inference folds `Sys.iswindows`
-and word size), cache flags and Corset code that makes summaries (`producer_digest`). Entry keys hold all else. Corset
-preferences stay out: they hold checked project's config.
-"""
-partition_key(julia::String, machine::String)::String =
-    digest([julia, machine, repr(Base.CacheFlags()), producer_digest()], String[])
-
-"""Partition key of library file of this process (`partition_key`)."""
-library_partition()::String = partition_key(string(VERSION), Sys.MACHINE)
-
-"""
-Library cache entry: instance key of instance it describes (`Effects.Summaries.instance_key!`), serialized value, and time of
-last write or hit, which prune order reads.
-"""
-struct Stamped
-    instance::String
-    bytes::Vector{UInt8}
-    used::Float64
-end
-
-"""Library files that library directory keeps, newest first: files of other Julia or Corset versions drop out."""
-const LIBRARY_FILES = 4
-
-"""Entry bytes that library file keeps at most (`keep_library!`)."""
-const LIBRARY_BYTES = 128 * 2^20
-
-"""Entries of library file of `partition` in library `directory`; none when file is missing or has other key."""
-read_library(directory::String, partition::String)::Dict{String,Stamped} = something(
-    lookup(Dict{String,Stamped}, directory, partition, partition; root=nothing),
-    Dict{String,Stamped}(),
-)
-
-"""Artifact of shipped library summaries: library directory with one library file, which `Artifacts.toml` of Corset binds."""
-const SHIPPED = "library_summaries"
-
-"""
-Entries of library file of `partition` in `SHIPPED` artifact that `artifacts` file binds for this platform. Without
-binding or file of `partition`, none: Corset code changed since build. Bound artifact that is not installed throws.
-"""
-function shipped_library(artifacts::String, partition::String)::Dict{String,Stamped}
-    hash = isfile(artifacts) ? artifact_hash(SHIPPED, artifacts) : nothing
-    isnothing(hash) && return Dict{String,Stamped}()
-    artifact_exists(hash) || error(
-        "library summaries $(bytes2hex(hash.bytes)) that $artifacts binds are not installed; run `Pkg.instantiate()`",
-    )
-    file = entry(artifact_path(hash), partition)
-    # Read skips `lookup`: hit would touch artifact file, which other users of depot can share.
-    return isfile(file) ?
-           something(
-        entry_value(Dict{String,Stamped}, read(file), partition, nothing),
-        Dict{String,Stamped}(),
-    ) : Dict{String,Stamped}()
-end
-
-"""Entries of shipped library file of this process: `shipped_library` of `Artifacts.toml` of Corset."""
-shipped_library()::Dict{String,Stamped} =
-    shipped_library(joinpath(corset_root(), "Artifacts.toml"), library_partition())
-
-"""
-Merge `found` entries into library file of `partition` in library `directory`, read again just before write. Found
-entries and `hits` take time now. Then entries go newest first while their bytes stay within `limit`. Run without found
-entries writes no entries: it marks file as used. Directory keeps newest `LIBRARY_FILES` files; staging files of other
-processes stay. Concurrent writer can lose entries of other, but file changes in one step.
-"""
-function keep_library!(
-    directory::String,
-    partition::String,
-    found::AbstractDict{String,Stamped},
-    hits::AbstractSet{String},
-    limit::Integer,
-)::Nothing
-    file = entry(directory, partition)
-    if isempty(found)
-        isfile(file) || return nothing
-        touch(file)
-    else
-        entries, now = read_library(directory, partition), time()
-        restamp(stamped::Stamped)::Stamped = Stamped(stamped.instance, stamped.bytes, now)
-        foreach(key -> haskey(entries, key) && (entries[key] = restamp(entries[key])), hits)
-        foreach(((key, stamped),) -> entries[key] = restamp(stamped), found)
-        kept, total = Dict{String,Stamped}(), 0
-        # Key breaks ties of time, so processes agree on kept entries.
-        for (key, stamped) in
-            sort!(collect(entries); by=((key, stamped),) -> (-stamped.used, key))
-            total += length(stamped.bytes)
-            total > limit && break
-            kept[key] = stamped
-        end
-        store!(directory, partition, partition, kept; root=nothing)
-    end
-    files = filter(
-        path -> length(basename(path)) == 32 && all(isxdigit, basename(path)),
-        readdir(directory; join=true),
-    )
-    foreach(
-        path -> rm(path; force=true),
-        sort!(files; by=mtime, rev=true)[(LIBRARY_FILES + 1):end],
-    )
-    return nothing
 end
 
 """Entry file of `name` in cache `directory`: checked path or analysis key."""
@@ -1065,7 +846,7 @@ function write_serialized(io::IO, @nospecialize(data::Any))::Nothing
     return nothing
 end
 
-"""Bytes that `write_serialized` writes for `data`: store entries and library entries."""
+"""Bytes that `write_serialized` writes for `data`: store entries."""
 serialized(@nospecialize(data::Any))::Vector{UInt8} =
     (buffer=IOBuffer(); write_serialized(buffer, data); take!(buffer))
 
@@ -1257,8 +1038,8 @@ end
 const ENTRY_BYTES = 512 * 2^20
 
 """
-Delete oldest entry files of cache `directory` past `limit` bytes; newest entry always stays. Staging files and library
-directory stay. Lookup hit makes entry new, so entries in use stay.
+Delete oldest entry files of cache `directory` past `limit` bytes; newest entry always stays. Staging files stay.
+Lookup hit makes entry new, so entries in use stay.
 """
 function prune!(directory::String, limit::Integer)::Nothing
     # One `stat` per entry; entry that other process prunes meanwhile stats as no file (zeros) and drops out.

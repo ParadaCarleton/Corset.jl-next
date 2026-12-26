@@ -11,9 +11,9 @@ arguments (`f(rng, x)` beside convenience method `f(x) = f(default_rng(), x)`), 
 Method that only returns call of own function passes too, when each method that call reaches takes any RNG at value
 body computes: `f(x) = f(default_rng(), x)`, or `f(x)` that `f(x, n = 10, rng = nothing)` defines. Caller makes same
 call with own values there, though each RNG method covers part of calls.
-Draw inside dependency code labels dependency line. Fix reports it upstream, or passes RNG where dependency offers RNG method.
-Default RNG read passes when each draw goes through package methods that draw too, in closures and comprehensions as
-well: callee gets finding. Draw in dependency code passes on to package method that calls it.
+Default RNG read passes when each draw goes through package methods that draw too: callee gets finding.
+Draw that only dependency code, closure, task body or splatted call makes stays unseen: facts follow calls to package
+methods, and trust names of other callees.
 Global read through call to package method that reads same global passes.
 Method with keywords passes when package callee of its keyword body (`#f#1`) gets finding.
 Method that writes global it reads passes: `bang-convention` covers it.
@@ -529,8 +529,8 @@ end
 
 """
 Whether package callees of hidden read `entry` of `method` take same input (`hides`), so they report read. Default RNG:
-every package method its draws go through (`Access.through`), closures and library calls between included. Global:
-callee at cause of read. Draw in other package goes through no package method: its caller cannot know that code.
+every package method its draws go through (`Access.through`). Global: callee at cause of read. Draw in other package
+goes through no package method: its caller cannot know that code.
 """
 function reported_below(
     method::MethodEffects,
@@ -603,22 +603,13 @@ function input_finding(method::MethodEffects, entry::Hidden)::Finding
         fix =
             takes ? "pass RNG argument to each draw" :
             "take `rng::AbstractRNG` argument and pass it to each draw"
-        site = access.site
-        # Dependency line draws itself: package passes RNG only where dependency offers it, and offer is unproven.
-        if !isnothing(site)
-            fix =
-                site.offered ?
-                "$fix; report upstream if dependency still draws default RNG" :
-                "dependency draws without RNG; report upstream or allow with reason"
-        end
         return Finding(
             NAME,
             :rng,
             access.confidence,
             "method draws from default RNG",
             Label(access.cause, "reads default RNG"),
-            isnothing(site) ? [own] :
-            [own, Label(site.span, "dependency draws without RNG")],
+            [own],
             "caller cannot seed draws or pass own RNG",
             manual_fix(fix),
         )

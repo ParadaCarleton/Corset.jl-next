@@ -1331,4 +1331,6 @@ function hold_helper!(guard::ReentrantLock, key::String)::Int
     return total
 end
 
+include("package_calls.jl")
+
 end

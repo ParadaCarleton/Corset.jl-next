@@ -110,23 +110,12 @@ error[bang-convention]: method of `limit` writes `BangConventionPositive.LIMIT`,
    = fix: rename `limit` to `limit!`, with call sites   [manual]
    = docs: corset explain bang-convention
 
-error[bang-convention]: method of `clear_entries` writes `StoreCases.ENTRIES`, but name has no `!`
-  --> src/BangConventionPositive.jl:48:1
-   |
-48 | clear_entries() = (empty!(StoreCases.entries()); nothing)
-   | ^^^^^^^^^^^^^ name has no `!`
-   |                    ---------------------------- writes `StoreCases.ENTRIES`
-   |
-   = why: caller reads name without `!` as promise that call changes nothing it can see
-   = fix: rename `clear_entries` to `clear_entries!`, with call sites   [manual]
-   = docs: corset explain bang-convention
-
-error[bang-convention]: method of `reset_store` writes `StoreCases.ENTRIES`, but name has no `!`
+error[bang-convention]: method of `reset_store` writes `global state`, but name has no `!`
   --> src/BangConventionPositive.jl:51:1
    |
 51 | reset_store() = StoreCases.clear!()
    | ^^^^^^^^^^^ name has no `!`
-   |                 ------------------- writes `StoreCases.ENTRIES`
+   |                 ------------------- writes `global state`
    |
    = why: caller reads name without `!` as promise that call changes nothing it can see
    = fix: rename `reset_store` to `reset_store!`, with call sites   [manual]
