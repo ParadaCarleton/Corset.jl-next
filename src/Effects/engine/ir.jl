@@ -28,7 +28,8 @@ function frame_ir(
         CC.InliningState(frame, interpreter),
         deepcopy(frame.cfg),
         copy(frame.unreachable),
-        frame.bb_vartables,
+        (@static hasfield(CC.InferenceState, :bb_states) ? frame.bb_states :
+                 frame.bb_vartables),
         frame.insert_coverage,
     )
     renamed = CC.run_passes_ipo_safe(source, optimization, "CC: SLOT2REG")
