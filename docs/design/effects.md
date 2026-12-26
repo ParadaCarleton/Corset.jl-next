@@ -29,6 +29,7 @@
 ### Name trust
 
 `effects` stage reads each package method alone. Callee names and compiler effects stand in for callee bodies.
+Call that reaches package methods only then takes facts of those methods (Package calls).
 Code lives in `src/Effects/`.
 
 <div class="pipeline" role="img" aria-label="Effects stage steps from inference stage units to effects facts">
@@ -36,14 +37,15 @@ Code lives in `src/Effects/`.
       <div class="layer"><div class="id">IR</div><div class="what">SSA IR before inlining, from unit's typed code<small>passes until <code>CC: COMPACT_1</code> · statement flags keep compiler effects</small></div></div>
       <div class="layer"><div class="id">roots</div><div class="what">Caller-visible object each value can hold<small>parameter, global, fresh · alias table for call results</small></div></div>
       <div class="layer"><div class="id">events</div><div class="what">Writes, reads, starts, holds per statement<small>builtin stores · <code>!</code> names · exception table · closures</small></div></div>
+      <div class="layer"><div class="id">calls</div><div class="what">Writes and reads of package callees, onto operands of call<small>in place of callee name · until no method changes</small></div></div>
       <div class="layer"><div class="id">facts</div><div class="what">Worst over units of method<small>facts for rules and <code>lifecycle</code></small></div></div>
     </div>
 
 - Name trust: a public function writes an argument only when its name ends in `!`, as Julia style guide asks.
 - A callee that breaks the convention is a bug in its own package. `bang-convention` reports it there.
-- Cost: name tier misses a write through a non-`!` function that breaks the convention. Engine verdict sees it.
-- Whole-program engine (points-to through Base) lives in `src/Effects/engine/` (`engine.md`).
-- Engine verdict gives method writes, reads and result aliases. Name tier gives other method facts.
+- Cost: name tier misses a write through a non-`!` function of other package that breaks the convention.
+- Package method that breaks it costs nothing: its callers take its facts, not its name (Package calls).
+- Whole-program engine (points-to through Base and dependencies, `engine.md`) left main twice (`phase5.md`, rows 5 and 13).
 
 #### Units and IR
 
@@ -116,6 +118,8 @@ Write sources, in order:
    - Call fact keeps closure write kinds apart from other writes of call, such as consumed stateful iterator. They count writes to fresh captured objects too.
 6. Other call: no write. Call of function value without name (callable argument or field) writes nothing too: Base names higher-order functions without `!` (`map`, `foreach`).
 
+Package call takes writes of its callees in place of sources 2 and 3 (Package calls).
+
 - Value with more than one root gives `possible` write on each root: branch decides which object changes.
 - Write in package code keeps certainty on every root: `f(x::Any) = setfield!(x, :n, 0)` writes `x`.
 - Writes before throw stay. Writes to fresh objects inside error paths are local.
@@ -127,10 +131,32 @@ Write sources, in order:
 
 - Load of global binding: read of global. Constant binding of mutable type counts; constant of immutable type does not.
 - Facts keep reads of globals, special kinds and iteration starts. Plain argument loads stay out: every call reads its operands.
-- RNG function without `AbstractRNG` operand: default RNG read and write.
+- RNG function without `AbstractRNG` operand: default RNG read and write. With one, it reads RNG it advances: RNG argument read and write.
+- `TaskLocalRNG` value is default RNG of current task and has no place. One that argument passed in stays at that argument, since caller chose it. Other is default RNG method chose itself: `rand(default_rng())` draws as `rand()` does.
+- Random `!` function (`rand!`, `randn!`, `randexp!`, `randperm!`, `randcycle!`, `shuffle!`, `randsubseq!`) draws too: it reads RNG operand it advances, or default RNG without one. `seed!` writes RNG and reads none.
 - `ScopedValue` read: `getindex` on `ScopedValue` or `ScopedValues.get`. Task-local state: `task_local_storage`, `current_task` fields.
 - Iteration start: `iterate` without state, `first`, `only` and destructuring start their operand. Generic `isempty` starts it when inferred `isdone` result can be `missing`.
 - Consuming table: library functions that iterate their operand (`collect`, `sum`, `map`, `filter`, `foreach`, `reduce`, `any`, `all`, `count`). Call starts its iterator operand, and writes stateful iterator operand.
+
+#### Package calls
+
+Call that dispatches to package methods only takes writes and reads of those methods. Their bodies are code under check, so their names need no trust.
+
+- Package call: positional call whose matches are all methods of package modules, at most 3 (`DISPATCH_LIMIT`). Keyword call (`Core.kwcall`) and splatted call keep name trust.
+- Unit record keeps operands of package call: caller places of each, places that fresh operand holds inside, whether one object stands behind it, and RNG it passes. Record holds no facts of callees, so method store entry stays valid when callee changes.
+- Pass over method facts (`package_pass`): method starts with accesses of its own units. Package call adds accesses of its callees, mapped onto its operands. Change of method puts its callers back in line, until no method changes.
+- Facts of callees replace name-trust events of call (Writes, sources 2 and 3): `move_to!(source, target)` that passes both to helper `move_last!`, which writes `target`, writes `target` only. Callee without unit record keeps name trust.
+- Mapping: access below parameter of callee lands on places of operand there, and steps of callee place follow steps of operand place. Definite only when one object stands behind operand.
+  - Vararg callee: tuple position names one operand. Other place below tuple names each trailing operand: `possible`. Access to tuple alone names none: caller cannot see tuple.
+  - Write to fresh operand stays inside caller. Write below fresh holder reaches places it holds: `possible`.
+  - Access to global or to state no binding names stays as it is.
+  - Call that reaches several methods: access is definite only when each of them gives it definite.
+  - Compiler proof of `effect_free` on operand types of call drops writes of callees: read of plain field through `getproperty` method that fills cache for other field writes nothing.
+- RNG: draw through RNG parameter of callee lands on RNG operand. Default RNG that method chose (`f(default_rng(), x)`) gives default RNG draw, and its read names callees it goes through, so `hidden-input` knows which method reports it. Default RNG that argument passed in stays at that argument.
+  - Optional RNG (`rng::Union{Nothing, AbstractRNG}`) that dispatch settles, `pick(::Nothing, x)` beside `pick(rng, x)`: default RNG draw of `Nothing` method lands on RNG argument of caller, `possible`, since its caller chose. Caller that passes `nothing` there draws default RNG.
+- Recursion: accesses that calls gave stay and only grow. Paths below one root collapse to one `possible` access that covers everything below it, past 16 paths (`PLACE_LIMIT`) or when one of them has any depth. So pass ends.
+- Certainty of method stays worst over units. Unit per stand-in sees one callee where declared argument type could reach several.
+- Not followed: callee outside package (name trust), package closure that library function calls (Writes, source 5, covers its direct writes), task body, keyword call, splatted call, and result alias through package call (Roots).
 
 #### Effect kinds
 
@@ -202,7 +228,7 @@ Facts keep hold count per resource at normal exit and at each statement that may
 
 #### Tests
 
-- Fixture per write source, alias table entry, position exception, exception table entry, closure capture and release primitive.
+- Fixture per write source, alias table entry, position exception, exception table entry, closure capture, release primitive and package call shape.
 - Soundness property (Supposition.jl) on fixtures that follow convention: observed write needs definite or `possible` fact.
 - Speed: `effects` stage at most 0.25 times `inference` stage on corpus (`plan.md`, speed budget).
 

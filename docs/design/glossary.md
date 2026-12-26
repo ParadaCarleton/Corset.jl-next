@@ -26,4 +26,5 @@ Terms this design coins.
 | opt-out | `# corset: allow <rule> -- <reason>` comment. |
 | coverage line | End-of-run count of blind spots by cause. |
 | name trust | `effects` stage assumption: function writes an argument only when its name ends in `!`. Callee name stands in for callee body. |
+| package call | Call that dispatches to methods of package under check only. It takes writes and reads of those methods in place of name trust (`effects.md`). |
 | order chain | Moshi `@data` body `A() < B() < C()`: declares singleton variants and their order. |

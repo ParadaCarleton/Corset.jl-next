@@ -2,6 +2,8 @@
 
 Whole-program effect summaries: points-to through Base and dependencies.
 
+Engine left main (`phase5.md`, row 13): this part records its design. `effects` stage runs on name trust and package calls (`effects.md`). Method store key and producer source (Solve and cache) still hold; library summary cache left with engine.
+
 Engine code lives in `src/Effects/engine/`, module `Effects.Summaries`.
 `effects` stage does not read engine verdicts yet: name trust gives its facts (`effects.md`, Name trust).
 
