@@ -584,6 +584,8 @@ function name_records(
     return (; fresh, edges)
 end
 
+# Coverage run is Julia 1.13 only and never reaches this Julia 1.14 code: markers keep it out of line count.
+# COV_EXCL_START
 """
 Verdict of each method of `package` from name tier records alone (`ordered`), for Julia where engine does not run
 (`ENGINE`): worst write and read of each place over units of method, and aliases of its result. Name tier trusts names
@@ -618,6 +620,7 @@ function name_verdicts(
         site in [package.methods; package.keyword_bodies] if haskey(collected, site.method)
     ]
 end
+# COV_EXCL_STOP
 
 """
 `effects` stage run on `package` from inference `units` (`StageRun`), with `library` cache of engine summaries
@@ -646,6 +649,7 @@ function effects_facts(
         isnothing(pair) ? nothing : first(pair) for pair in kept
     ]
     ordered = ordered_records(units, fresh, stored)
+    # COV_EXCL_START
     if !ENGINE
         facts, spots = timed(
             () -> method_facts(
@@ -665,6 +669,7 @@ function effects_facts(
             Set{String}(),
         )
     end
+    # COV_EXCL_STOP
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(
         package,
         units,

@@ -141,8 +141,11 @@ CC.code_cache(interpreter::Interpreter)::CacheView =
     cache_view(interpreter.cache, CC.WorldRange(interpreter.world))
 # Julia 1.14 inference asks for cache over world range of result it stores.
 @static if !isdefined(CC, :WorldView)
+    # Coverage run is Julia 1.13 only and never reaches this Julia 1.14 code: markers keep it out of line count.
+    # COV_EXCL_START
     CC.code_cache(interpreter::Interpreter, worlds::CC.WorldRange)::CacheView =
         cache_view(interpreter.cache, worlds)
+    # COV_EXCL_STOP
 end
 
 """Corset code instance of `instance` valid at `world`; `nothing` when Corset cache holds none."""
