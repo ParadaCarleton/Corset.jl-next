@@ -7,6 +7,7 @@ using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
 using ..Facts:
     text_order,
+    tuple_parameters,
     MethodSite,
     argument_type,
     subject_position,

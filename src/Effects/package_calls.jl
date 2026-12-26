@@ -85,7 +85,7 @@ Operands of package `call` that pass optional RNG of caller where callee `method
 that method only when caller got no RNG.
 """
 function absent_rngs(call::PackageCall, method::Method)::Vector{CallOperand}
-    parameters = Base.unwrap_unionall(method.sig).parameters
+    parameters = tuple_parameters(method.sig)
     return CallOperand[
         call.operands[position] for
         position in 1:min(length(parameters), length(call.operands)) if
