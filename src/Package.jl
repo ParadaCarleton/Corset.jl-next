@@ -175,10 +175,13 @@ function Lines(file::SyntaxFile)::Lines
     return Lines(definitions)
 end
 
-"""Name `method` has in source: `f` for keyword body `#f#3` Julia makes from `f`; Julia name otherwise."""
+"""
+Name `method` has in source: `f` for keyword body Julia makes from `f` (`#f#3`; `#f#kw_body#3` from Julia 1.14); Julia
+name otherwise.
+"""
 function source_name(method::Method)::String
     name = string(method.name)
-    body = match(r"^#([^#]+)#\d+$", name)
+    body = match(r"^#([^#]+)#(?:kw_body#)?\d+$", name)
     return isnothing(body) ? name : body[1]
 end
 
