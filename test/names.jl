@@ -1122,6 +1122,60 @@ end
         [(global_place(:total), false, MEMORY, DEFINITE)]
 end
 
+"""Root module `GPUToolbox` with lazy value holder and dictionary memo of GPUToolbox shape, under package UUID `uuid` or none."""
+function toolbox_module(uuid::Union{Nothing,Base.UUID})::Module
+    stand_in = ccall(:jl_new_module, Ref{Module}, (Any, Ptr{Cvoid}), :GPUToolbox, C_NULL)
+    isnothing(uuid) || ccall(
+        :jl_set_module_uuid, Cvoid, (Any, NTuple{2,UInt64}), stand_in, something(uuid)
+    )
+    Core.eval(stand_in, :(using Base))
+    Core.eval(stand_in, :(mutable struct LazyInitialized{T}
+        value::Union{Nothing,Some{T}}
+    end))
+    Core.eval(stand_in, :(mutable struct DictMemo{K,V}
+        dict::Dict{K,V}
+    end))
+    return stand_in
+end
+
+"""Name of constant that `@memoize` expansion defines in caller module."""
+const MEMO_GLOBAL = Symbol("##global_cache#1")
+
+"""Module that holds `DictMemo` of `toolbox` under name of `@memoize` cache, and under written name `CACHE`."""
+function memo_user(toolbox::Module)::Module
+    user = Module(:MemoUser)
+    for name in (MEMO_GLOBAL, :CACHE)
+        Core.eval(user, :(const $name = $toolbox.DictMemo{Int,Int}(Dict{Int,Int}())))
+    end
+    return user
+end
+
+# Top level: test reads bindings in world of its task, so module built mid-call would have none.
+const TOOLBOX, UNKNOWN_TOOLBOX = toolbox_module(something(Effects.GPUTOOLBOX.uuid)),
+toolbox_module(nothing)
+const MEMO_USER, UNKNOWN_USER = memo_user(TOOLBOX), memo_user(UNKNOWN_TOOLBOX)
+
+@testset "memo caches" begin
+    root = Root.Global(GlobalRef(MEMO_USER, MEMO_GLOBAL))
+    # State of `@memoize` cache is holder and its field: lazy init. Cached value sits deeper.
+    @test Effects.memo_state(Place.At(root, Step.Type[])) &&
+        Effects.memo_state(Place.At(root, Step.Type[Step.Field(:dict)]))
+    @test !Effects.memo_state(
+        Place.At(root, Step.Type[Step.Field(:dict), Step.Element()])
+    ) && !Effects.memo_state(Place.Deep(root))
+    # Holder under written name is state code can change at will; holder type of other package is none.
+    @test !Effects.memo_state(
+        Place.At(Root.Global(GlobalRef(MEMO_USER, :CACHE)), Step.Type[])
+    )
+    @test !Effects.memo_state(
+        Place.At(Root.Global(GlobalRef(UNKNOWN_USER, MEMO_GLOBAL)), Step.Type[])
+    )
+    @test Effects.lazy_holder(TOOLBOX.LazyInitialized{Int}) &&
+        Effects.lazy_holder(TOOLBOX.DictMemo)
+    @test !Effects.lazy_holder(UNKNOWN_TOOLBOX.LazyInitialized{Int})
+    @test !Effects.lazy_holder(Some{Int}) && !Effects.lazy_holder(Union{Int,String})
+end
+
 @testset "read kinds" begin
     # `ScopedValue` read names `LEVEL`.
     @test shape(effects(:level).reads) ==
@@ -1407,6 +1461,11 @@ end
     @test !any(position -> Facts.takes_every_rng(method, position), 3:5)
     @test Facts.default_rng_type(Random.default_rng) === typeof(Random.default_rng())
     @test isnothing(Facts.default_rng_type(rand))
+    # Type variable takes RNG by its bound, which can be type variable too; `Any` counts for none.
+    bounded(
+        count::Int, rng::S, other::T, untyped
+    ) where {R<:Random.AbstractRNG,S<:R,T<:Integer} = nothing
+    @test Facts.rng_positions(only(methods(bounded))) == [2]
 end
 
 @testset "unit record round trip" begin

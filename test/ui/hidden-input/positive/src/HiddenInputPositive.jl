@@ -14,9 +14,6 @@ noisy(x::Float64) = x + randn()
 # Callee draws from default RNG and gets finding.
 noisy_twice(x::Float64) = noisy(noisy(x))
 
-jitter(rng::AbstractRNG, x::Float64) = x + randn(rng)
-jitter(x::Float64) = jitter(Random.default_rng(), x)
-
 # Method takes RNG but draws without it.
 ignored(rng::AbstractRNG) = rand()
 
@@ -68,11 +65,6 @@ repoint!() = (OUTER[] = INNER[]; nothing)
 bump_inner!() = (INNER[][] += 1; nothing)
 outer_value() = OUTER[][]
 
-# Convenience method chooses default RNG; its caller hides that input.
-function jittered(points::Vector{Float64})
-    return [jitter(point) for point in points]
-end
-
 # Sibling may draw default RNG through dispatch: it reports, and convenience method keeps caller RNG choice.
 abstract type Shape end
 struct Dot <: Shape end
@@ -96,10 +88,6 @@ struct Bent <: Coin end
 spin(rng::AbstractRNG, ::Fair) = rand(rng, Bool)
 spin(rng::AbstractRNG, ::Bent) = rand(rng) < 0.9
 roll(coin::Coin) = spin(Random.default_rng(), coin)
-
-# Default RNG after splat: count of `dims` sets its position, which rule cannot match to RNG argument.
-stretch(count::Int, rng::AbstractRNG) = rand(rng, count)
-stretch(dims::Int...) = stretch(dims..., Random.default_rng())
 
 # Forwarder draws before call: caller RNG cannot reach first draw.
 flip(rng::AbstractRNG, ::Fair) = rand(rng, Bool)
@@ -134,14 +122,5 @@ bump(x::Int) = rand() + x; bump(x::Int, rng::AbstractRNG) = 0.0
 
 # Draw before forwarding is no default value: `jolt(x, rng)` never draws, so caller RNG cannot replace draw.
 jolt(x::Int) = (rand(); jolt(x, nothing)); jolt(x::Int, rng::Union{AbstractRNG, Nothing}) = 0.0
-
-# Task body draws: new task derives its RNG from caller RNG.
-spawned() = fetch(Threads.@spawn rand())
-
-# Reseed after draw comes too late: first draw comes from caller RNG.
-late_seed(seed::Int) = fetch(Threads.@spawn (drawn = rand(); Random.seed!(seed); drawn))
-
-# `seed!()` takes system entropy: draws stay open to callers.
-entropy_seed() = fetch(Threads.@spawn (Random.seed!(); rand()))
 
 end

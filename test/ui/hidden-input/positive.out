@@ -25,9 +25,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:21:29
+  --> src/HiddenInputPositive.jl:18:29
    |
-21 | ignored(rng::AbstractRNG) = rand()
+18 | ignored(rng::AbstractRNG) = rand()
    | ---------------------------------- takes RNG argument but draws without it
    |                             ^^^^^^ reads default RNG
    |
@@ -36,9 +36,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:24:34
+  --> src/HiddenInputPositive.jl:21:34
    |
-24 | ignored_pair(rng::AbstractRNG) = rand()
+21 | ignored_pair(rng::AbstractRNG) = rand()
    | --------------------------------------- takes RNG argument but draws without it
    |                                  ^^^^^^ reads default RNG
    |
@@ -47,9 +47,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:29:16
+  --> src/HiddenInputPositive.jl:26:16
    |
-29 | pick(x::Int) = rand()
+26 | pick(x::Int) = rand()
    | --------------------- takes no RNG argument
    |                ^^^^^^ reads default RNG
    |
@@ -58,9 +58,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:32:34
+  --> src/HiddenInputPositive.jl:29:34
    |
-32 | twin(rng::AbstractRNG, x::Int) = rand()
+29 | twin(rng::AbstractRNG, x::Int) = rand()
    | --------------------------------------- takes RNG argument but draws without it
    |                                  ^^^^^^ reads default RNG
    |
@@ -69,9 +69,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:33:16
+  --> src/HiddenInputPositive.jl:30:16
    |
-33 | twin(x::Int) = rand()
+30 | twin(x::Int) = rand()
    | --------------------- takes no RNG argument
    |                ^^^^^^ reads default RNG
    |
@@ -80,11 +80,11 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.ALIASED.stable`, which other method writes
-  --> src/HiddenInputPositive.jl:39:13
+  --> src/HiddenInputPositive.jl:36:13
    |
-38 | bump_aliased!() = (ALIASED.changing[] += 1; nothing)
+35 | bump_aliased!() = (ALIASED.changing[] += 1; nothing)
    | ---------------------------------------------------- writes `HiddenInputPositive.ALIASED.changing`
-39 | aliased() = ALIASED.stable[]
+36 | aliased() = ALIASED.stable[]
    |             ^^^^^^^^^^^^^^^^ reads `HiddenInputPositive.ALIASED.stable`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -92,11 +92,11 @@ error[hidden-input]: method reads `HiddenInputPositive.ALIASED.stable`, which ot
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.HOLDER[…]`, which other method writes
-  --> src/HiddenInputPositive.jl:45:10
+  --> src/HiddenInputPositive.jl:42:10
    |
-44 | bump_held!() = (HELD[] += 1; nothing)
+41 | bump_held!() = (HELD[] += 1; nothing)
    | ------------------------------------- writes `HiddenInputPositive.HELD`
-45 | held() = HOLDER[][]
+42 | held() = HOLDER[][]
    |          ^^^^^^^^^^ reads `HiddenInputPositive.HOLDER[…]`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -105,11 +105,11 @@ error[hidden-input]: method reads `HiddenInputPositive.HOLDER[…]`, which other
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.settings.count`, which other method writes
-  --> src/HiddenInputPositive.jl:50:19
+  --> src/HiddenInputPositive.jl:47:19
    |
-49 | set_count!(count::Int) = (settings.count[] = count; nothing)
+46 | set_count!(count::Int) = (settings.count[] = count; nothing)
    | ------------------------------------------------------------ writes `HiddenInputPositive.settings.count`
-50 | current_count() = settings.count[]
+47 | current_count() = settings.count[]
    |                   ^^^^^^^^^^^^^^^^ reads `HiddenInputPositive.settings.count`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -117,12 +117,12 @@ error[hidden-input]: method reads `HiddenInputPositive.settings.count`, which ot
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.settings.label`, which other method writes
-  --> src/HiddenInputPositive.jl:51:19
+  --> src/HiddenInputPositive.jl:48:19
    |
-49 | set_count!(count::Int) = (settings.count[] = count; nothing)
+46 | set_count!(count::Int) = (settings.count[] = count; nothing)
    | ------------------------------------------------------------ writes `HiddenInputPositive.settings.count`
-50 | current_count() = settings.count[]
-51 | current_label() = settings.label[]
+47 | current_count() = settings.count[]
+48 | current_label() = settings.label[]
    |                   ^^^^^^^^^^^^^^^^ reads `HiddenInputPositive.settings.label`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -131,11 +131,11 @@ error[hidden-input]: method reads `HiddenInputPositive.settings.label`, which ot
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.CELLS[…]`, which other method writes
-  --> src/HiddenInputPositive.jl:56:16
+  --> src/HiddenInputPositive.jl:53:16
    |
-55 | bump_copy!() = (cells = copy(CELLS); cells[1][] += 1; nothing)
+52 | bump_copy!() = (cells = copy(CELLS); cells[1][] += 1; nothing)
    | -------------------------------------------------------------- writes `HiddenInputPositive.CELLS or below`
-56 | first_cell() = CELLS[1][]
+53 | first_cell() = CELLS[1][]
    |                ^^^^^^^^^^ reads `HiddenInputPositive.CELLS[…]`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -144,11 +144,11 @@ error[hidden-input]: method reads `HiddenInputPositive.CELLS[…]`, which other 
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.current_shared`, which other method writes
-  --> src/HiddenInputPositive.jl:62:16
+  --> src/HiddenInputPositive.jl:59:16
    |
-61 | bump_shared!() = (SHARED[] += 1; nothing)
+58 | bump_shared!() = (SHARED[] += 1; nothing)
    | ----------------------------------------- writes `HiddenInputPositive.SHARED`
-62 | shared_now() = current_shared[]
+59 | shared_now() = current_shared[]
    |                ^^^^^^^^^^^^^^ reads `HiddenInputPositive.current_shared`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -157,12 +157,12 @@ error[hidden-input]: method reads `HiddenInputPositive.current_shared`, which ot
    = docs: corset explain hidden-input
 
 error[hidden-input]: method reads `HiddenInputPositive.OUTER[…]`, which other method writes
-  --> src/HiddenInputPositive.jl:69:17
+  --> src/HiddenInputPositive.jl:66:17
    |
-67 | repoint!() = (OUTER[] = INNER[]; nothing)
+64 | repoint!() = (OUTER[] = INNER[]; nothing)
    | ----------------------------------------- writes `HiddenInputPositive.OUTER`
-68 | bump_inner!() = (INNER[][] += 1; nothing)
-69 | outer_value() = OUTER[][]
+65 | bump_inner!() = (INNER[][] += 1; nothing)
+66 | outer_value() = OUTER[][]
    |                 ^^^^^^^^^ reads `HiddenInputPositive.OUTER[…]`
    |
    = why: result depends on state caller cannot see; caller that changes it affects every other caller
@@ -170,12 +170,12 @@ error[hidden-input]: method reads `HiddenInputPositive.OUTER[…]`, which other 
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:86:18
+  --> src/HiddenInputPositive.jl:78:18
    |
-83 | function spread(rng::AbstractRNG, shapes::Vector{Shape})
+75 | function spread(rng::AbstractRNG, shapes::Vector{Shape})
    | -------------------------------------------------------- takes RNG argument but draws without it
 ...
-86 |         total += jiggle(shape)
+78 |         total += jiggle(shape)
    |                  ^^^^^^^^^^^^^ reads default RNG
    |
    = why: caller cannot seed draws or pass own RNG
@@ -184,9 +184,9 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-  --> src/HiddenInputPositive.jl:98:20
+  --> src/HiddenInputPositive.jl:90:20
    |
-98 | roll(coin::Coin) = spin(Random.default_rng(), coin)
+90 | roll(coin::Coin) = spin(Random.default_rng(), coin)
    | --------------------------------------------------- takes no RNG argument
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
    |
@@ -195,20 +195,20 @@ error[hidden-input]: method draws from default RNG
    = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:107:21
-    |
-107 | flip(coin::Coin) = (rand(); flip(Random.default_rng(), coin))
-    | ------------------------------------------------------------- takes no RNG argument
-    |                     ^^^^^^ reads default RNG
-    |
-    = why: caller cannot seed draws or pass own RNG
-    = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
-    = docs: corset explain hidden-input
+  --> src/HiddenInputPositive.jl:95:21
+   |
+95 | flip(coin::Coin) = (rand(); flip(Random.default_rng(), coin))
+   | ------------------------------------------------------------- takes no RNG argument
+   |                     ^^^^^^ reads default RNG
+   |
+   = why: caller cannot seed draws or pass own RNG
+   = fix: take `rng::AbstractRNG` argument and pass it to each draw   [manual]
+   = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:115:22
+   --> src/HiddenInputPositive.jl:103:22
     |
-115 | glow(shade::Shade) = glow(Random.default_rng(), shade)
+103 | glow(shade::Shade) = glow(Random.default_rng(), shade)
     | ------------------------------------------------------ takes no RNG argument
     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     |
@@ -217,9 +217,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:120:1
+   --> src/HiddenInputPositive.jl:108:1
     |
-120 | untyped_draw(n::Int; rng = Random.default_rng()) = rand(rng, n)
+108 | untyped_draw(n::Int; rng = Random.default_rng()) = rand(rng, n)
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
@@ -228,9 +228,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:123:1
+   --> src/HiddenInputPositive.jl:111:1
     |
-123 | unread_keyword(n::Int; rng::AbstractRNG = Random.default_rng()) = rand(n)
+111 | unread_keyword(n::Int; rng::AbstractRNG = Random.default_rng()) = rand(n)
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ------------------------------------------------------------------------- takes no RNG argument
     |
@@ -239,9 +239,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:126:65
+   --> src/HiddenInputPositive.jl:114:65
     |
-126 | gauge(count::Int, rng::Union{AbstractRNG, Nothing} = nothing) = rand(count)
+114 | gauge(count::Int, rng::Union{AbstractRNG, Nothing} = nothing) = rand(count)
     | --------------------------------------------------------------------------- takes RNG argument but draws without it
     |                                                                 ^^^^^^^^^^^ reads default RNG
     |
@@ -250,9 +250,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:129:31
+   --> src/HiddenInputPositive.jl:117:31
     |
-129 | toss(::Nothing, count::Int) = rand(count)
+117 | toss(::Nothing, count::Int) = rand(count)
     | ----------------------------------------- takes no RNG argument
     |                               ^^^^^^^^^^^ reads default RNG
     |
@@ -261,9 +261,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:133:1
+   --> src/HiddenInputPositive.jl:121:1
     |
-133 | bump(x::Int) = rand() + x; bump(x::Int, rng::AbstractRNG) = 0.0
+121 | bump(x::Int) = rand() + x; bump(x::Int, rng::AbstractRNG) = 0.0
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | --------------------------------------------------------------- takes no RNG argument
     |
@@ -272,9 +272,9 @@ error[hidden-input]: method draws from default RNG
     = docs: corset explain hidden-input
 
 error[hidden-input]: method draws from default RNG
-   --> src/HiddenInputPositive.jl:136:1
+   --> src/HiddenInputPositive.jl:124:1
     |
-136 | jolt(x::Int) = (rand(); jolt(x, nothing)); jolt(x::Int, rng::Union{AbstractRNG, Nothing}) = 0.0
+124 | jolt(x::Int) = (rand(); jolt(x, nothing)); jolt(x::Int, rng::Union{AbstractRNG, Nothing}) = 0.0
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads default RNG
     | ----------------------------------------------------------------------------------------------- takes no RNG argument
     |
