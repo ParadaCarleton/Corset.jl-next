@@ -1,16 +1,17 @@
+using ConcreteStructs: @concrete
 """
 Call statement `index` that applies callee summary: targets and derived type sources of each callee parameter, targets
 of every callee fresh node (empty: callee makes none), callee places mapped so far with and without origins below
 (`beneath`), and type sources of arguments so far. Stores of later edges miss cached places until next round.
 """
-struct CallSite
-    arguments::Vector{Targets}
-    derived::Vector{Sources}
-    index::Int
-    fresh::Targets
-    places::Dict{Place.Type,Targets}
-    below::Dict{Place.Type,Targets}
-    sources::Dict{Int,Sources}
+@concrete struct CallSite
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
+    derived <: AbstractVector{<:Integer}
+    index <: Integer
+    fresh <: AbstractDict{Origin.Type,<:Doubt}
+    places <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    below <: AbstractDict{Place.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    sources <: AbstractDict{<:Integer,<:Integer}
 end
 
 """
@@ -199,7 +200,7 @@ function apply!(
     reads::OriginAccesses,
     index::Integer,
     summary::Summary,
-    variant::Variant,
+    variant::AbstractVariant,
     operands::AbstractVector{Operand.Type},
     defers::Bool,
     callees::Callees,
@@ -208,13 +209,13 @@ function apply!(
     method = first(variant).def::Method
     arguments = parameter_targets!(flow, index, method, operands)
     site = CallSite(arguments, parameter_derived(flow, method, operands), index, summary)
-    summary.closed_world && (flow.closed_world = true)
-    summary.cut && (flow.cut = true)
-    flow.settled || apply_stores!(flow, site, summary, task)
+    summary.closed_world && (flow.progress.closed_world = true)
+    summary.cut && (flow.progress.cut = true)
+    flow.progress.settled || apply_stores!(flow, site, summary, task)
     if defers && deferred(arguments)
         defer!(flow, index, (variant=variant, arguments=arguments))
     else
-        flow.settled && map_accesses!(
+        flow.progress.settled && map_accesses!(
             flow, writes, reads, site, summary, scheduler_access(flow, method, operands)
         )
         # Most calls have no callback: only calls with one make set of resolved records.
@@ -348,7 +349,7 @@ function with_backing!(flow::Flow, objects::Targets)::Targets
         isnothing(backing) && continue
         for (memory, flag) in backing
             over_budget(flow) && break
-            flow.work += 1
+            flow.progress.work += 1
             add!(found, memory, most(most(flag, CODE_DOUBT), found[origin])) &&
                 push!(pending, memory)
         end
@@ -376,18 +377,18 @@ function resolve!(
     (; variant, arguments) = record
     summary = summary!(callees, variant)
     # Draw paths read drawing callbacks of settled round only (`draw_paths!`).
-    if flow.settled && summary.rng.draws
+    if flow.progress.settled && summary.rng.draws
         resolved = get!(Vector{Variant}, flow.resolved, index)
         variant in resolved || push!(resolved, variant)
     end
     site = CallSite(arguments, zeros(Sources, length(arguments)), index, summary)
-    flow.settled && map_accesses!(flow, writes, reads, site, summary, false)
+    flow.progress.settled && map_accesses!(flow, writes, reads, site, summary, false)
     apply_callbacks!(flow, writes, reads, site, summary, defers, callees, seen)
     return nothing
 end
 
 """Keep callback `record` of call statement `index` for caller; its targets are copied, since values grow in round."""
-function defer!(flow::Flow, index::Integer, record::Deferred)::Nothing
+function defer!(flow::Flow, index::Integer, record::AbstractDeferred)::Nothing
     push!(
         get!(Vector{Deferred}, flow.callbacks, index),
         (variant=record.variant, arguments=map(copy, record.arguments)),
@@ -399,7 +400,7 @@ end
 Whether call with callee parameter `arguments` (callable first) leaves accesses to caller: callable holds object below
 caller parameter, and no argument holds fresh object. Caller merges fresh objects of instance into one (`map_node!`).
 """
-function deferred(arguments::AbstractVector{Targets})::Bool
+function deferred(arguments::AbstractVector{<:AbstractTargets})::Bool
     any(parameter_origin, keys(first(arguments))) || return false
     return !any(targets -> any(fresh_origin, keys(targets)), arguments)
 end
@@ -528,7 +529,7 @@ function address_targets!(flow::Flow, @nospecialize(type::Any), objects::Targets
         isnothing(backing) && (add!(found, origin, doubt); continue)
         for (memory, flag) in backing
             over_budget(flow) && return found
-            flow.work += 1
+            flow.progress.work += 1
             add!(found, memory, most(flag, doubt))
         end
     end

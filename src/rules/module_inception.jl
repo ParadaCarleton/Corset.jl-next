@@ -37,7 +37,7 @@ const NAME = Symbol("module-inception")
 module_name(node::SyntaxNode)::Union{Nothing,String} = identifier_name(children_of(node)[1])
 
 """Nearest module that encloses `node`; `nothing` at top level."""
-function parent_module(node::SyntaxNode)::Union{Nothing,SyntaxNode}
+function parent_module(node::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode}
     parent = parent_of(node)
     while !isnothing(parent) && kind_name(parent) != "module"
         parent = parent_of(parent)

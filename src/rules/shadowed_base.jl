@@ -96,7 +96,7 @@ const INTERFACE = Set([
 
 """Confidence of shadow `name` with method `sites`: definite for operator or interface function when each signature names package type."""
 function shadow_confidence(
-    name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module}
+    name::Symbol, sites::AbstractVector{<:MethodSite}, modules::AbstractSet{Module}
 )::Confidence.T
     meant =
         (Base.isoperator(name) || name in INTERFACE) &&
@@ -109,7 +109,7 @@ qualified(name::Symbol)::String = Base.isoperator(name) ? "Base.:$name" : "Base.
 
 """Fix for shadow with method `sites`: qualify each definition name, or manual when site lacks node or signature names no package type."""
 function shadow_fix(
-    name::Symbol, sites::AbstractVector{MethodSite}, modules::AbstractSet{Module}
+    name::Symbol, sites::AbstractVector{<:MethodSite}, modules::AbstractSet{Module}
 )::Fix
     exact = all(site -> !isnothing(site.node), sites)
     exact && all(site -> own_signature(site.method, modules), sites) || return manual_fix(
@@ -123,7 +123,7 @@ end
 
 """Method `sites` of function with type `created`."""
 function function_sites(
-    sites::AbstractVector{MethodSite}, created::Type
+    sites::AbstractVector{<:MethodSite}, created::Type
 )::Vector{MethodSite}
     # Loop: closure over type value passed to `filter` compiles once per value.
     found = MethodSite[]

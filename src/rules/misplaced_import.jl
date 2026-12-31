@@ -46,7 +46,9 @@ function move_fix(file::SyntaxFile, statement::Span, target::SyntaxFile, use::Sp
     inserted =
         isnothing(lines) ? nothing :
         module_top_insertion(
-            target, use.first_byte, rstrip(file.text[statement.first_byte:last(lines)])
+            target,
+            use.first_byte,
+            rstrip(file.text[statement.first_byte:prevind(file.text, last(lines) + 1)]),
         )
     isnothing(inserted) &&
         return manual_fix("move import to own line at top of `$destination`")
@@ -59,7 +61,7 @@ end
 
 """Finding for `imported` when only one file other than its own uses its names; `nothing` otherwise."""
 function misplaced_finding(
-    files::AbstractDict{String,SyntaxFile}, imported::ExplicitImport
+    files::AbstractDict{<:AbstractString,<:SyntaxFile}, imported::ExplicitImport
 )::Union{Nothing,Finding}
     users = unique(use.file for (_, use) in imported.uses)
     length(users) == 1 && only(users) != imported.statement.file || return nothing

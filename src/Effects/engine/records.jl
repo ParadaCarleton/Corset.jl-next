@@ -1,29 +1,33 @@
+using ConcreteStructs: @concrete
 """
 Access Corset cannot judge (`engine.md`, Facts): place, whether it covers places below, kind, and blind spot with cause
 (`alias` for collapsed path or merged call result). It counts on coverage line only.
 """
-struct BlindAccess
+@concrete struct BlindAccess
     place::Place.Type
     below::Bool
     kind::EffectKind.T
-    spot::BlindSpot
+    spot <: BlindSpot
 end
 
 """
 Call statement as engine resolves it (`engine.md`, Facts): span, callee, kinds of writes call makes at any certainty,
 holds it leaves included. Compiler effects give `throws` (may throw) and `terminates`. `used`: code reads result.
 """
-struct CallSummary
+@concrete struct CallSummary
     span::Span
     callee::Callee.Type
-    kinds::Vector{EffectKind.T}
+    kinds <: AbstractVector{EffectKind.T}
     throws::Bool
     terminates::Bool
     used::Bool
 end
 
 """Call summaries of one unit, each keyed by source statement and span, in statement order (`add_calls!`)."""
-const UnitCalls = Vector{Pair{Tuple{Int,Span},CallSummary}}
+const UnitCalls = Vector{<:Pair{Tuple{Int64,Span},<:CallSummary}}
+
+(::Type{UnitCalls})(arguments::Any...; keywords...)::UnitCalls =
+    (Vector{Pair{Tuple{Int64,Span},CallSummary}})(arguments...; keywords...)
 
 """
 Verdict of one unit for verdict of its method (`engine.md`, Units): accesses with cause spans, result aliases, holds
@@ -31,23 +35,23 @@ throws skip, call summaries, blind spots, `closed_world`, span of cut that reach
 stand-ins cut own code (`own_cut`). Unit that always throws on stand-ins gives no verdict (`verdict` false), only its
 blind spot. Method store entry of unit keeps record (`record_bytes`), so stored unit needs no typed code.
 """
-struct UnitVerdict
+@concrete struct UnitVerdict
     verdict::Bool
-    writes::Vector{Access}
-    reads::Vector{Access}
-    blind_writes::Vector{BlindAccess}
-    blind_reads::Vector{BlindAccess}
-    aliases::Vector{Place.Type}
-    unguarded::Vector{UnguardedHold}
-    calls::UnitCalls
-    spots::Vector{BlindSpot}
+    writes <: AbstractVector{<:Access}
+    reads <: AbstractVector{<:Access}
+    blind_writes <: AbstractVector{<:BlindAccess}
+    blind_reads <: AbstractVector{<:BlindAccess}
+    aliases <: AbstractVector{Place.Type}
+    unguarded <: AbstractVector{UnguardedHold}
+    calls <: AbstractVector{<:Pair{<:Tuple{Integer,Span},<:CallSummary}}
+    spots <: AbstractVector{<:BlindSpot}
     closed_world::Bool
     cut::Union{Nothing,Span}
     own_cut::Bool
 end
 
 """Call facts of `root` with code in `run`, with spans from `span_of` (`root_calls!`)."""
-function unit_calls!(run::Run, root::Variant, span_of::Function)::UnitCalls
+function unit_calls!(run::Run, root::AbstractVariant, span_of::Function)::UnitCalls
     lines, found = run.codes[root].lines, UnitCalls()
     for (index, record) in root_calls!(run, root)
         fact = CallSummary(span_of(index), record...)
@@ -132,7 +136,7 @@ end
 Arguments of root `root` that hold default RNG by caller choice (`engine.md`, Effect kinds): `TaskLocalRNG` where
 method declares type that takes any RNG. Empty unless each call that reaches default RNG gets one of them.
 """
-function chosen_rng_arguments(run::Run, root::Variant)::Vector{Int}
+function chosen_rng_arguments(run::Run, root::AbstractVariant)::Vector{Int}
     instance, code = first(root), run.codes[root]
     types = tuple_parameters(instance.specTypes)
     method = instance.def::Method
@@ -159,7 +163,7 @@ end
 default RNG, since draw still touches `Task` state; `possible` when several arguments share it.
 """
 function chosen_rng(
-    accesses::AbstractVector{Access}, positions::AbstractVector{<:Integer}
+    accesses::AbstractVector{<:Access}, positions::AbstractVector{<:Integer}
 )::Vector{Access}
     isempty(positions) && return accesses
     moved(access::Access, position::Integer)::Access = Access(
@@ -212,7 +216,7 @@ end
 Dependency line that draws default RNG at statement `cause` of `root` in `run`: site of first callee summary that holds
 one, and whether that callee offers own RNG (`offers_rng`). `nothing` without such callee, or when file lost that line.
 """
-function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing,DrawSite}
+function draw_span(run::Run, root::AbstractVariant, cause::Integer)::Union{Nothing,DrawSite}
     code = run.codes[root]
     cause in eachindex(code.callees) || return nothing
     for callee in code.callees[cause]
@@ -230,7 +234,7 @@ function draw_span(run::Run, root::Variant, cause::Integer)::Union{Nothing,DrawS
 end
 
 """Verdict record of root unit `typed` with variant `root` in solved `run`."""
-function unit_verdict!(run::Run, typed::TypedCode, root::Variant)::UnitVerdict
+function unit_verdict!(run::Run, typed::TypedCode, root::AbstractVariant)::UnitVerdict
     own_cut = !isempty(typed.cuts)
     # Unit that always throws on stand-ins shows no behavior of declared signature.
     typed.result === Union{} && return UnitVerdict(
@@ -303,14 +307,14 @@ Methods of `world` by signature, as `method_of!` finds them. Stored records name
 callees, so one lookup serves every record of run. `IdDict` takes key without specializing: `Dict` compiles `setindex!`
 once per signature type.
 """
-struct MethodLookup
-    world::UInt
-    roots::Cache.Roots
-    methods::IdDict{Type,Method}
+@concrete struct MethodLookup
+    world <: Integer
+    roots <: AbstractDict{Base.PkgId,Module}
+    methods <: AbstractDict{<:Type,Method}
 end
 
 """Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
-MethodLookup(world::UInt, roots::Cache.Roots)::MethodLookup =
+MethodLookup(world::Integer, roots::Cache.Roots)::MethodLookup =
     MethodLookup(world, roots, IdDict{Type,Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""
@@ -341,7 +345,10 @@ with_callee(fact::CallSummary, callee::Callee.Type)::CallSummary = CallSummary(
 )
 
 """Call facts of unit as method store keeps them: fact with open callee, and its callee (`stored_callee`)."""
-const StoredCalls = Vector{Tuple{Tuple{Int,Span},CallSummary,Any}}
+const StoredCalls = Vector{<:Tuple{Tuple{Int64,Span},CallSummary,Any}}
+
+(::Type{StoredCalls})(arguments::Any...; keywords...)::StoredCalls =
+    (Vector{Tuple{Tuple{Int64,Span},CallSummary,Any}})(arguments...; keywords...)
 
 """Record bytes of unit without code (`record_bytes`): name tier and engine both keep `nothing`."""
 codeless_record()::Vector{UInt8} = serialized(nothing)

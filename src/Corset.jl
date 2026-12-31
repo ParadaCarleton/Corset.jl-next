@@ -61,7 +61,7 @@ Run command line on `SAMPLE` in empty `directory`: every format, then fix, basel
 for sample analysis, as relaunching process does before relaunch. Last, check with crash journal and load time, as
 relaunched process does.
 """
-function workload(directory::String)::Nothing
+function workload(directory::AbstractString)::Nothing
     # Own Project.toml makes `directory` project root, so baseline cannot land in project above it.
     write(joinpath(directory, "Project.toml"), "[preferences.Corset]\nkind = \"library\"\n")
     script = joinpath(directory, "sample.jl")
@@ -78,11 +78,13 @@ function workload(directory::String)::Nothing
             ["explain", "approx-zero"],
         ]
     ]
+        err = IOBuffer()
         code = CLI.execute(
-            args, IOBuffer(), IOBuffer(); launch=false, cache=joinpath(directory, "cache")
+            args, IOBuffer(), err; launch=false, cache=joinpath(directory, "cache")
         )
-        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) ||
-            error("precompile workload: `corset $(join(args, ' '))` exited with $code")
+        code in (CLI.EXIT_PASS, CLI.EXIT_FAIL) || error(
+            "precompile workload: `corset $(join(args, ' '))` exited with $code:\n$(String(take!(err)))",
+        )
     end
     isnothing(
         Engine.cached(
@@ -121,8 +123,8 @@ function package_rules(
     inference::Union{Nothing,Facts.InferenceFacts},
     effects::Union{Nothing,Facts.EffectsFacts},
     lifecycle::Union{Nothing,Facts.LifecycleFacts},
-    files::AbstractVector{Facts.SyntaxFile},
-    entries::AbstractVector{String},
+    files::AbstractVector{<:Facts.SyntaxFile},
+    entries::AbstractVector{<:AbstractString},
     entry::String,
     project::Union{Nothing,Facts.ProjectFacts},
 )::Nothing
@@ -180,7 +182,8 @@ function package_workload()::Nothing
             @__DIR__,
             path,
             Base.PkgId[],
-            Facts.Extension[],
+            # Types match those of real run: analysis compiles again for each other type.
+            empty(own.project.extensions),
             Facts.TestDeps.none,
             Base.PkgId[],
             Facts.TestLoads.Unresolved(),
@@ -193,7 +196,12 @@ function package_workload()::Nothing
             sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[]
         )
         facts, _ = Engine.analyze_loaded(
-            path, settings, cache, mktempdir(), nothing, loaded
+            path,
+            settings,
+            cache,
+            mktempdir(),
+            Timings.stage_sink(IOBuffer(), false),
+            loaded,
         )
         Facts.built(facts, Facts.Stage.effects) && error(
             "precompile workload: package analysis ran effects stage, which is off by default",

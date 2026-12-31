@@ -7,7 +7,9 @@ also carries what each stored condition proves. Read where scan proves narrower 
 """
 module Narrowing
 
+using ConcreteStructs: @concrete
 using ..Facts:
+    JS,
     SyntaxFile,
     SyntaxNode,
     kind_name,
@@ -32,19 +34,19 @@ const CC = Core.Compiler
 Control flow graph of typed code, and variable types inference gives at start of each block. Unreached block has
 empty table: reached block holds slot of function itself at least.
 """
-struct Flow
+@concrete struct Flow
     graph::CC.CFG
-    tables::Vector{Vector{CC.VarState}}
+    tables <: AbstractVector{<:AbstractVector{CC.VarState}}
 end
 
 """
 Read of variable `slot` at statement `read` that inference types `found`, though type test at statement `test` proves
 `narrowed` there.
 """
-struct Loss
-    test::Int
-    read::Int
-    slot::Int
+@concrete struct Loss
+    test <: Integer
+    read <: Integer
+    slot <: Integer
     narrowed::Type
     found::Type
 end
@@ -52,8 +54,14 @@ end
 """Type control flow proves and statement of its type test."""
 const Proof = @NamedTuple{type::Type, test::Int}
 
+"""Wide form of `Proof` for argument annotations."""
+const AbstractProof = NamedTuple{(:type, :test),<:Tuple{Type,Integer}}
+
 """Type proofs by slot."""
 const Proven = Dict{Int,Proof}
+
+"""Wide form of `Proven` for argument annotations."""
+const AbstractProven = AbstractDict{<:Integer,<:AbstractProof}
 
 """What one value of condition proves: facts it `Proves`, or `Never` when condition never takes that value there."""
 @data Outcome begin
@@ -66,6 +74,9 @@ const BranchOutcomes = @NamedTuple{when_true::Outcome.Type, when_false::Outcome.
 
 """Branch outcomes of stored conditions, keyed by slot."""
 const StoredConditions = Dict{Int,BranchOutcomes}
+
+"""Wide form of `StoredConditions` for argument annotations."""
+const AbstractStoredConditions = AbstractDict{<:Integer,BranchOutcomes}
 
 """Scan state: current type proofs and outcomes of stored conditions."""
 const State = @NamedTuple{proven::Proven, stored::StoredConditions}
@@ -80,7 +91,7 @@ function meet(left::Outcome.Type, right::Outcome.Type)::Outcome.Type
 end
 
 """Facts both `left` and `right` prove: type joins as union, earlier test stays."""
-function meet(left::Proven, right::Proven)::Proven
+function meet(left::AbstractProven, right::AbstractProven)::Proven
     met = Proven()
     for (slot, proof) in left
         haskey(right, slot) || continue
@@ -116,7 +127,7 @@ end
 """
 Whether `left` and `right` prove same facts. Compare fields directly to avoid invalidation from generic record equality.
 """
-function same(left::Proven, right::Proven)::Bool
+function same(left::AbstractProven, right::AbstractProven)::Bool
     length(left) == length(right) || return false
     for (slot, proof) in left
         haskey(right, slot) || return false
@@ -155,7 +166,10 @@ function narrowed(proven::Proven, slot::Integer, type::Type, test::Integer)::Pro
 end
 
 """`proven` and facts of `outcome` together; `Never` stays."""
-function combined(proven::Proven, outcome::Outcome.Type)::Outcome.Type
+function combined(
+    proven::Dict{<:Integer,<:NamedTuple{(:type, :test),<:Tuple{Type,Integer}}},
+    outcome::Outcome.Type,
+)::Outcome.Type
     return @match outcome begin
         Outcome.Proves(facts) => Outcome.Proves(mergewith(keep_narrower, proven, facts))
         Outcome.Never() => outcome
@@ -173,7 +187,7 @@ end
 
 """State at each successor `next => outcome` of branch, with variable conditions `stored`; successor branch never takes gets none."""
 function branch_states(
-    branches::Tuple{Vararg{Pair{<:Integer,Outcome.Type}}}, stored::StoredConditions
+    branches::Tuple{Vararg{Pair{<:Integer,Outcome.Type}}}, stored::AbstractStoredConditions
 )::Vector{Pair{Int,State}}
     found = Pair{Int,State}[]
     for (next, outcome) in branches
@@ -299,7 +313,7 @@ Run of block `block` from `state`: state at start of each successor. Pushes read
 Call that never returns ends block.
 """
 function transfer!(
-    losses::AbstractVector{Loss},
+    losses::AbstractVector{<:Loss},
     code::Core.CodeInfo,
     flow::Flow,
     parameters::AbstractVector{CC.VarState},
@@ -411,15 +425,15 @@ end
 Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
 chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `nothing`.
 """
-struct Guard
-    term::SyntaxNode
-    chain::SyntaxNode
-    statement::SyntaxNode
-    split::Union{Nothing,String}
+@concrete struct Guard
+    term <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    chain <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    statement <: JS.TreeNode{<:JS.AbstractSyntaxData}
+    split <: Union{Nothing,AbstractString}
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
-guard_text(file::SyntaxFile, term::SyntaxNode, exit::String)::String =
+guard_text(file::SyntaxFile, term::SyntaxNode, exit::AbstractString)::String =
     negation(term) ? "$(source(file, children_of(term)[2])) && $exit" :
     "$(source(file, term)) || $exit"
 

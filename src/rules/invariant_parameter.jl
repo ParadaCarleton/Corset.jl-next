@@ -39,34 +39,15 @@ function type_variables(sig::Type)::Set{Symbol}
     return names
 end
 
-"""Whether parametric type `head` matches its parameters exactly: not `Tuple`, `Type` or `Val`."""
-function invariant(head::Type)::Bool
-    head isa UnionAll && head !== Type && head !== Val || return false
-    body = Base.unwrap_unionall(head)
-    return body isa DataType && !(body <: Tuple)
-end
-
-"""Whether `parameter` is abstract type other than `Any` and `Union{}`, so invariant parameter rejects its subtypes."""
-abstract_parameter(parameter::Type)::Bool =
-    parameter !== Any && parameter !== Union{} && !isconcretetype(parameter)
-
 """Findings for abstract parameters of invariant types in argument annotations of `site`, keyed on parameter node in `seen`."""
-function site_findings!(site::MethodSite, seen::Base.IdSet{SyntaxNode})::Vector{Finding}
+function site_findings!(site::MethodSite, seen::AbstractSet{SyntaxNode})::Vector{Finding}
     parts = isnothing(site.node) ? nothing : signature(site.node)
     isnothing(parts) && return Finding[]
     file, mod, bound = site.file, site.method.module, type_variables(site.method.sig)
     found = Finding[]
     for argument in parts.arguments, annotation in argument_annotations(argument)
-        kind_name(annotation) == "curly" || continue
-        head = resolve_type(mod, file, children_of(annotation)[1])
-        (isnothing(head) || !invariant(head)) && continue
-        for parameter in children_of(annotation)[2:end]
+        for parameter in invariant_parameters(mod, file, annotation, bound)
             parameter in seen && continue
-            kind_name(parameter) == "Identifier" &&
-                Symbol(identifier_name(parameter)) in bound &&
-                continue
-            resolved = resolve_type(mod, file, parameter)
-            (isnothing(resolved) || !abstract_parameter(resolved)) && continue
             push!(seen, parameter)
             name = source(file, parameter)
             push!(
