@@ -1966,6 +1966,18 @@ end
     end
 end
 
+@testset "file lists hold one concrete type" begin
+    @test isconcretetype(Base.promote_op(Corset.Discovery.load, String))
+    # Entry closure, sole file and plain directory each build list of their own.
+    root = dirname(@__DIR__)
+    for path in (root, joinpath(root, "src", "Corset.jl"), joinpath(root, "benchmark"))
+        files = Corset.Discovery.discover(path; environment=nothing).files
+        @test !isempty(files)
+        @test isconcretetype(eltype(files))
+        @test isconcretetype(valtype(Corset.External.ImportFiles(files).files))
+    end
+end
+
 """Paths, relative to `root`, of files `Discovery.discover` picks for `path`."""
 discovered(root::String, path::String=root)::Vector{String} = [
     relpath(file.path, root) for

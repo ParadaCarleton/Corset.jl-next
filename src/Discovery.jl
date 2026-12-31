@@ -215,9 +215,20 @@ function extension_file(root::AbstractString, name::AbstractString)::String
     return nested
 end
 
-"""Parse `entries` of `project` and every file they include, breadth first; include calls not followed become blind spots."""
+"""
+Parse `entries` of `project` and every file they include, breadth first; include calls not followed become blind spots.
+File list holds concrete type that `load` returns: rules on list of abstract `SyntaxFile` infer every field read as unknown.
+"""
 closure(entries::AbstractVector{String}, project::Union{Nothing,ProjectFacts})::Sources =
-    extend(Sources(SyntaxFile[], BlindSpot[], append!(String[], entries), project), entries)
+    extend(
+        Sources(
+            Base.promote_op(load, String)[],
+            BlindSpot[],
+            append!(String[], entries),
+            project,
+        ),
+        entries,
+    )
 
 """`sources` with files at `paths` it lacks and every file they include, breadth first, as in `closure`."""
 function extend(sources::Sources, paths::AbstractVector{String})::Sources

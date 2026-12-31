@@ -109,7 +109,7 @@ end
 
 """`ImportFiles` of analyzed `files`."""
 ImportFiles(files::AbstractVector{<:SyntaxFile})::ImportFiles = ImportFiles(
-    Dict{String,SyntaxFile}(file.path => file for file in files),
+    Dict{String,eltype(files)}(file.path => file for file in files),
     Dict{String,Vector{Int}}(
         file.path => kept_lines(file.text) for
         file in files if occursin(EXPLICIT_OFF, file.text)
