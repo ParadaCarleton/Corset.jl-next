@@ -10,6 +10,7 @@ using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
 using Moshi.Data: isa_variant
+using Moshi.Match: @match
 using Test: @test, @testset, @test_logs
 using TOML: TOML
 
@@ -381,6 +382,15 @@ end
     @test AbstractElement.typed_by_values(table)
 end
 
+"""Replacement text of each edit in `rewrite`; `nothing` for refused one."""
+replacements(
+    rewrite::Corset.Rules.AbstractElement.Rewrite.Type
+)::Union{Nothing,Vector{String}} = @match rewrite begin
+    Corset.Rules.AbstractElement.Rewrite.Edits(edits) =>
+        [edit.replacement for edit in edits]
+    Corset.Rules.AbstractElement.Rewrite.Refused() => nothing
+end
+
 @testset "abstract-element opens element types of result annotation" begin
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
@@ -407,7 +417,7 @@ end
             chosen,
         )
         edits = rule.annotation_edits(rule.Scope(Base, Set([:T]), annotation), file, [fact])
-        return isnothing(edits) ? nothing : [edit.replacement for edit in edits]
+        return replacements(edits)
     end
     lists = Vector{Real}
     for (text, declared, given, result) in (
@@ -483,6 +493,20 @@ end
         )
         @test rule.filled_by_writes(fact) == fills
     end
+    # Conversion that new container type passes keeps it; other conversion would copy it back.
+    for (target, fills) in (AbstractVector{<:Real} => true, Vector{Real} => false)
+        fact = ElementValues(
+            span,
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[target],
+            nothing,
+            false,
+            false,
+        )
+        @test rule.filled_by_writes(fact) == fills
+    end
 end
 
 @testset "abstract-element claims no proof for unseen callers" begin
@@ -525,6 +549,7 @@ end
         )
         @test rule.given_type(fact) === given
         @test rule.written_type(fact) === written
+        @test rule.typed_by_values(fact) == (isnothing(written) && !isnothing(given))
     end
 end
 
@@ -537,7 +562,7 @@ end
     )
     assignment, loop = Corset.Facts.children_of(file.tree)
     edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
-    @test last(edits).replacement ==
+    @test last(replacements(edits)) ==
         "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end
 

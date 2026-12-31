@@ -57,6 +57,12 @@ struct Scope
     result::Union{Nothing,SyntaxNode}
 end
 
+"""Edits of one part of fix. `Refused`: code does not allow that part, so whole fix stays `manual`."""
+Facts.@data Rewrite begin
+    Edits(Vector{Edit})
+    Refused()
+end
+
 """Whether leftmost name of `node` is bound inside method."""
 function locally_bound(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     kind_name(node) in ("Identifier", ".") || return false
@@ -317,20 +323,20 @@ end
 
 """
 Edits that replace `loop` with `statement` and delete the original assignment's lines.
-Move comments on those lines above the replacement. Return `nothing` when other code shares those lines.
+Move comments on those lines above the replacement. `Refused` when other code shares those lines.
 """
 function moved_assignment(
     file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
-)::Union{Nothing,Vector{Edit}}
+)::Rewrite.Type
     whole, place = span(file, assignment), span(file, loop)
     lines = owned_lines(file, whole)
-    isnothing(lines) && return nothing
+    isnothing(lines) && return Rewrite.Refused()
     start = line_start(file, place.first_byte)
     indent = file.text[start:prevind(file.text, place.first_byte)]
     notes = [
         Fills.text_at(file, comment) * "\n" * indent for comment in comments_in(file, lines)
     ]
-    return [line_deletion(file, lines), Edit(place, join(notes) * statement)]
+    return Rewrite.Edits([line_deletion(file, lines), Edit(place, join(notes) * statement)])
 end
 
 """
@@ -375,7 +381,7 @@ function filled_by_writes(fact::ElementValues)::Bool
 end
 
 """
-Edits that state fill loop of empty container `node` as comprehension; `nothing` when loop does other work
+Edits that state fill loop of empty container `node` as comprehension; `Refused` when loop does other work
 (`Fills.fill_of`), or comprehension has hazard (`Fills.hazard`). Loop that takes source step by step only: other
 comprehension takes length of source first, and `push-loop` reports such loop.
 """
@@ -386,18 +392,18 @@ function fill_edits(
     declared::DataType,
     index::Fills.FileIndex,
     world::UInt,
-)::Union{Nothing,Vector{Edit}}
+)::Rewrite.Type
     found = filling(node)
-    isnothing(found) && return nothing
+    isnothing(found) && return Rewrite.Refused()
     (; target, assignment, loop) = found
     fill = Fills.fill_of(file, loop, target, index.bound)
-    isnothing(fill) && return nothing
-    fill.stepwise || return nothing
+    isnothing(fill) && return Rewrite.Refused()
+    fill.stepwise || return Rewrite.Refused()
     captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
-    Fills.captures_per_value(loop, captured, index.bound) && return nothing
-    isnothing(Fills.hazard(file, index, target, loop, captured)) || return nothing
+    Fills.captures_per_value(loop, captured, index.bound) && return Rewrite.Refused()
+    isnothing(Fills.hazard(file, index, target, loop, captured)) || return Rewrite.Refused()
     text = filled_text(scope, file, node, declared, fill, world)
-    isnothing(text) && return nothing
+    isnothing(text) && return Rewrite.Refused()
     return moved_assignment(file, assignment, loop, "$target = $text")
 end
 
@@ -450,25 +456,26 @@ end
 
 """
 Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
-Return `nothing` if an existing return needs conversion or if the opened annotation needs conversion.
+`Refused` if an existing return needs conversion or if the opened annotation needs conversion.
 Return that chosen argument types skip counts as `Any`, which needs conversion.
 """
 function annotation_edits(
     scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
-)::Union{Nothing,Vector{Edit}}
+)::Rewrite.Type
     returned = [fact for fact in facts if !isnothing(fact.result)]
-    all(fact -> given_type(fact) <: fact.result.type, returned) && return Edit[]
+    all(fact -> given_type(fact) <: fact.result.type, returned) &&
+        return Rewrite.Edits(Edit[])
     annotation, starts = scope.result, Int[]
-    isnothing(annotation) && return nothing
+    isnothing(annotation) && return Rewrite.Refused()
     opened = opened_type!(starts, scope, file, annotation, true)
-    isnothing(opened) && return nothing
+    isnothing(opened) && return Rewrite.Refused()
     all(
         fact ->
             given_type(fact) <: opened &&
             !isempty(fact.result.returned) &&
             all(type -> type <: fact.result.type && type <: opened, fact.result.returned),
         returned,
-    ) || return nothing
+    ) || return Rewrite.Refused()
     place = span(file, annotation)
     text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
     pieces, start = String[], 1
@@ -478,7 +485,7 @@ function annotation_edits(
         start = stop
     end
     push!(pieces, text[start:end])
-    return [Edit(place, join(pieces, "<:"))]
+    return Rewrite.Edits([Edit(place, join(pieces, "<:"))])
 end
 
 """
@@ -488,6 +495,27 @@ other callers can give argument types that no unit shows: package method for the
 function element_tier(facts::AbstractVector{ElementValues})::Tier.T
     any(fact -> fact.escapes, facts) && return Tier.breaking
     return any(fact -> fact.chosen, facts) ? Tier.likely : Tier.safe
+end
+
+"""
+Fix that applies `container` rewrite, named `text`, together with `annotation` rewrite. Opened annotation makes fix
+`breaking`: callers see narrower element type.
+"""
+function joined_fix(
+    text::AbstractString, container::Rewrite.Type, annotation::Rewrite.Type, tier::Tier.T
+)::Fix
+    return @match (container, annotation) begin
+        (Rewrite.Edits(edits), Rewrite.Edits(opened)) => if isempty(opened)
+            Fix("$text: values give element type", edits, tier)
+        else
+            Fix(
+                "$text and open result annotation: values give element type",
+                [edits; opened],
+                Tier.breaking,
+            )
+        end
+        _ => manual_fix(MANUAL)
+    end
 end
 
 """
@@ -509,25 +537,18 @@ function construction_fix(
     declared = first(facts).declared::DataType
     if all(filled_by_writes, facts)
         text = "replace fill loop with comprehension"
-        edits = fill_edits(scope, file, node, declared, indexes[file.path], world)
+        container = fill_edits(scope, file, node, declared, indexes[file.path], world)
     elseif all(typed_by_values, facts) &&
         !any(fact -> fact.chosen && !isempty(fact.written), facts)
         text = "drop element type"
         dropped = drop_edit(scope, file, node, declared)
-        edits = isnothing(dropped) ? nothing : [dropped]
+        container = isnothing(dropped) ? Rewrite.Refused() : Rewrite.Edits([dropped])
     else
         return manual_fix(MANUAL)
     end
-    opened = annotation_edits(scope, file, facts)
-    isnothing(edits) && return manual_fix(MANUAL)
-    isnothing(opened) && return manual_fix(MANUAL)
-    # Callers of opened annotation see narrower element type.
-    isempty(opened) || return Fix(
-        "$text and open result annotation: values give element type",
-        [edits; opened],
-        Tier.breaking,
+    return joined_fix(
+        text, container, annotation_edits(scope, file, facts), element_tier(facts)
     )
-    return Fix("$text: values give element type", edits, element_tier(facts))
 end
 
 """
