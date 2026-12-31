@@ -152,10 +152,10 @@ stage = "package"
 id = 15
 area = "types"
 text = "Overspecified type blocks generic callers"
-example = "`x::Float64`, `x::AbstractFloat`, `v::AbstractVector{Float64}`, `x::Union{Int16, Int32, Int64}` reject other types"
+example = "`x::Float64`, `name::String`, `v::AbstractVector{Float64}`, `x::Union{Int16, Int32, Int64}` reject other types"
 group = "composability"
 stage = "package"
-note = "Overspecified: names specific number type, `AbstractFloat`, or concrete container anywhere in annotation. Kind enumerated union: union of sibling number types; fix `typejoin` (`Integer`, floats to `Real`). Union of package variants that leaves out some subtypes is deliberate and passes. Fix: type parameter. Message says annotation gains no speed: Julia compiles for each concrete argument type anyway. Exempt: concrete method beside generic method of same function (fast path). Argument body resizes or writes widens too (`Vector{Float64}` to `AbstractVector{<:Real}`): caller with fixed-size or narrower container fails at run time, as Base `append!(a::AbstractVector, items)` does. Argument stored into struct field, or converted (`convert`, result annotation), passes when widened type does not fit target: conversion copies it, and `Union` target converts no member. Number target converts by value and reports. Uses count through local, `for` loop, closure capture, keyword call and package callee."
+note = "Overspecified: concrete type anywhere in annotation, every concrete type, no list. Concrete type with no wider type of same shape passes (`Symbol`, `Some{Symbol}`, `Type{Float64}`, `typeof(sum)`), and `Bool` and enums. Fix widens each concrete type to topmost abstract supertype below `Any`. Changed or abstract parameter of invariant type becomes `<:` parameter; abstract parameter alone is `invariant-parameter` finding. Widened parameter stays inside bound struct declares. Union joins: `Union{Int16, Int64}` becomes `Number`. Property read of argument (`node.parent`) bounds fix: fixed type keeps property when inference finds that read cannot throw. Field read (`getfield(node, 1)`) needs stored field: package `getproperty` does not keep it. Fix tries widest type, then same type names with widened parameters (`TreeNode{<:AbstractData}`); argument passes when neither keeps it (`circle.radius` of `circle::Circle`). Read inside callee counts: widened caller would pass values callee rejects. Message says annotation gains no speed: Julia compiles for each concrete argument type anyway. Exempt: concrete method beside generic method of same function (fast path). Argument body resizes or writes widens too (`Vector{Float64}` to `AbstractVector{<:Number}`). Caller with fixed-size or narrower container then fails at run time, as Base `append!(a::AbstractVector, items)` does. Argument stored into struct field, or converted (`convert`, result annotation), passes when widened type does not fit target. Conversion copies it, and `Union` target converts no member. Number target converts by value and reports. Uses count through local, `for` loop, closure capture, keyword call and package callee."
 
 [[footgun]]
 id = 16
@@ -955,6 +955,15 @@ example = "`using BracketingNonlinearSolve: Brent`, then `using Optim: Brent`: `
 group = "correctness"
 stage = "package"
 note = "Julia ignores `using M: x` and `import M: x` when module already binds `x`, by other import or own global, and prints warning at load. Calls then reach other binding, often as `MethodError` at run time. Rust rejects same import (E0252). Loaded module proves it: binding of `x` in module is not `M.x`. Same object through two modules passes. Definite. Fix `manual`: qualify uses that mean `M.x`, or import under other name (`using M: x as y`). Bare `using` collision goes to F65."
+
+[[footgun]]
+id = 119
+area = "types"
+text = "Struct field with concrete type converts or rejects generic values"
+example = "`rate::Float64` widens `Float32` and rejects `Dual`; `weights::Vector{Float64}` copies view"
+group = "composability"
+stage = "package"
+note = "Every concrete type counts, no list. Concrete type with no wider type of same shape passes: `Symbol`, `Nothing`, `Some{Symbol}`. `Bool` and enums pass. Fix (`breaking`): type parameter; bound widens concrete type to topmost abstract supertype below `Any`. `DataType` field becomes `::Type`: parameter would compile constructor once per type value. One fix per struct covers fields of `concrete-field` and `vague-field`. Struct with inner constructor gets manual fix. Every struct reports; only `# corset: allow` opts out."
 
 [[footgun]]
 id = 120

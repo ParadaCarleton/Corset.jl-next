@@ -82,7 +82,9 @@ global_place(name::Symbol)::Place.Type =
 const ELSEWHERE = Place.At(Root.Elsewhere(), Step.Type[])
 
 """Place, coverage, kind and confidence of each of `accesses`."""
-shape(accesses::Vector{Access})::Vector{Tuple{Place.Type,Bool,EffectKind.T,Confidence.T}} =
+shape(
+    accesses::AbstractVector{<:Access}
+)::Vector{Tuple{Place.Type,Bool,EffectKind.T,Confidence.T}} =
     [(access.place, access.below, access.kind, access.confidence) for access in accesses]
 
 const DEFINITE, POSSIBLE, MEMORY = Confidence.definite,
@@ -1197,13 +1199,14 @@ end
 end
 
 """`method` with `calls` in place of its own call facts."""
-with_call_facts(method::MethodEffects, calls::Vector{Facts.CallFact})::MethodEffects =
-    MethodEffects(
-        (
-            name === :calls ? calls : getfield(method, name) for
-            name in fieldnames(MethodEffects)
-        )...,
-    )
+with_call_facts(
+    method::MethodEffects, calls::AbstractVector{<:Facts.CallFact}
+)::MethodEffects = MethodEffects(
+    (
+        name === :calls ? calls : getfield(method, name) for
+        name in fieldnames(MethodEffects)
+    )...,
+)
 
 @testset "hidden-input callees at read cause" begin
     caller = first(found for found in FACTS.methods if !isempty(found.calls))

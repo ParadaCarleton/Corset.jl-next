@@ -998,19 +998,21 @@ end
             stored_keys(saved_store!(something(again[4])), unit_summary!) == kept &&
             !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Vector{UInt8}) = infer_package(
+        run_on(files::AbstractVector{<:SyntaxFile}, store::Vector{UInt8}) = infer_package(
             Corset.Package.package_facts(PACKAGE.modules, files),
             files,
             StoreRequest(store, false, realpath(CASE); tally=true),
             nothing,
         )
-        run_without_store(files::Vector{SyntaxFile}) = infer_package(
+        run_without_store(files::AbstractVector{<:SyntaxFile}) = infer_package(
             Corset.Package.package_facts(PACKAGE.modules, files),
             files,
             nothing,
             nothing,
         )
-        refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} =
+        refreshed(
+            files::AbstractVector{<:SyntaxFile}, store::Vector{UInt8}
+        )::Vector{String} =
             named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).
@@ -1276,18 +1278,18 @@ end
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(
             Any,
-            [],
-            [],
-            [],
+            Tuple{Type,Type}[],
+            Type[],
+            Pair{Int,Union{BlindSpot,FailingCall}}[],
             nothing,
             [span => Tuple{}],
             false,
             false,
-            [],
-            [],
-            [],
-            [],
-            [],
+            Corset.Facts.Disruption[],
+            Corset.Facts.HardArray[],
+            Corset.Facts.NarrowingLoss[],
+            Corset.Facts.StatefulIterate[],
+            Corset.Facts.ElementValues[],
         )
         site = first(
             site for site in PACKAGE.methods if
@@ -1534,7 +1536,7 @@ end
                 noted() = (
                     println(stderr, "corset: note");
                     Corset.Engine.journaled(
-                        probe, directory, Corset.Timings.Sink(stderr, false)
+                        probe, directory, Corset.Timings.stage_sink(stderr, false)
                     )
                 )
                 seen = redirect_stderr(noted, io)
@@ -2001,7 +2003,13 @@ end
         outputs = [something(infer(only(methods(f)), Tuple{typeof(f),Bool})) for f in kinds]
         @test [typeof(output.returned) for output in outputs] == [DataType, UnionAll, Union, Core.TypeofBottom]
         @test allequal(typeof, outputs)
-        @test isconcretetype(Corset.Inference.JobOutput)
+        with, without = (
+            Corset.Inference.JobOutput(
+                first(outputs), Corset.Inference.CallVerdict[], Any[], endless, Any[]
+            ) for endless in (Confidence.possible, nothing)
+        )
+        @test typeof(with) === typeof(without)
+        @test isconcretetype(typeof(with))
     end
     @testset "nested library tuple" begin
         # `argextype` asserted on nested library tuple of `cglobal` (FFTW corpus run).

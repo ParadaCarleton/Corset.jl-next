@@ -182,6 +182,56 @@ end
     end
 end
 
+@testset "fix also fixes imports that its edits change" begin
+    mktempdir(@__DIR__; prefix=".jl_") do root
+        uuid = Base.UUID(rand(UInt128))
+        write(
+            joinpath(root, "Project.toml"),
+            "name = \"FollowSample\"\nuuid = \"$uuid\"\n\n[preferences.Corset]\nkind = \"library\"\n",
+        )
+        mkpath(joinpath(root, "src"))
+        source = joinpath(root, "src", "FollowSample.jl")
+        write(
+            source,
+            """
+    \"\"\"Boxes and code that opens them.\"\"\"
+    module FollowSample
+    \"\"\"Box type with aliases.\"\"\"
+    module Boxes
+    \"\"\"Box of `item`.\"\"\"
+    struct Box{T}
+        item::T
+    end
+    \"\"\"Box of integer.\"\"\"
+    const IntBox = Box{Int}
+    \"\"\"Box of integer of any type.\"\"\"
+    const IntegerBox = Box{<:Integer}
+    end
+    \"\"\"Code that opens boxes.\"\"\"
+    module Unboxing
+    using ..Boxes: Boxes, IntBox
+    \"\"\"Item of `box` plus one.\"\"\"
+    unbox(box::IntBox)::Number = box.item + 1
+    end
+    end
+    """,
+        )
+        push!(LOAD_PATH, root)
+        try
+            # Widened text names sibling alias through `Boxes`, which was unused: fix keeps it, and drops `IntBox`.
+            code, _, err = corset("fix", root, "--tier", "breaking")
+            @test code == Corset.CLI.EXIT_RECHECK && occursin("corset: applied ", err)
+            fixed = read(source, String)
+            @test occursin("using ..Boxes: Boxes\n", fixed)
+            @test occursin("unbox(box::Boxes.IntegerBox)::Number", fixed)
+            # One pass reaches fixed point.
+            @test occursin("applied 0 edits", corset("fix", root, "--tier", "breaking")[3])
+        finally
+            pop!(LOAD_PATH)
+        end
+    end
+end
+
 @testset "cli fix, baseline, explain" begin
     mktempdir(@__DIR__; prefix=".jl_") do directory
         write(joinpath(directory, "Project.toml"), "[deps]\n")
@@ -498,8 +548,9 @@ end
     ]
     printed = sprint(
         io -> foreach(
-            timing ->
-                Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing),
+            timing -> Corset.Timings.print_timing(
+                Corset.Timings.stage_sink(io, true), timing
+            ),
             timings,
         ),
     )
@@ -509,18 +560,25 @@ end
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
+    # Every stream gives one sink type, so analysis compiles once; sink still knows its stream.
+    @test allequal(
+        typeof(Corset.Timings.stage_sink(stream, true)) for
+        stream in (IOBuffer(), stderr, Base.BufferStream())
+    )
+    @test Corset.Timings.writes_to(Corset.Timings.stage_sink(stderr, true), stderr)
+    @test !Corset.Timings.writes_to(Corset.Timings.stage_sink(IOBuffer(), true), stderr)
     # Stage prints as it ends and returns value of its work; no sink prints nothing.
     io = IOBuffer()
-    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, true), "sum") == 7 &&
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.stage_sink(io, true), "sum") == 7 &&
         timing_rows(String(take!(io))) == ["sum"]
     @test Corset.Timings.timed(() -> 7, nothing, "sum") == 7
-    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 &&
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.stage_sink(io, false), "sum") == 7 &&
         isempty(take!(io))
     # Top-level stage prints its start always, its time with `--timings` only.
-    @test Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 &&
+    @test Corset.Timings.stage(() -> 7, Corset.Timings.stage_sink(io, false), "sum") == 7 &&
         String(take!(io)) == "corset: stage sum started\n"
     started = (
-        Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum");
+        Corset.Timings.stage(() -> 7, Corset.Timings.stage_sink(io, true), "sum");
         split(String(take!(io)), '\n'; keepempty=false)
     )
     @test first(started) == "corset: stage sum started" &&
@@ -532,7 +590,7 @@ end
         while time() - start < 0.2
         end
     )
-    sink = Corset.Timings.Sink(io, true)
+    sink = Corset.Timings.stage_sink(io, true)
     Base.Experimental.task_metrics(true)
     measured = Threads.@spawn Corset.Timings.timed(
         () -> Corset.Timings.timed(
@@ -1027,6 +1085,68 @@ end
     end
 end
 
+@testset "fix runs rounds until round applies no edit" begin
+    mktempdir(@__DIR__; prefix=".jl_") do scratch
+        Scratch.with_scratch_directory(scratch) do
+            mktempdir(@__DIR__; prefix=".jl_") do root
+                uuid = Base.UUID(rand(UInt128))
+                write(
+                    joinpath(root, "Project.toml"),
+                    "name = \"GrowSample\"\nuuid = \"$uuid\"\n\n[preferences.Corset]\nkind = \"library\"\n",
+                )
+                source = joinpath(mkpath(joinpath(root, "src")), "GrowSample.jl")
+                write(
+                    source,
+                    """
+            \"\"\"Records with call lists.\"\"\"
+            module GrowSample
+            \"\"\"Call summary.\"\"\"
+            struct Summary
+                count::Int
+            end
+            \"\"\"Calls keyed by statement.\"\"\"
+            const Calls = Vector{Pair{Int, Summary}}
+            \"\"\"Record with calls and size.\"\"\"
+            struct Verdict
+                calls::Calls
+                size::Int
+            end
+            \"\"\"Record of `calls` with size one.\"\"\"
+            direct(calls::Calls)::Verdict = Verdict(calls, 1)
+            end
+            """,
+                )
+                out, err = IOBuffer(), IOBuffer()
+                code = Corset.CLI.execute(
+                    ["fix", root, "--tier", "breaking", "--no-cache", "--timings"],
+                    out,
+                    err;
+                    launch=true,
+                    cache=Corset.Cache.directory(),
+                )
+                printed = String(take!(err))
+                applied = [
+                    parse(Int, only(match.captures)) for
+                    match in eachmatch(r"corset: applied (\d+) edits", printed)
+                ]
+                # Round one grows structs; `direct` stores `calls` in grown field, so round two widens it; round three applies none.
+                @test code in (Corset.CLI.EXIT_PASS, Corset.CLI.EXIT_FAIL)
+                @test length(applied) == 3 && all(>(0), applied[1:2]) && last(applied) == 0
+                @test count(==("rules"), timing_rows(printed)) == length(applied)
+                report = String(take!(out))
+                @test !occursin("error[load-error]", report)
+                @test !occursin("error[parse-error]", report)
+                fixed = read(source, String)
+                @test occursin("direct(calls::AbstractCalls)", fixed)
+                @test occursin(
+                    "const AbstractCalls = AbstractVector{<:Pair{<:Integer, <:Summary}}",
+                    fixed,
+                )
+            end
+        end
+    end
+end
+
 @testset "relaunch" begin
     # Packages sit off test load path, so only relaunched process can load them.
     mktempdir(@__DIR__; prefix=".jl_") do scratch
@@ -1058,7 +1178,7 @@ end
                     return code, String(take!(out)), read(path, String)
                 end
             end
-            box = "\"\"\"Package only relaunched process loads.\"\"\"\nmodule Relaunched\n\"\"\"Number in box.\"\"\"\nstruct Box\n    number::Int\nend\nlength(box::Box)::Int = box.number\nend\n"
+            box = "\"\"\"Package only relaunched process loads.\"\"\"\nmodule Relaunched\n\"\"\"Number in box.\"\"\"\nstruct Box{T <: Integer}\n    number::T\nend\nlength(box::Box)::Int = box.number\nend\n"
             mktempdir(@__DIR__; prefix=".jl_") do root
                 uuid, helper = Base.UUID(rand(UInt128)), Base.UUID(rand(UInt128))
                 files = [

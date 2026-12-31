@@ -2440,7 +2440,7 @@ four_way(x::Symbol) = x
     @test parameter_source(LAST_PARAMETER) & (INHERENT | OPAQUE) == 0 &&
         parameter_source(LAST_PARAMETER) << 1 == OPAQUE
     # Targets and effects copy doubt in every round.
-    @test sizeof(Doubt) == 4
+    @test sizeof(Corset.Effects.Summaries.PackedDoubt) == 4
     @test (level_of(NO_DOUBT), level_of(sourced(2)), level_of(BLIND_DOUBT)) ==
         (Level.none, Level.code, Level.blind)
     @test sources_of(BLIND_DOUBT) == 0 &&
@@ -2773,7 +2773,7 @@ four_way(x::Symbol) = x
         Step.Field(:z),
         Targets(Origin.Caller(parameter(3)) => sourced(4)),
     )
-    work = outside.work
+    work = outside.progress.work
     sourced_code = Doubt(Level.code, INHERENT | parameter_source(4))
     @test outside_targets!(outside) == Targets(
         Origin.Unknown() => NO_DOUBT,
@@ -2783,7 +2783,7 @@ four_way(x::Symbol) = x
         Origin.Caller(parameter(3)) => sourced_code,
         Origin.Caller(Place.Deep(Root.Parameter(3))) => sourced_code,
     )
-    @test outside.work == work + 3
+    @test outside.progress.work == work + 3
     # Flow past limit stops walk: round is partial, so summary opens with `BUDGET` cause.
     spent = start_flow(
         code.ir, code.outcomes, code.message, false, false, Sources[], false, false, 0
@@ -2895,7 +2895,7 @@ four_way(x::Symbol) = x
     @test haskey(many.follows, (Origin.Caller(root), prefix))
     @test length(many.follows) >= 40
     # This fixture executes 41 traces; allow headroom for changes in path handling.
-    @test many.traces <= 60
+    @test many.progress.traces <= 60
     # A backing-chain mutation invalidates every trace that reaches the changed origin.
     chain = start_flow(
         code.ir,
@@ -2940,7 +2940,7 @@ four_way(x::Symbol) = x
     @test isempty(load!(limited, first_memory, Step.Element()))
     store!(limited, second_memory, Step.Element(), Targets(Origin.Unknown() => NO_DOUBT))
     @test isempty(load!(limited, first_memory, Step.Element()))
-    @test limited.traces == 1 && limited.work == 3 && over_budget(limited)
+    @test limited.progress.traces == 1 && limited.progress.work == 3 && over_budget(limited)
     # Long traces stay indexed until the flow membership budget fills.
     long = start_flow(
         code.ir,
@@ -2959,10 +2959,12 @@ four_way(x::Symbol) = x
     end
     @test all(isempty(load!(long, memory, Step.Element())) for memory in memories)
     memberships = sum(length, values(long.dependents); init=0)
-    @test memberships == long.memberships && memberships <= Summaries.TRACE_MEMBERSHIP_LIMIT
+    @test memberships == long.progress.memberships &&
+        memberships <= Summaries.TRACE_MEMBERSHIP_LIMIT
     @test memberships > 6240 && !isempty(long.coarse)
-    @test long.traces == 1000
-    @test isempty(load!(long, first(memories), Step.Element())) && long.traces == 1000
+    @test long.progress.traces == 1000
+    @test isempty(load!(long, first(memories), Step.Element())) &&
+        long.progress.traces == 1000
     store!(
         long,
         Targets(Origin.Allocation(2001) => NO_DOUBT),
@@ -2971,13 +2973,14 @@ four_way(x::Symbol) = x
     )
     @test isempty(long.coarse) &&
         haskey(long.follows, (Origin.Allocation(1001), Step.Element()))
-    @test isempty(load!(long, first(memories), Step.Element())) && long.traces == 1000
+    @test isempty(load!(long, first(memories), Step.Element())) &&
+        long.progress.traces == 1000
     store!(long, last(memories), Step.Element(), Targets(Origin.Unknown() => NO_DOUBT))
     expected = Summaries.trace!(long, Origin.Allocation(1001), Step.Element()).targets
     @test load!(long, first(memories), Step.Element()) ==
         expected ==
         Targets(Origin.Unknown() => NO_DOUBT)
-    @test long.memberships == sum(length, values(long.dependents); init=0)
+    @test long.progress.memberships == sum(length, values(long.dependents); init=0)
     # Type sources: parameter of caller place, sources of chain; global and merge of fresh objects are doubt in code.
     held_global = Origin.Caller(global_place(@__MODULE__, :HOLDER))
     none = Sources(0)
@@ -3006,12 +3009,12 @@ four_way(x::Symbol) = x
         flow, Targets(Origin.Caller(parameter(2)) => NO_DOUBT), parameter_source(3)
     ) == parameter_source(2)
     # Growth of derived sources alone starts another round; same sources start none.
-    flow.changed = false
+    flow.progress.changed = false
     derive!(flow, 1, parameter_source(2))
-    @test flow.changed && flow.derived[1] == parameter_source(2)
-    flow.changed = false
+    @test flow.progress.changed && flow.derived[1] == parameter_source(2)
+    flow.progress.changed = false
     derive!(flow, 1, parameter_source(2))
-    @test !flow.changed
+    @test !flow.progress.changed
     # Static parameter takes source of each parameter whose declared type holds it, vararg included.
     @test static_sources(only(methods(static_both))) ==
         [parameter_source(2) | parameter_source(3)]
@@ -3049,7 +3052,7 @@ four_way(x::Symbol) = x
     # Blind spot of one member leaves exact write of other `possible`; blind in every member stays blind.
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(shared => Effect(NO_DOUBT, 5, ""), partial => Effect(CODE_DOUBT, 5, "")),
             Dict(shared => Effect(BLIND_DOUBT, 4, "alias")),
         ],
@@ -3063,7 +3066,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(shared => Effect(BLIND_DOUBT, 5, "alias")),
             Dict(shared => Effect(BLIND_DOUBT, 4, "alias")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
@@ -3077,7 +3080,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],
@@ -3091,7 +3094,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],
@@ -3104,7 +3107,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],
@@ -3118,7 +3121,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(shared => Effect(sourced(2), 5, "")),
             Dict(shared => Effect(sourced(3), 6, "")),
         ],
@@ -3133,7 +3136,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],
@@ -3147,7 +3150,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],
@@ -3161,7 +3164,7 @@ four_way(x::Symbol) = x
     joined = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}()
     join_accesses!(
         joined,
-        [
+        Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}[
             Dict(partial => Effect(NO_DOUBT, 5, "")),
             Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}(),
         ],

@@ -10,7 +10,7 @@ using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
 using Moshi.Data: isa_variant
-using Test: @test, @testset, @test_logs
+using Test: @test, @testset, @test_logs, @test_throws
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
@@ -131,7 +131,7 @@ Fixed text of every file `edits` change, from `sources`: file case gives its tex
 `# ==> <path>` line, path relative to `root`, in path order. No edit gives empty text.
 """
 function fixed_text(
-    edits::Vector{Corset.Facts.Edit},
+    edits::AbstractVector{<:Corset.Facts.Edit},
     sources::Dict{String,String},
     root::String,
     package::Bool,
@@ -170,8 +170,8 @@ function run_case(name::Symbol, case::String)::Tuple{String,String}
         sources,
         length(sources),
         0,
-        [],
-        [],
+        Corset.Baseline.Key[],
+        Corset.Facts.BlindSpot[],
     )
     # Dependency path prints from home: test folder becomes `$TEST`, so snapshot reads same on every machine.
     rendered = replace(
@@ -189,7 +189,7 @@ Copy of package `case` in `directory` with `edits` applied, renamed `<name>Fixed
 original and earlier copies. Copy keeps name of `case` when `case` is copy already. Returns path of copy.
 """
 function fixed_package(
-    case::String, edits::Vector{Corset.Facts.Edit}, directory::String
+    case::String, edits::AbstractVector{<:Corset.Facts.Edit}, directory::String
 )::String
     project = TOML.parsefile(joinpath(case, "Project.toml"))
     name = project["name"]
@@ -243,7 +243,7 @@ const INFERENCE_CASES = [
 ]
 
 """Whether `found` holds finding with fix of tier above manual."""
-fixable(found::Vector{Corset.Facts.Finding})::Bool =
+fixable(found::AbstractVector{<:Corset.Facts.Finding})::Bool =
     any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
 
 """
@@ -273,6 +273,44 @@ const FIX_TASKS = [
     Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in INFERENCE_CASES
 ]
 
+"""Rules that report struct fields: both carry one struct fix, so fixed package must pass both."""
+const FIELD_RULES = [Symbol("concrete-field"), Symbol("vague-field")]
+
+"""Package cases of `FIELD_RULES`, in rule and name order."""
+const FIELD_CASES = [
+    (rule, case) for rule in string.(FIELD_RULES) for
+    case in sort!(readdir(joinpath(UI, rule))) if isdir(joinpath(UI, rule, case))
+]
+
+"""
+Findings of `FIELD_RULES` in package `name` of `rule` after one fix pass. Return root module of fixed copy too.
+"""
+function fixed_fields(
+    rule::AbstractString, name::AbstractString
+)::@NamedTuple{findings::AbstractVector{<:Corset.Facts.Finding}, mod::Module}
+    entries = [Corset.Rules.entry(field) for field in FIELD_RULES]
+    directory = mktempdir()
+    findings = Corset.Engine.run_rules(
+        package_facts(joinpath(UI, rule, name), Stage.package), entries
+    )
+    facts = package_facts(
+        fixed_package(
+            joinpath(UI, rule, name),
+            Corset.Fixes.applicable_edits(findings, Tier.breaking),
+            directory,
+        ),
+        Stage.package,
+    )
+    return (
+        findings=Corset.Engine.run_rules(facts, entries), mod=first(facts.package.modules)
+    )
+end
+
+"""Task of `fixed_fields` for each case of `FIELD_CASES`, in order. Tasks start now, beside case tasks."""
+const FIELD_TASKS = [
+    Threads.@spawn(fixed_fields(rule, name)) for (rule, name) in FIELD_CASES
+]
+
 @testset "UI $(rule)" for rule in sort!(readdir(UI))
     directory, cases = joinpath(UI, rule), rule_cases(rule)
     stems = map(case -> chopsuffix(case, ".jl"), cases)
@@ -295,6 +333,45 @@ end
     initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.Finding}}
     @test !fixable(findings)
     @test length(findings) <= initial
+end
+
+@testset "UI $(rule) $(name) fixes in one pass" for ((rule, name), task) in
+                                                    zip(FIELD_CASES, FIELD_TASKS)
+    fixed = fetch(
+        task
+    )::@NamedTuple{findings::AbstractVector{<:Corset.Facts.Finding}, mod::Module}
+    @test !fixable(fixed.findings)
+    name == "growth" || continue
+    # Repairs open code that names grown structs: values of grown types pass where source named old type.
+    call(function_name::Symbol, arguments...)::Any =
+        Base.invokelatest(getglobal(fixed.mod, function_name), arguments...)
+    leaf = call(:Leaf, "oak")
+    @test call(:count_leaves, [leaf]) == 1
+    @test call(:count_leaves, [leaf], 2) == 3
+    @test call(:leaf_names, [call(:Holder, leaf)]) == ["oak"]
+    @test call(:first_name, call(:Basket, [leaf])) == "oak"
+    @test call(:Box, [leaf]).items == [leaf]
+    @test call(:pick_name, (leaf=leaf, count=1)) == "oak"
+    @test call(:first_rank, leaf).rank == 1
+    @test call(:leaf_count, [leaf]) == 1
+    # Calls of opened aliases, direct, through value and by conversion, build old type.
+    empty_leaves = call(:no_leaves)
+    @test isempty(empty_leaves)
+    @test eltype(empty_leaves) === getglobal(fixed.mod, :Leaf)
+    @test eltype(call(:no_foliage)) === getglobal(fixed.mod, :Leaf)
+    @test eltype(call(:as_leaves, Any[leaf])) === getglobal(fixed.mod, :Leaf)
+    @test call(:as_leaves, [leaf]) == [leaf]
+    @test call(:parcel, leaf).item === leaf
+    @test isempty(getglobal(fixed.mod, :NO_LEAVES))
+    # Aliases with other old types open alike: fix of `Seed` is manual, so both aliases still build.
+    @test isempty(call(:Rows))
+    @test isempty(call(:LooseRows))
+    # Caller passes declared element type: fix adds no converting constructor. Widened bound keeps integer as integer.
+    @test isempty(call(:Basket, getglobal(fixed.mod, :Leaf)[]).leaves)
+    @test_throws MethodError call(:Basket, Any[])
+    @test call(:Weighed, leaf, 1).weight === 1
+    @test call(:wrap, leaf).value === leaf
+    @test call(:asserted, [leaf]) == 1
 end
 
 @testset "include that import rules cannot follow" begin
@@ -338,8 +415,8 @@ end
 
 @testset "overspecified-type edits address positional arguments" begin
     rule = Corset.Rules.OverspecifiedType
-    edit = rule.Edit(2, Real)
-    @test edit.position == 2
+    edit = rule.ArgumentEdit(2:2, Real)
+    @test edit.positions == 2:2
     @test edit.type === Real
     @test rule.edited(Tuple{typeof(identity),Int,Float64}, [edit]) ===
         Tuple{typeof(identity),Int,Real}
@@ -446,7 +523,7 @@ end
         site.method for site in package.methods if
         site.method.name === :stepped && site.method.sig.parameters[2] === Int
     )
-    edit = rule.Edit(3, Real)
+    edit = rule.ArgumentEdit(3:3, Real)
     edits = rule.MethodEdits(IdDict(method => [edit]), Base.IdSet{Method}())
     @test rule.subsets(()) === ((),)
     @test rule.edited(method.sig, ()) === method.sig

@@ -14,7 +14,7 @@ Terms this design coins.
 | rebind pair | Loop `φ` that joins array before loop with array that loop body allocates (F41). |
 | stand-in type | Type Corset defines to stand for whatever type caller passes, so inference sees concrete type. |
 | generic argument | Annotation callers can fill with many types: `x::Real`, `x::T`. |
-| overspecified type | Annotation that names specific number type, `AbstractFloat`, or concrete container anywhere inside. |
+| overspecified type | Annotation with concrete type anywhere inside that wider type of same shape replaces. |
 | escaping value | Value that leaves method: returned, or written to argument or global. |
 | confidence | `definite`: problem exists. `possible`: run-time values decide whether problem exists. |
 | blind spot | Answer that code and types decide, but Corset misses. Counted on coverage line; never finding. |

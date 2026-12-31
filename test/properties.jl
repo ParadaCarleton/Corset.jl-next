@@ -31,7 +31,7 @@ findings_of(text::String)::Vector{Finding} = Corset.Engine.run_rules(
 )
 
 """Edits one fix run applies to `findings` at `tier`."""
-edits_of(findings::Vector{Finding}, tier::Tier.T)::Vector{Corset.Facts.Edit} =
+edits_of(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Corset.Facts.Edit} =
     Corset.Fixes.applicable_edits(findings, tier)
 
 """`text` after one fix run at `tier`."""
@@ -529,7 +529,7 @@ end
                 all(in(edits), finding.fix.edits),
             before,
         )
-        tally(findings::Vector{Finding}, rule::Symbol)::Int =
+        tally(findings::AbstractVector{<:Finding}, rule::Symbol)::Int =
             count(finding -> finding.rule == rule, findings)
         return all(
             tally(after, rule) <= tally(before, rule) - tally(applied, rule) for rule in

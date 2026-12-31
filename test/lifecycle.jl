@@ -314,7 +314,7 @@ end
     )
     life(
         dimensions::Vector{Int},
-        events::Vector{Facts.ArrayEvent},
+        events::AbstractVector{<:Facts.ArrayEvent},
         rebind::Union{Nothing,Facts.Rebind},
     )::ArrayLife = ArrayLife(
         span(1),
@@ -465,7 +465,7 @@ end
     @test only(arrays(:staged_filled)).field == key("Staged", :staged) &&
         Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
-    scratch(unproven::Vector{Facts.MethodSite})::Vector{Facts.FieldKey} =
+    scratch(unproven::AbstractVector{<:Facts.MethodSite})::Vector{Facts.FieldKey} =
         Corset.Lifecycle.scratch_fields(FACTS.methods, unproven, PACKAGE.structs)
     @test scratch(Facts.MethodSite[]) == [
         key("Bounded", :bounded),

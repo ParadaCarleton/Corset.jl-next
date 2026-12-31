@@ -56,7 +56,7 @@ end
         nothing,
     )
     for entry in Corset.Rules.REGISTRY
-        @test entry.run(facts) isa Vector{Corset.Facts.Finding}
+        @test entry.run(facts) isa Vector{<:Corset.Facts.Finding}
     end
 end
 
@@ -74,9 +74,14 @@ end
             Corset.Facts.source(file, node) for kind in ("using", "import") for
             node in Corset.Facts.forms(file, kind)
         ]
-        # Rules reach other stages only through Facts; FillArrays.jl holds plain lazy arrays.
-        @test first(imports) == "using ...Facts" &&
-            all(statement -> startswith(statement, "using FillArrays: "), imports[2:end])
+        # Rules reach other stages through Facts. Library imports provide lazy arrays and struct parameters.
+        @test count(==("using ...Facts"), imports) == 1
+        @test all(
+            statement ->
+                statement in ("using ...Facts", "using ConcreteStructs: @concrete") ||
+                startswith(statement, "using FillArrays: "),
+            imports,
+        )
     end
 end
 

@@ -55,11 +55,7 @@ Clippy model: each group and each rule has level `allow`, `warn` or `deny`; rule
 
 Modeled on Rust lint attributes. `# corset: allow <rule>, <rule> -- <reason>`; reason is required. After code, comment covers that line. On own line, it covers next statement: function, struct, block or expression. `# corset: allow-file <rule> -- <reason>` before first code covers file, like Rust inner attribute `#![allow]`.
 
-These comments are errors: malformed comment, unknown rule, late `allow-file`, `private` after code, old `# lint:` form, and opt-out that suppresses nothing. Errors always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
-
-### Private marker
-
-`# corset: private` on own line marks next statement private: struct, function or module. Code is public unless marked. Marker above `module` covers every definition inside, in files module includes too. Fact: `StructSite.private`.
+These comments are errors: malformed comment, unknown rule, late `allow-file`, old `# lint:` form, and opt-out that suppresses nothing. Errors always fail run, like unfulfilled `#[expect]` under `-D warnings`. Opt-outs apply to findings before levels and confidence filter, so config change never orphans opt-out.
 
 ### Parse errors
 
@@ -94,7 +90,7 @@ Preset over groups and fix tier. Answers "who uses this code?"
 Each fix declares tier by risk to callers; one setting picks highest tier applied automatically. Test: would anyone's code need to change?
 
 - `safe`: proven equivalent, or fixes definite bug inside method (`where-binding` parentheses, `untyped-empty` on local array).
-- `likely`: changes types callers see (`overspecified-type`: `::Float64` → `::Real`).
+- `likely`: changes types callers see (`overspecified-type`: `::Float64` → `::Number`).
 - `breaking`: changes public API (`type-disruption` adds array-type parameter). Ratchet absorbs new findings.
 - `manual`: needs human choice (new name, sum type). Shown, never applied. Later: prompt for choice in CLI, or hand off to LLM.
 
