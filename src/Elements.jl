@@ -673,7 +673,7 @@ end
 
 """
 Types of values that `code` returns through result annotation, before conversion. Unit with `chosen` argument types can
-skip return that other callers reach: `Any` stands for it.
+skip return that other callers reach: `Any` stands for it. Types can repeat.
 """
 function returned_types(
     code::Core.CodeInfo,
@@ -695,7 +695,7 @@ function returned_types(
             !isnothing(reconverted(code, parameters, slot, position, assignments))
         ) && push!(found, argument_type(code, bound, parameters))
     end
-    return unique!(found)
+    return found
 end
 
 """
