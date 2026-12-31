@@ -185,8 +185,13 @@ listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
 annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
 annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
-# Both branches of conditional share one lowering temporary.
+# Each branch of returned conditional has `return` of its own.
 annotated_conditional(x)::Vector{Real} = (x isa AbstractFloat ? (1:0) : Real[x])
+# Branches of assigned conditional share one lowering temporary.
+function assigned_conditional(x)::Vector{Real}
+    out = x isa AbstractFloat ? (1:0) : Real[x]
+    return out
+end
 # Unit for `Int` never reaches branch that floats take.
 function reassigned_by_type(x)::Vector{Real}
     out = Real[x]
@@ -542,7 +547,7 @@ end
     for f in (
         ElementCases.reassigned_by_type,
         ElementCases.written_by_type,
-        ElementCases.annotated_conditional,
+        ElementCases.assigned_conditional,
         ElementCases.returned_by_type,
         ElementCases.passed_by_type,
     )
@@ -740,6 +745,8 @@ end
         skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen))
         @test skipped.result.returned == returned
     end
+    @test Any in
+        only(built(ElementCases.annotated_conditional, Tuple{Int}; chosen=true)).result.returned
     @test Any ∉
         only(built(ElementCases.annotated_early, Tuple{Int,Bool}; chosen=true)).result.returned
     first_return, second_return = built(
