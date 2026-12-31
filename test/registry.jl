@@ -56,7 +56,7 @@ end
         nothing,
     )
     for entry in Corset.Rules.REGISTRY
-        @test entry.run(facts) isa Vector{Corset.Facts.Finding}
+        @test entry.run(facts) isa Vector{<:Corset.Facts.Finding}
     end
 end
 
