@@ -221,12 +221,7 @@ File list holds concrete type that `load` returns: rules on list of abstract `Sy
 """
 closure(entries::AbstractVector{String}, project::Union{Nothing,ProjectFacts})::Sources =
     extend(
-        Sources(
-            Base.promote_op(load, String)[],
-            BlindSpot[],
-            append!(String[], entries),
-            project,
-        ),
+        Sources(map(load, String[]), BlindSpot[], append!(String[], entries), project),
         entries,
     )
 
