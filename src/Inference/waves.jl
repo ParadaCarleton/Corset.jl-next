@@ -98,7 +98,7 @@ function journaled_infer!(
     files::AbstractDict{String,<:SyntaxFile},
     method::Method,
     signature::Type,
-    key::String,
+    key::AbstractString,
     alone::Bool,
 )::TimedJob
     start = time_ns()

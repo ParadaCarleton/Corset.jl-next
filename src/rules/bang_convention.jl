@@ -208,7 +208,10 @@ end
 
 """Fix for method of `callee`: rename for package function, manual change of method for function of other module."""
 function rename_fix(
-    callee::Function, modules::AbstractVector{Module}, own::String, other::String
+    callee::Function,
+    modules::AbstractVector{Module},
+    own::AbstractString,
+    other::AbstractString,
 )::Fix
     return manual_fix(parentmodule(callee) in modules ? own : other)
 end

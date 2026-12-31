@@ -118,7 +118,7 @@ end
 Origin that resource operand with `targets` names (`engine.md`, Release balance): one caller object at exact path, or
 one fresh object, since merged fresh objects of callee count together. `nothing` for other targets.
 """
-function resource_origin(targets::Targets)::Union{Nothing,Origin.Type}
+function resource_origin(targets::Dict{Origin.Type,<:Doubt})::Union{Nothing,Origin.Type}
     length(targets) == 1 || return nothing
     origin, doubt = only(targets)
     return @match origin begin
@@ -130,7 +130,10 @@ end
 
 """Add `change` of `resource` on operand with `targets` to `changes`; operand without one origin gives blind hold on each."""
 function add_change!(
-    changes::Counts, targets::Targets, resource::Resource.T, change::HoldCount
+    changes::Counts,
+    targets::Dict{Origin.Type,<:Doubt},
+    resource::Resource.T,
+    change::HoldCount,
 )::Nothing
     origin = resource_origin(targets)
     if isnothing(origin) || change.level == Level.blind
@@ -151,7 +154,9 @@ function add_change!(
 end
 
 """Changes callee `holds` make at `site`: each node maps to caller targets (`map_node!`); cause is call statement."""
-function site_changes!(flow::Flow, site::CallSite, holds::HoldCounts)::Counts
+function site_changes!(
+    flow::Flow, site::CallSite, holds::Dict{Tuple{Node.Type,Resource.T},<:HoldCount}
+)::Counts
     changes = Counts()
     for ((node, resource), hold) in holds
         add_change!(

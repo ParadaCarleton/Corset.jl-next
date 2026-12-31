@@ -53,8 +53,8 @@ end
 function CodeLayout(
     text::AbstractString,
     comments::AbstractVector{<:AbstractUnitRange{<:Integer}},
-    forms::AbstractDict{Kind,<:AbstractVector{SyntaxNode}},
-    leaves::AbstractDict{Kind,<:AbstractVector{SyntaxNode}},
+    forms::AbstractDict{Kind,<:AbstractVector{<:JuliaSyntax.AbstractSyntaxNode}},
+    leaves::AbstractDict{Kind,<:AbstractVector{<:JuliaSyntax.AbstractSyntaxNode}},
 )::CodeLayout
     source = String(text)
     code = BitVector(byte >= 0x80 || !isspace(Char(byte)) for byte in codeunits(source))

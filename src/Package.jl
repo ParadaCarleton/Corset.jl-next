@@ -664,8 +664,8 @@ end
 function module_loaded(
     mod::Module,
     sources::Sources,
-    errors::Vector{<:Finding},
-    blind_spots::Vector{<:BlindSpot},
+    errors::AbstractVector{<:Finding},
+    blind_spots::AbstractVector{<:BlindSpot},
 )::Loaded
     project = sources.project::ProjectFacts
     return loaded(

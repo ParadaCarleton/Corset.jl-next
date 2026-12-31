@@ -150,6 +150,11 @@ end
 """Applicable edits in module of import (`scoped`), and edits Corset cannot place in any module (`uncertain`)."""
 const ImportEdits = NamedTuple{(:scoped, :uncertain),<:Tuple{Vector{<:Edit},Vector{<:Edit}}}
 
+"""Wide form of `ImportEdits` for argument annotations."""
+const AbstractImportEdits = NamedTuple{
+    (:scoped, :uncertain),<:Tuple{AbstractVector{<:Edit},AbstractVector{<:Edit}}
+}
+
 """Whether replacement of edit in `edits` names `name` bare."""
 names_bare(
     edits::NamedTuple{
@@ -183,7 +188,9 @@ end
 `misplaced-import` diagnostic of `imported`, without its move when edit in `others` names import bare: fixed code uses
 name in more files, and moved macro import would come after its use. Later round of fix run moves import still misplaced.
 """
-held(diagnostic::Diagnostic, imported::ExplicitImport, others::ImportEdits)::Diagnostic =
+held(
+    diagnostic::Diagnostic, imported::ExplicitImport, others::AbstractImportEdits
+)::Diagnostic =
     any(name -> names_bare(others, name), imported.names) ? with_fix(diagnostic, nothing) :
     diagnostic
 
@@ -196,7 +203,7 @@ function revived(
     diagnostic::Diagnostic,
     imported::ExplicitImport,
     file::SyntaxFile,
-    others::ImportEdits,
+    others::AbstractImportEdits,
     sole::AbstractSet{<:NamedTuple{(:role, :package),<:Tuple{Facts.Role.T,AbstractString}}},
 )::Diagnostic
     statement = UnusedImport.statement_node(file, imported)
@@ -422,7 +429,9 @@ function import_follow_ups(
             external.explicit_imports,
         ) for diagnostic in leveled
     ]
-    function reconciled(diagnostic::Diagnostic, statement::Union{Nothing,Int})::Diagnostic
+    function reconciled(
+        diagnostic::Diagnostic, statement::Union{Nothing,Integer}
+    )::Diagnostic
         finding = diagnostic.finding
         isnothing(statement) && return diagnostic
         applies(diagnostic) || return diagnostic

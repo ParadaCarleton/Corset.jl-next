@@ -161,8 +161,8 @@ function gap_finding(
     interface::AbstractString,
     gaps::AbstractVector{<:AbstractString},
     causes::AbstractVector{<:Label},
-    why::String,
-    fix::String,
+    why::AbstractString,
+    fix::AbstractString,
 )::Finding
     name = definition_name(site.node)
     return Finding(

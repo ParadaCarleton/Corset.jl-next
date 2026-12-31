@@ -13,11 +13,11 @@ process model).
 end
 
 """Start record of store `key`; `alone` when no other inference runs beside it."""
-start_record(key::String, label::String, alone::Bool)::Record =
+start_record(key::AbstractString, label::AbstractString, alone::Bool)::Record =
     Record(key, label, false, alone)
 
 """Finish record of store `key`."""
-finish_record(key::String)::Record = Record(key, "", true, true)
+finish_record(key::AbstractString)::Record = Record(key, "", true, true)
 
 """Journal file of journal `directory`; directory also holds `log_file`."""
 journal_file(directory::AbstractString)::String = joinpath(directory, "journal")

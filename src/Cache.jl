@@ -1142,7 +1142,7 @@ Value of type `T` that `CacheSerializer` wrote to `io` (`serialized`); spans com
 Package modules come from `roots` (`Roots`).
 """
 function deserialized(
-    ::Type{T}, io::IO, frame::Union{Nothing,Frame}, roots::Roots
+    ::Type{T}, io::IO, frame::Union{Nothing,Frame}, roots::AbstractDict{Base.PkgId,Module}
 )::T where {T}
     return deserialize(CacheSerializer(io, frame, nothing, roots))::T
 end
@@ -1226,7 +1226,11 @@ Value of type `T` stored as entry of `name` under `key` in cache `directory`, pa
 `ROOT_MARK` (`nothing`: none). `nothing` when entry is missing or has other key; hit makes entry new (`prune!`).
 """
 function lookup(
-    ::Type{T}, directory::String, name::String, key::String; root::Union{Nothing,String}
+    ::Type{T},
+    directory::String,
+    name::String,
+    key::String;
+    root::Union{Nothing,AbstractString},
 )::Union{Nothing,T} where {T}
     # Other process can prune entry at any time: missing file is miss, and hit touches open file, never path.
     handle = try
@@ -1249,7 +1253,7 @@ function entry_value(
     ::Type{T},
     bytes::AbstractVector{UInt8},
     key::AbstractString,
-    root::Union{Nothing,String},
+    root::Union{Nothing,AbstractString},
 )::Union{Nothing,T} where {T}
     io = IOBuffer(bytes)
     # Key line comes first, so entry from other Julia or Corset version is never deserialized.

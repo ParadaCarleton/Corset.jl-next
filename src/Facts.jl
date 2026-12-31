@@ -273,7 +273,7 @@ overlap no other chosen edit (`Fixes.repaired`).
     }
 end
 
-Fix(text::String, edits::Vector{<:Edit}, tier::Tier.T)::Fix =
+Fix(text::AbstractString, edits::AbstractVector{<:Edit}, tier::Tier.T)::Fix =
     Fix(text, edits, tier, Repair[])
 
 """One problem at one place. `message` is headline; `why` explains harm."""
@@ -1146,9 +1146,9 @@ function finding(
     node::SyntaxNode;
     kind::Symbol,
     confidence::Confidence.T,
-    message::String,
+    message::AbstractString,
     label::String,
-    why::String,
+    why::AbstractString,
     fix::Union{Fix,Nothing},
     causes::AbstractVector{<:Label}=Label[],
 )::Finding
@@ -1158,8 +1158,9 @@ function finding(
 end
 
 """Fix replacing `node` of `file` with `replacement`."""
-replace_fix(file::SyntaxFile, node::SyntaxNode, replacement::String, tier::Tier.T)::Fix =
-    Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
+replace_fix(
+    file::SyntaxFile, node::SyntaxNode, replacement::AbstractString, tier::Tier.T
+)::Fix = Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
 
 """First byte of line of `file` that holds `byte`."""
 line_start(file::SyntaxFile, byte::Integer)::Int =
@@ -1235,7 +1236,7 @@ line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit = Edit(
 )
 
 """Fix with no edits; shown, never applied."""
-manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
+manual_fix(text::AbstractString)::Fix = Fix(text, Edit[], Tier.manual)
 
 include("Facts/weak.jl")
 include("Facts/annotations.jl")

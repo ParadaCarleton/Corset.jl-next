@@ -881,7 +881,7 @@ function cached_digest(
     memo::StoreMemo,
     journal::Union{Nothing,Journal},
     specialized::Core.MethodInstance,
-    key::String,
+    key::AbstractString,
 )::Union{Nothing,String}
     haskey(memo.codes, key) && return memo.codes[key]
     code = journaled_digest(journal, specialized, key, memo.modules)
@@ -896,7 +896,7 @@ end
 function journaled_digest(
     journal::Union{Nothing,Journal},
     specialized::Core.MethodInstance,
-    key::String,
+    key::AbstractString,
     modules::AbstractSet{Module},
 )::Union{Nothing,String}
     isnothing(journal) && return staged_digest(specialized, modules)
@@ -918,7 +918,7 @@ crashed there.
 """
 function journaled_entry!(
     journal::Union{Nothing,Journal},
-    key::String,
+    key::AbstractString,
     memo::StoreMemo,
     site::MethodSite,
     signature::Type,

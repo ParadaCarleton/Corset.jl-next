@@ -129,7 +129,7 @@ function start_flow(
     message::AbstractVector{Bool},
     flush::Bool,
     cut::Bool,
-    statics::AbstractVector{Sources},
+    statics::AbstractVector{<:Integer},
     record::Bool,
     scheduler::Bool,
     limit::Integer,
@@ -277,7 +277,9 @@ end
 Join `source` into `target`, each doubt raised to at least `doubt`; mark `flow` changed when `target` changes. Return
 whether `target` changed.
 """
-function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt=NO_DOUBT)::Bool
+function join!(
+    flow::Flow, target::Targets, source::Dict{Origin.Type,<:Doubt}, doubt::Doubt=NO_DOUBT
+)::Bool
     flow.progress.work += length(source)
     grew = false
     for (origin, flag) in source
@@ -293,7 +295,7 @@ function slot!(table::AbstractDict{K,Targets}, key::K)::Targets where {K}
 end
 
 """Add each origin of `source` with its doubt raised to at least `doubt` to `found`."""
-function add_all!(found::Targets, source::Targets, doubt::Doubt)::Nothing
+function add_all!(found::Targets, source::Dict{Origin.Type,<:Doubt}, doubt::Doubt)::Nothing
     for (origin, flag) in source
         add!(found, origin, most(flag, doubt))
     end
@@ -553,7 +555,7 @@ end
 Targets of any slot of `objects`: caller objects collapse to `Deep`, doubt kept; allocations give every stored slot, through memory
 backing too. Serves loads whose slot is not constant. Merged callee objects can back themselves, so walk keeps `seen`.
 """
-function load_any(flow::Flow, objects::Targets)::Targets
+function load_any(flow::Flow, objects::Dict{Origin.Type,<:Doubt})::Targets
     found, reached, pending = Targets(), Targets(), collect(objects)
     while !isempty(pending)
         origin, chain = pop!(pending)
@@ -588,7 +590,11 @@ Record access of `kind` in `table` (writes or reads) on each origin of `objects`
 blind chain gives cause `alias` unless effect is blind already.
 """
 function access!(
-    table::OriginAccesses, objects::Targets, below::Bool, effect::Effect, kind::EffectKind.T
+    table::OriginAccesses,
+    objects::Dict{Origin.Type,<:Doubt},
+    below::Bool,
+    effect::Effect,
+    kind::EffectKind.T,
 )::Nothing
     for (origin, doubt) in objects
         reason = if level_of(effect.doubt) == Level.blind
@@ -618,7 +624,7 @@ fresh object lands somewhere below it, maybe on fresh object alone: caller objec
 function alternative_access!(
     table::OriginAccesses,
     direct::Targets,
-    objects::Targets,
+    objects::Dict{Origin.Type,<:Doubt},
     below::Bool,
     effect::Effect,
     kind::EffectKind.T,
@@ -698,7 +704,10 @@ Store `values` into `step` slot of every origin of `objects`; `nothing` step sto
 slot targets `load!` found stale.
 """
 function store!(
-    flow::Flow, objects::Targets, step::Union{Nothing,Step.Type}, values::Targets
+    flow::Flow,
+    objects::Dict{Origin.Type,<:Doubt},
+    step::Union{Nothing,Step.Type},
+    values::Targets,
 )::Nothing
     for (origin, doubt) in objects
         target =
@@ -718,7 +727,9 @@ stored_doubt(origin::Origin.Type, doubt::Doubt)::Doubt =
     origin == Origin.Unknown() ? most(doubt, CODE_DOUBT) : doubt
 
 """Store `values` into memory backing of every origin of `objects`; growth makes slot targets `load!` found stale."""
-function store_backing!(flow::Flow, objects::Targets, values::Targets)::Nothing
+function store_backing!(
+    flow::Flow, objects::Dict{Origin.Type,<:Doubt}, values::Targets
+)::Nothing
     for (origin, doubt) in objects
         join!(flow, slot!(flow.backing, origin), values, stored_doubt(origin, doubt)) &&
             invalidate!(flow, (origin, nothing, true))

@@ -1095,7 +1095,7 @@ Every origin `objects` reach through any slot; caller objects collapse to `Deep`
 Origins of `objects` keep their doubt: write below callee `Deep` place changes them. Origins in their slots are blind:
 callee may leave them unchanged.
 """
-function deep(flow::Flow, objects::Targets)::Targets
+function deep(flow::Flow, objects::Dict{Origin.Type,<:Doubt})::Targets
     found, seen, pending = Targets(),
     Set{Origin.Type}(keys(objects)),
     collect(keys(objects))
