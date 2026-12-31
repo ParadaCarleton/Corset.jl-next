@@ -1,0 +1,33 @@
+# Throwaway runs on `scratch/*` branch: scripts write logs to `out/`. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  OMP_NUM_THREADS: "4"
+  JULIA_NUM_THREADS: "4"
+jobs:
+  time:
+    name: ${{ matrix.file }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [cli, inference, units, effects]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: bash .github/coverage-time.sh "$FILE"
+        env:
+          FILE: ${{ matrix.file }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.file }}
+          path: out/
