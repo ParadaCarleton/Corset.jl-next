@@ -1,5 +1,6 @@
 # Inference job waves: step of each queued signature, and jobs that infer on all threads at once.
 
+using ConcreteStructs: @concrete
 using ..Timings: spawn
 
 """
@@ -21,7 +22,7 @@ function next_step!(
     counts::AbstractDict{Method,<:Integer},
     site::MethodSite,
     call_signature::Type,
-    runtime::Union{Nothing,StoreRuntime},
+    runtime::Union{Nothing,Salsa.Runtime{<:StoreContext}},
     effects::Bool,
     journal::Union{Nothing,Journal},
 )::Tuple{Step.T,String,Union{Nothing,Kept}}
@@ -42,18 +43,18 @@ end
 Inference `output` of wave job with verdicts on its calls that never return (`call_verdicts!`) and on whether it ends
 (`endless_verdict`), each with compiler edges. Struct has one concrete type with or without `endless` verdict.
 """
-struct JobOutput
-    output::Output
-    verdicts::Vector{CallVerdict}
-    verdict_edges::Vector{Any}
+@concrete struct JobOutput
+    output <: Output
+    verdicts <: AbstractVector{<:CallVerdict}
+    verdict_edges <: AbstractVector{Any}
     endless::Union{Nothing,Confidence.T}
-    endless_edges::Vector{Any}
+    endless_edges <: AbstractVector{Any}
 end
 
 """Output of one wave job (`nothing` when inference gives no code) and seconds job took on its thread."""
-struct TimedJob
-    output::Union{Nothing,JobOutput}
-    seconds::Float64
+@concrete struct TimedJob
+    output <: Union{Nothing,JobOutput}
+    seconds <: Real
 end
 
 """
@@ -65,7 +66,7 @@ function infer_wave!(
     journal::Union{Nothing,Journal},
     jobs::AbstractVector{<:Tuple{Method,Type,String}},
     helpers::HelperVerdicts,
-    files::AbstractDict{String,SyntaxFile},
+    files::AbstractDict{String,<:SyntaxFile},
 )::Vector{TimedJob}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [
@@ -94,7 +95,7 @@ end
 function journaled_infer!(
     journal::Union{Nothing,Journal},
     helpers::HelperVerdicts,
-    files::AbstractDict{String,SyntaxFile},
+    files::AbstractDict{String,<:SyntaxFile},
     method::Method,
     signature::Type,
     key::String,

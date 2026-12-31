@@ -77,9 +77,15 @@ function loaded_packages(file::SyntaxFile, statement::SyntaxNode)::Vector{String
 end
 
 """Manual fix that removes import, unless loading `packages` has intended effect."""
-load_fix(packages::AbstractVector{String})::Fix = manual_fix(
+load_fix(packages::AbstractVector{<:AbstractString})::Fix = manual_fix(
     "remove import, unless loading $(join(("`$name`" for name in packages), ", ")) has intended effect",
 )
+
+"""Package load tracked by file role and package name."""
+const PackageLoad = @NamedTuple{role::Role.T, package::String}
+
+"""Wide form of `PackageLoad` for argument annotations."""
+const AbstractPackageLoad = NamedTuple{(:role, :package),<:Tuple{Role.T,AbstractString}}
 
 """
 Fix removing `unused` paths of `statement`: rewrite with kept paths, or delete lines of statement with none kept.
@@ -89,15 +95,16 @@ Manual when unused path binds package, or when deleted statement is only import 
 function removal_fix(
     file::SyntaxFile,
     statement::SyntaxNode,
-    unused::AbstractVector{SyntaxNode},
-    sole::AbstractSet{Tuple{Role.T,String}},
+    unused::AbstractVector{<:JS.AbstractSyntaxNode},
+    sole::AbstractSet{<:AbstractPackageLoad},
 )::Fix
     loads = [source(file, path) for path in unused if binds_package(file, statement, path)]
     isempty(loads) || return load_fix(loads)
     kept = [path for path in bound_paths(statement) if !any(node -> node === path, unused)]
     if isempty(kept)
         dropped = filter(
-            package -> (file.role, package) in sole, loaded_packages(file, statement)
+            package -> (role=file.role, package=package) in sole,
+            loaded_packages(file, statement),
         )
         isempty(dropped) || return load_fix(dropped)
         lines = owned_lines(file, span(file, statement))
@@ -114,23 +121,49 @@ function removal_fix(
     )
 end
 
+"""Node of `imported` statement in `file`."""
+statement_node(file::SyntaxFile, imported::ExplicitImport)::SyntaxNode = only(
+    node for kind in ("using", "import") for
+    node in forms(file, kind) if span(file, node) == imported.statement
+)
+
+"""Import statements of `files` that load each package, by file role: package code and scripts count apart."""
+function loader_counts(files::AbstractVector{<:SyntaxFile})::Dict{PackageLoad,Int}
+    counts = Dict{PackageLoad,Int}()
+    for file in files,
+        kind in ("using", "import"), statement in forms(file, kind),
+        package in loaded_packages(file, statement)
+
+        key = (role=file.role, package=package)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    # Julia loads `Base` and `Core` before any package.
+    return filter!(((key, _),) -> !(key.package in ("Base", "Core")), counts)
+end
+
+"""Packages that only one import of `files` loads, with file role (`loader_counts`)."""
+sole_loaders(files::AbstractVector{<:SyntaxFile})::Set{PackageLoad} =
+    Set(key for (key, count) in loader_counts(files) if count == 1)
+
+"""Packages that `statement` of `file` loads, by file role, when removal of `unused` paths deletes whole statement."""
+function deleted_loads(
+    file::SyntaxFile, statement::SyntaxNode, unused::AbstractVector{<:JS.AbstractSyntaxNode}
+)::Vector{PackageLoad}
+    length(unused) == length(bound_paths(statement)) || return PackageLoad[]
+    return PackageLoad[
+        (role=file.role, package=package) for package in loaded_packages(file, statement)
+    ]
+end
+
 """
 Finding for `imported` statement of `file` with names its module never uses; `nothing` when all are used. `sole` holds
 packages only one import of file role loads.
 """
 function unused_finding(
-    file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{Tuple{Role.T,String}}
+    file::SyntaxFile, imported::ExplicitImport, sole::AbstractSet{<:AbstractPackageLoad}
 )::Union{Nothing,Finding}
-    statement = only(
-        node for kind in ("using", "import") for
-        node in forms(file, kind) if span(file, node) == imported.statement
-    )
-    used = Set(first.(imported.uses))
-    # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
-    unused = [
-        path for path in bound_paths(statement) if
-        bound_name(file, path) in imported.names && bound_name(file, path) ∉ used
-    ]
+    statement = statement_node(file, imported)
+    unused = unused_paths(file, statement, imported)
     isempty(unused) && return nothing
     names = join(("`$(bound_name(file, path))`" for path in unused), ", ")
     labels = [Label(span(file, path), "never used") for path in unused]
@@ -146,20 +179,36 @@ function unused_finding(
     )
 end
 
-"""Findings for each explicit import statement with names its module never uses."""
+"""Paths of `statement` in `file` that bind names of `imported` its module never uses."""
+function unused_paths(
+    file::SyntaxFile, statement::SyntaxNode, imported::ExplicitImport
+)::Vector{SyntaxNode}
+    used = Set(first.(imported.uses))
+    # ExplicitImports.jl gives `var"name"` path no import row; such name is no known name.
+    return [
+        path for path in bound_paths(statement) if
+        bound_name(file, path) in imported.names && bound_name(file, path) ∉ used
+    ]
+end
+
+"""
+Findings for each explicit import statement with names its module never uses. Removals that delete every loader of
+package count it as sole loader of each: package keeps loading unless person decides.
+"""
 function findings(facts::FactSet)::Vector{Finding}
     external = facts.external
-    files = Dict(file.path => file for file in facts.files)
-    counts = Dict{Tuple{Role.T,String},Int}()
-    for file in facts.files,
-        kind in ("using", "import"), statement in forms(file, kind),
-        package in loaded_packages(file, statement)
-
-        counts[(file.role, package)] = get(counts, (file.role, package), 0) + 1
+    files, counts = Dict(file.path => file for file in facts.files),
+    loader_counts(facts.files)
+    deleted = Dict{PackageLoad,Int}()
+    for imported in external.explicit_imports
+        file = files[imported.statement.file]
+        statement = statement_node(file, imported)
+        for load in deleted_loads(file, statement, unused_paths(file, statement, imported))
+            deleted[load] = get(deleted, load, 0) + 1
+        end
     end
-    # Julia loads `Base` and `Core` before any package.
     sole = Set(
-        key for (key, count) in counts if count == 1 && !(last(key) in ("Base", "Core"))
+        load for (load, count) in counts if count == 1 || get(deleted, load, 0) == count
     )
     found = (
         unused_finding(files[imported.statement.file], imported, sole) for

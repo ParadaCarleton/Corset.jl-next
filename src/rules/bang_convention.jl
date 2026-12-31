@@ -152,7 +152,7 @@ field steps through declared concrete field types. Write to array object writes 
 refills that array first.
 """
 function scratch_write(
-    method::Method, place::Place.Type, scratch::AbstractSet{FieldKey}
+    method::Method, place::Place.Type, scratch::AbstractSet{<:FieldKey}
 )::Bool
     (; position, steps) = @match place begin
         Place.At(Root.Parameter(position), steps) => (; position, steps)
@@ -187,7 +187,7 @@ function state_write(
     method::MethodEffects,
     access::Access,
     returned::AbstractSet{GlobalRef},
-    scratch::AbstractSet{FieldKey},
+    scratch::AbstractSet{<:FieldKey},
 )::Bool
     (access.kind in STATE_KINDS && access.confidence == Confidence.definite) || return false
     place_root(access.place) == Root.Parameter(1) && return false

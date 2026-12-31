@@ -9,6 +9,7 @@ and code it read stay same.
 """
 module Inference
 
+using ConcreteStructs: @concrete
 using ..Cache:
     Cache,
     Frame,
@@ -75,16 +76,16 @@ type, span of each statement, discarded call statements without exact span (`dis
 (`effects` stage builds IR from it), provenance of each argument, callee first (`argument_provenance`), and stand-in
 cuts (`cuts!`). Span is exact where syntax node spells statement (`statement_nodes`); line precision elsewhere. Code stays inside stage and `effects`; method store keeps `Inferred`.
 """
-struct TypedCode
-    site::MethodSite
+@concrete struct TypedCode
+    site <: MethodSite
     signature::Type
     code::Core.CodeInfo
     result::Type
-    spans::Vector{Span}
-    unmapped::BitSet
+    spans <: AbstractVector{Span}
+    unmapped <: AbstractSet{<:Integer}
     frame::CC.InferenceState
-    provenance::Vector{Provenance.T}
-    cuts::Vector{Int}
+    provenance <: AbstractVector{Provenance.T}
+    cuts <: AbstractVector{<:Integer}
 end
 
 """
@@ -92,12 +93,12 @@ Unit that method store served (`unit_summary!`): method site, signature, seriali
 store keeps none; `effects_record!`), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
 `effects` stage keeps unit order.
 """
-struct StoredUnit
-    site::MethodSite
+@concrete struct StoredUnit
+    site <: MethodSite
     signature::Type
-    effects::Vector{UInt8}
-    frame::Frame
-    position::Int
+    effects <: AbstractVector{<:Integer}
+    frame <: Frame
+    position <: Integer
 end
 
 """
@@ -105,16 +106,17 @@ Units of `inference` stage run, for `effects` stage: typed code of each unit inf
 miss some argument types (`incomplete`): signatures over limit, crash, no code, or type test; and units method store
 served (`stored`), which need no typed code.
 """
-struct Units
-    typed::Vector{TypedCode}
-    incomplete::Set{Method}
-    stored::Vector{StoredUnit}
+@concrete struct Units
+    typed <: AbstractVector{<:TypedCode}
+    incomplete <: AbstractSet{Method}
+    stored <: AbstractVector{<:StoredUnit}
 end
 
 """Call in typed code with concrete argument types and one method: statement index, signature, method in analyzed file."""
-struct SingleCall
-    index::Int
-    signature::DataType
+@concrete struct SingleCall
+    index <: Integer
+    # Type parameter here would compile constructor once per signature.
+    signature::Type
     analyzed::Bool
 end
 
@@ -126,31 +128,31 @@ Result of inferring one method on one signature, as method store keeps it.
 Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterators.Stateful` calls.
 `element_values` holds facts about containers built with unsettled element type.
 """
-struct Inferred
+@concrete struct Inferred
     returned::Type
-    calls::Vector{Tuple{Type,Type}}
-    reached::Vector{Type}
-    failures::Vector{Pair{Int,Union{FailingCall,BlindSpot}}}
+    calls <: AbstractVector{<:Tuple{Type,Type}}
+    reached <: AbstractVector{<:Type}
+    failures <: AbstractVector{<:Pair{<:Integer,<:Union{BlindSpot,FailingCall}}}
     endless::Union{Nothing,Confidence.T}
-    endless_calls::Vector{Pair{Span,Type}}
+    endless_calls <: AbstractVector{<:Pair{Span,<:Type}}
     coded::Bool
     tests_type::Bool
-    disruptions::Vector{Disruption}
-    hard_arrays::Vector{HardArray}
-    narrowings::Vector{NarrowingLoss}
-    stateful_iterates::Vector{StatefulIterate}
-    element_values::Vector{ElementValues}
+    disruptions <: AbstractVector{<:Disruption}
+    hard_arrays <: AbstractVector{<:HardArray}
+    narrowings <: AbstractVector{<:NarrowingLoss}
+    stateful_iterates <: AbstractVector{<:StatefulIterate}
+    element_values <: AbstractVector{<:ElementValues}
 end
 
 """
 Instance of `@generated` package method that inference read: `method_id`, serialized signature, `entry_key` and digest
 of generated code. Generator can call any package code, so store checks its output.
 """
-struct Staged
-    method::String
-    signature::Vector{UInt8}
-    key::String
-    code::String
+@concrete struct Staged
+    method <: AbstractString
+    signature <: AbstractVector{<:Integer}
+    key <: AbstractString
+    code <: AbstractString
 end
 
 """Text that spans of store entry count from: lines of method definition (`region`), or whole file of method."""
@@ -160,10 +162,10 @@ end
 Source of method store entry: file of method by store path (`stored_path`), `Scope` of entry spans, and digest of text in scope. Entry holds while
 that text stays same: edit outside scope moves spans with scope start (`Cache.Frame`).
 """
-struct Source
-    path::String
+@concrete struct Source
+    path <: AbstractString
     scope::Scope.T
-    digest::String
+    digest <: AbstractString
 end
 
 """
@@ -173,13 +175,13 @@ each package method inference read, by `method_id`; generated code it read; mean
 cache), empty until `effects` run gives one. Both hold spans from scope start. Result stays bytes until query holds: it
 can name closure type that edit removed.
 """
-struct Entry
-    source::Source
-    methods::Vector{Pair{String,String}}
-    staged::Vector{Staged}
-    names::Vector{Pair{String,String}}
-    inferred::Vector{UInt8}
-    effects::Vector{UInt8}
+@concrete struct Entry
+    source <: Source
+    methods <: AbstractVector{<:Pair{<:AbstractString,<:AbstractString}}
+    staged <: AbstractVector{<:Staged}
+    names <: AbstractVector{<:Pair{<:AbstractString,<:AbstractString}}
+    inferred <: AbstractVector{<:Integer}
+    effects <: AbstractVector{<:Integer}
 end
 
 include("Inference/journal.jl")
@@ -249,7 +251,10 @@ end
 
 """Argument nodes of signature `parts`: positional ones, then each keyword of keyword group."""
 argument_nodes(
-    parts::@NamedTuple{call::SyntaxNode, arguments::Vector{SyntaxNode}, typed::Bool}
+    parts::NamedTuple{
+        (:call, :arguments, :typed),
+        <:Tuple{JS.AbstractSyntaxNode,AbstractVector{<:JS.AbstractSyntaxNode},Bool},
+    },
 )::Vector{SyntaxNode} = [
     argument for node in parts.arguments for
     argument in (kind_name(node) == "parameters" ? children_of(node) : [node])
@@ -263,7 +268,7 @@ function explicit_any(site::MethodSite, name::Symbol)::Bool
 end
 
 """Whether positional argument `node` of signature of `site` declares argument `name` as `::Any`."""
-function annotated_any(site::MethodSite, node::SyntaxNode, name::String)::Bool
+function annotated_any(site::MethodSite, node::SyntaxNode, name::AbstractString)::Bool
     kind = kind_name(node)
     kind in ("=", "kw", "...") && return annotated_any(site, children_of(node)[1], name)
     kind == "::" && length(children_of(node)) == 2 || return false
@@ -311,11 +316,11 @@ Output of `infer`: method instance, unoptimized typed code, result type, compile
 and inference frame. Struct has one concrete type for every result type, so callers compile once; tuple of these took
 concrete type of each result (`DataType`, `UnionAll`, `Union`).
 """
-struct Output
+@concrete struct Output
     instance::Core.MethodInstance
     code::Core.CodeInfo
     returned::Type
-    edges::Vector{Any}
+    edges <: AbstractVector{Any}
     frame::CC.InferenceState
 end
 
@@ -433,7 +438,7 @@ Node of each statement of `code` in `file`: lone node `mapped` gives statement, 
 """
 function statement_nodes(
     code::Core.CodeInfo,
-    mapped::AbstractVector{<:AbstractVector{SyntaxNode}},
+    mapped::AbstractVector{<:AbstractVector{<:JS.AbstractSyntaxNode}},
     file::SyntaxFile,
 )::Vector{Union{Nothing,SyntaxNode}}
     nodes = Union{Nothing,SyntaxNode}[nothing for _ in code.code]
@@ -674,9 +679,9 @@ cannot apply: no node or converter, weak value other than float number, product 
 """
 function converted_text(
     file::SyntaxFile,
-    node::Union{Nothing,SyntaxNode},
+    node::Union{Nothing,JS.AbstractSyntaxNode},
     origin::Widening.Origin,
-    conversion::Union{Nothing,Pair{String,String}},
+    conversion::Union{Nothing,Pair{<:AbstractString,<:AbstractString}},
 )::Union{Nothing,String}
     (isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)) &&
         return nothing
@@ -722,7 +727,7 @@ function rebuilt(
     instance::Core.MethodInstance,
     construction::HardArrays.Construction,
     node::Union{Nothing,SyntaxNode},
-    template::String,
+    template::AbstractString,
 )::Union{Nothing,String}
     (
         isnothing(node) ||
@@ -777,7 +782,7 @@ function hard_arrays(
     typed::TypedCode,
     instance::Core.MethodInstance,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
-    changes::AbstractVector{HardArrays.Change},
+    changes::AbstractVector{<:HardArrays.Change},
     branch::Bool,
 )::Vector{HardArray}
     Base.require_one_based_indexing(nodes)
@@ -821,7 +826,7 @@ that spells `iterate`: `for` loop lowers to `iterate` too, and its node is loop.
 function stateful_iterates(
     typed::TypedCode,
     instance::Core.MethodInstance,
-    nodes::AbstractVector{Union{Nothing,SyntaxNode}},
+    nodes::AbstractVector{<:Union{Nothing,JS.AbstractSyntaxNode}},
 )::Vector{StatefulIterate}
     found, file, parameters = StatefulIterate[],
     typed.site.file,
@@ -853,7 +858,7 @@ function disruptions(
     typed::TypedCode,
     instance::Core.MethodInstance,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
-    changes::AbstractVector{Widening.Change},
+    changes::AbstractVector{<:Widening.Change},
     branch::Bool,
 )::Vector{Disruption}
     Base.require_one_based_indexing(nodes)
@@ -911,7 +916,7 @@ when test maps to term of `&&` or `||` chain (`Narrowing.guard`).
 function narrowings(
     typed::TypedCode,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
-    losses::AbstractVector{Narrowing.Loss},
+    losses::AbstractVector{<:Narrowing.Loss},
 )::Vector{NarrowingLoss}
     Base.require_one_based_indexing(nodes)
     found, file = NarrowingLoss[], typed.site.file
@@ -964,7 +969,7 @@ files (`by_path`) or takes stand-in: statement index, signature, and whether met
 function single_calls(
     code::Core.CodeInfo,
     instance::Core.MethodInstance,
-    by_path::AbstractDict{String,SyntaxFile},
+    by_path::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Vector{SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
     found = SingleCall[]
@@ -992,7 +997,7 @@ Calls of `calls` to function of package `modules` with method in analyzed files:
 inference gives call in `code`. Annotation guesses and endless cycles read them.
 """
 function package_calls(
-    code::Core.CodeInfo, calls::AbstractVector{SingleCall}, modules::AbstractSet{Module}
+    code::Core.CodeInfo, calls::AbstractVector{<:SingleCall}, modules::AbstractSet{Module}
 )::Vector{Tuple{Int,Type,Type}}
     owned(call::SingleCall)::Bool = (
         callee=call.signature.parameters[1];
@@ -1008,7 +1013,7 @@ end
 Signatures of `calls`. Call without stand-in reaches method of analyzed files: `iterate(lines, nothing)` reaches untyped
 `iterate(lines, state)`.
 """
-reached(calls::AbstractVector{SingleCall})::Vector{Type} =
+reached(calls::AbstractVector{<:SingleCall})::Vector{Type} =
     Type[call.signature for call in calls]
 
 """Method call `signature` dispatches to; stage keeps only signatures that dispatch to one method."""
@@ -1024,8 +1029,8 @@ include("Inference/queries.jl")
 struct UndefinedField end
 
 """Marker of struct that `plain_digest` stream wrote before, by its visit position: shared part counts once."""
-struct SeenStruct
-    position::Int
+@concrete struct SeenStruct
+    position <: Integer
 end
 
 """
@@ -1113,7 +1118,7 @@ Package shape that method store key hashes (`architecture.md`, Method store): te
 signature names no package type (piracy), and id of each method on callee of other module or on any callee (`foreign_callee`).
 Walk sees no edge to them: call in Base code can reach them. Files count by store path below project `root` (`stored_path`).
 """
-function shape(package::PackageFacts, root::String)::Vector{String}
+function shape(package::PackageFacts, root::AbstractString)::Vector{String}
     modules, named, parts = Set(package.modules), IdDict{Any,Bool}(), String[]
     for site in Iterators.flatten((package.methods, package.keyword_bodies))
         if !names_package!(named, site.method.sig, modules)
@@ -1164,7 +1169,7 @@ stand-in only. Method `store` serves units whose code is unchanged; `nothing` tu
 """
 function infer_package(
     package::PackageFacts,
-    files::AbstractVector{SyntaxFile},
+    files::AbstractVector{<:SyntaxFile},
     store::Union{Nothing,StoreRequest},
     journal::Union{Nothing,Journal},
 )::Tuple{InferenceFacts,Vector{BlindSpot},Units,Union{Nothing,StoreRuntime}}
@@ -1194,7 +1199,7 @@ function infer_package(
     by_path = Dict(file.path => file for file in files)
     untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
-    sites = Dict(
+    sites = Dict{Method,MethodSite}(
         site.method => site for
         site in Iterators.flatten((package.methods, package.keyword_bodies))
     )

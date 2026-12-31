@@ -1,5 +1,6 @@
 # Array events of unit for `lifecycle` stage (`lifecycle.md`): allocations, events of their uses, paths, fill loops.
 
+using ConcreteStructs: @concrete
 using ..StandIns: ArrayStandIn, DenseStandIn
 
 """Base functions whose result is filled array (`lifecycle.md`, Allocations)."""
@@ -85,10 +86,10 @@ const INDEX_RANGES = Base.IdSet{Any}(Any[eachindex, LinearIndices, CartesianIndi
 Control flow of unit IR for event paths: blocks that reach normal return (`returning`), post-dominators of each such
 block over returning blocks, and headers of loops that hold each block.
 """
-struct Flow
-    returning::BitSet
-    postdominators::Vector{BitSet}
-    loops::Vector{BitSet}
+@concrete struct Flow
+    returning <: AbstractSet{<:Integer}
+    postdominators <: AbstractVector{<:AbstractSet{<:Integer}}
+    loops <: AbstractVector{<:AbstractSet{<:Integer}}
 end
 
 """Whether `type` is array type that allocation gives: `Array`, `BitArray` or array stand-in."""
@@ -187,7 +188,7 @@ that is no constant, or package `getproperty` method, gives key without name. Re
 `getproperty` receivers go in its `custom` type. `nothing` for other statement.
 """
 function field_load(
-    walk::Walk, index::Integer, parts::CallParts
+    walk::Walk, index::Integer, parts::AbstractCallParts
 )::Union{Nothing,FieldKey,OpenLoad}
     (; callee, operands) = parts
     (callee in (getfield, getproperty) && length(operands) >= 2) || return nothing
@@ -378,11 +379,11 @@ const Classified = Vector{EventShape}
 What proves size of allocation `value`: `source` whose axes it copies, and its one `size` operand (`nothing`: none).
 `written` holds roots that `!` calls of unit write: such source can change size after allocation (`pop!(x)`).
 """
-struct Extent
+@concrete struct Extent
     value::Core.SSAValue
     source::Any
     size::Any
-    written::Base.IdSet{Any}
+    written <: AbstractSet{Any}
 end
 
 """
@@ -835,7 +836,12 @@ function exclusive(
     before(user::Integer)::Bool =
         block_of(user) == body ? user < index : CC.dominates(domtree, block_of(user), body)
     # Kept: view (`:derived`), escape but return, or join into `φC` node.
-    function kept(user::Integer, found::Union{Symbol,Classified})::Bool
+    function kept(
+        user::Integer,
+        found::Union{
+            Symbol,Vector{<:Tuple{ArrayEventKind.T,Coverage.T,AbstractVector{<:Integer}}}
+        },
+    )::Bool
         found isa Symbol && return found === :derived
         returned = ir.stmts[user][:stmt] isa Core.ReturnNode
         return any(
@@ -1059,12 +1065,12 @@ function array_life(
 end
 
 """Statement that allocates array or loads it from package struct field, with call parts that `array_life` reads."""
-struct ArraySource
-    statement::Int
+@concrete struct ArraySource
+    statement <: Integer
     kind::AllocationKind.T
-    field::Union{Nothing,FieldKey,OpenLoad}
+    field <: Union{Nothing,FieldKey,OpenLoad}
     callee::Any
-    operands::Vector{Any}
+    operands <: AbstractVector{Any}
 end
 
 """

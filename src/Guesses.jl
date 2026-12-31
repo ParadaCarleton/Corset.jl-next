@@ -122,7 +122,7 @@ members(type::Any)::Vector{Any} =
     type isa Union ? [members(type.a); members(type.b)] : Any[type]
 
 """Type `text` names in `scope`; `nothing` when text does not evaluate to type there."""
-function named_type(text::String, scope::Module)::Union{Nothing,Type}
+function named_type(text::AbstractString, scope::Module)::Union{Nothing,Type}
     named = try
         Core.eval(scope, Meta.parse(text))
     catch error
@@ -191,7 +191,7 @@ Evidence for message: first three distinct `types` as `scope` prints them, stand
 from `known`, else prints once into it; printing stops at third text. Printing type searches loaded modules for alias.
 """
 function evidence!(
-    known::EvidenceTexts, types::AbstractVector, scope::Module
+    known::AbstractDict{Tuple{Any,Module},String}, types::AbstractVector, scope::Module
 )::Vector{String}
     texts, printed = String[], Base.IdSet{Any}()
     for type in types
@@ -231,7 +231,7 @@ signature, or code that tests type). Else `breaking`.
 """
 function annotation_guesses(
     package::PackageFacts,
-    observed::IdDict{Method,<:AbstractVector{Tuple{Type,Type}}},
+    observed::AbstractDict{Method,<:AbstractVector{<:Tuple{Type,Type}}},
     incomplete::AbstractSet{Method},
 )::Vector{AnnotationGuess}
     definitions, order = IdDict{SyntaxNode,Vector{MethodSite}}(), SyntaxNode[]

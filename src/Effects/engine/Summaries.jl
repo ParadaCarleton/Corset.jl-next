@@ -55,7 +55,6 @@ using ...Inference:
 using ...StandIns: StandIns, FunctionStandIn, model_type
 using ...Cache: Cache, serialized, deserialized
 using ...Timings: Sink, spawn, timed
-using ...Interpreters: Interpreter
 
 const CC = Core.Compiler
 

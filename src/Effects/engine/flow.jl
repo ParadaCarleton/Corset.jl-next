@@ -1,5 +1,9 @@
+using ConcreteStructs: @concrete
 """Effects by origin, whether they cover objects below, and kind at access statement."""
-const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect}
+const OriginAccesses = Dict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+
+(::Type{OriginAccesses})(arguments::Any...; keywords...)::OriginAccesses =
+    (Dict{Tuple{Origin.Type,Bool,EffectKind.T},Effect})(arguments...; keywords...)
 
 """Targets by holder origin, for one slot kind: memory backing or unknown slot."""
 const OriginHolds = Dict{Origin.Type,Targets}
@@ -7,27 +11,50 @@ const OriginHolds = Dict{Origin.Type,Targets}
 """Callback record during fixpoint: variant and targets of each callee parameter, callable first (`Callback`)."""
 const Deferred = @NamedTuple{variant::Variant, arguments::Vector{Targets}}
 
+"""Wide form of `Deferred` for argument annotations."""
+const AbstractDeferred = NamedTuple{
+    (:variant, :arguments),<:Tuple{AbstractVariant,AbstractVector{<:AbstractTargets}}
+}
+
 """Heap location read by a trace: origin, slot (`nothing` for unknown), and backing flag."""
 const TraceDependency = Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}
 
 """Maximum dependency memberships indexed by one flow."""
 const TRACE_MEMBERSHIP_LIMIT = 10_000
 
-"""Cached trace, its dependencies, and its work in the current cache generation."""
-mutable struct Follow
-    const targets::Targets
-    const dependencies::Vector{TraceDependency}
-    const work::Int
-    generation::Int
+"""Cached trace, its dependencies, and its work; `generation` holds cache generation that last charged that work."""
+@concrete struct Follow
+    targets <: AbstractDict{Origin.Type,<:Doubt}
+    dependencies <: AbstractVector{<:Tuple{Origin.Type,Union{Nothing,Step.Type},Bool}}
+    work <: Integer
+    generation <: Ref{<:Integer}
 end
 
 """
-Points-to state of one instance during its fixpoint (`engine.md`, Origins and points-to): call outcome, message flag
-(`message_statements`) and release balance primitive (`primitive`) per statement; targets per IR value and argument; type sources each IR value derives from
-values that made it (`derived_of`) and of each static parameter; flow-insensitive heap by origin and slot, memory
-backing, unknown-slot stores and global bindings; result targets; accesses by origin and whether they cover places
-below; callback records by call statement. `changed` records growth of targets in current round; `closed_world` records
-join over methods loaded now, and `cut` path stand-ins cut (`Summary`). `flush` resolves every callback record here:
+Counters and flags of `Flow` that change while fixpoint runs. `changed` records growth of targets in current round;
+`closed_world` records join over methods loaded now, and `cut` path stand-ins cut (`Summary`). `memberships` counts
+dependency memberships that traces index (`TRACE_MEMBERSHIP_LIMIT`). `stale` and `generation` preserve work accounting
+after heap growth. `work` counts links rounds follow (`over_budget`); `traces` counts trace executions.
+`settled`: round after one that changed nothing, so it applies callee accesses and skips callee stores (`apply!`).
+"""
+mutable struct FlowProgress{M<:Integer,G<:Integer,W<:Integer,T<:Integer}
+    memberships::M
+    generation::G
+    changed::Bool
+    stale::Bool
+    settled::Bool
+    closed_world::Bool
+    cut::Bool
+    work::W
+    traces::T
+end
+
+# corset: allow wide-struct -- points-to state of one fixpoint: every field lives exactly as long as that fixpoint
+"""
+Points-to state of one instance during its fixpoint (`engine.md`, Origins and points-to). Each statement has call outcome,
+message flag and release primitive. IR values and arguments have targets. IR values and static parameters have type sources.
+Track heap slots by origin, memory backing, unknown-slot stores and global bindings. Store result targets, accesses and
+callback records. `progress` tracks counters and round flags. `flush` resolves every callback record here:
 root unit has no caller to resolve them. `record` keeps kinds of writes each call statement makes (`call_kinds`).
 `scheduler`: instance whose access to scheduler fields of `Task` is audited state (`scheduler_method`). `draws` holds
 statements that read default RNG, callee reads before reseed included (`draw!`). `resolved` holds drawing callback
@@ -35,49 +62,58 @@ variants each call statement resolves in settled round (`resolve!`).
 `follows` keeps slot targets by origin and step (`load!`); `dependents` indexes traces by origins they read.
 `below` keeps caller place one step below caller place (`caller_below!`).
 `coarse` holds traces beyond `TRACE_MEMBERSHIP_LIMIT`; any heap growth invalidates them.
-`stale` and `generation` preserve work accounting after heap growth.
-`traces` counts trace executions.
-`settled`: round after one that changed nothing, so it applies callee accesses and skips callee stores (`apply!`).
 """
-mutable struct Flow
-    const ir::CC.IRCode
-    const outcomes::Vector{Union{Nothing,Outcome.Type}}
-    const message::Vector{Bool}
-    const primitives::Vector{Union{Nothing,Primitive}}
-    const values::Vector{Targets}
-    const derived::Vector{Sources}
-    const statics::Vector{Sources}
-    const arguments::Vector{Targets}
-    const heap::Dict{Origin.Type,Dict{Step.Type,Targets}}
-    const backing::OriginHolds
-    const spread::OriginHolds
-    const bound::Dict{GlobalRef,Targets}
-    const result::Targets
-    const writes::OriginAccesses
-    const reads::OriginAccesses
-    const callbacks::Dict{Int,Vector{Deferred}}
-    const referent::IdDict{Any,Bool}
-    const flush::Bool
-    const record::Bool
-    const scheduler::Bool
-    const call_kinds::Dict{Int,Set{EffectKind.T}}
-    const draws::BitSet
-    const resolved::Dict{Int,Vector{Variant}}
-    const follows::Dict{Tuple{Origin.Type,Step.Type},Follow}
-    const below::Dict{Tuple{Place.Type,Step.Type},Union{Nothing,Place.Type}}
-    const dependents::Dict{TraceDependency,Set{Tuple{Origin.Type,Step.Type}}}
-    const coarse::Set{Tuple{Origin.Type,Step.Type}}
-    const caught::BitSet
-    memberships::Int
-    generation::Int
-    changed::Bool
-    stale::Bool
-    settled::Bool
-    closed_world::Bool
-    cut::Bool
-    const limit::Int
-    work::Int
-    traces::Int
+@concrete struct Flow
+    ir::CC.IRCode
+    outcomes <: AbstractVector{<:Union{Nothing,Outcome.Type}}
+    message <: AbstractVector{Bool}
+    primitives <: AbstractVector{<:Union{Nothing,Primitive}}
+    values <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
+    derived <: AbstractVector{<:Integer}
+    statics <: AbstractVector{<:Integer}
+    arguments <: AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}}
+    heap <:
+    AbstractDict{Origin.Type,<:AbstractDict{Step.Type,<:AbstractDict{Origin.Type,<:Doubt}}}
+    backing <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    spread <: AbstractDict{Origin.Type,<:AbstractDict{Origin.Type,<:Doubt}}
+    bound <: AbstractDict{GlobalRef,<:AbstractDict{Origin.Type,<:Doubt}}
+    result <: AbstractDict{Origin.Type,<:Doubt}
+    writes <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+    reads <: AbstractDict{Tuple{Origin.Type,Bool,EffectKind.T},<:Effect}
+    callbacks <: AbstractDict{
+        <:Integer,
+        <:AbstractVector{
+            <:NamedTuple{
+                (:variant, :arguments),
+                <:Tuple{
+                    Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},
+                    AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}},
+                },
+            },
+        },
+    }
+    referent <: AbstractDict{Any,Bool}
+    flush::Bool
+    record::Bool
+    scheduler::Bool
+    call_kinds <: AbstractDict{<:Integer,<:AbstractSet{EffectKind.T}}
+    draws <: AbstractSet{<:Integer}
+    resolved <: AbstractDict{
+        <:Integer,
+        <:AbstractVector{
+            <:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}
+        },
+    }
+    follows <: AbstractDict{Tuple{Origin.Type,Step.Type},<:Follow}
+    below <: AbstractDict{Tuple{Place.Type,Step.Type},<:Union{Nothing,Place.Type}}
+    dependents <: AbstractDict{
+        <:Tuple{Origin.Type,Union{Nothing,Step.Type},Bool},
+        <:AbstractSet{Tuple{Origin.Type,Step.Type}},
+    }
+    coarse <: AbstractSet{Tuple{Origin.Type,Step.Type}}
+    caught <: AbstractSet{<:Integer}
+    limit <: Integer
+    progress <: FlowProgress
 end
 
 """
@@ -114,6 +150,7 @@ function start_flow(
     caught = BitSet(
         index for index in 1:length(ir.stmts) if catch_block(ir, handlers, index) != 0
     )
+    progress = FlowProgress(0, 0, false, false, false, false, cut, 0, 0)
     return Flow(
         ir,
         outcomes,
@@ -143,16 +180,8 @@ function start_flow(
         Dict{TraceDependency,Set{Tuple{Origin.Type,Step.Type}}}(),
         Set{Tuple{Origin.Type,Step.Type}}(),
         caught,
-        0,
-        0,
-        false,
-        false,
-        false,
-        false,
-        cut,
         limit,
-        0,
-        0,
+        progress,
     )
 end
 
@@ -182,7 +211,9 @@ end
 Slot()::Slot = Slot(nothing, false, false)
 
 """Summary that slot of `variant` in `slots` holds; error when no solve gave one yet."""
-function held_summary(slots::AbstractDict{Variant,Slot}, variant::Variant)::Summary
+function held_summary(
+    slots::AbstractDict{<:AbstractVariant,Slot}, variant::AbstractVariant
+)::Summary
     summary = slots[variant].summary
     isnothing(summary) && error("summary of $(first(variant)) read before solve gave one")
     return something(summary)
@@ -192,14 +223,17 @@ end
 Callee summaries for one instance solve: variants each call statement reaches, one per matching method; solve slot by
 variant (`Slot`); and variants whose summaries solve read, so call cycle reruns readers when they change.
 """
-struct Callees
-    variants::Vector{Vector{Variant}}
-    slots::Dict{Variant,Slot}
-    read::Set{Variant}
+@concrete struct Callees
+    variants <: AbstractVector{
+        <:AbstractVector{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}}
+    }
+    slots <:
+    AbstractDict{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}},Slot}
+    read <: AbstractSet{<:Tuple{Core.MethodInstance,AbstractVector{<:Pair{<:Integer,Any}}}}
 end
 
 """Summary of `variant` from `callees`, recorded as read."""
-function summary!(callees::Callees, variant::Variant)::Summary
+function summary!(callees::Callees, variant::AbstractVariant)::Summary
     push!(callees.read, variant)
     return held_summary(callees.slots, variant)
 end
@@ -223,7 +257,7 @@ function union_targets(parts::Any)::Targets
 end
 
 """Targets of `targets` with each doubt raised to at least `doubt`."""
-raised(targets::Targets, doubt::Doubt)::Targets =
+raised(targets::AbstractTargets, doubt::Doubt)::Targets =
     Targets(origin => most(flag, doubt) for (origin, flag) in targets)
 
 """
@@ -244,12 +278,12 @@ Join `source` into `target`, each doubt raised to at least `doubt`; mark `flow` 
 whether `target` changed.
 """
 function join!(flow::Flow, target::Targets, source::Targets, doubt::Doubt=NO_DOUBT)::Bool
-    flow.work += length(source)
+    flow.progress.work += length(source)
     grew = false
     for (origin, flag) in source
         add!(target, origin, most(flag, doubt)) && (grew = true)
     end
-    grew && (flow.changed = true)
+    grew && (flow.progress.changed = true)
     return grew
 end
 
@@ -268,7 +302,7 @@ end
 
 """Add targets stored under `key` of `table`, as `add_all!` adds `source`; absent key adds none."""
 function add_all!(
-    found::Targets, table::AbstractDict{K,Targets}, key::K, doubt::Doubt
+    found::Targets, table::AbstractDict{K,<:AbstractTargets}, key::K, doubt::Doubt
 )::Nothing where {K}
     source = get(table, key, nothing)
     isnothing(source) || add_all!(found, source, doubt)
@@ -427,7 +461,7 @@ Targets of `step` slot of `origin`: place below caller object, stored targets, a
 chain reaches, with doubt of chain. Each origin walk counts as work.
 """
 function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
-    flow.traces += 1
+    flow.progress.traces += 1
     found, reached, pending = Targets(), Targets(), [origin => NO_DOUBT]
     while !isempty(pending)
         current, chain = pop!(pending)
@@ -451,16 +485,16 @@ function trace!(flow::Flow, origin::Origin.Type, step::Step.Type)::Follow
             push!(pending, memory => most(flag, doubt))
         end
     end
-    flow.work += length(reached)
+    flow.progress.work += length(reached)
     dependencies = TraceDependency[]
     per_origin = step == Step.Element() ? 3 : 2
-    if length(reached) <= (TRACE_MEMBERSHIP_LIMIT - flow.memberships) ÷ per_origin
+    if length(reached) <= (TRACE_MEMBERSHIP_LIMIT - flow.progress.memberships) ÷ per_origin
         for current in keys(reached)
             push!(dependencies, (current, step, false), (current, nothing, false))
             step == Step.Element() && push!(dependencies, (current, nothing, true))
         end
     end
-    return Follow(found, dependencies, length(reached), flow.generation)
+    return Follow(found, dependencies, length(reached), Ref(flow.progress.generation))
 end
 
 """
@@ -468,7 +502,7 @@ Targets of `step` slot over every origin of `objects`. Reuse traces until a depe
 growth cleared all traces, so the work limit keeps its original behavior.
 """
 function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
-    flow.stale && (flow.generation += 1; flow.stale=false)
+    flow.progress.stale && (flow.progress.generation += 1; flow.progress.stale=false)
     found = Targets()
     for (origin, doubt) in objects
         over_budget(flow) && break
@@ -477,7 +511,7 @@ function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
         if isnothing(followed)
             followed = trace!(flow, origin, step)
             flow.follows[key] = followed
-            flow.memberships += length(followed.dependencies)
+            flow.progress.memberships += length(followed.dependencies)
             isempty(followed.dependencies) && push!(flow.coarse, key)
             for dependency in followed.dependencies
                 push!(
@@ -485,11 +519,11 @@ function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
                     key,
                 )
             end
-        elseif followed.generation != flow.generation
-            flow.work += followed.work
-            followed.generation = flow.generation
+        elseif followed.generation[] != flow.progress.generation
+            flow.progress.work += followed.work
+            followed.generation[] = flow.progress.generation
         end
-        flow.work += length(followed.targets)
+        flow.progress.work += length(followed.targets)
         for (target, flag) in followed.targets
             add!(found, target, most(flag, doubt))
         end
@@ -503,7 +537,7 @@ function invalidate!(flow::Flow, dependency::TraceDependency)::Nothing
     empty!(flow.coarse)
     for key in pop!(flow.dependents, dependency, Set{Tuple{Origin.Type,Step.Type}}())
         followed = pop!(flow.follows, key)
-        flow.memberships -= length(followed.dependencies)
+        flow.progress.memberships -= length(followed.dependencies)
         for other in followed.dependencies
             other == dependency && continue
             dependents = flow.dependents[other]
@@ -511,7 +545,7 @@ function invalidate!(flow::Flow, dependency::TraceDependency)::Nothing
             isempty(dependents) && delete!(flow.dependents, other)
         end
     end
-    flow.stale = true
+    flow.progress.stale = true
     return nothing
 end
 
@@ -728,7 +762,7 @@ end
 Whether `flow` did more work than its limit: targets that loads trace and joins read (`engine.md`, Solve and cache).
 Count grows with heap size times call count, so one large body with large callee summaries stops here.
 """
-over_budget(flow::Flow)::Bool = flow.work > flow.limit
+over_budget(flow::Flow)::Bool = flow.progress.work > flow.limit
 
 """Expression heads that move no object: control, scope, metadata and coverage markers."""
 const INERT = (
@@ -851,10 +885,10 @@ function pass!(flow::Flow, index::Integer, @nospecialize(value::Any))::Nothing
 end
 
 """Add `sources` to derived type sources of statement `index`; mark `flow` changed when they grow."""
-function derive!(flow::Flow, index::Integer, sources::Sources)::Nothing
+function derive!(flow::Flow, index::Integer, sources::AbstractSources)::Nothing
     grown = flow.derived[index] | sources
     grown == flow.derived[index] && return nothing
-    flow.derived[index], flow.changed = grown, true
+    flow.derived[index], flow.progress.changed = grown, true
     return nothing
 end
 

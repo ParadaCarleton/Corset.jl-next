@@ -33,7 +33,7 @@ exit_guard(node::SyntaxNode)::Bool =
     kind_name(node) in ("&&", "||") && exits(terms(node)[end])
 
 """Whether `node` is later term of `&&` or `||` chain around it, so outer chain stands for it."""
-function later_term(node::SyntaxNode)::Bool
+function later_term(node::JuliaSyntax.AbstractSyntaxNode)::Bool
     parent = parent_of(node)
     return !isnothing(parent) &&
            kind_name(parent) in ("&&", "||") &&
@@ -41,7 +41,7 @@ function later_term(node::SyntaxNode)::Bool
 end
 
 """Named function whose result is value of `node`; `nothing` for closure, `do` block, loop body or used value."""
-function returning_function(node::SyntaxNode)::Union{Nothing,SyntaxNode}
+function returning_function(node::JuliaSyntax.AbstractSyntaxNode)::Union{Nothing,SyntaxNode}
     parent = parent_of(node)
     isnothing(parent) && return nothing
     kind = kind_name(parent)
@@ -106,7 +106,7 @@ operand(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String =
     "(" * bare(file, node) * ")"
 
 """Statement lines of branch `node`, joined at `indent`: parenthesized block gives one line per statement."""
-body_text(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
+body_text(file::SyntaxFile, node::SyntaxNode, indent::AbstractString)::String =
     kind_name(node) == "block" ?
     join((bare(file, child) for child in children_of(node)), "\n" * indent) :
     bare(file, node)
@@ -122,7 +122,9 @@ function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
 end
 
 """Condition text that holds when every term of `nodes` is false: `!a && !b`; `&&` term turns into `||` of negated terms."""
-function none_text(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String
+function none_text(
+    file::SyntaxFile, nodes::AbstractVector{<:JuliaSyntax.AbstractSyntaxNode}
+)::String
     single = length(nodes) == 1
     parts = map(nodes) do node
         kind_name(node) == "&&" || return negated(file, node, single ? CONDITION : :&&)
@@ -135,8 +137,11 @@ end
 """Condition and body text of one `if` branch; `nothing` condition is `else`."""
 const Branch = Pair{Union{Nothing,String},String}
 
+"""Wide form of `Branch` for argument annotations."""
+const AbstractBranch = Pair{<:Union{Nothing,AbstractString},<:AbstractString}
+
 """`if` statement text whose first line starts after `indent`; body lines indent four spaces deeper."""
-function if_text(branches::AbstractVector{Branch}, indent::String)::String
+function if_text(branches::AbstractVector{<:AbstractBranch}, indent::AbstractString)::String
     lines = String[]
     for (index, (condition, body)) in enumerate(branches)
         head = isnothing(condition) ? "else" : (index == 1 ? "if " : "elseif ") * condition

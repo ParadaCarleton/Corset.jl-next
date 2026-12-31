@@ -1,5 +1,8 @@
 """Hold counts by origin and resource during release balance; absent key holds exact 0."""
-const Counts = Dict{Tuple{Origin.Type,Resource.T},HoldCount}
+const Counts = Dict{Tuple{Origin.Type,Resource.T},StoredHold}
+
+"""Wide form of `Counts` for argument annotations."""
+const AbstractCounts = AbstractDict{Tuple{Origin.Type,Resource.T},<:HoldCount}
 
 """Blind spot cause of hold Corset cannot count: resource operand with other targets, or `trylock`."""
 const RELEASE_PATTERN = "release pattern"
@@ -52,7 +55,7 @@ end
 
 """Set hold of `key` in `state`; exact 0 leaves it absent."""
 function set_hold!(
-    state::Counts, key::Tuple{Origin.Type,Resource.T}, hold::HoldCount
+    state::AbstractCounts, key::Tuple{Origin.Type,Resource.T}, hold::HoldCount
 )::Nothing
     if balanced(hold)
         delete!(state, key)
@@ -72,8 +75,8 @@ end
 
 """Join of hold states `first` and `second`, absent key 0."""
 function join_counts(
-    first::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
-    second::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount},
+    first::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount},
+    second::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount},
 )::Counts
     found = Counts()
     for key in union(keys(first), keys(second))
@@ -95,7 +98,7 @@ end
 
 """Join of `state` into `found`; `Unreached` found takes `state`."""
 function join_into(
-    found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type,Resource.T},HoldCount}
+    found::ExitState.Type, state::AbstractDict{<:Tuple{Origin.Type,Resource.T},<:HoldCount}
 )::ExitState.Type
     return @match found begin
         ExitState.Reached(counts) => ExitState.Reached(join_counts(counts, state))
@@ -207,7 +210,7 @@ function variant_changes!(
     flow::Flow,
     index::Integer,
     operands::AbstractVector{Operand.Type},
-    variant::Variant,
+    variant::AbstractVariant,
     defers::Bool,
     callees::Callees,
 )::Tuple{Counts,Counts}
@@ -328,7 +331,7 @@ end
 """Join `path` into entry of `block`; queue block in `pending` when its entry changes."""
 function flow_into!(
     entries::AbstractVector{<:AbstractVector{Path}},
-    pending::BitSet,
+    pending::AbstractSet{Int64},
     block::Integer,
     path::Path,
 )::Nothing
@@ -438,7 +441,9 @@ function balance!(
 end
 
 """Hold counts of `counts` on nodes caller can see: fresh origin counts only when it escapes (`escaping`)."""
-function exported_holds(counts::Counts, exported::AbstractSet{Origin.Type})::HoldCounts
+function exported_holds(
+    counts::AbstractCounts, exported::AbstractSet{Origin.Type}
+)::HoldCounts
     return HoldCounts(
         (node_of(origin), resource) => hold for
         ((origin, resource), hold) in counts if !fresh_origin(origin) || origin in exported

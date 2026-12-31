@@ -161,7 +161,9 @@ end
 const FIX = "use empty collection where `nothing` means none; use sum type with named cases (Moshi `@data`) where it means unknown or failed"
 
 """Finding for annotation `node` of `file` that names optional collection; `alias` when name stands for union."""
-function optional_finding(file::SyntaxFile, node::SyntaxNode, alias::Bool)::Finding
+function optional_finding(
+    file::SyntaxFile, node::JS.AbstractSyntaxNode, alias::Bool
+)::Finding
     text = source(file, node)
     return finding(
         NAME,
@@ -178,7 +180,9 @@ function optional_finding(file::SyntaxFile, node::SyntaxNode, alias::Bool)::Find
 end
 
 """Annotation node and context for resolving its names."""
-const AnnotationSite = @NamedTuple{mod::Module, file::SyntaxFile, node::SyntaxNode}
+const AnnotationSite = NamedTuple{
+    (:mod, :file, :node),<:Tuple{Module,SyntaxFile,JS.TreeNode{JS.SyntaxData}}
+}
 
 """Field and method annotation sites of package code."""
 function annotation_sites(package::PackageFacts)::Vector{AnnotationSite}

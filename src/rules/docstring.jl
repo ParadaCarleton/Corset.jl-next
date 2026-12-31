@@ -30,7 +30,7 @@ using ...Facts
 const NAME = :docstring
 
 """Whether `node` carries docstring: parent is `doc` node."""
-documented(node::SyntaxNode)::Bool =
+documented(node::JS.AbstractSyntaxNode)::Bool =
     (parent=parent_of(node); !isnothing(parent) && kind_name(parent) == "doc")
 
 """Whether line above byte `first`, where comment block starts, holds code; `false` at file start."""
@@ -46,12 +46,14 @@ escaped(line::AbstractString)::String =
     replace(line, '\\' => "\\\\", '$' => "\\\$", r"\"(?=\"|$)" => "\\\"")
 
 """Text of byte range `line` of `text`; range ends on last byte of character, which `thisind` turns into its index."""
-line_text(text::String, line::UnitRange{<:Integer})::String =
+line_text(text::AbstractString, line::AbstractVector{<:Integer})::String =
     text[first(line):thisind(text, last(line))]
 
 """Docstring text built from comment lines `lines` of `text`, with indentation `indent`."""
 function as_docstring(
-    text::String, lines::AbstractVector{<:UnitRange{<:Integer}}, indent::String
+    text::AbstractString,
+    lines::AbstractVector{<:AbstractVector{<:Integer}},
+    indent::AbstractString,
 )::String
     body = [
         escaped(lstrip(chopprefix(lstrip(line_text(text, line)), "#"))) for line in lines

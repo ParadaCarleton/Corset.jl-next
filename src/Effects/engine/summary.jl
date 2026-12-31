@@ -30,7 +30,7 @@ node_of(origin::Origin.Type)::Node.Type = @match origin begin
 end
 
 """Nodes of `targets`."""
-nodes_of(targets::Targets)::Nodes =
+nodes_of(targets::AbstractTargets)::Nodes =
     Nodes(node_of(origin) => doubt for (origin, doubt) in targets)
 
 """
@@ -124,7 +124,7 @@ function summarize!(
     callees::Callees,
     returns::Bool,
     site::Union{Nothing,LineNumberNode},
-    paths::DrawPaths,
+    paths::AbstractDrawPaths,
 )::Summary
     held, thrown, unguarded = balance!(flow, callees)
     seeds, draws = reseeds(method, flow.ir) ? (true, false) : seed_facts!(flow, callees)
@@ -168,8 +168,8 @@ function summarize!(
         callbacks,
         nodes_of(flow.result),
         length(exported),
-        flow.closed_world,
-        flow.cut,
+        flow.progress.closed_world,
+        flow.progress.cut,
         returns,
         Balance(
             exported_holds(held, exported),
