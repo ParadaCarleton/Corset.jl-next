@@ -8,13 +8,19 @@ Package that session loaded before run, then edited (or changed at REPL), loads 
 """
 module Package
 
+using ConcreteStructs: @concrete
 using ..Facts:
     Facts,
+    JS,
     tuple_parameters,
     tie_order,
     signature_text,
     lowered_value,
     ArgumentUse,
+    FieldName,
+    field_issues,
+    struct_growth,
+    written_fields,
     PackageFacts,
     ProjectFacts,
     MethodSite,
@@ -44,7 +50,7 @@ function package_id(project::ProjectFacts)::Base.PkgId
 end
 
 """Package `id` loaded from `entry`; environment that loads package from other file is config error."""
-function load_module(id::Base.PkgId, entry::String)::Module
+function load_module(id::Base.PkgId, entry::AbstractString)::Module
     located = Base.locate_package(id)
     if isnothing(located) || realpath(located) != realpath(entry)
         where =
@@ -87,7 +93,7 @@ Loaded root modules whose file is in `entries`: package `root` for its module fi
 other file checks its include closure only.
 """
 function entry_modules(
-    root::Module, project::ProjectFacts, entries::AbstractVector{String}
+    root::Module, project::ProjectFacts, entries::AbstractVector{<:AbstractString}
 )::Vector{Module}
     loaded = (
         Base.get_extension(root, Symbol(extension.name)) for
@@ -155,8 +161,9 @@ defined_name(file::SyntaxFile, node::SyntaxNode)::String =
     unqualified(Facts.source(file, Facts.definition_name(node)))
 
 """Line index of one file: function definition nodes by line where they start. File holds line starts."""
-struct Lines
-    definitions::Dict{Int,Vector{SyntaxNode}}
+@concrete struct Lines
+    definitions <:
+    AbstractDict{<:Integer,<:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}}
 end
 
 function Lines(file::SyntaxFile)::Lines
@@ -258,7 +265,7 @@ function keyword_body(method::Method)::Union{Nothing,Method}
 end
 
 """Sites of keyword bodies of method `sites`: each body at site of its wrapper, since both come from one definition."""
-keyword_body_sites(sites::AbstractVector{MethodSite})::Vector{MethodSite} = unique!(
+keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{MethodSite} = unique!(
     site -> site.method,
     [
         MethodSite(body, site.file, site.node, site.span) for site in sites for
@@ -278,7 +285,7 @@ end
 
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
 function method_sites(
-    methods::AbstractVector{Method}, files::AbstractVector{SyntaxFile}
+    methods::AbstractVector{Method}, files::AbstractVector{<:SyntaxFile}
 )::Vector{MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
@@ -321,62 +328,16 @@ function named_structs(modules::AbstractVector{Module}, name::Symbol)::Vector{Ty
     return found
 end
 
-"""`module` form of `file` named `name` whose keyword stands on line `line`, or `nothing`."""
-function module_form(
-    file::SyntaxFile, line::Integer, name::Symbol
-)::Union{Nothing,SyntaxNode}
-    for node in Facts.forms(file, "module")
-        searchsortedlast(file.starts, first(Facts.trimmed_bytes(file.text, node))) ==
-        line || continue
-        Facts.source(file, Facts.children_of(node)[1]) == string(name) && return node
-    end
-    return nothing
-end
-
-"""
-Package `modules` that `# corset: private` marks, by `marked` code starts of each file of `files`: marker covers own
-`module` form (`Base.moduleloc`) or form around it, or marks parent module. Files that private module includes stay
-private so.
-"""
-function private_modules(
-    modules::AbstractVector{Module},
-    files::AbstractVector{SyntaxFile},
-    marked::AbstractDict{String,<:AbstractSet{<:Integer}},
-)::Base.IdSet{Module}
-    by_path, direct = Dict(file.path => file for file in files), Base.IdSet{Module}()
-    for mod in modules
-        location = Base.moduleloc(mod)
-        file = get(by_path, string(location.file), nothing)
-        isnothing(file) && continue
-        form = module_form(file, location.line, nameof(mod))
-        isnothing(form) ||
-            !Facts.marked_private(file, form, get(marked, file.path, Set{Int}())) ||
-            push!(direct, mod)
-    end
-    package = Base.IdSet{Module}(modules)
-    private = Base.IdSet{Module}()
-    for mod in modules
-        current = mod
-        while current in package &&
-              !(current in direct) &&
-              parentmodule(current) !== current
-            current = parentmodule(current)
-        end
-        current in direct && push!(private, mod)
-    end
-    return private
-end
-
 """
 Sites of structs that constructor method `sites` tie to `struct` forms in `files`.
 Default constructors start on first field line, or on struct line for struct without fields; inner constructors start
 in body. So constructor of same name that starts between line start of form and its end builds its type.
 Macro that builds struct (`@concrete struct`) gives constructors its own file; then sole struct of that name in
-package `modules` ties. Struct is private when marker covers its form or its module is private (`private_modules`).
+package `modules` ties.
 """
 function struct_sites(
-    sites::AbstractVector{MethodSite},
-    files::AbstractVector{SyntaxFile},
+    sites::AbstractVector{<:MethodSite},
+    files::AbstractVector{<:SyntaxFile},
     modules::AbstractVector{Module},
 )::Vector{StructSite}
     built = Dict{String,Vector{Tuple{Int,Core.TypeName}}}()
@@ -387,21 +348,6 @@ function struct_sites(
             (site.span.first_byte, name),
         )
     end
-    # Files without marker stay out, so package without marker skips module lookup.
-    marked = Dict(
-        file.path => starts for file in files for
-        starts in (Facts.private_starts(file),) if !isempty(starts)
-    )
-    hidden =
-        isempty(marked) ? Base.IdSet{Module}() : private_modules(modules, files, marked)
-    unmarked = Set{Int}()
-    site_of(type::Type, file::SyntaxFile, node::SyntaxNode)::StructSite = StructSite(
-        type,
-        file,
-        node,
-        Facts.marked_private(file, node, get(marked, file.path, unmarked)) ||
-            parentmodule(type) in hidden,
-    )
     # Untied form keeps its slot, so sites stay in file order: stand-in order decides which signatures fit `LIMIT`.
     found, untied = Union{Nothing,StructSite}[],
     @NamedTuple{slot::Int, file::SyntaxFile, node::SyntaxNode, name::Symbol}[]
@@ -418,7 +364,7 @@ function struct_sites(
             push!(
                 found,
                 isnothing(index) ? nothing :
-                site_of(last(constructors[index]).wrapper, file, node),
+                StructSite(last(constructors[index]).wrapper, file, node),
             )
             isnothing(index) && push!(untied, (; slot=length(found), file, node, name))
         end
@@ -428,7 +374,7 @@ function struct_sites(
     for form in untied
         named = filter(type -> !(type in tied), named_structs(modules, form.name))
         length(named) == 1 &&
-            (found[form.slot] = site_of(only(named), form.file, form.node))
+            (found[form.slot] = StructSite(only(named), form.file, form.node))
     end
     return StructSite[site for site in found if !isnothing(site)]
 end
@@ -437,7 +383,9 @@ end
 Pairs (earlier, later) of `sites` where later definition replaced earlier one with same signature.
 Julia keeps replaced method in method table with `dispatch_status` 0 and numbers definitions by `primary_world`.
 """
-function overwrites(sites::AbstractVector{MethodSite})::Vector{Tuple{MethodSite,MethodSite}}
+function overwrites(
+    sites::AbstractVector{<:MethodSite}
+)::Vector{Tuple{MethodSite,MethodSite}}
     ordered = sort(sites; by=site -> site.method.primary_world)
     found = Tuple{MethodSite,MethodSite}[]
     for (index, earlier) in enumerate(ordered)
@@ -464,7 +412,7 @@ root module name, which anonymous module lacks, so `using` resolves from environ
 Result is `nothing` when load succeeds here.
 """
 function reproduce(
-    entry::String, id::Union{Nothing,Base.PkgId}
+    entry::AbstractString, id::Union{Nothing,Base.PkgId}
 )::Union{Nothing,Tuple{Any,Vector{Base.StackTraces.StackFrame}}}
     container = Module()
     # Module form inherits container uuid, as package module inherits uuid Base sets on `__toplevel__`.
@@ -502,10 +450,10 @@ Primary span: line of innermost frame in analyzed file; first line of `entry` wh
 function load_error(
     error::Any,
     frames::AbstractVector{Base.StackTraces.StackFrame},
-    entry::String,
-    files::AbstractVector{SyntaxFile},
-    subject::String,
-    missed::String,
+    entry::AbstractString,
+    files::AbstractVector{<:SyntaxFile},
+    subject::AbstractString,
+    missed::AbstractString,
 )::Finding
     by_path = Dict(file.path => file for file in files)
     index = findfirst(frame -> haskey(by_path, string(frame.file)), frames)
@@ -535,24 +483,32 @@ include("Package/copies.jl")
 Outcome of package load: sources with files load included (`Discovery.resolve`), facts when root module loads,
 `load-error` findings, parts rules could not see, and package copies (`copy_load!`) that `retire!` takes after run.
 """
-struct Loaded
-    sources::Sources
-    facts::Union{Nothing,PackageFacts}
-    errors::Vector{Finding}
-    blind_spots::Vector{BlindSpot}
-    copies::Vector{Copy}
+struct Loaded{
+    S<:Sources,
+    F<:Union{Nothing,PackageFacts},
+    E<:AbstractVector{<:Finding},
+    B<:AbstractVector{<:BlindSpot},
+    C<:AbstractVector{<:Copy},
+}
+    sources::S
+    facts::F
+    errors::E
+    blind_spots::B
+    copies::C
     function Loaded(
-        sources::Sources,
-        facts::Union{Nothing,PackageFacts},
-        errors::Vector{Finding},
-        blind_spots::Vector{BlindSpot},
-        copies::Vector{Copy},
-    )::Loaded
+        sources::S, facts::F, errors::E, blind_spots::B, copies::C
+    )::Loaded where {
+        S<:Sources,
+        F<:Union{Nothing,PackageFacts},
+        E<:AbstractVector{<:Finding},
+        B<:AbstractVector{<:BlindSpot},
+        C<:AbstractVector{<:Copy},
+    }
         # `external` stage reads entry of project; script run has neither project nor package facts.
         isnothing(facts) ||
             !isnothing(sources.project) ||
             throw(ArgumentError("package facts need project of sources"))
-        return new(sources, facts, errors, blind_spots, copies)
+        return new{S,F,E,B,C}(sources, facts, errors, blind_spots, copies)
     end
 end
 
@@ -593,8 +549,8 @@ Findings and blind spots of extensions of `mod` in `project`, whose triggers loa
 function load_extensions(
     mod::Module,
     project::ProjectFacts,
-    files::AbstractVector{SyntaxFile},
-    spots::AbstractVector{Union{Nothing,BlindSpot}},
+    files::AbstractVector{<:SyntaxFile},
+    spots::AbstractVector{<:Union{Nothing,BlindSpot}},
 )::Tuple{Vector{Finding},Vector{BlindSpot}}
     errors, blind_spots = Finding[], BlindSpot[]
     for (extension, spot) in zip(project.extensions, spots)
@@ -706,7 +662,10 @@ end
 
 """`Loaded` of package module `mod` of `sources`: facts of its modules, with method sites in files load included."""
 function module_loaded(
-    mod::Module, sources::Sources, errors::Vector{Finding}, blind_spots::Vector{BlindSpot}
+    mod::Module,
+    sources::Sources,
+    errors::Vector{<:Finding},
+    blind_spots::Vector{<:BlindSpot},
 )::Loaded
     project = sources.project::ProjectFacts
     return loaded(
@@ -723,10 +682,10 @@ end
 function loaded(
     sources::Sources,
     modules::Vector{Module},
-    included::AbstractVector{String},
-    errors::Vector{Finding},
-    blind_spots::Vector{BlindSpot},
-    copies::Vector{Copy},
+    included::AbstractVector{<:AbstractString},
+    errors::AbstractVector{<:Finding},
+    blind_spots::AbstractVector{<:BlindSpot},
+    copies::AbstractVector{<:Copy},
 )::Loaded
     resolved = Discovery.resolve(sources, included)
     return Loaded(
@@ -855,9 +814,9 @@ Record that lowered `code` of `method` tests `operand` for methods: argument add
 `key` to `exact` (concrete `key`) or `inexact`, other operand adds its value to `found`. Return whether positions grew.
 """
 function tested!(
-    found::Base.IdSet{Any},
-    exact::IdDict{<:Type,<:AbstractSet{<:Integer}},
-    inexact::IdDict{<:Type,<:AbstractSet{<:Integer}},
+    found::AbstractSet{Any},
+    exact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
+    inexact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
     key::Type,
     method::Method,
     code::AbstractVector{Any},
@@ -885,8 +844,8 @@ Argument positions call of `callee` tests for methods: reflection tests first; p
 """
 function tested_positions(
     callee::Any,
-    exact::IdDict{<:Type,<:AbstractSet{<:Integer}},
-    inexact::IdDict{<:Type,<:AbstractSet{<:Integer}},
+    exact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
+    inexact::AbstractDict{<:Type,<:AbstractSet{<:Integer}},
 )::Vector{Int}
     callee isa REFLECTION && return [1]
     positions = Int[]
@@ -911,34 +870,73 @@ function lowered_bodies(
     ]
 end
 
+"""Body that `probed` reads: method, lowered `code`, callee type, its calls (`lowered_calls`) and `guarded` statements."""
+const ProbedBody = @NamedTuple{
+    method::Method,
+    code::AbstractVector{Any},
+    callee_type::Type,
+    lowered::Vector{Tuple{Int,Any,Any,Vector{Any}}},
+    guarded::Set{Int},
+}
+
 """
-Functions, types and callable objects lowered `bodies` (`lowered_bodies`) test for methods: passes to reflection call
-(`REFLECTION`) or calls in `try` whose handler swallows `MethodError`, directly or through argument of package method.
+Find method tests of functions, types and callable objects in lowered `bodies` (`Facts.Probes`).
+Tests include reflection (`REFLECTION`) and calls inside `try` blocks with handlers for `MethodError`.
+Follow tests through package method arguments. Store guarded calls to known callees in `calls`.
 """
 function probed(
     bodies::AbstractVector{<:Tuple{Method,AbstractVector{Any},Type}}
-)::Base.IdSet{Any}
-    calls = [(lowered_calls(code), guarded_statements(code)) for (_, code, _) in bodies]
+)::Facts.Probes
+    # Declared element type keeps `tested!` on one specialization: element type of values would follow each package.
+    calls = ProbedBody[
+        (
+            method=method,
+            code=code,
+            callee_type=key,
+            lowered=lowered_calls(code),
+            guarded=guarded_statements(code),
+        ) for (method, code, key) in bodies
+    ]
+    guarded_calls = Facts.GuardedCall[
+        (caller=body.method, statement=index, callee=callee) for body in calls for
+        (index, callee, _, _) in body.lowered if index in body.guarded && !isnothing(callee)
+    ]
     found = Base.IdSet{Any}()
     # Tested argument positions by callee type; each pass costs one lookup per call, and passes end when none grows.
     exact, inexact, grown = IdDict{Type,Set{Int}}(), IdDict{Type,Set{Int}}(), true
     while grown
         grown = false
-        for ((method, code, key), (method_calls, guarded)) in zip(bodies, calls),
-            (index, callee, head, operands) in method_calls
-
-            index in guarded &&
-                (grown |= tested!(found, exact, inexact, key, method, code, head))
+        for body in calls, (index, callee, head, operands) in body.lowered
+            # Callee that names no value is argument: its callers test what they pass.
+            index in body.guarded &&
+                isnothing(callee) &&
+                (
+                    grown |= tested!(
+                        found,
+                        exact,
+                        inexact,
+                        body.callee_type,
+                        body.method,
+                        body.code,
+                        head,
+                    )
+                )
             for position in tested_positions(callee, exact, inexact)
                 position <= length(operands) || continue
                 grown |= tested!(
-                    found, exact, inexact, key, method, code, operands[position]
+                    found,
+                    exact,
+                    inexact,
+                    body.callee_type,
+                    body.method,
+                    body.code,
+                    operands[position],
                 )
             end
         end
     end
     delete!(found, nothing)
-    return found
+    return (values=found, calls=guarded_calls)
 end
 
 # Argument use analysis: `argument_uses` and its lowered-code helpers.
@@ -946,7 +944,7 @@ include("Package/uses.jl")
 
 """Facts of loaded package `modules`, root module first, with method and struct sites in `files`."""
 function package_facts(
-    modules::AbstractVector{Module}, files::AbstractVector{SyntaxFile}
+    modules::AbstractVector{Module}, files::AbstractVector{<:SyntaxFile}
 )::PackageFacts
     methods = module_methods(modules)
     sites = method_sites(methods, files)
@@ -958,6 +956,7 @@ function package_facts(
     for site in keyword_bodies
         site.method in sited && error("keyword body $(site.method) has site of its own")
     end
+    structs = struct_sites(sites, files, modules)
     return PackageFacts(
         Base.get_world_counter(),
         modules,
@@ -965,7 +964,9 @@ function package_facts(
         sites,
         keyword_bodies,
         overwrites(sites),
-        struct_sites(sites, files, modules),
+        structs,
+        field_issues(structs, Base.IdSet{Core.TypeName}()),
+        struct_growth(structs, written_fields(files), modules),
         probed(filter(body -> first(body) in sited, bodies)),
         argument_uses(bodies, Set(modules)),
     )

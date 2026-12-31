@@ -6,6 +6,7 @@ Level flags work as in rustc: `-A`, `-W`, `-D` take group or rule name and apply
 """
 module CLI
 
+using ConcreteStructs: @concrete
 using ArgParse: ArgParseSettings, ArgParseError, @add_arg_table!, parse_args
 using JSON: JSON
 using ..Facts: Confidence, Tier
@@ -21,7 +22,7 @@ using ..Baseline: Baseline
 using ..Syntax: Syntax
 using ..Package: Package
 using ..Launch: Launch
-using ..Timings: Timing, Sink, timed, print_timing
+using ..Timings: Timing, Sink, stage_sink, timed, print_timing
 using ..Effects.Summaries: BUDGET
 using ..Skill: Skill
 
@@ -32,9 +33,15 @@ const EXIT_INTERNAL = 101
 """Relaunched `fix` edited files of loaded package; relaunching process checks them in fresh process. Never user-facing."""
 const EXIT_RECHECK = 3
 
+"""
+Most rounds of one `fix`, as `cargo fix` runs. Fix of one rule can expose finding of another: struct fix lets
+`overspecified-type` widen argument that code stores in grown field. Next round fixes it.
+"""
+const FIX_ROUNDS = 4
+
 """Bad command line that ArgParse cannot catch, such as path that does not exist."""
-struct UsageError <: Exception
-    message::String
+@concrete struct UsageError <: Exception
+    message <: AbstractString
 end
 
 Base.showerror(io::IO, error::UsageError)::Nothing = print(io, error.message)
@@ -160,7 +167,7 @@ end
 """Enum value of `T` named by option `name` in `options`; `nothing` when option is absent."""
 function (
     enum_option(
-        ::Type{T}, options::AbstractDict{String,Any}, name::String
+        ::Type{T}, options::AbstractDict{<:AbstractString,Any}, name::AbstractString
     )::Union{Nothing,T}
 ) where {T<:Enum}
     isnothing(get(options, name, nothing)) ? nothing :
@@ -174,7 +181,7 @@ function module_doc(mod::Module)::String
 end
 
 """Write documentation of rule `name` to `out`."""
-function explain(out::IO, name::String)::Int
+function explain(out::IO, name::AbstractString)::Int
     haskey(BUILTIN_DOCS, name) && (println(out, BUILTIN_DOCS[name]); return EXIT_PASS)
     index = findfirst(entry -> string(entry.name) == name, Rules.REGISTRY)
     isnothing(index) && throw(UsageError("no rule named $(repr(name))"))
@@ -188,7 +195,7 @@ function explain(out::IO, name::String)::Int
 end
 
 """Write `report` to `out` in `format`. Rendering targets buffer, so precompiled code serves every stream type."""
-function write_report(out::IO, report::Report, format::String)::Nothing
+function write_report(out::IO, report::Report, format::AbstractString)::Nothing
     buffer = IOBuffer()
     if format == "text"
         render_all(buffer, report)
@@ -206,19 +213,45 @@ function write_report(out::IO, report::Report, format::String)::Nothing
 end
 
 """
-Arguments of `check` that runs after `fix` with `args`: command name changes, and `--tier` drops, since `check` rejects it.
+Arguments of `check` after `fix` with `args`. Drop every `--tier` option. Keep arguments after `--`.
 Command name comes before path, and no option value is `fix`.
 """
 function recheck_arguments(args::AbstractVector{String})::Vector{String}
-    checked = replace!(append!(String[], args), "fix" => "check"; count=1)
-    at = findfirst(==("--tier"), checked)
-    isnothing(at) || deleteat!(checked, at:(at + 1))
-    return filter!(arg -> !startswith(arg, "--tier="), checked)
+    checked = String[]
+    index = firstindex(args)
+    while index <= lastindex(args)
+        arg = args[index]
+        arg == "--" && (append!(checked, @view(args[index:end])); break)
+        # ArgParse accepts `--tie` as abbreviation; `--ti` also matches `--timings`.
+        if arg in ("--tier", "--tie")
+            index += 2
+            continue
+        end
+        (startswith(arg, "--tier=") || startswith(arg, "--tie=")) || push!(checked, arg)
+        index += 1
+    end
+    return replace!(checked, "fix" => "check"; count=1)
 end
 
 """Exit code of finished relaunched `process`; signal that ended it is internal error."""
 exit_code(process::Base.Process)::Int =
     process.termsignal == 0 ? process.exitcode : EXIT_INTERNAL
+
+"""
+Run `fix` rounds through `relaunch(args, stage)` while edits require fresh package load. At limit, report with
+`check` so last edits appear in report.
+"""
+function relaunch_fix(relaunch::Function, args::AbstractVector{String}, err::IO)::Int
+    for _ in 1:FIX_ROUNDS
+        code = relaunch(args, "analysis process")
+        code == EXIT_RECHECK || return code
+    end
+    println(
+        err, "corset: reached fix limit of ", FIX_ROUNDS, " rounds; checking edited files"
+    )
+    flush(err)
+    return relaunch(recheck_arguments(args), "check process")
+end
 
 """Warning when work limit stopped effects analysis in `report`, with count of its `BUDGET` blind spots; else `nothing`."""
 function budget_warning(report::Report)::Union{Nothing,String}
@@ -241,7 +274,7 @@ warnings(report::Report)::Vector{String} = String[
 ]
 
 """Effects switch of parsed `options`: `--effects` on, `--no-effects` off, neither leaves config to decide. Both throw."""
-function effects_option(options::AbstractDict{String,Any})::Union{Nothing,Bool}
+function effects_option(options::AbstractDict{<:AbstractString,Any})::Union{Nothing,Bool}
     on, off = options["effects"]::Bool, options["no-effects"]::Bool
     on && off && throw(UsageError("give one of --effects and --no-effects"))
     return if on
@@ -257,7 +290,7 @@ end
 Throw `UsageError` when report file `output` cannot take report of `analyzed`: directory, missing parent directory, or
 analyzed source, also through link.
 """
-function check_output(output::String, analyzed::Analysis)::Nothing
+function check_output(output::AbstractString, analyzed::Analysis)::Nothing
     isdir(output) && throw(UsageError("--output $output is directory"))
     isdir(dirname(abspath(output))) ||
         throw(UsageError("--output $output: no such directory"))
@@ -273,13 +306,13 @@ Finish `command` on `analyzed` under `settings`: write baseline, or write report
 (`nothing`: to `out`). Return exit code.
 """
 function finish(
-    command::String,
+    command::AbstractString,
     settings::Settings,
     analyzed::Analysis,
     @nospecialize(out::IO),
     @nospecialize(err::IO),
-    format::String,
-    output::Union{Nothing,String},
+    format::AbstractString,
+    output::Union{Nothing,AbstractString},
 )::Int
     if command == "baseline"
         warning = off_warning(settings)
@@ -311,12 +344,12 @@ it; `cache` is `nothing` when off. Stage times go to `timings` unless `nothing`.
 function run_command(
     command::String,
     path::String,
-    options::AbstractDict{String,Any},
+    options::AbstractDict{<:AbstractString,Any},
     flags::Flags,
     args::AbstractVector{String},
     launch::Bool,
     cache::Union{Nothing,String},
-    journal::Union{Nothing,String},
+    journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
     @nospecialize(out::IO),
     @nospecialize(err::IO),
@@ -335,26 +368,19 @@ function run_command(
             )
         isnothing(stored) ||
             return finish(command, stored..., out, err, options["format"], output)
-        timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        code = exit_code(
-            timed(
-                () -> Launch.supervise(env, args, cache, out, err, Launch.CRASHES),
-                timings,
-                "analysis process",
-            ),
-        )
-        code == EXIT_RECHECK || return code
-        # Fix edited package, so its image is stale again.
-        timed(() -> Launch.build_images(env, target, err), timings, "package images")
-        return exit_code(
-            timed(
-                () -> Launch.supervise(
-                    env, recheck_arguments(args), cache, out, err, Launch.CRASHES
+        function relaunch(round_args::AbstractVector{String}, stage::String)::Int
+            timed(() -> Launch.build_images(env, target, err), timings, "package images")
+            return exit_code(
+                timed(
+                    () ->
+                        Launch.supervise(env, round_args, cache, out, err, Launch.CRASHES),
+                    timings,
+                    stage,
                 ),
-                timings,
-                "check process",
-            ),
-        )
+            )
+        end
+        return command == "fix" ? relaunch_fix(relaunch, args, err) :
+               relaunch(args, "analysis process")
     end
     stored =
         command == "fix" || isnothing(cache) ? nothing :
@@ -375,10 +401,14 @@ function run_command(
             "; first run can be slow, later runs reuse it",
         )
     if command == "fix"
-        count, stale = Engine.fix!(path; flags, cache, journal, timings)
-        println(err, "corset: applied ", count, " edits")
+        fixed = Engine.fix!(path; flags, cache, journal, timings)
+        println(err, "corset: applied ", fixed.count, " edits")
+        # Round that applies no edit leaves analysis current, so it reports.
+        fixed.count == 0 && return finish(
+            command, fixed.settings, fixed.analyzed, out, err, options["format"], output
+        )
         # Process loaded package before edits, so its methods are stale; only relaunched child gets here.
-        if stale
+        if fixed.stale
             launch && error("fix loaded package without relaunch")
             return EXIT_RECHECK
         end
@@ -397,7 +427,9 @@ end
 Install Claude Code skill into configuration directory of environment `env` (`Skill`), and print outcome. Pkg runs
 same install on each new version; command covers version already in depot. Kept, missing or read-only target fails.
 """
-function install_skill(out::IO, err::IO, env::AbstractDict{String,String})::Int
+function install_skill(
+    out::IO, err::IO, env::AbstractDict{<:AbstractString,<:AbstractString}
+)::Int
     config = Skill.config_directory(env)
     outcome = Skill.install_skill(Skill.SOURCE, config)
     done = outcome in (Skill.installed, Skill.current)
@@ -444,7 +476,7 @@ function execute(
             syntax_only=get(options, "syntax-only", false)::Bool,
             effects=effects_option(options),
         )
-        timings = Sink(err, options["timings"])
+        timings = stage_sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
         timings.times && !isnothing(loading) && print_timing(timings, loading)
         return run_command(
