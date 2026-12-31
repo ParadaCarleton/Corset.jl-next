@@ -567,6 +567,9 @@ end
     )
     @test Corset.Timings.writes_to(Corset.Timings.stage_sink(stderr, true), stderr)
     @test !Corset.Timings.writes_to(Corset.Timings.stage_sink(IOBuffer(), true), stderr)
+    colored = IOContext(IOBuffer(), :color => true)
+    @test Corset.Timings.writes_to(Corset.Timings.stage_sink(colored, true), colored)
+    @test Corset.Timings.writes_to(Corset.Timings.stage_sink(colored, true), colored.io)
     # Stage prints as it ends and returns value of its work; no sink prints nothing.
     io = IOBuffer()
     @test Corset.Timings.timed(() -> 7, Corset.Timings.stage_sink(io, true), "sum") == 7 &&
