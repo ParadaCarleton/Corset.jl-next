@@ -212,18 +212,18 @@ end
 
 """
 Site of `method` in `file`: exact when one definition of its source name and fitting arity (`fits`) starts on method
-line, line precision otherwise.
+line, line precision otherwise. Both give one type, so list of sites holds concrete type.
 """
 function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
+    Site = MethodSite{typeof(file),Union{Nothing,SyntaxNode}}
     candidates = filter(
         node -> defined_name(file, node) == source_name(method) && fits(node, method),
         get(lines.definitions, method.line, SyntaxNode[]),
     )
-    length(candidates) == 1 && return MethodSite(
-        method, file, only(candidates), Facts.span(file, only(candidates))
-    )
+    length(candidates) == 1 &&
+        return Site(method, file, only(candidates), Facts.span(file, only(candidates)))
     start = file.starts[method.line]
-    return MethodSite(method, file, nothing, Span(file.path, start, start, Precision.line))
+    return Site(method, file, nothing, Span(file.path, start, start, Precision.line))
 end
 
 """
@@ -265,10 +265,10 @@ function keyword_body(method::Method)::Union{Nothing,Method}
 end
 
 """Sites of keyword bodies of method `sites`: each body at site of its wrapper, since both come from one definition."""
-keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{MethodSite} = unique!(
+keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{<:MethodSite} = unique!(
     site -> site.method,
     [
-        MethodSite(body, site.file, site.node, site.span) for site in sites for
+        eltype(sites)(body, site.file, site.node, site.span) for site in sites for
         body in (keyword_body(site.method),) if !isnothing(body)
     ],
 )
@@ -286,16 +286,16 @@ end
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
 function method_sites(
     methods::AbstractVector{Method}, files::AbstractVector{<:SyntaxFile}
-)::Vector{MethodSite}
+)::Vector{<:MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
-    sites = MethodSite[]
-    for method in methods
-        generated(method) && continue
+    written = filter(methods) do method
         file = get(by_path, string(method.file), nothing)
-        isnothing(file) ||
-            method.line > length(file.starts) ||
-            push!(sites, method_site(method, file, lines[file.path]))
+        return !generated(method) && !isnothing(file) && method.line <= length(file.starts)
+    end
+    sites = map(written) do method
+        path = string(method.file)
+        return method_site(method, by_path[path], lines[path])
     end
     # Printed signature orders methods of one definition.
     return tie_order(
@@ -385,9 +385,9 @@ Julia keeps replaced method in method table with `dispatch_status` 0 and numbers
 """
 function overwrites(
     sites::AbstractVector{<:MethodSite}
-)::Vector{Tuple{MethodSite,MethodSite}}
+)::Vector{<:Tuple{MethodSite,MethodSite}}
     ordered = sort(sites; by=site -> site.method.primary_world)
-    found = Tuple{MethodSite,MethodSite}[]
+    found = NTuple{2,eltype(sites)}[]
     for (index, earlier) in enumerate(ordered)
         earlier.method.dispatch_status == 0 || continue
         later = findnext(site -> site.method.sig == earlier.method.sig, ordered, index + 1)

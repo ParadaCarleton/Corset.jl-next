@@ -402,6 +402,19 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     escapes=false,
 )
 
+@testset "method sites with and without definition node share one concrete type" begin
+    @test Set(isnothing(site.node) for site in PACKAGE.methods) == Set((false, true))
+    for sites in (PACKAGE.methods, PACKAGE.keyword_bodies)
+        @test !isempty(sites)
+        @test isconcretetype(eltype(sites))
+    end
+    # List without entry keeps type that `method_site` gives.
+    none = Corset.Package.method_sites(Method[], FILES)
+    @test typeof(none) == typeof(PACKAGE.methods)
+    @test typeof(Corset.Package.overwrites(none)) ==
+        Vector{NTuple{2,eltype(PACKAGE.methods)}}
+end
+
 @testset "statement that overlaps macro call places no construction" begin
     built = [empty_construction(1), empty_construction(2)]
     # Literals inside macro call alone keep line span.

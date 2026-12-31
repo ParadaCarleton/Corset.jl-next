@@ -46,9 +46,10 @@ source_order(site::MethodSite)::Tuple{String,Int,String} =
 Pairs of `package` method sites `Test.detect_ambiguities` reports: earlier site first, pairs sorted by later site.
 It returns pair of methods on one line in both orders; each pair keeps one entry.
 """
-function ambiguities(package::PackageFacts)::Vector{Tuple{MethodSite,MethodSite}}
-    sites = IdDict{Method,MethodSite}(site.method => site for site in package.methods)
-    found = Tuple{MethodSite,MethodSite}[]
+function ambiguities(package::PackageFacts)::Vector{<:Tuple{MethodSite,MethodSite}}
+    Site = eltype(package.methods)
+    sites = IdDict{Method,Site}(site.method => site for site in package.methods)
+    found = Tuple{Site,Site}[]
     for (one, other) in Test.detect_ambiguities(package.modules...)
         haskey(sites, one) && haskey(sites, other) || continue
         earlier, later = sort([sites[one], sites[other]]; by=source_order)
@@ -73,7 +74,7 @@ function owned(modules::AbstractVector{Module})::Vector{Union{Function,Type}}
 end
 
 """Sites of `package` methods Aqua.jl calls type piracy: package owns neither function nor any argument type."""
-function piracies(package::PackageFacts)::Vector{MethodSite}
+function piracies(package::PackageFacts)::Vector{<:MethodSite}
     own = owned(package.modules)
     # Barrier: package that loads later can invalidate Aqua.jl internals (`promote_rule`) and their callers.
     return filter(

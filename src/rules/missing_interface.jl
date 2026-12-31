@@ -139,8 +139,8 @@ function iteration_gaps(
 end
 
 """First argument types of package `Base.iterate` methods, with their sites; structs of those types are iterators."""
-function iterated_types(package::PackageFacts)::Vector{Tuple{Type,MethodSite}}
-    found = Tuple{Type,MethodSite}[]
+function iterated_types(package::PackageFacts)::Vector{<:Tuple{Type,MethodSite}}
+    found = Tuple{Type,eltype(package.methods)}[]
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = argument_type(site.method, 1)

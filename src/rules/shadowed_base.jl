@@ -124,9 +124,9 @@ end
 """Method `sites` of function with type `created`."""
 function function_sites(
     sites::AbstractVector{<:MethodSite}, created::Type
-)::Vector{MethodSite}
+)::Vector{<:MethodSite}
     # Loop: closure over type value passed to `filter` compiles once per value.
-    found = MethodSite[]
+    found = empty(sites)
     for site in sites
         tuple_parameters(site.method.sig)[1] === created && push!(found, site)
     end

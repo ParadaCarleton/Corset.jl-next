@@ -1179,7 +1179,8 @@ function infer_package(
     structs = struct_stand_ins(Type[site.type for site in package.structs])
     spots = BlindSpot[]
     # Each signature notes whether stand-in signatures gave it, or call reached it.
-    pending, skipped = Tuple{MethodSite,Type,Bool}[], MethodSite[]
+    Site = eltype(package.methods)
+    pending, skipped = Tuple{Site,Type,Bool}[], Site[]
     # Methods with signature inference skipped or failed, or code that tests type: results miss some argument types.
     incomplete = Set{Method}()
     # Keyword body gets stand-ins for declared keyword types; wrapper passes default values only.
@@ -1199,7 +1200,7 @@ function infer_package(
     by_path = Dict(file.path => file for file in files)
     untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
-    sites = Dict{Method,MethodSite}(
+    sites = Dict{Method,Site}(
         site.method => site for
         site in Iterators.flatten((package.methods, package.keyword_bodies))
     )

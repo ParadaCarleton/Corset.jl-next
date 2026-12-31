@@ -86,7 +86,7 @@ end
 function findings(facts::FactSet)::Vector{Finding}
     package = facts.package
     modules = Set(package.modules)
-    iterators = Dict{Core.TypeName,Tuple{Type,MethodSite}}()
+    iterators = Dict{Core.TypeName,Tuple{Type,eltype(package.methods)}}()
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = iterated(site.method, modules)
