@@ -64,21 +64,19 @@ function sort_key(key::ArrayKey)::Tuple{String,Int,Int,Int,Int,String,String}
 end
 
 """
-Merge key of event over units: every field but path. Concrete struct, so hash table code compiles once for any mix of
-`nothing` fields; tuple key would compile once per mix.
+Merge key of event over units: every field but path. Integers share one type as in `ArrayEvent`, so hash table code
+compiles once for any mix of `nothing` fields; tuple key would compile once per mix.
 """
-@auto_hash_equals struct EventKey{
-    I<:AbstractVector{<:Integer},P<:Union{Nothing,Integer},O<:Integer
-}
+@auto_hash_equals struct EventKey{I<:Integer,V<:AbstractVector{I}}
     span::Span
     kind::ArrayEventKind.T
     coverage::Coverage.T
-    indices::I
+    indices::V
     callee::Union{Nothing,Symbol}
-    position::P
+    position::Union{Nothing,I}
     operator::Union{Nothing,Symbol}
     view::Bool
-    order::O
+    order::I
 end
 
 """Merge key of `event` over units (`EventKey`)."""
