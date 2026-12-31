@@ -367,29 +367,69 @@ end
 const SlotAssignments = @NamedTuple{count::Int, first::Int, last::Int}
 
 """
-Statements reading each SSA value or slot, and assignments of each slot. `skipped` holds variables that statements out of
-reach name, in unit with chosen argument types: other callers can reach them.
+Slots and SSA values that unreached statements use, in unit with chosen argument types: other callers can reach them.
+"""
+const SkippedUses = @NamedTuple{slots::BitSet, values::BitSet}
+
+"""
+Statements reading each SSA value or slot, and assignments of each slot. `skipped` holds uses out of reach.
 """
 struct UseIndex
     value_users::Vector{Vector{Int}}
     slot_users::Vector{Vector{Int}}
     assignments::Vector{SlotAssignments}
-    skipped::BitSet
+    skipped::SkippedUses
+end
+
+"""Push ids of SSA values and slots that `statement` reads to `values` and `slots` (`reads!`): returned value and jump condition too."""
+function statement_reads!(
+    values::AbstractVector{<:Integer},
+    slots::AbstractVector{<:Integer},
+    @nospecialize(statement::Any),
+    lengths::BitSet,
+)::Nothing
+    if statement isa Core.ReturnNode
+        isdefined(statement, :val) && reads!(values, slots, statement.val, lengths)
+    elseif statement isa Core.GotoIfNot
+        reads!(values, slots, statement.cond, lengths)
+    else
+        reads!(values, slots, statement, lengths)
+    end
+    return nothing
+end
+
+"""Whether unreached assignment of `value` to `slot` stores conversion of value that `slot` holds already, as result annotation does."""
+function reads_itself(
+    code::Core.CodeInfo, slot::Core.SlotNumber, @nospecialize(value::Any)
+)::Bool
+    values, slots = Int[], Int[]
+    statement_reads!(values, slots, value, BitSet())
+    slot.id in slots && return true
+    return any(values) do id
+        inner = code.code[id]
+        reads_itself(code, slot, inner isa Core.Const ? inner.val : inner)
+    end
 end
 
 """
-Variables that unreached statements of `code` name. Inference wraps such statements in `Core.Const`. Temporaries stay out:
-conversion of result annotation is out of reach for value that has its type.
+Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`. Variable counts when statement
+reads or assigns it. Lowering temporary counts when statement assigns it other value (`c ? 1:0 : Real[x]`): conversion of
+result annotation is out of reach for value that has its type (`reads_itself`).
 """
-function skipped_variables(code::Core.CodeInfo)::BitSet
-    values, slots, lengths = Int[], Int[], BitSet()
+function skipped_uses(code::Core.CodeInfo)::SkippedUses
+    values, slots, lengths, assigned = Int[], Int[], BitSet(), BitSet()
     for statement in code.code
         statement isa Core.Const || continue
         skipped = statement.val
-        Meta.isexpr(skipped, :(=)) && reads!(values, slots, skipped.args[1], lengths)
-        reads!(values, slots, skipped, lengths)
+        if Meta.isexpr(skipped, :(=)) && skipped.args[1] isa Core.SlotNumber
+            slot = skipped.args[1]
+            (temporary(code, slot) && reads_itself(code, slot, skipped.args[2])) ||
+                push!(assigned, slot.id)
+        end
+        statement_reads!(values, slots, skipped, lengths)
     end
-    return BitSet(slot for slot in slots if !temporary(code, Core.SlotNumber(slot)))
+    variables = Iterators.filter(slot -> !temporary(code, Core.SlotNumber(slot)), slots)
+    return (slots=union!(assigned, variables), values=BitSet(values))
 end
 
 """Index reads and assignments in unoptimized `code` once per unit. `chosen`: other callers can give other argument types."""
@@ -400,24 +440,16 @@ function use_index(code::Core.CodeInfo, chosen::Bool)::UseIndex
     for (position, statement) in enumerate(code.code)
         empty!(values)
         empty!(slots)
-        if statement isa Core.ReturnNode && isdefined(statement, :val)
-            reads!(values, slots, statement.val, lengths)
-        elseif statement isa Core.GotoIfNot
-            reads!(values, slots, statement.cond, lengths)
-        else
-            if statement isa Expr && statement.head === :(=)
-                target = statement.args[1]
-                if target isa Core.SlotNumber
-                    (; count, first) = assignments[target.id]
-                    assignments[target.id] = (
-                        count=count + 1,
-                        first=iszero(count) ? position : first,
-                        last=position,
-                    )
-                end
+        if statement isa Expr && statement.head === :(=)
+            target = statement.args[1]
+            if target isa Core.SlotNumber
+                (; count, first) = assignments[target.id]
+                assignments[target.id] = (
+                    count=count + 1, first=iszero(count) ? position : first, last=position
+                )
             end
-            reads!(values, slots, statement, lengths)
         end
+        statement_reads!(values, slots, statement, lengths)
         for id in values
             push!(value_users[id], position)
         end
@@ -425,7 +457,7 @@ function use_index(code::Core.CodeInfo, chosen::Bool)::UseIndex
             push!(slot_users[id], position)
         end
     end
-    skipped = chosen ? skipped_variables(code) : BitSet()
+    skipped = chosen ? skipped_uses(code) : (slots=BitSet(), values=BitSet())
     return UseIndex(value_users, slot_users, assignments, skipped)
 end
 
@@ -668,7 +700,8 @@ Whether inference reached no `return` of some value in `code`. Lowering ends cod
 skips_return(code::Core.CodeInfo)::Bool = any(code.code) do statement
     statement isa Core.Const &&
         statement.val isa Core.ReturnNode &&
-        statement.val.val isa Core.SSAValue
+        isdefined(statement.val, :val) &&
+        statement.val.val isa Union{Core.SSAValue,Core.SlotNumber}
 end
 
 """
@@ -758,11 +791,11 @@ end
 
 """
 Follow `slot` that statement `position` binds to container: variable with one assignment, or lowering temporary up to its declared
-conversion (`reconverted`). Other slot can hold other value, and variable that chosen argument types skip (`skipped_variables`) can
+conversion (`reconverted`). Other slot can hold other value, and slot that unreached statements use (`skipped_uses`) can
 have other uses: container is lost.
 """
 function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
-    slot.id in trace.uses.skipped && return lose!(trace)
+    slot.id in trace.uses.skipped.slots && return lose!(trace)
     assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
     if assignments.count == 1
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
@@ -774,9 +807,19 @@ function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
     return follow!(trace, slot, trace.kept, last)
 end
 
-"""Follow result of statement `position`, which is container itself (`push!`, `sort!`)."""
+"""
+Follow result of statement `position`, which is container itself (`push!`, `sort!`). Container that unreached statement
+uses is lost. Comprehension has such statement always: lowering writes two stores, and `fills` finds reached one.
+"""
 function result!(trace::Trace, position::Integer)::Nothing
     statement = trace.code.code[position]
+    if position in trace.uses.skipped.values
+        call = statement_call(statement)
+        comprehension =
+            !isnothing(call) &&
+            constant(call.args[1], trace.code, trace.parameters) === Base._array_for
+        comprehension || return lose!(trace)
+    end
     Meta.isexpr(statement, :(=)) && return statement.args[1] isa Core.SlotNumber ?
            bound!(trace, statement.args[1], position) : lose!(trace)
     push!(trace.held, Core.SSAValue(position))

@@ -185,6 +185,8 @@ listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
 annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
 annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
+# Both branches of conditional share one lowering temporary.
+annotated_conditional(x)::Vector{Real} = (x isa AbstractFloat ? (1:0) : Real[x])
 # Unit for `Int` never reaches branch that floats take.
 function reassigned_by_type(x)::Vector{Real}
     out = Real[x]
@@ -202,6 +204,13 @@ function filled_by_type(x)
     x isa AbstractFloat && push!(out, 1)
     return length(out)
 end
+function returned_by_type(x)
+    out = Real[x]
+    x isa AbstractFloat && return out
+    return length(out)
+end
+passed_by_type(x) = tuple(Real[x], x isa AbstractFloat ? 1 : error("no float"))
+comprehended(x) = (out=Real[x for _ in 1:3]; length(out))
 annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
 annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
     out=Real[];
@@ -530,7 +539,13 @@ end
 end
 
 @testset "branch that chosen argument types skip is unknown use" begin
-    for f in (ElementCases.reassigned_by_type, ElementCases.written_by_type)
+    for f in (
+        ElementCases.reassigned_by_type,
+        ElementCases.written_by_type,
+        ElementCases.annotated_conditional,
+        ElementCases.returned_by_type,
+        ElementCases.passed_by_type,
+    )
         @test isempty(only(built(f, Tuple{Int})).written)
         @test only(built(f, Tuple{Int}; chosen=true)).written == [Any]
     end
@@ -540,6 +555,11 @@ end
     @test isa_variant(
         only(built(ElementCases.filled_by_type, Tuple{Int}; chosen=true)).contents,
         Contents.Empty,
+    )
+    # Store that lowering adds for iterator of unknown size, and conversion that value needs not, are no other use.
+    @test isempty(only(built(ElementCases.comprehended, Tuple{Int}; chosen=true)).written)
+    @test isempty(
+        only(built(ElementCases.annotated_early, Tuple{Int,Bool}; chosen=true)).written
     )
 end
 
