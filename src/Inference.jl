@@ -63,7 +63,6 @@ using ..StandIns: StandIns
 using ..Widening: Widening, statement_call, statement_type, code_argextype
 using ..Narrowing: Narrowing
 using ..HardArrays: HardArrays
-using ..Elements: Elements
 using ..Guesses: annotation_guesses
 using ..Interpreters: Interpreter, cached_code
 using ..Signatures:
@@ -848,74 +847,6 @@ function stateful_iterates(
     return found
 end
 
-"""
-Element facts of `typed` code of `instance` (`Elements.constructions!`), at statement spans of `typed`. Add
-dependencies of untyped constructions to `edges`. Construction with `line` span that shares line with other
-construction of unit gets none: rule could not tell them apart.
-"""
-function element_values!(
-    edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance
-)::Vector{ElementValues}
-    # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
-    chosen = !(typed.site.method.sig <: typed.signature)
-    built = Elements.constructions!(
-        edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
-    )
-    return placed_elements(built, typed.site, typed.spans, chosen)
-end
-
-"""
-Keep exact construction spans and line spans on lines with one construction. Skip whole definition span. `chosen`:
-unit signature is narrower than method signature.
-"""
-function placed_elements(
-    built::AbstractVector{
-        <:NamedTuple{
-            (:index, :declared, :contents, :written, :converted, :escapes),
-            <:Tuple{
-                Integer,
-                Type,
-                Facts.Contents.Type,
-                AbstractVector{<:Type},
-                AbstractVector{<:Type},
-                Bool,
-            },
-        },
-    },
-    site::MethodSite,
-    spans::AbstractVector{Span},
-    chosen::Bool,
-)::Vector{ElementValues}
-    starts = site.file.starts
-    lines = Dict{Int,Int}()
-    if any(construction -> spans[construction.index].precision == Precision.line, built)
-        for construction in built
-            line = searchsortedlast(starts, spans[construction.index].first_byte)
-            lines[line] = get(lines, line, 0) + 1
-        end
-    end
-    found = ElementValues[]
-    for construction in built
-        span = spans[construction.index]
-        span.precision == Precision.exact && span == site.span && continue
-        span.precision == Precision.line &&
-            lines[searchsortedlast(starts, span.first_byte)] != 1 &&
-            continue
-        push!(
-            found,
-            ElementValues(
-                span,
-                construction.declared,
-                construction.contents,
-                construction.written,
-                construction.converted,
-                construction.escapes,
-                chosen,
-            ),
-        )
-    end
-    return found
-end
 
 """
 Disruption facts of `typed` code of `instance` from weak value `changes` (`Widening.changes!`); `nodes` are its
@@ -1225,6 +1156,7 @@ function meanings(package::PackageFacts)::Dict{String,String}
 end
 
 include("Inference/waves.jl")
+include("Inference/constructions.jl")
 
 """
 Run of inference stage: facts, blind spots, units (typed code of signatures it inferred, and units store served), and

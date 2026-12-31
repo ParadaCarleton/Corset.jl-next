@@ -1,0 +1,61 @@
+# Throwaway runs on `scratch/*` branch: scripts write logs to `out/`. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  OMP_NUM_THREADS: "4"
+  JULIA_NUM_THREADS: "4"
+jobs:
+  first:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [recount, tests, fix]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: if [[ $JOB == recount ]]; then bash .github/recount.sh; else bash .github/scratch.sh "$JOB"; fi
+        env:
+          JOB: ${{ matrix.job }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.job }}
+          path: out/
+  fixed:
+    name: ${{ matrix.job }}
+    needs: first
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [fixed-recount, fixed-tests, fixed-again, fixed-lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fix
+          path: fixed/
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          if [[ $JOB == fixed-recount ]]; then rm -rf src && cp -R fixed/src src && bash .github/recount.sh; else bash .github/scratch.sh "$JOB"; fi
+        env:
+          JOB: ${{ matrix.job }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.job }}
+          path: out/
