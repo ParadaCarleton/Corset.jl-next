@@ -568,6 +568,15 @@ function bound_type(issue::FieldIssue, grown::AbstractSet{Core.TypeName})::Any
     return opened_grown(widened_type(issue.type), grown)
 end
 
+"""
+Whether fix of `issue` gives struct new type parameter. Bound that passes field rules itself (`Type` for `DataType` field)
+becomes field type: parameter would compile constructor once per type value.
+"""
+function needs_parameter(issue::FieldIssue, grown::AbstractSet{Core.TypeName})::Bool
+    bound = bound_type(issue, grown)
+    return isnothing(bound) || !isnothing(grown_problem(bound, true, grown))
+end
+
 """Whether `text` names type `type` in `mod`, where struct parameters `variables` are in scope: fix can write it."""
 function writable(
     text::AbstractString,
@@ -604,7 +613,8 @@ function earlier_concrete_import(file::SyntaxFile, byte::Integer)::Bool
 end
 
 """
-`@concrete` edits of struct fix. `bounds` follow order of `chosen`. Macro gives each untyped field its parameter.
+`@concrete` edits of struct fix. `bounds` follow order of `chosen`, as does `plain`: field whose bound becomes its type.
+Macro gives each untyped field its parameter.
 Import macro above module code when needed. Return no edit for wrapped structs, `@atomic` fields, or foreign
 `@concrete` bindings.
 """
@@ -612,6 +622,7 @@ function concrete_edits(
     chosen::AbstractVector{<:FieldIssue},
     site::StructSite,
     bounds::AbstractVector{<:Union{Nothing,AbstractString}},
+    plain::AbstractVector{Bool},
 )::Vector{Edit}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit[]
@@ -649,12 +660,12 @@ function concrete_edits(
             "@concrete ",
         ),
     )
-    for (issue, bound) in zip(chosen, bounds)
+    for (issue, bound, direct) in zip(chosen, bounds, plain)
         isnothing(bound) || push!(
             edits,
             Edit(
                 span(site.file, parent_of(issue.node)),
-                "$(source(site.file, issue.node)) <: $bound",
+                "$(source(site.file, issue.node))$(direct ? "::" : " <: ")$bound",
             ),
         )
     end
@@ -679,6 +690,7 @@ on ConcreteStructs.jl (`concrete`) gets `@concrete` form where macro can take st
 Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and code that names `Model{...}` breaks.
 Call that relied on conversion (`Model(Any[])` for `Vector{Leaf}` field) fails: caller must pass declared type.
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it.
+Bound that needs no parameter becomes field type (`needs_parameter`).
 Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
 function struct_fix(
@@ -696,22 +708,37 @@ function struct_fix(
             isnothing(type) ? nothing : enclosed_text(type, mod)
         ) for issue in chosen
     ]
-    declarations = [
+    plain = Bool[!needs_parameter(issue, grown) for issue in chosen]
+    declarations = String[
         isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for
-        (issue, bound) in zip(chosen, bounds)
+        (issue, bound, direct) in zip(chosen, bounds, plain) if !direct
+    ]
+    types = String[
+        direct ? something(bound) : string(issue.parameter) for
+        (issue, bound, direct) in zip(chosen, bounds, plain)
     ]
     declared = join(
-        ("`$(source(site.file, issue.node))::$(issue.parameter)`" for issue in chosen), ", "
+        (
+            "`$(source(site.file, issue.node))::$type`" for
+            (issue, type) in zip(chosen, types)
+        ),
+        ", ",
     )
-    text = "add type parameter$(length(chosen) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
+    text = if isempty(declarations)
+        "declare $declared in `$owner`"
+    else
+        "add type parameter$(length(declarations) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
+    end
     reason = manual_reason(chosen, site, grown, written)
     isnothing(reason) || return manual_fix("$text, $reason")
-    macro_edits = concrete ? concrete_edits(chosen, site, bounds) : Edit[]
+    macro_edits =
+        concrete && !isempty(declarations) ? concrete_edits(chosen, site, bounds, plain) :
+        Edit[]
     if !isempty(macro_edits)
         fields = join(
             (
-                "`$(source(site.file, issue.node))$(isnothing(bound) ? "" : " <: $bound")`"
-                for (issue, bound) in zip(chosen, bounds)
+                "`$(source(site.file, issue.node))$(isnothing(bound) ? "" : direct ? "::$bound" : " <: $bound")`"
+                for (issue, bound, direct) in zip(chosen, bounds, plain)
             ),
             ", ",
         )
@@ -725,17 +752,19 @@ function struct_fix(
     kind_name(header) == "<:" && (header = children_of(header)[1])
     whole = span(site.file, header)
     list = join(declarations, ", ")
+    edits = Edit[]
     # Parametric header gains parameters before `}`; plain name gains whole list.
-    edits = [
+    isempty(declarations) || push!(
+        edits,
         kind_name(header) == "curly" ?
         Edit(
             Span(whole.file, whole.last_byte, whole.last_byte - 1, Precision.exact),
             ", $list",
         ) : Edit(whole, "$(source(site.file, header)){$list}"),
-    ]
-    for issue in chosen
+    )
+    for (issue, type) in zip(chosen, types)
         if issue.annotated
-            push!(edits, Edit(span(site.file, annotation(issue)), string(issue.parameter)))
+            push!(edits, Edit(span(site.file, annotation(issue)), type))
         else
             name = span(site.file, issue.node)
             push!(
@@ -754,6 +783,7 @@ end
 Manual fix reason for `issues` of `site`. Return `nothing` for automatic fixes.
 Inner constructor `new` calls need parameters. Opened bounds need names in their module.
 Mutable field parameters take their type from first value. Later writes of other types can then fail.
+Field whose bound becomes its type has neither problem (`needs_parameter`).
 """
 function manual_reason(
     issues::AbstractVector{<:FieldIssue},
@@ -761,7 +791,9 @@ function manual_reason(
     grown::Base.IdSet{Core.TypeName},
     written::FieldWrites,
 )::Union{Nothing,String}
-    inner_constructor(site.node) &&
+    parametric = [issue for issue in issues if needs_parameter(issue, grown)]
+    !isempty(parametric) &&
+        inner_constructor(site.node) &&
         return "then add parameters to `new` calls of inner constructors"
     body = Base.unwrap_unionall(site.type)
     if ismutabletype(body) && (written.computed || !isempty(written.selectors))
@@ -772,7 +804,7 @@ function manual_reason(
                 field in selectors ||
                 Base.fieldindex(body, field) in selectors
             )
-        rewritten = [issue.field for issue in issues if writable_field(issue.field)]
+        rewritten = [issue.field for issue in parametric if writable_field(issue.field)]
         if isempty(rewritten)
             # Check self-references before growth adds them to `issues` on the next round.
             own = Base.IdSet{Core.TypeName}([body.name])

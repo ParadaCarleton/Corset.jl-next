@@ -48,9 +48,9 @@ struct Sample{R2 <: Real, F <: Integer}
 end
 
 """Struct whose `Pair` field has concrete parameters, and field of `DataType`, which widens to `Type`."""
-struct Entry{P <: Pair{<:Integer, <:AbstractString}, K <: Type}
+struct Entry{P <: Pair{<:Integer, <:AbstractString}}
     pair::P
-    kind::K
+    kind::Type
 end
 
 """Lazy list of users. Later writes replace `nothing` with vector."""

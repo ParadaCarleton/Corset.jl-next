@@ -31,6 +31,7 @@ end
 ## Limitations
 Rule reads `struct` forms that package code loads; struct from macro without `struct` form passes.
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
+`DataType` field gets `::Type` instead: parameter would compile constructor once per type value.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
 stores `Int`), and code that names `Model{...}` breaks. Call that relied on conversion fails: `Model(Any[])` for
 `Vector{Float64}` field. Pass declared type: `Float64[x for x in xs]`, since empty comprehension can be `Vector{Any}`.

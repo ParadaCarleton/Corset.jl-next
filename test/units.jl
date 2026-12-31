@@ -47,6 +47,19 @@ mutable struct AtomicField
     @atomic name::String
 end
 
+"""Struct whose fields hold type values, with constructor of its own."""
+mutable struct Tagged
+    kind::DataType
+    other::Union{Nothing,DataType}
+    Tagged(kind) = new(kind, nothing)
+end
+
+"""Struct with field that takes parameter beside field that holds type value."""
+struct Labeled
+    label::String
+    kind::DataType
+end
+
 """Mutable struct with constant label and writable users."""
 mutable struct Lazy
     const label::String
@@ -747,6 +760,32 @@ end
         "    name::String";
         written=(selectors=Set{Facts.FieldName}(), computed=true),
     ).fix.tier == Tier.breaking
+end
+
+@testset "field that holds type value gets no type parameter" begin
+    # Neither inner constructor nor later write needs parameter, so fix stays automatic.
+    held = "    kind::DataType\n    other::Union{Nothing,DataType}\n    Tagged(kind) = new(kind, nothing)"
+    fix = growth_fix(GrowthCases.Tagged, held; written=literal_writes([:kind])).fix
+    @test fix.tier == Tier.breaking
+    @test fix.text == "declare `kind::Type`, `other::Union{Nothing, Type}` in `Tagged`"
+    @test [edit.replacement for edit in fix.edits] == ["Type", "Union{Nothing, Type}"]
+    text = "module GrowthCases\nstruct Labeled\n    label::String\n    kind::DataType\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Labeled, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], NO_WRITES, Module[])
+    @test GrowthCases.Labeled.name in growth.grown
+    mixed(concrete) =
+        Facts.struct_fix(growth.issues, site, concrete, growth.grown, growth.written)
+    @test occursin("declare `label::L`, `kind::Type`", mixed(false).text)
+    @test occursin("declare `label <: AbstractString`, `kind::Type`", mixed(true).text)
+    @test "kind::Type" in [edit.replacement for edit in mixed(true).edits]
+    # Struct without new parameter keeps its concrete type, so nothing that names it needs repair.
+    plain = "module GrowthCases\nmutable struct Tagged\n    kind::DataType\nend\nend\n"
+    plain_file = Corset.Syntax.parse_file("g.jl", plain, Role.package)
+    plain_site = Facts.StructSite(
+        GrowthCases.Tagged, plain_file, only(Facts.forms(plain_file, "struct"))
+    )
+    @test isempty(Facts.struct_growth([plain_site], NO_WRITES, Module[]).grown)
 end
 
 @testset "growth of written self-reference stays manual" begin

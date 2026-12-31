@@ -204,6 +204,9 @@ function struct_growth(
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
             site = first(chosen).site
+            # Closure over `grown` would box it: loop reassigns it.
+            parameters = Bool[needs_parameter(issue, grown) for issue in chosen]
+            any(parameters) || continue
             isnothing(manual_reason(chosen, site, grown, written)) &&
                 push!(joined, Base.unwrap_unionall(site.type).name)
         end

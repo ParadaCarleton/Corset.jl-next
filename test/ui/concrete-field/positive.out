@@ -127,7 +127,7 @@ warning[concrete-field]: field `pair` of `Entry` has concrete type `Pair{Int, St
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `P <: Pair{<:Integer, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
+   = fix: add type parameter `P <: Pair{<:Integer, <:AbstractString}` to `Entry` and declare `pair::P`, `kind::Type`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `kind` of `Entry` has concrete type `DataType`
@@ -137,7 +137,7 @@ warning[concrete-field]: field `kind` of `Entry` has concrete type `DataType`
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
-   = fix: add type parameters `P <: Pair{<:Integer, <:AbstractString}`, `K <: Type` to `Entry` and declare `pair::P`, `kind::K`   [breaking]
+   = fix: add type parameter `P <: Pair{<:Integer, <:AbstractString}` to `Entry` and declare `pair::P`, `kind::Type`   [breaking]
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `users` of `Lazy` has concrete type `Union{Nothing, Vector{Int}}`
