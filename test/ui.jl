@@ -10,7 +10,7 @@ using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
 using Moshi.Data: isa_variant
-using Test: @test, @testset, @test_logs
+using Test: @test, @testset, @test_logs, @test_throws
 using TOML: TOML
 
 const UI = joinpath(@__DIR__, "ui")
