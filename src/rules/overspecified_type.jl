@@ -315,7 +315,10 @@ function narrow_store(
         use = get(get(uses, place.method, NO_USES), place.position, nothing)
         isnothing(use) && continue
         wide = widened_type(Facts.argument_type(place.method, place.position))
-        any(field -> !(wide <: field || field <: Number), use.stored) && return true
+        # Loop: closure over `wide` would compile once per type.
+        for field in use.stored
+            (wide <: field || field <: Number) || return true
+        end
     end
     return false
 end

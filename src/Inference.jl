@@ -116,7 +116,8 @@ end
 """Call in typed code with concrete argument types and one method: statement index, signature, method in analyzed file."""
 @concrete struct SingleCall
     index <: Integer
-    signature <: Type
+    # Type parameter here would compile constructor once per signature.
+    signature::Type
     analyzed::Bool
 end
 

@@ -3,7 +3,8 @@
 using ConcreteStructs: @concrete
 """Package closure that IR operand holds: its type, and operands its `new` statement captures, by field position."""
 @concrete struct HeldClosure
-    type <: Type
+    # Type parameter here would compile constructor once per closure type.
+    type::Type
     captures <: AbstractVector{Any}
 end
 
