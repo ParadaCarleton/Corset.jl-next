@@ -85,6 +85,18 @@ function inbounds(xs::Vector{Int})
     return out
 end
 
+macro return_item(item)
+    return :(return $(esc(item)))
+end
+
+function macro_exit(xs::Tuple)
+    out = Int[]
+    for x in xs
+        push!(out, @return_item(x))
+    end
+    return out
+end
+
 function other(xs::Vector{Int}, sink::Vector{Int})
     out = Int[]
     for x in xs

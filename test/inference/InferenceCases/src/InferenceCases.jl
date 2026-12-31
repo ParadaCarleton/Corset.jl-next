@@ -122,6 +122,7 @@ function padded(x::Real, y = 2)
     return x + y
 end
 include("uses.jl")
+include("places.jl")
 include("callees.jl")
 include("callers.jl")
 # Serializer has no method for enum value.

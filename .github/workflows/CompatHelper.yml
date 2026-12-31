@@ -13,6 +13,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1"
-      - run: julia -e 'using Pkg; Pkg.add("CompatHelper"); using CompatHelper; CompatHelper.main(; subdirs = ["", "docs"])'
+      # `docs` stays out: it depends on Corset by path, and General lists legacy Corset (0.4) under same UUID.
+      - run: julia -e 'using Pkg; Pkg.add("CompatHelper"); using CompatHelper; CompatHelper.main(; subdirs = [""])'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
