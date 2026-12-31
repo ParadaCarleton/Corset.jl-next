@@ -1027,14 +1027,14 @@ end
         Level.deny,
         "test",
     )
-    follow = engine.FollowUp((
-        [1, 2],
-        using_span,
-        Symbol("unused-import"),
-        Fix("remove import", [Edit(using_span, "")], Tier.likely),
-        "name becomes unused",
-        Corset.Rules.UnusedImport.PackageLoad[],
-    ))
+    follow = (
+        contributors=[1, 2],
+        statement=using_span,
+        rule=Symbol("unused-import"),
+        fix=Fix("remove import", [Edit(using_span, "")], Tier.likely),
+        reason="name becomes unused",
+        deleted=Corset.Rules.UnusedImport.PackageLoad[],
+    )
     @test engine.followed(drop, [follow], [drop, rival]) === drop
     waived_code = "using .Boxes:\n    IntBox # corset: allow unused-import -- keep alias\nf(x::IntBox) = x\n"
     waived = Corset.Syntax.parse_file("f.jl", waived_code, Role.package)
