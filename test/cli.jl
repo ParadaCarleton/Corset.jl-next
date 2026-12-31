@@ -548,8 +548,9 @@ end
     ]
     printed = sprint(
         io -> foreach(
-            timing ->
-                Corset.Timings.print_timing(Corset.Timings.Sink(io, true), timing),
+            timing -> Corset.Timings.print_timing(
+                Corset.Timings.stage_sink(io, true), timing
+            ),
             timings,
         ),
     )
@@ -559,18 +560,25 @@ end
     ]
     @test printed == join(lines, '\n') * '\n'
     @test timing_rows(printed) == ["cache lookup", "method store update"]
+    # Every stream gives one sink type, so analysis compiles once; sink still knows its stream.
+    @test allequal(
+        typeof(Corset.Timings.stage_sink(stream, true)) for
+        stream in (IOBuffer(), stderr, Base.BufferStream())
+    )
+    @test Corset.Timings.writes_to(Corset.Timings.stage_sink(stderr, true), stderr)
+    @test !Corset.Timings.writes_to(Corset.Timings.stage_sink(IOBuffer(), true), stderr)
     # Stage prints as it ends and returns value of its work; no sink prints nothing.
     io = IOBuffer()
-    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, true), "sum") == 7 &&
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.stage_sink(io, true), "sum") == 7 &&
         timing_rows(String(take!(io))) == ["sum"]
     @test Corset.Timings.timed(() -> 7, nothing, "sum") == 7
-    @test Corset.Timings.timed(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 &&
+    @test Corset.Timings.timed(() -> 7, Corset.Timings.stage_sink(io, false), "sum") == 7 &&
         isempty(take!(io))
     # Top-level stage prints its start always, its time with `--timings` only.
-    @test Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, false), "sum") == 7 &&
+    @test Corset.Timings.stage(() -> 7, Corset.Timings.stage_sink(io, false), "sum") == 7 &&
         String(take!(io)) == "corset: stage sum started\n"
     started = (
-        Corset.Timings.stage(() -> 7, Corset.Timings.Sink(io, true), "sum");
+        Corset.Timings.stage(() -> 7, Corset.Timings.stage_sink(io, true), "sum");
         split(String(take!(io)), '\n'; keepempty=false)
     )
     @test first(started) == "corset: stage sum started" &&
@@ -582,7 +590,7 @@ end
         while time() - start < 0.2
         end
     )
-    sink = Corset.Timings.Sink(io, true)
+    sink = Corset.Timings.stage_sink(io, true)
     Base.Experimental.task_metrics(true)
     measured = Threads.@spawn Corset.Timings.timed(
         () -> Corset.Timings.timed(

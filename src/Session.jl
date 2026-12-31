@@ -11,7 +11,7 @@ using ..Config: Flags
 using ..Discovery: Sources
 using ..Inference: Record, records, unfinished, log_file
 using ..Engine: Engine, Report
-using ..Timings: Sink, metrics_note
+using ..Timings: stage_sink, metrics_note
 using ..CLI: CLI
 
 """
@@ -169,7 +169,7 @@ function check(
         note = timings ? metrics_note(current_task()) : nothing
         isnothing(note) || println(stderr, note)
         checked = Engine.report(
-            Engine.analysis(found, flags, cache, journal, Sink(stderr, timings))...
+            Engine.analysis(found, flags, cache, journal, stage_sink(stderr, timings))...,
         )
         # Journal that holds no crash serves no later run.
         isempty(unfinished(records(journal))) && rm(journal; recursive=true)

@@ -22,7 +22,7 @@ using ..Baseline: Baseline
 using ..Syntax: Syntax
 using ..Package: Package
 using ..Launch: Launch
-using ..Timings: Timing, Sink, timed, print_timing
+using ..Timings: Timing, Sink, stage_sink, timed, print_timing
 using ..Effects.Summaries: BUDGET
 using ..Skill: Skill
 
@@ -476,7 +476,7 @@ function execute(
             syntax_only=get(options, "syntax-only", false)::Bool,
             effects=effects_option(options),
         )
-        timings = Sink(err, options["timings"])
+        timings = stage_sink(err, options["timings"])
         # Relaunched process prints own load of Corset before its stages.
         timings.times && !isnothing(loading) && print_timing(timings, loading)
         return run_command(

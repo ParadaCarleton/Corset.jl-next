@@ -182,7 +182,8 @@ function package_workload()::Nothing
             @__DIR__,
             path,
             Base.PkgId[],
-            Facts.Extension[],
+            # Types match those of real run: analysis compiles again for each other type.
+            empty(own.project.extensions),
             Facts.TestDeps.none,
             Base.PkgId[],
             Facts.TestLoads.Unresolved(),
@@ -195,7 +196,12 @@ function package_workload()::Nothing
             sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[]
         )
         facts, _ = Engine.analyze_loaded(
-            path, settings, cache, mktempdir(), nothing, loaded
+            path,
+            settings,
+            cache,
+            mktempdir(),
+            Timings.stage_sink(IOBuffer(), false),
+            loaded,
         )
         Facts.built(facts, Facts.Stage.effects) && error(
             "precompile workload: package analysis ran effects stage, which is off by default",

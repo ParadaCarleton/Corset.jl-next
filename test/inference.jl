@@ -1314,7 +1314,7 @@ call_span(code::TypedCode, name::Symbol)::Corset.Facts.Span = code.spans[findfir
                 noted() = (
                     println(stderr, "corset: note");
                     Corset.Engine.journaled(
-                        probe, directory, Corset.Timings.Sink(stderr, false)
+                        probe, directory, Corset.Timings.stage_sink(stderr, false)
                     )
                 )
                 seen = redirect_stderr(noted, io)

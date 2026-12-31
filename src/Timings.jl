@@ -54,13 +54,22 @@ metrics_note(task::Task)::Union{Nothing,String} =
     "corset: task seconds need Julia started with `--task-metrics=yes`" : nothing
 
 """
-Stream that stage lines go to; `times` adds `--timings` line as each stage ends. One concrete type for every stream,
-so stage functions compile once.
+Stream that stage lines go to; `times` adds `--timings` line as each stage ends. Build it with `stage_sink`.
 """
 @concrete struct Sink
     io <: IO
     times::Bool
 end
+
+"""
+`Sink` that writes to `io` through `IOContext{IO}`: one sink type for every stream. Stage functions take sink, so sink
+type per stream (terminal, file, pipe) would compile whole analysis again on first check.
+"""
+stage_sink(io::IO, times::Bool)::Sink =
+    Sink(IOContext{IO}(io, Base.ImmutableDict{Symbol,Any}()), times)
+
+"""Whether `sink` writes to `stream` itself, below context that `stage_sink` adds."""
+writes_to(sink::Sink, stream::IO)::Bool = first(Base.unwrapcontext(sink.io)) === stream
 
 """Width of stage name column: longest stage name, `method store update`, and one space."""
 const STAGE_WIDTH = 20

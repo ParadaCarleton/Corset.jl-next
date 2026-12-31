@@ -38,7 +38,7 @@ using ..Effects: Effects
 using ..Lifecycle: Lifecycle
 using ..External: External
 using ..Cache: Cache
-using ..Timings: Sink, timed, stage
+using ..Timings: Sink, stage_sink, writes_to, timed, stage
 using SHA: sha256
 using TOML: TOML
 
@@ -790,10 +790,10 @@ function journaled(
     # Copy of descriptor 2 keeps writing where stderr wrote before redirect. Barrier: `open(::RawFD)` infers
     # `Any`, so later string methods would invalidate it and this function.
     live =
-        isnothing(timings) || timings.io !== stderr ? nothing :
+        isnothing(timings) || !writes_to(timings, stderr) ? nothing :
         Base.inferencebarrier(open)(Libc.dup(RawFD(2)))::IO
     try
-        sink = isnothing(live) ? timings : Sink(live, timings.times)
+        sink = isnothing(live) ? timings : stage_sink(live, timings.times)
         return open(
             stream -> redirect_stderr(() -> stages(journal, sink), stream), log, "a"
         )
