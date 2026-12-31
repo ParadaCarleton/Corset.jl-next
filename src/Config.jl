@@ -39,8 +39,14 @@ Base.showerror(io::IO, error::ConfigError)::Nothing =
         new{P,N,R}(pattern, name, reason)
 end
 
-function BanTable(pattern::P, name::N, reason::R) where {P,N,R}
-    BanTable{P,N,R}(pattern, name, reason)
+function BanTable(
+    pattern::P, name::N, reason::R
+)::BanTable{
+    P,N,R
+} where {
+    P<:Union{Nothing,AbstractString},N<:Union{Nothing,AbstractString},R<:AbstractString
+}
+    return BanTable{P,N,R}(pattern, name, reason)
 end
 
 """`BanTable` as TOML file gives it."""
