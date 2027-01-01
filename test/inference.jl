@@ -1318,6 +1318,7 @@ end
             Corset.Facts.NarrowingLoss[],
             Corset.Facts.StatefulIterate[],
             Corset.Facts.ElementValues[],
+            Type[],
         )
         site = first(
             site for site in PACKAGE.methods if
@@ -1519,6 +1520,7 @@ end
                     Corset.Facts.AnnotationGuess[],
                     Corset.Facts.StatefulIterate[],
                     Corset.Facts.ElementValues[],
+                    DataType[],
                 ),
                 Corset.Facts.BlindSpot{String}[],
                 Corset.Inference.Units(

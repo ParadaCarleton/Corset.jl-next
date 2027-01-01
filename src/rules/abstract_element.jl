@@ -506,25 +506,38 @@ function opened_type!(
 end
 
 """
-Edits to let result annotation pass changed container in each of `facts`. Empty when it passes already.
+Edits to let result annotation pass changed container in each of `facts`; `given` lists its new type in each. Empty
+when annotation passes it already. With `built`, return that has new type already may lose its conversion.
 `Refused` if an existing return needs conversion or if the opened annotation needs conversion.
 Return that chosen argument types skip counts as `Any`, which needs conversion.
 """
 function annotation_edits(
-    scope::Scope, file::SyntaxFile, facts::AbstractVector{<:ElementValues}
+    scope::Scope,
+    file::SyntaxFile,
+    facts::AbstractVector{<:ElementValues},
+    given::AbstractVector{<:Type},
+    built::Bool,
 )::Rewrite.Type
-    returned = [fact for fact in facts if !isnothing(fact.result)]
-    all(fact -> given_type(fact) <: fact.result.type, returned) &&
+    returned = [
+        (type=type, result=something(fact.result)) for
+        (type, fact) in zip(given, facts) if !isnothing(fact.result)
+    ]
+    all(passed -> passed.type <: passed.result.type, returned) &&
         return Rewrite.Edits(Edit{String}[])
     annotation, starts = scope.result, Int[]
     isnothing(annotation) && return Rewrite.Refused()
     opened = opened_type!(starts, scope, file, annotation, true)
     isnothing(opened) && return Rewrite.Refused()
     all(
-        fact ->
-            given_type(fact) <: opened &&
-            !isempty(fact.result.returned) &&
-            all(type -> type <: fact.result.type && type <: opened, fact.result.returned),
+        passed ->
+            passed.type <: opened &&
+            !isempty(passed.result.returned) &&
+            all(
+                type ->
+                    type <: opened &&
+                    (type <: passed.result.type || (built && type <: passed.type)),
+                passed.result.returned,
+            ),
         returned,
     ) || return Rewrite.Refused()
     place = span(file, annotation)
@@ -549,21 +562,21 @@ function element_tier(facts::AbstractVector{<:ElementValues})::Tier.T
 end
 
 """
-Fix that applies `container` rewrite, named `text`, together with `annotation` rewrite. Opened annotation makes fix
-`breaking`: callers see narrower element type.
+Fix that applies `container` rewrite, named `text`, together with `annotation` rewrite; `reason` says where element type
+comes from. Opened annotation makes fix `breaking`: callers see narrower element type.
 """
 function joined_fix(
-    text::AbstractString, container::Rewrite.Type, annotation::Rewrite.Type, tier::Tier.T
+    text::AbstractString,
+    reason::AbstractString,
+    container::Rewrite.Type,
+    annotation::Rewrite.Type,
+    tier::Tier.T,
 )::Fix
     return @match (container, annotation) begin
         (Rewrite.Edits(edits), Rewrite.Edits(opened)) => if isempty(opened)
-            Fix("$text: values give element type", edits, tier)
+            Fix("$text: $reason", edits, tier)
         else
-            Fix(
-                "$text and open result annotation: values give element type",
-                [edits; opened],
-                Tier.breaking,
-            )
+            Fix("$text and open result annotation: $reason", [edits; opened], Tier.breaking)
         end
         _ => manual_fix(MANUAL)
     end
@@ -605,8 +618,166 @@ function construction_fix(
     else
         return manual_fix(MANUAL)
     end
+    given = Type[something(given_type(fact)) for fact in facts]
     return joined_fix(
-        text, container, annotation_edits(scope, file, facts), element_tier(facts)
+        text,
+        "values give element type",
+        container,
+        annotation_edits(scope, file, facts, given, false),
+        element_tier(facts),
+    )
+end
+
+"""
+Type that element type `node` names once each generic package struct in it takes its plain type: `Union{Nothing, Item}`
+becomes `Union{Nothing, PlainItem}`. Adds edit of each struct name to `edits`, and edits that define its constant.
+`nothing` when part of `node` has no known type, or struct has no plain type that `scope` can name.
+"""
+function plain_element!(
+    edits::AbstractVector{<:Edit},
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    plains::PlainNames,
+)::Union{Nothing,Type}
+    if kind_name(node) == "curly"
+        values = Any[]
+        for part in children_of(node)
+            literal = kind_name(part) in Facts.LITERAL_LEAVES
+            named = isempty(values) && !literal
+            value = if literal
+                part.val
+            elseif named
+                scoped_type(scope, file, part)
+            else
+                plain_element!(edits, scope, file, part, plains)
+            end
+            if isnothing(value)
+                return nothing
+            end
+            push!(values, value)
+        end
+        return Core.apply_type(values...)
+    end
+    type = scoped_type(scope, file, node)
+    if isnothing(type) || Facts.settled(type)
+        return type
+    end
+    name = Base.unwrap_unionall(type).name
+    plain = type === name.wrapper ? plain_name!(plains, name) : nothing
+    text = isnothing(plain) ? nothing : plain_text(something(plain), name.module, scope.mod)
+    if isnothing(text) || Symbol(first(split(text, '.'))) in scope.variables
+        return nothing
+    end
+    append!(edits, plain.alias.edits)
+    push!(edits, Edit(span(file, node), text))
+    return plain.alias.type
+end
+
+"""
+`declared` container type with plain `types` in place of its element types that are not settled, in order.
+"""
+function plain_container(
+    declared::DataType, types::AbstractVector{<:Type}
+)::Union{Nothing,DataType}
+    parameters = Any[declared.parameters...]
+    open = filter(
+        position -> !Facts.settled(parameters[position]), 1:Facts.HELD[declared.name]
+    )
+    if length(open) != length(types)
+        return nothing
+    end
+    parameters[open] .= types
+    return declared.name.wrapper{parameters...}
+end
+
+"""
+Whether unit of `fact` lets its container become `container`: each write can store its element type, values fit it,
+and each `convert` keeps it. Stand-in value has other type: other callers can write it too.
+"""
+function holds_plain(fact::ElementValues, container::DataType)::Bool
+    element = eltype(container)
+    values = @match fact.contents begin
+        Contents.Untyped(untyped) => eltype(untyped)
+        Contents.Filled(filled) => eltype(filled)
+        _ => element
+    end
+    return typeintersect(values, element) !== Union{} &&
+           all(written -> typeintersect(written, element) !== Union{}, fact.written) &&
+           all(target -> container <: target, fact.converted)
+end
+
+"""
+Argument and field types of `package` that name struct of `plains`: value of plain container type must pass where value
+of declared type passes.
+"""
+function struct_places(package::PackageFacts, plains::PlainNames)::Vector{Type}
+    found, seen = Type[], Base.IdSet{Type}()
+    signatures = [
+        [site.method.sig for site in package.methods]
+        [site.method.sig for site in package.keyword_bodies]
+        [
+            Base.rewrap_unionall(
+                Tuple{fieldtypes(Base.unwrap_unionall(site.type))...}, site.type
+            ) for site in package.structs
+        ]
+    ]
+    for signature in signatures, place in Facts.tuple_parameters(signature)
+        type = Base.rewrap_unionall(Base.unwrapva(place), signature)
+        if !(type in seen)
+            push!(seen, type)
+            if any(
+                name -> haskey(plains.types, name), Facts.type_names!(Core.TypeName[], type)
+            )
+                push!(found, type)
+            end
+        end
+    end
+    return found
+end
+
+"""
+Fix of construction `node` whose element types `elements` name generic package structs: constant for plain type of each
+(`plain_element!`), since package code builds struct with these types only. Fix is `breaking`: container rejects struct
+with other types. `manual` when write of unit, `convert`, result annotation, or
+argument or field type of package (`places`) needs declared container type.
+"""
+function plain_fix(
+    scope::Scope,
+    file::SyntaxFile,
+    elements::AbstractVector{SyntaxNode},
+    facts::AbstractVector{<:ElementValues},
+    plains::PlainNames,
+    places::AbstractVector{<:Type},
+)::Fix
+    edits, types = Edit{String}[], Type[]
+    for element in elements
+        type = plain_element!(edits, scope, file, element, plains)
+        if isnothing(type) || !Facts.settled(type)
+            return manual_fix(MANUAL)
+        end
+        push!(types, type)
+    end
+    if isempty(facts) || !allequal(fact.declared for fact in facts)
+        return manual_fix(MANUAL)
+    end
+    declared = first(facts).declared::DataType
+    container = plain_container(declared, types)
+    # Edit of struct name covers bytes; insertion of constant covers none.
+    names = [
+        edit.replacement for edit in edits if edit.span.first_byte <= edit.span.last_byte
+    ]
+    if isnothing(container) ||
+        !all(fact -> holds_plain(fact, container), facts) ||
+        any(place -> declared <: place && !(container <: place), places)
+        return manual_fix(MANUAL)
+    end
+    return joined_fix(
+        "name `$(join(unique(names), "` and `"))`",
+        "package builds these structs with one concrete type each",
+        Rewrite.Edits(unique!(edits)),
+        annotation_edits(scope, file, facts, fill(container, length(facts)), true),
+        Tier.breaking,
     )
 end
 
@@ -755,6 +926,8 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     by_span, indexes, found = facts_by_span(facts.inference),
     fill_indexes(facts),
     PlainFinding[]
+    plains = plain_names(package, facts.files, facts.inference.plain_types)
+    places = struct_places(package, plains)
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),
@@ -764,6 +937,9 @@ function findings(facts::FactSet)::Vector{PlainFinding}
             lines[line] == 1,
         )
         fix = construction_fix(scope, file, node, elements, matched, indexes, package.world)
+        if isempty(fix.edits)
+            fix = plain_fix(scope, file, elements, matched, plains, places)
+        end
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

@@ -162,6 +162,10 @@ export FieldIssue,
     struct_growth,
     written_fields,
     struct_fixes,
+    PlainNames,
+    plain_names,
+    plain_name!,
+    plain_text,
     opened_grown,
     concrete_structs,
     written_type,
@@ -623,6 +627,7 @@ include("Facts/elements.jl")
 Report weak values, hard-coded arrays, and `Iterators.Stateful` calls by span.
 Keep lost narrowing by type test and annotation guesses by cause.
 `element_values` holds facts about each construction with unsettled element type, one per unit.
+`plain_types` holds concrete type of each generic package struct that package code builds as one type.
 """
 @concrete struct InferenceFacts
     failing <: AbstractVector{<:FailingCall}
@@ -633,6 +638,7 @@ Keep lost narrowing by type test and annotation guesses by cause.
     guesses <: AbstractVector{<:AnnotationGuess}
     stateful_iterates <: AbstractVector{<:StatefulIterate}
     element_values <: AbstractVector{<:ElementValues}
+    plain_types <: AbstractVector{<:DataType}
 end
 
 """Inference facts of run without `inference` stage: no inferred method."""
@@ -645,6 +651,7 @@ InferenceFacts()::InferenceFacts = InferenceFacts(
     AnnotationGuess[],
     StatefulIterate[],
     ElementValues[],
+    DataType[],
 )
 
 include("Facts/effects.jl")
@@ -1275,6 +1282,7 @@ include("Facts/weak.jl")
 include("Facts/annotations.jl")
 include("Facts/includes.jl")
 include("Facts/fields.jl")
+include("Facts/plain_names.jl")
 include("Facts/growth.jl")
 include("Facts/comments.jl")
 include("Statements.jl")

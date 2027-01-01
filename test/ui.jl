@@ -504,6 +504,7 @@ end
         given::Type;
         returned::Type=declared,
         chosen::Bool=false,
+        built::Bool=false,
     )::Union{Nothing,Vector{String}}
         file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
         annotation = Corset.Facts.result_annotation(
@@ -519,7 +520,9 @@ end
             false,
             chosen,
         )
-        edits = rule.annotation_edits(rule.Scope(Base, Set([:T]), annotation), file, [fact])
+        edits = rule.annotation_edits(
+            rule.Scope(Base, Set([:T]), annotation), file, [fact], [given], built
+        )
         return replacements(edits)
     end
     lists = Vector{Real}
@@ -572,6 +575,12 @@ end
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}))
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
+    # Fix that names concrete type makes return of that type lose its conversion.
+    @test opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}, built=true) ==
+        ["Vector{<:Real}"]
+    @test isnothing(
+        opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}, built=true)
+    )
 end
 
 @testset "abstract-element takes one write in unit with chosen argument types" begin
