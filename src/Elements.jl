@@ -268,7 +268,7 @@ base_dispatch!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Bool = base_methods!(
     edges, Tuple{(argument_type(code, operand, parameters) for operand in call.args)...}
 )
@@ -567,7 +567,7 @@ function narrowed_base!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     tracked::Function,
     @nospecialize(narrowed::Union{Nothing,Type}),
 )::Bool
