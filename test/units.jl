@@ -4162,7 +4162,9 @@ end
     )
     gap = only(body.gaps)
     @test isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Float64,Integer}))
-    both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
+    # Both methods take two integers, and neither is more specific: call has no method there.
+    @test !isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
+    both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Number,Integer}))
     @test both.ambiguous
     none = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,String,Integer}))
     @test isempty(none.matched)
