@@ -61,6 +61,8 @@ Fix widens written container: caller with view, range or static array gets `Meth
 Rule follows calls into package code and closures it builds. It infers closure on argument types closure declares, since
 Base code can call it (`map(f, xs)`). Fix keeps call there for argument types that found method before.
 Call with more matching methods than inference follows counts as kept.
+Fix is manual when package method calls itself with ever larger argument type (`nest((x,))`): rule checks `BODY_LIMIT` of
+its bodies.
 The rule skips a caller if it consumes a wider result from a widened package callee.
 Inference of the caller uses the original result type.
 Fix that carries edit of code opt-out covers is manual (`OptOuts.guarded`).
@@ -460,12 +462,18 @@ const Planned = NamedTuple{
 """Answer of walk over bodies: `type`, and whether walk met no body twice (`whole`)."""
 const Walked = @NamedTuple{type::Any, whole::Bool}
 
+"""
+Bodies of one method that walk over calls enters on one path. Helper can call itself with ever larger type
+(`nest((x,))`), so without limit walk finds new body each time and never ends.
+"""
+const BODY_LIMIT = 10
+
 """Walk that meets body Corset cannot infer: answer holds whatever path walk took."""
 const UNINFERRED = Walked((nothing, true))
 
 """
 Collect types returned by `key` after `planned` fixes, beyond its inferred result. Follow package calls returned directly.
-Return `Union{}` if the fixes add no types. Return `nothing` if Corset cannot infer a body.
+Return `Union{}` if the fixes add no types. Return `nothing` if Corset cannot infer a body, or past `BODY_LIMIT`.
 A body in `seen` contributes once to the union. Memoize results only if the walk visits each reached body once.
 """
 function widened_extra!(
@@ -473,6 +481,9 @@ function widened_extra!(
 )::Walked
     haskey(planned.extras, key) && return (type=planned.extras[key], whole=true)
     key in seen && return (type=Union{}, whole=false)
+    if count(other -> other.method === key.method, seen) >= BODY_LIMIT
+        return UNINFERRED
+    end
     push!(seen, key)
     walked = body_extra!(cache, key, planned, seen)
     walked.whole && (planned.extras[key] = walked.type)
@@ -653,8 +664,8 @@ end
 """
 Check whether `edits` preserve covered calls in `method` and in its reachable package callees.
 Compare each body with same body under declared annotations. Record methods widened by `planned` that cover new calls in
-`credits`. Return `nothing` for failed inference, changed generated statements, or `invoke`. Inference cannot check the
-selector against widened arguments.
+`credits`. Return `nothing` for failed inference, changed generated statements, `invoke`, or past `BODY_LIMIT`. Inference
+cannot check the selector of `invoke` against widened arguments.
 """
 function calls_kept!(
     cache::Facts.GapCache,
@@ -668,14 +679,19 @@ function calls_kept!(
     end
     signature = edited(method.sig, edits)
     # Widened body runs on signature fix plans.
-    pending, seen = BodyPair[(
+    root = (
         declared=Facts.BodyKey(method, method.sig),
         widened=Facts.BodyKey(method, signature, signature),
-    )],
-    Set{BodyPair}()
+    )
+    # `path`: methods whose calls lead to pair.
+    pending = @NamedTuple{pair::BodyPair, path::Vector{Method}}[(pair=root, path=Method[])]
+    seen = Set{BodyPair}()
     while !isempty(pending)
-        pair = pop!(pending)
+        pair, path = pop!(pending)
         pair in seen && continue
+        if count(==(pair.widened.method), path) >= BODY_LIMIT
+            return nothing
+        end
         push!(seen, pair)
         widened = Facts.body_gaps!(cache, pair.widened)
         declared =
@@ -688,7 +704,10 @@ function calls_kept!(
         if kept !== true
             return kept
         end
-        append!(pending, callee_pairs(declared, widened))
+        below = [path; pair.widened.method]
+        foreach(
+            next -> push!(pending, (pair=next, path=below)), callee_pairs(declared, widened)
+        )
     end
     return true
 end

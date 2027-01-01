@@ -4200,6 +4200,34 @@ end
     @test walk(ReturnChains.pong, wide, Int).type == wide
 end
 
+module GrowingTypes
+nest(x, count) = count == 0 ? x : nest((x,), count - 1)
+depth(x, count) = count == 0 ? 0 : depth((x,), count - 1) + 1
+spread(x, count) = count == 0 ? 0 : sum(y -> spread((x, y), count - 1), 1:2)
+nested(x::Int, count) = (nest(x, count), 1)
+deep(x::Int, count) = (depth(x, count), 1)
+spreading(x::Int, count) = (spread(x, count), 1)
+end
+
+@testset "walk over calls ends when argument type grows with each call" begin
+    rule = Corset.Rules.OverspecifiedType
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GrowingTypes])
+    function kept(f::Function)::Union{Nothing,Bool}
+        method = only(Base.methods(f))
+        edits = [rule.ArgumentEdit(1:1, Integer)]
+        planned = rule.Planned((
+            IdDict{Method,Vector{rule.ArgumentEdit}}(method => edits),
+            Dict{Corset.Facts.BodyKey,Any}(),
+        ))
+        return rule.calls_kept!(cache, method, edits, planned, Base.IdSet{Method}())
+    end
+    # Type that `nest` returns has no end, so caller that uses it cannot widen.
+    @test kept(GrowingTypes.nested) === false
+    # Recursive call, direct or in closure that Base calls: Corset cannot check each body, so fix is manual.
+    @test isnothing(kept(GrowingTypes.deep))
+    @test isnothing(kept(GrowingTypes.spreading))
+end
+
 @testset "widened type opens abstract parameters" begin
     @test Corset.Facts.widened_type(Vector{Real}) == AbstractVector{<:Real} &&
         Corset.Facts.widened_type(Vector{Real}; keep_name=true) == Vector{<:Real}
