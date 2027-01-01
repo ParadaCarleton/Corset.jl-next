@@ -702,20 +702,51 @@ function plain_container(
     return declared.name.wrapper{parameters...}
 end
 
+"""Element type of values that container of `fact` holds when built; `element` when it starts empty or iterator gives them."""
+filled_type(fact::ElementValues, element::Type)::Type = @match fact.contents begin
+    Contents.Untyped(untyped) => eltype(untyped)
+    Contents.Filled(filled) => eltype(filled)
+    _ => element
+end
+
 """
-Whether unit of `fact` lets its container become `container`: each write can store its element type, values fit it,
-and each `convert` keeps it. Stand-in value has other type: other callers can write it too.
+Whether unit of `fact` lets its container become `container`: each write can store its element type, and values fit it.
+Stand-in value has other type: other callers can write it too.
 """
 function holds_plain(fact::ElementValues, container::DataType)::Bool
     element = eltype(container)
-    values = @match fact.contents begin
-        Contents.Untyped(untyped) => eltype(untyped)
-        Contents.Filled(filled) => eltype(filled)
-        _ => element
+    return all(
+        written -> typeintersect(written, element) !== Union{},
+        [filled_type(fact, element); fact.written],
+    )
+end
+
+"""
+Whether each `convert` of `facts` keeps `container`. Result annotation `Tuple{Vector{Note},Int}` converts container
+inside returned tuple: `edits` get plain types of its structs (`plain_element!`), so it keeps `container` after fix.
+"""
+function keeps_plain!(
+    edits::AbstractVector{<:Edit},
+    scope::Scope,
+    file::SyntaxFile,
+    facts::AbstractVector{<:ElementValues},
+    container::DataType,
+    plains::PlainNames,
+)::Bool
+    targets = unique!(
+        Type[
+            target for fact in facts for target in fact.converted if !(container <: target)
+        ],
+    )
+    if isempty(targets)
+        return true
+    elseif isnothing(scope.result) ||
+        length(targets) != 1 ||
+        only(targets) != scoped_type(scope, file, scope.result)
+        return false
     end
-    return typeintersect(values, element) !== Union{} &&
-           all(written -> typeintersect(written, element) !== Union{}, fact.written) &&
-           all(target -> container <: target, fact.converted)
+    result = plain_element!(edits, scope, file, scope.result, plains)
+    return !isnothing(result) && result <: Tuple && container in result.parameters
 end
 
 """
@@ -780,7 +811,8 @@ function plain_fix(
     ]
     if isnothing(container) ||
         !all(fact -> holds_plain(fact, container), facts) ||
-        any(place -> declared <: place && !(container <: place), places)
+        any(place -> declared <: place && !(container <: place), places) ||
+        !keeps_plain!(edits, scope, file, facts, container, plains)
         return manual_fix(MANUAL)
     end
     return joined_fix(
@@ -947,9 +979,13 @@ function findings(facts::FactSet)::Vector{PlainFinding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, elements, matched, indexes, package.world)
-        if isempty(fix.edits)
-            fix = plain_fix(scope, file, elements, matched, plains, places)
+        typed = construction_fix(
+            scope, file, node, elements, matched, indexes, package.world
+        )
+        fix = if isempty(typed.edits)
+            plain_fix(scope, file, elements, matched, plains, places)
+        else
+            typed
         end
         append!(found, [element_finding(file, element, fix) for element in elements])
     end

@@ -87,6 +87,11 @@ no_notes()::Int = length(Note[]) + PlainNote
 
 end
 
+"""Package builds two types of this struct: fix stays manual."""
+struct Mixed{T}
+    value::T
+end
+
 """Note of one word."""
 note(word::String)::Note = Note(word, length(word))
 
@@ -95,6 +100,17 @@ function notes(words::Vector{String})::Vector{Note}
     isempty(words) && return Note[]
     return [note(word) for word in words]
 end
+
+"""Empty list returns inside tuple: result annotation takes constant too."""
+function counted(words::Vector{String})::Tuple{Vector{Note}, Int}
+    if isempty(words)
+        return Note[], 0
+    end
+    return [note(word) for word in words], length(words)
+end
+
+"""Annotation converts other struct of tuple, which has two types: fix stays manual."""
+paired()::Tuple{Vector{Note}, Vector{Mixed}} = (Note[], [Mixed(1)])
 
 """Page of words."""
 page(words::Vector{String})::Page = Page([note(word) for word in words], Star())
@@ -129,11 +145,6 @@ index()::Int = length(Dict{Note, Edge}())
 
 """Package has constant for this type: fix adds none."""
 edges()::Int = length(Edge[]) + Edge(1).weight
-
-"""Package builds two types of this struct: fix stays manual."""
-struct Mixed{T}
-    value::T
-end
 
 """Two types of one struct."""
 mixed()::Tuple = (Mixed(1), Mixed(0.5))
