@@ -1252,11 +1252,13 @@ function infer_package(
     typed, stored, seen, counts, coded = TypedCode[],
     StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
-    failing, gaps, settled, disrupting, narrowing = FailingCall[],
-    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Disruption[],
+    failing, gaps, settled, disrupting, narrowing = Facts.PlainFailingCall[],
+    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Facts.PlainDisruption[],
     NarrowingLoss[]
-    hard, iterates, elements, observed, declared = HardArray[],
-    StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),
+    hard, iterates, elements, observed, declared = Facts.PlainHardArray[],
+    Facts.PlainStatefulIterate[],
+    Facts.PlainElementValues[],
+    IdDict{Method,Vector{Tuple{Type,Type}}}(),
     IdDict{Method,Union{Nothing,Core.CodeInfo}}()
     looping = EndlessUnits()
     generic, built = generic_structs(package), Type[]
@@ -1317,11 +1319,11 @@ function infer_package(
                         Pair{Span,Type}[],
                         false,
                         false,
-                        Disruption[],
-                        HardArray[],
+                        Facts.PlainDisruption[],
+                        Facts.PlainHardArray[],
                         NarrowingLoss[],
-                        StatefulIterate[],
-                        ElementValues[],
+                        Facts.PlainStatefulIterate[],
+                        Facts.PlainElementValues[],
                         Type[],
                     )
                 else
