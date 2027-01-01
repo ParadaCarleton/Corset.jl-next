@@ -275,9 +275,11 @@ end
                 finding.rule in RULES
             ])
             @test rules(first(facts)) == RULES
-            before = specializations(Corset)
+            before = Base.IdSet{Core.MethodInstance}(specialized(Corset))
             @test rules(last(facts)) == RULES
-            @test specializations(Corset) == before
+            # Failed test names each method that compiled again.
+            @test filter(instance -> !(instance in before), specialized(Corset)) ==
+                Core.MethodInstance[]
         end
     end
     @testset "effects rules compile independent of package" begin
