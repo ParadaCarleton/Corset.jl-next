@@ -77,8 +77,8 @@ function rewrite_fix(file::SyntaxFile, node::SyntaxNode)::Fix
 end
 
 """Findings for ternaries whose value goes unused."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, node in forms(file, "?")
         discarded(node) && !branch(node) || continue
         push!(

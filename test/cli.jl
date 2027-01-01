@@ -924,7 +924,7 @@ end
         )
         function extension_findings(
             environment::Union{Nothing,String}
-        )::Vector{Corset.Facts.Finding}
+        )::Vector{Corset.Facts.PlainFinding}
             sources = Discovery.discover(root; environment)
             facts = Corset.Facts.FactSet(
                 sources.files,
@@ -1529,7 +1529,7 @@ end
         Corset.Facts.Confidence.definite,
         "m",
         Corset.Facts.Label(span(first, last), "l"),
-        Corset.Facts.Label[],
+        Corset.Facts.Label{String}[],
         "w",
         fix(first, last),
     )

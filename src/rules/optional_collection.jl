@@ -204,10 +204,10 @@ function annotation_sites(package::PackageFacts)::Vector{AnnotationSite}
 end
 
 """Findings for field, argument and result annotations of package code that name `Union{Nothing, C}` of collections."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     # Method with default argument values shares its definition node with its shorter methods.
-    seen, found = Base.IdSet{SyntaxNode}(), Finding[]
+    seen, found = Base.IdSet{SyntaxNode}(), PlainFinding[]
     # Alias reports at its first use only: one definition change fixes every use.
     aliases = Set{GlobalRef}()
     for (; mod, file, node) in annotation_sites(package)

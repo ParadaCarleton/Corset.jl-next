@@ -87,12 +87,12 @@ function wording(reuse::Facts.StatefulReuse)::Tuple{String,String,Union{Nothing,
 end
 
 """Findings for each iterator that method starts twice or lets escape after start."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
-    found = Finding[]
+    found = PlainFinding[]
     for method in effects.methods, reuse in method.stateful_reuses
         message, label, cause = wording(reuse)
-        causes = isnothing(cause) ? Label[] : [Label(reuse.earlier, cause)]
+        causes = isnothing(cause) ? Label{String}[] : [Label(reuse.earlier, cause)]
         kind = reuse.earlier_escapes || reuse.later_escapes ? :escape : :restart
         push!(
             found,

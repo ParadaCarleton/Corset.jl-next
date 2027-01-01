@@ -93,9 +93,9 @@ function in_place_fix(
 end
 
 """Findings for each loop broadcast that replaces buffer, keeps its type and axes, and that loop alone sees."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     lifecycle = facts.lifecycle
-    files, found = Dict(file.path => file for file in facts.files), Finding[]
+    files, found = Dict(file.path => file for file in facts.files), PlainFinding[]
     for method in lifecycle.methods, array in method.arrays
         isnothing(array.rebind) && continue
         pair = something(array.rebind)

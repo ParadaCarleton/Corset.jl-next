@@ -33,7 +33,7 @@ const NAME = Symbol("bracketed-range")
 const PATTERN = IndexedPattern(@pattern [~or({start}:{stop}, {start}:{step}:{stop})])
 
 """Findings for vector literal whose only element is range; vector of ranges can be intended, so `possible`."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

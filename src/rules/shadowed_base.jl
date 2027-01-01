@@ -134,10 +134,10 @@ function function_sites(
 end
 
 """Findings for functions package modules create under exported Base names; one per function, at its first method."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     modules = Set(package.modules)
-    found = Finding[]
+    found = PlainFinding[]
     for mod in package.modules, name in names(mod; all=true)
         shadows(mod, name) || continue
         sites = function_sites(package.methods, typeof(getglobal(mod, name)))

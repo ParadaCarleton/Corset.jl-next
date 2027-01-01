@@ -301,12 +301,12 @@ function push_finding(
 end
 
 """Findings for loops that fill array assigned empty right before them, one `push!` per iteration."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     defined = Set{String}(
         something(identifier_name(definition_name(node)), "") for file in facts.files for
         kind in ("struct", "abstract", "primitive") for node in forms(file, kind)
     )
-    found, bound = Finding[], Fills.bound_names(facts.files)
+    found, bound = PlainFinding[], Fills.bound_names(facts.files)
     for file in facts.files
         index = Fills.FileIndex(
             Fills.binding_positions(file),

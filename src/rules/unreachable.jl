@@ -127,8 +127,8 @@ function chain_conditions(node::SyntaxNode)::Vector{SyntaxNode}
 end
 
 """Findings for conditions equal to earlier condition of same chain, with only pure conditions from earlier one on."""
-function repeated_conditions(file::SyntaxFile, node::SyntaxNode)::Vector{Finding}
-    found, seen = Finding[], Dict{String,SyntaxNode}()
+function repeated_conditions(file::SyntaxFile, node::SyntaxNode)::Vector{PlainFinding}
+    found, seen = PlainFinding[], Dict{String,SyntaxNode}()
     for condition in chain_conditions(node)
         # Impure condition may change state that later conditions read.
         pure(condition) || (empty!(seen); continue)
@@ -198,8 +198,8 @@ function after_exit(
 end
 
 """Findings for repeated pure `if` chain conditions and statements after exit."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         foreach(node -> append!(found, repeated_conditions(file, node)), forms(file, "if"))
         labels = sort!([

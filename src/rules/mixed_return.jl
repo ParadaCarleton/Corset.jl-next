@@ -60,8 +60,8 @@ function own_returns(body::SyntaxNode)::Vector{Any}
 end
 
 """Findings for long-form functions that return explicitly somewhere and implicitly at end."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, definition in forms(file, "function")
         parts = children_of(definition)
         length(parts) == 2 && kind_name(parts[2]) == "block" || continue

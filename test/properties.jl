@@ -3,8 +3,9 @@
 
 using Corset: Corset
 using Corset.Facts:
-    FactSet, Finding, Tier, Role, call_head, children_of, kind_name, parent_of
+    FactSet, Finding, PlainFinding, Tier, Role, call_head, children_of, kind_name, parent_of
 using Corset.Syntax: JS
+using ErrorTypes: is_ok_and
 using Supposition: Supposition, @check, @composed, Data, assume!
 using Test: @test, @testset
 
@@ -16,7 +17,7 @@ const EXAMPLE_DB = Supposition.DirectoryDB(joinpath(@__DIR__, "SuppositionDB"))
 const SANDBOX = Module(:Sandbox)
 
 """Findings of every rule on `text` as one package file, so rules for package code run too."""
-findings_of(text::String)::Vector{Finding} = Corset.Engine.run_rules(
+findings_of(text::String)::Vector{PlainFinding} = Corset.Engine.run_rules(
     FactSet(
         [Corset.Syntax.parse_file(PROGRAM, text, Role.package)],
         [PROGRAM],
@@ -31,8 +32,9 @@ findings_of(text::String)::Vector{Finding} = Corset.Engine.run_rules(
 )
 
 """Edits one fix run applies to `findings` at `tier`."""
-edits_of(findings::AbstractVector{<:Finding}, tier::Tier.T)::Vector{Corset.Facts.Edit} =
-    Corset.Fixes.applicable_edits(findings, tier)
+edits_of(
+    findings::AbstractVector{<:Finding}, tier::Tier.T
+)::Vector{Corset.Facts.Edit{String}} = Corset.Fixes.applicable_edits(findings, tier)
 
 """`text` after one fix run at `tier`."""
 fixed_once(text::String, tier::Tier.T)::String =
@@ -432,10 +434,8 @@ function safe_rules()::Vector{Symbol}
     ]
     positives = [read(file, String) for file in files if isfile(file)]
     safe = [
-        finding.rule for text in positives for
-        finding in findings_of(text) if !isnothing(finding.fix) &&
-            finding.fix.tier == Tier.safe &&
-            !isempty(finding.fix.edits)
+        finding.rule for text in positives for finding in findings_of(text) if
+        is_ok_and(fix -> fix.tier == Tier.safe && !isempty(fix.edits), finding.fix)
     ]
     return sort!(unique(safe))
 end
@@ -523,10 +523,9 @@ end
         edits = edits_of(before, tier)
         after = findings_of(Corset.Fixes.apply_edits(text, edits))
         applied = filter(
-            finding ->
-                !isnothing(finding.fix) &&
-                !isempty(finding.fix.edits) &&
-                all(in(edits), finding.fix.edits),
+            finding -> is_ok_and(
+                fix -> !isempty(fix.edits) && all(in(edits), fix.edits), finding.fix
+            ),
             before,
         )
         tally(findings::AbstractVector{<:Finding}, rule::Symbol)::Int =

@@ -318,7 +318,7 @@ function lifecycle_facts(
     return LifecycleFacts(
         methods,
         scratch_fields(methods, unproven, package.structs),
-        BlindSpot[
+        BlindSpot{String}[
             BlindSpot(GENERATED_ARRAY, site.span) for
             site in package.methods if site.method in generated
         ],

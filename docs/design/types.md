@@ -109,6 +109,7 @@ One policy for inferred locals, results and struct fields; argument annotations 
 - Base `@enum` is neither: nobody extends it, and no check finds unhandled case. `unchecked-enum` reports it.
 - Ordered enum becomes order chain: `@data Tier begin Safe() < Likely() < Manual() end` defines `isless` by chain position.
 - Order chain names every variant, holds singletons only, uses one operator (`<` smallest first, `>` largest first). Ordered type is immutable.
+- Optional field of generic struct: `Option` of ErrorTypes.jl. It names type of missing part, so struct keeps one type.
 - Corset code uses Moshi `@data` for sum types with data. EnumX enums move to Moshi with `unchecked-enum`.
 
 ### Suggested abstract type

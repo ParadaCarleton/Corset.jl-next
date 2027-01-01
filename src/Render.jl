@@ -1,6 +1,7 @@
 """Render diagnostics as Rust-style text messages."""
 module Render
 
+using ErrorTypes: iter
 using ..Facts: Span, Precision, Confidence, BlindSpot
 using ..Config: Level
 using ..Engine: Diagnostic, Report
@@ -139,8 +140,9 @@ function render(io::IO, diagnostic::Diagnostic, report::Report, note::Bool)::Not
     println(io, gutter, " = why: ", finding.why)
     finding.confidence == Confidence.possible &&
         println(io, gutter, " = confidence: possible")
-    isnothing(finding.fix) ||
-        println(io, gutter, " = fix: ", finding.fix.text, "   [", finding.fix.tier, "]")
+    for fix in iter(finding.fix)
+        println(io, gutter, " = fix: ", fix.text, "   [", fix.tier, "]")
+    end
     println(io, gutter, " = docs: corset explain ", finding.rule)
     note && println(io, gutter, " = note: ", diagnostic.level, " from ", diagnostic.source)
     # Opt-outs cover registry rules only; always-on checks (opt-out, parse-error) have none.
@@ -194,9 +196,9 @@ const LISTED = 3
 function render_coverage(io::IO, report::Report)::Nothing
     files = report.analyzed
     print(io, "coverage: analyzed ", files, files == 1 ? " file" : " files")
-    by_cause = Dict{String,Vector{BlindSpot}}()
+    by_cause = Dict{String,Vector{BlindSpot{String}}}()
     foreach(
-        spot -> push!(get!(Vector{BlindSpot}, by_cause, spot.cause), spot),
+        spot -> push!(get!(Vector{BlindSpot{String}}, by_cause, spot.cause), spot),
         report.blind_spots,
     )
     causes = sort!(collect(keys(by_cause)))

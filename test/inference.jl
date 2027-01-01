@@ -180,7 +180,7 @@ function case_facts()::Tuple{
     Vector{SyntaxFile},
     PackageFacts,
     InferenceFacts,
-    Vector{BlindSpot},
+    Vector{BlindSpot{String}},
     Vector{TypedCode},
 }
     sources = Corset.Discovery.discover(CASE; environment=nothing)
@@ -1519,7 +1519,7 @@ end
                     Corset.Facts.StatefulIterate[],
                     Corset.Facts.ElementValues[],
                 ),
-                Corset.Facts.BlindSpot[],
+                Corset.Facts.BlindSpot{String}[],
                 Corset.Inference.Units(
                     TypedCode[], Set{Method}(), Corset.Inference.StoredUnit[]
                 ),

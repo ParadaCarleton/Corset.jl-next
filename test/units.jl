@@ -7,7 +7,9 @@ using Corset.Facts:
     Label,
     Edit,
     Fix,
+    PlainFix,
     Finding,
+    PlainFinding,
     Precision,
     Tier,
     Confidence,
@@ -17,8 +19,9 @@ using Corset.Facts:
     @pattern,
     BlindSpot
 using Corset.Config: Config, ConfigError, Flags, Kind, Level, Settings
-using Corset.Engine: Diagnostic, Report
+using Corset.Engine: Diagnostic, PlainDiagnostic, Report
 using Corset.Rules: REGISTRY, entry
+using ErrorTypes: is_error, none, unwrap
 using EvilArrays: EvilArray
 using Logging: Logging, with_logger
 using Moshi.Data: isa_variant
@@ -130,12 +133,15 @@ imports_only(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.ExternalFac
         Facts.InternalAccess[],
         Facts.BareUsing[],
         imports,
-        Facts.BlindSpot[],
+        Facts.BlindSpot{String}[],
     )
 
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
 function sample_finding(
-    bytes::UnitRange{Int}; precision=Precision.exact, causes=Label[], fix=nothing
+    bytes::UnitRange{Int};
+    precision=Precision.exact,
+    causes=Label{String}[],
+    fix=none(PlainFix),
 )::Finding
     return Finding(
         :sample,
@@ -155,6 +161,20 @@ const NO_WRITES = (selectors=Set{Facts.FieldName}(), computed=false)
 """Field writes of package that writes fields `selectors` by literal selector alone."""
 literal_writes(selectors::AbstractVector{<:Facts.FieldName})::Facts.FieldWrites =
     (selectors=Set{Facts.FieldName}(selectors), computed=false)
+
+@testset "findings with and without fix share one concrete type" begin
+    fixed = sample_finding(
+        1:1; fix=Fix("t", [Edit(Span("f.jl", 1, 1, Precision.exact), "A")], Tier.safe)
+    )
+    waiting = sample_finding(1:1)
+    @test isconcretetype(PlainFinding)
+    @test eltype([fixed, waiting]) == typeof(fixed) == typeof(waiting) == PlainFinding
+    @test is_error(waiting.fix) && unwrap(fixed.fix).tier == Tier.safe
+    # Reader of optional fix knows its result type.
+    @test Base.promote_op(Corset.Fixes.applies, typeof(waiting.fix), Tier.T) == Bool
+    @test !Corset.Fixes.applies(waiting.fix, Tier.breaking)
+    @test Corset.Fixes.applies(fixed.fix, Tier.safe)
+end
 
 @testset "fix round limit reports edited files" begin
     mktemp() do path, err
@@ -201,7 +221,7 @@ end
     findings = [
         sample_finding(1:1; fix=Fix("t", [edit(1, 1, "A")], Tier.safe)),
         sample_finding(5:7; fix=Fix("t", [edit(5, 7, "xyz")], Tier.breaking)),
-        sample_finding(2:2; fix=Fix("t", Edit[], Tier.manual)),
+        sample_finding(2:2; fix=Fix("t", Edit{String}[], Tier.manual)),
         sample_finding(3:3),
     ]
     @test length(Corset.Fixes.applicable_edits(findings, Tier.safe)) == 1
@@ -247,7 +267,7 @@ end
     edit(first, last, replacement) =
         Edit(Span("f.jl", first, last, Precision.exact), replacement)
     unit(edits::Edit...; rules::Vector{Symbol}=Symbol[]) =
-        (edits=Edit[edits...], rules=rules)
+        (edits=Edit{String}[edits...], rules=rules)
     grows = Fix(
         "t",
         [edit(2, 3, "XY")],
@@ -276,7 +296,9 @@ end
         Corset.Fixes.applicable_edits([sample_finding(1:1; fix=grows)], Tier.likely)
     )
     # Repaired finding shows units among its edits and carries no repair left.
-    shown = only(Corset.Fixes.repaired([sample_finding(1:1; fix=grows)], Tier.breaking)).fix
+    shown = unwrap(
+        only(Corset.Fixes.repaired([sample_finding(1:1; fix=grows)], Tier.breaking)).fix
+    )
     @test isempty(shown.repairs) && length(shown.edits) == 4
     # Opt-out of rule of unit drops unit: waived holder keeps declared types, and its constructor converts.
     kept = unit(edit(40, 39, "<:"); rules=[:field])
@@ -285,10 +307,10 @@ end
     )
     optouts(rule::Symbol) =
         Corset.OptOuts.opt_out_index(Dict("f.jl" => [Facts.OptOut([rule], 35:36, 38:45)]))
-    @test something(
+    @test unwrap(
         Corset.OptOuts.guarded(sample_finding(1:1; fix=held), optouts(:field)).fix
     ).repairs == [unit(edit(50, 49, "<:"))]
-    @test something(
+    @test unwrap(
         Corset.OptOuts.guarded(sample_finding(1:1; fix=held), optouts(:other)).fix
     ).repairs == held.repairs
     # Both field findings carry one struct fix. Either field rule can waive code in its main edits.
@@ -384,7 +406,7 @@ end
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     definition = only(Facts.forms(file, "function"))
     argument = only(something(Facts.signature(definition)).arguments)
-    edits, names = Edit[], Core.TypeName[]
+    edits, names = Edit{String}[], Core.TypeName[]
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
     Facts.opening_edits!(
         edits,
@@ -404,7 +426,7 @@ end
     file = Corset.Syntax.parse_file("f.jl", text, Role.package)
     definition = only(Facts.forms(file, "function"))
     argument = only(something(Facts.signature(definition)).arguments)
-    edits, names = Edit[], Core.TypeName[]
+    edits, names = Edit{String}[], Core.TypeName[]
     grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
     Facts.opening_edits!(
         edits,
@@ -425,7 +447,7 @@ end
     argument = only(
         something(Facts.signature(only(Facts.forms(file, "function")))).arguments
     )
-    edits, names = Edit[], Core.TypeName[]
+    edits, names = Edit{String}[], Core.TypeName[]
     Facts.opening_edits!(
         edits,
         names,
@@ -442,7 +464,7 @@ end
     # `eltype(typeof(leaf))` passes `Leaf{T}` once `Leaf` grows: `Type{Leaf}` matches only `UnionAll`.
     open_text(text::AbstractString)::String = begin
         file = Corset.Syntax.parse_file("f.jl", String(text), Role.package)
-        edits, names = Edit[], Core.TypeName[]
+        edits, names = Edit{String}[], Core.TypeName[]
         grown = Base.IdSet{Core.TypeName}([
             GrowthCases.Leaf.name, Base.unwrap_unionall(GrowthCases.Wrapper).name
         ])
@@ -535,7 +557,7 @@ const CROWDED = Base.include_string(@__MODULE__, CROWDED_TEXT, "/p/crowded.jl")
     facts = Facts.FactSet(
         [file], String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing
     )
-    fix = something(only(Corset.Rules.ConcreteField.findings(facts)).fix)
+    fix = unwrap(only(Corset.Rules.ConcreteField.findings(facts)).fix)
     @test fix.tier == Tier.manual && endswith(fix.text, reason)
 end
 
@@ -1004,14 +1026,14 @@ end
         Confidence.definite,
         "headline",
         Label(Facts.span(file, only(grown.issues).node), "field"),
-        Label[],
+        Label{String}[],
         "reason",
         planned,
     )
     scopes = Corset.OptOuts.opt_out_index(
         Dict(file.path => Facts.OptOut[only(file.opt_outs)])
     )
-    @test something(Corset.OptOuts.guarded(finding, scopes).fix).tier == Tier.breaking
+    @test unwrap(Corset.OptOuts.guarded(finding, scopes).fix).tier == Tier.breaking
 end
 
 @testset "concrete fix keeps const fields and leaves atomic declarations" begin
@@ -1087,8 +1109,8 @@ end
         ),
         REGISTRY,
     )
-    no_edits = (scoped=Edit[], uncertain=Edit[])
-    uncertain = (scoped=Edit[], uncertain=something(add.finding.fix).edits)
+    no_edits = (scoped=Edit{String}[], uncertain=Edit{String}[])
+    uncertain = (scoped=Edit{String}[], uncertain=unwrap(add.finding.fix).edits)
     @test !isnothing(
         engine.import_follow_up(
             imported, file, files, [drop], [1], no_edits, sole, settings
@@ -1114,7 +1136,7 @@ end
         uncertain,
         sole,
     )
-    @test only(something(revived.finding.fix).edits).replacement == "using .Boxes: IntBox"
+    @test only(unwrap(revived.finding.fix).edits).replacement == "using .Boxes: IntBox"
     safe = Config.settings(
         nothing,
         Flags(; kind=Kind.library, tier=Tier.safe, levels=["unused-import" => Level.deny]),
@@ -1259,11 +1281,11 @@ end
     waits, _ = engine.import_follow_ups(
         macro_facts, [misplaced, marking("@mark ")], settings
     )
-    @test isnothing(waits.finding.fix)
+    @test is_error(waits.finding.fix)
     moves, _ = engine.import_follow_ups(
         macro_facts, [misplaced, marking("mutable ")], settings
     )
-    @test moves === misplaced && !isempty(something(moves.finding.fix).edits)
+    @test moves === misplaced && !isempty(unwrap(moves.finding.fix).edits)
     commented = Corset.Syntax.parse_file(
         "f.jl", "using .Boxes: IntBox # café\n", Role.package
     )
@@ -1317,7 +1339,7 @@ end
     )
     @test occursin(
         "leaves `IntBox` unused",
-        something(
+        unwrap(
             first(engine.import_follow_ups(nested_facts, [widen, elsewhere], settings)).finding.fix,
         ).text,
     )
@@ -1555,7 +1577,7 @@ end
         imported in first.(cases)
     ]
     @test all(
-        finding -> something(finding.fix).tier == Tier.manual,
+        finding -> unwrap(finding.fix).tier == Tier.manual,
         Corset.Rules.UnusedImport.findings(loading(unused)),
     )
 end
@@ -1680,14 +1702,14 @@ end
             io,
             Diagnostic(finding, Level.warn, "test"),
             Report(
-                Diagnostic[],
+                PlainDiagnostic[],
                 settings,
                 ".",
                 texts,
                 0,
                 0,
                 Corset.Baseline.Key[],
-                BlindSpot[],
+                BlindSpot{String}[],
             ),
             false,
         ),
@@ -1737,14 +1759,14 @@ end
     )
     # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
     long = Report(
-        Diagnostic[],
+        PlainDiagnostic[],
         settings,
         ".",
         Dict("long.jl" => "x = 1\n"^1000),
         0,
         0,
         Corset.Baseline.Key[],
-        BlindSpot[],
+        BlindSpot{String}[],
     )
     @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
     Corset.Render.line_column(long, "long.jl", 3001)
@@ -3088,7 +3110,7 @@ end
         Confidence.possible,
         "m",
         Label(Span("f.jl", 1, 1, Precision.exact), "l"),
-        Label[],
+        Label{String}[],
         "w",
         nothing,
     )
@@ -3102,7 +3124,7 @@ end
         0,
         0,
         Corset.Baseline.Key[],
-        BlindSpot[],
+        BlindSpot{String}[],
     )
     @test !Corset.Engine.failed(warned)
     strict = Config.settings(nothing, Flags(; deny_warnings=true), REGISTRY)
@@ -3115,7 +3137,7 @@ end
             0,
             0,
             Corset.Baseline.Key[],
-            BlindSpot[],
+            BlindSpot{String}[],
         ),
     )
 end
@@ -3126,7 +3148,7 @@ end
         BlindSpot(cause, Span(path, 2line - 1, 2line - 1, Precision.line))
     spots = [spot(5, "macro"); [spot(line, "include") for line in 1:5]]
     report = Report(
-        Diagnostic[],
+        PlainDiagnostic[],
         Config.settings(nothing, Flags(), REGISTRY),
         @__DIR__,
         Dict(path => "a\nb\nc\nd\ne\n"),
@@ -3146,7 +3168,7 @@ end
     # Work limit blind spots add warning: calls to those methods trust names.
     @test isnothing(Corset.CLI.budget_warning(report))
     budget = Report(
-        Diagnostic[],
+        PlainDiagnostic[],
         report.settings,
         @__DIR__,
         report.sources,
@@ -3161,7 +3183,7 @@ end
         something(
             Corset.CLI.budget_warning(
                 Report(
-                    Diagnostic[],
+                    PlainDiagnostic[],
                     report.settings,
                     @__DIR__,
                     report.sources,
@@ -3221,7 +3243,7 @@ end
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [
-        something(diagnostic.finding.fix).text for
+        unwrap(diagnostic.finding.fix).text for
         diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy
     ]
     @test legacy == [Facts.LEGACY_OPT_OUT_FIX[form] for form in ("line", "file", "begin")]
@@ -3237,7 +3259,7 @@ end
         [file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing
     )
     kept, problems = Corset.OptOuts.apply(
-        bare, Finding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")])
+        bare, PlainFinding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")])
     )
     @test isempty(kept) && [problem.kind for problem in problems] == [:unused]
     misplaced = Corset.Syntax.parse_file(
@@ -3257,7 +3279,7 @@ end
         nothing,
     )
     known = Set([Symbol("one-letter")])
-    @test only(last(Corset.OptOuts.apply(bare_late, Finding[], known, known))).kind ===
+    @test only(last(Corset.OptOuts.apply(bare_late, PlainFinding[], known, known))).kind ===
         :unknown_rule
     # Opt-out of rule whose stage did not run suppresses nothing, but is not unused: run did not check it.
     hidden = Corset.Syntax.parse_file(
@@ -3307,7 +3329,7 @@ f() = 1
     @test isempty(
         last(
             Corset.OptOuts.apply(
-                unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}()
+                unbuilt, PlainFinding[], Set([Symbol("hidden-input")]), Set{Symbol}()
             ),
         ),
     )
@@ -3322,14 +3344,14 @@ f() = 1
     function widened(
         bytes::AbstractUnitRange{<:Integer}, edits::AbstractVector{<:Edit}
     )::Finding
-        fix = Fix("widen", convert(Vector{Edit}, edits), Tier.likely)
+        fix = Fix("widen", convert(Vector{Edit{String}}, edits), Tier.likely)
         return Finding(
             :sample,
             :kind,
             Confidence.definite,
             "headline",
             Label(at(bytes), "primary"),
-            Label[],
+            Label{String}[],
             "reason",
             fix,
         )
@@ -3356,7 +3378,7 @@ f() = 1
         Set([:sample]),
         Set([:sample]),
     )
-    @test [something(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
+    @test [unwrap(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
     @test isempty(guard_problems)
     # Replacement can cross into opted-out code from an earlier line.
     scope = Corset.OptOuts.opt_out_index(
@@ -3364,7 +3386,7 @@ f() = 1
     )
     crossing_edits = [Edit(at((first(callee) - 1):first(callee)), "Integer")]
     crossing = widened(caller, view(crossing_edits, :))
-    @test something(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
+    @test unwrap(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
     # First comment wins even if its scope starts later. Empty and repeated scopes add no intervals.
     nested = Corset.OptOuts.opt_out_index(
         Dict(
@@ -4135,7 +4157,7 @@ end
         file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
     )
     carried = rule.CarriedFix[(annotation=callee, report=report)]
-    fixed = something(rule.overspecified_finding(report, caller, nothing, carried).fix)
+    fixed = unwrap(rule.overspecified_finding(report, caller, nothing, carried).fix)
     @test [edit.replacement for edit in fixed.edits] == [wider, "using Base: Base\n", wider]
     @test Corset.Fixes.apply_edits(text, fixed.edits) ==
         "using Base: Base\ncaller(xs::$wider) = callee(xs)\ncallee(xs::$wider) = xs\n"

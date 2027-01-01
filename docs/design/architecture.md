@@ -42,7 +42,7 @@ end
 struct Diagnostic finding::Finding; level::Level; source::String end   # source: where level was set
 struct RuleEntry
     name::Symbol; group::Group; footguns::Vector{Int}; stage::Stage
-    run::Function                                            # (facts::Facts) -> Vector{Finding}
+    run::Function                                            # (facts::Facts) -> Vector{PlainFinding}
 end
 ```
 

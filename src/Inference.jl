@@ -1172,12 +1172,12 @@ function infer_package(
     files::AbstractVector{<:SyntaxFile},
     store::Union{Nothing,StoreRequest},
     journal::Union{Nothing,Journal},
-)::Tuple{InferenceFacts,Vector{BlindSpot},Units,Union{Nothing,StoreRuntime}}
+)::Tuple{InferenceFacts,Vector{BlindSpot{String}},Units,Union{Nothing,StoreRuntime}}
     isnothing(journal) ||
         !isnothing(store) ||
         throw(ArgumentError("crash journal records store keys, so it needs method store"))
     structs = struct_stand_ins(Type[site.type for site in package.structs])
-    spots = BlindSpot[]
+    spots = BlindSpot{String}[]
     # Each signature notes whether stand-in signatures gave it, or call reached it.
     Site = eltype(package.methods)
     pending, skipped = Tuple{Site,Type,Bool}[], Site[]
@@ -1233,7 +1233,7 @@ function infer_package(
     StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[],
-    BlindSpot[], Set{Tuple{Method,Int}}(), Disruption[],
+    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Disruption[],
     NarrowingLoss[]
     hard, iterates, elements, observed, declared = HardArray[],
     StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),

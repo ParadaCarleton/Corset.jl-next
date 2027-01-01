@@ -37,8 +37,8 @@ synced(node::JS.AbstractSyntaxNode)::Bool =
     any(ancestor -> base_macro(ancestor) == "@sync", ancestors(node))
 
 """Findings for task-starting macros whose task is discarded outside `@sync`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, call in forms(file, "macrocall")
         base_macro(call) in SPAWNING && discarded(call) && !synced(call) || continue
         push!(

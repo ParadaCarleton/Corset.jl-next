@@ -516,7 +516,7 @@ function import_spots!(
     records::AbstractVector{LogRecord},
     entry::String,
     files::ImportFiles,
-)::Vector{BlindSpot}
+)::Vector{BlindSpot{String}}
     for record in Iterators.filter(!skip_record, records)
         # Barrier: untyped record fields reach `convert` methods that later packages add.
         Base.inferencebarrier(handle_message)(

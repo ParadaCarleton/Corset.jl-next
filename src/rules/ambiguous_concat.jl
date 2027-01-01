@@ -39,8 +39,8 @@ function signed_after_space(file::SyntaxFile, node::SyntaxNode)::Bool
 end
 
 """Findings for one-row concatenation with signed element after space; matrix may be intended, so `possible`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, row in forms(file, "hcat")
         elements = children_of(row)
         for (previous, element) in zip(elements, Iterators.drop(elements, 1))

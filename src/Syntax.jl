@@ -7,6 +7,7 @@ using ..Facts:
     Role,
     FactSet,
     Finding,
+    PlainFinding,
     Label,
     Span,
     Precision,
@@ -145,14 +146,14 @@ function error_label(path::String, text::AbstractString, diagnostic::JS.Diagnost
 end
 
 """Findings for parse errors of `facts`, always `deny`."""
-parse_problems(facts::FactSet)::Vector{Finding} = [
+parse_problems(facts::FactSet)::Vector{PlainFinding} = [
     Finding(
         PARSE_ERROR,
         :parse_error,
         Confidence.definite,
         "code does not parse",
         label,
-        Label[],
+        Label{String}[],
         "Julia rejects file at load; rules see recovered tree only",
         manual_fix("fix syntax at marked place"),
     ) for file in facts.files for label in file.parse_errors

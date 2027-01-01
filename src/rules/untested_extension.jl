@@ -45,12 +45,12 @@ function test_fix(test_deps::TestDeps.T, names::AbstractString)::Fix
 end
 
 """Findings for each analyzed extension file whose extension has trigger that neither dependencies nor test dependencies load."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     project = facts.project
-    isnothing(project) && return Finding[]
+    isnothing(project) && return PlainFinding[]
     installed = test_packages(project)
     by_path = Dict(file.path => file for file in facts.files)
-    found = Finding[]
+    found = PlainFinding[]
     for extension in project.extensions
         absent = filter(!in(installed), extension.triggers)
         file = get(by_path, extension.file, nothing)
@@ -69,7 +69,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 Confidence.definite,
                 "test dependencies lack $names, $triggers of extension `$(extension.name)`",
                 Label(primary, "tests skip this extension"),
-                Label[],
+                Label{String}[],
                 "extension loads only after every trigger loads, so tests skip its code",
                 test_fix(project.test_deps, names),
             ),

@@ -1012,10 +1012,10 @@ end))
                 Corset.Engine.Analysis(
                     checked,
                     stored.files,
-                    Corset.Engine.Diagnostic[],
+                    Corset.Engine.PlainDiagnostic[],
                     Corset.Baseline.Key[],
-                    Corset.Engine.Diagnostic[],
-                    Corset.Facts.BlindSpot[],
+                    Corset.Engine.PlainDiagnostic[],
+                    Corset.Facts.BlindSpot{String}[],
                 );
                 root=checked,
             )

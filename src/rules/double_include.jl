@@ -35,13 +35,13 @@ function entry_label(file::SyntaxFile)::Union{Nothing,Label}
 end
 
 """Findings for second and later `include` of same file across run; entry files count as loaded once."""
-function findings(facts::FactSet)::Vector{Finding}
-    first_seen = Dict{String,Label}()
+function findings(facts::FactSet)::Vector{PlainFinding}
+    first_seen = Dict{String,Label{String}}()
     for file in facts.files
         label = file.path in facts.entries ? entry_label(file) : nothing
         isnothing(label) || (first_seen[file.path] = label)
     end
-    found = Finding[]
+    found = PlainFinding[]
     for file in facts.files, call in include_calls(file)
         path = include_target(file, call)
         isnothing(path) && continue

@@ -39,8 +39,8 @@ in_loop(node::JS.AbstractSyntaxNode)::Bool =
     any(ancestor -> kind_name(ancestor) in ("for", "while"), ancestors(node))
 
 """Findings for `a = vcat(a, …)` and `a = [a; …]` inside loops: each step copies whole `a`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, assignment in forms(file, "=")
         target, value = children_of(assignment)[1], children_of(assignment)[end]
         name = identifier_name(target)

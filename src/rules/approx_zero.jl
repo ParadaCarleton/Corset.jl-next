@@ -55,7 +55,7 @@ function test_atol(node::JS.AbstractSyntaxNode)::Bool
 end
 
 """Findings for approximate comparisons against literal zero without absolute tolerance."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

@@ -36,8 +36,8 @@ const INDEX_NAMES = Set(["i", "j", "k"])
 const VALUE_BINDINGS = (BindingKind.parameter, BindingKind.assignment, BindingKind.loop)
 
 """Findings for one-letter names, once per name and enclosing function."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         seen = Set{Tuple{UInt,String}}()
         for site in file.bindings

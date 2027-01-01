@@ -9,6 +9,7 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
+using ErrorTypes: is_ok_and
 using Moshi.Data: isa_variant
 using Test: @test, @testset, @test_logs, @test_throws
 using TOML: TOML
@@ -171,7 +172,7 @@ function run_case(name::Symbol, case::String)::Tuple{String,String}
         length(sources),
         0,
         Corset.Baseline.Key[],
-        Corset.Facts.BlindSpot[],
+        Corset.Facts.BlindSpot{String}[],
     )
     # Dependency path prints from home: test folder becomes `$TEST`, so snapshot reads same on every machine.
     rendered = replace(
@@ -244,13 +245,15 @@ const INFERENCE_CASES = [
 
 """Whether `found` holds finding with fix of tier above manual."""
 fixable(found::AbstractVector{<:Corset.Facts.Finding})::Bool =
-    any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
+    any(finding -> is_ok_and(fix -> fix.tier != Tier.manual, finding.fix), found)
 
 """
 Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
 until no fixable finding is left or `FIX_ROUNDS` pass.
 """
-function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.Finding}}
+function fix_rounds(
+    rule::String, name::String
+)::Tuple{Int,Vector{Corset.Facts.PlainFinding}}
     entry, case = Corset.Rules.entry(Symbol(rule)), joinpath(UI, rule, name)
     return mktempdir() do directory
         findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
@@ -330,7 +333,7 @@ end
 
 @testset "UI $(rule) $(name) fixes converge" for ((rule, name), task) in
                                                  zip(INFERENCE_CASES, FIX_TASKS)
-    initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.Finding}}
+    initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.PlainFinding}}
     @test !fixable(findings)
     @test length(findings) <= initial
 end
@@ -531,7 +534,9 @@ end
 end
 
 """Findings from optional-collection on a package built from test source."""
-function optional_collection_findings(source::AbstractString)::Vector{Corset.Facts.Finding}
+function optional_collection_findings(
+    source::AbstractString
+)::Vector{Corset.Facts.PlainFinding}
     return mktempdir() do directory
         name = "OptionalCollectionCases"
         # No `rand`: testset reseeds task RNG, so each testset would draw same uuid. Second load of same id

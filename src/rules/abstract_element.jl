@@ -409,7 +409,7 @@ end
 Findings for containers that package methods build with element type that is not concrete. Fix reads element facts
 of `inference` stage.
 """
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     scopes, constructions = definition_scopes(package), Construction[]
     bind_locals!(scopes, facts.files)
@@ -430,7 +430,7 @@ function findings(facts::FactSet)::Vector{Finding}
         )
     end
     lines = line_counts(constructions)
-    by_span, found = facts_by_span(facts.inference), Finding[]
+    by_span, found = facts_by_span(facts.inference), PlainFinding[]
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),

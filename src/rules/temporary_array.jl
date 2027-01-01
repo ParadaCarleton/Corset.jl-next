@@ -203,9 +203,9 @@ function lazy_fix(
 end
 
 """Findings for each temporary array of package method that one reduction consumes."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     lifecycle = facts.lifecycle
-    files, found = Dict(file.path => file for file in facts.files), Finding[]
+    files, found = Dict(file.path => file for file in facts.files), PlainFinding[]
     for method in lifecycle.methods, array in method.arrays
         read = single_reduction(array)
         isnothing(read) && continue

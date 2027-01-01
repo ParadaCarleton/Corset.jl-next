@@ -41,7 +41,7 @@ const PATTERN = IndexedPattern(
 )
 
 """Findings for `@addlogprob!` calls."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

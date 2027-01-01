@@ -8,6 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using ErrorTypes: Option, none, some
 using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive
@@ -29,7 +30,7 @@ export Precision,
     Weak,
     Exit,
     EffectKind
-export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry
+export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry, PlainFix, PlainFinding
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
 export JS,
@@ -253,7 +254,7 @@ end
 Edits that keep package code working once fix applies, as one unit: holder struct, or argument annotation.
 Opt-out of one of `rules` that covers unit code drops unit.
 """
-const Repair = NamedTuple{(:edits, :rules),<:Tuple{Vector{<:Edit},Vector{Symbol}}}
+const Repair = @NamedTuple{edits::Vector{Edit{String}}, rules::Vector{Symbol}}
 
 """
 Fix shown under finding. `manual` fix carries no edits. `repairs` join `edits` before output: each unit whose edits
@@ -273,7 +274,13 @@ end
 Fix(text::AbstractString, edits::AbstractVector{<:Edit}, tier::Tier.T)::Fix =
     Fix(text, edits, tier, Repair[])
 
-"""One problem at one place. `message` is headline; `why` explains harm."""
+"""`Fix` with `String` texts: element type of lists, and type of missing fix (`none(PlainFix)`)."""
+const PlainFix = Fix{String,Vector{Edit{String}},Vector{Repair}}
+
+"""
+One problem at one place. `message` is headline; `why` explains harm. `fix` is `none` when other fixes of run must
+apply first. `Option` keeps one type for findings with and without fix.
+"""
 @concrete struct Finding
     rule::Symbol
     kind::Symbol
@@ -282,8 +289,25 @@ Fix(text::AbstractString, edits::AbstractVector{<:Edit}, tier::Tier.T)::Fix =
     primary <: Label
     causes <: AbstractVector{<:Label}
     why <: AbstractString
-    fix <: Union{Nothing,Fix}
+    fix <: Option{<:Fix}
 end
+
+"""Finding with `fix`."""
+Finding(
+    rule::Symbol,
+    kind::Symbol,
+    confidence::Confidence.T,
+    message::AbstractString,
+    primary::Label,
+    causes::AbstractVector{<:Label},
+    why::AbstractString,
+    fix::Fix,
+)::Finding = Finding(rule, kind, confidence, message, primary, causes, why, some(fix))
+
+"""`Finding` with `String` texts: element type of lists."""
+const PlainFinding = Finding{
+    String,Label{String},Vector{Label{String}},String,Option{PlainFix}
+}
 
 """Site Corset skipped though compiler resolves it; coverage line counts it by `cause`."""
 @concrete struct BlindSpot
@@ -292,7 +316,7 @@ end
 end
 
 """
-Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{Finding}`. Findings need facts of
+Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{PlainFinding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.
 """
 struct RuleEntry{F<:AbstractVector{<:Integer}}
@@ -677,7 +701,7 @@ ExternalFacts()::ExternalFacts = ExternalFacts(
     InternalAccess[],
     BareUsing[],
     ExplicitImport[],
-    BlindSpot[],
+    BlindSpot{String}[],
 )
 
 include("Facts/fact_set.jl")
@@ -1146,8 +1170,8 @@ function finding(
     message::AbstractString,
     label::String,
     why::AbstractString,
-    fix::Union{Fix,Nothing},
-    causes::AbstractVector{<:Label}=Label[],
+    fix::Fix,
+    causes::AbstractVector{<:Label}=Label{String}[],
 )::Finding
     return Finding(
         rule, kind, confidence, message, Label(span(file, node), label), causes, why, fix
@@ -1233,7 +1257,7 @@ line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit = Edit(
 )
 
 """Fix with no edits; shown, never applied."""
-manual_fix(text::AbstractString)::Fix = Fix(text, Edit[], Tier.manual)
+manual_fix(text::AbstractString)::Fix = Fix(text, Edit{String}[], Tier.manual)
 
 include("Facts/weak.jl")
 include("Facts/annotations.jl")

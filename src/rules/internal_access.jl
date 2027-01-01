@@ -30,7 +30,7 @@ using ...Facts
 const NAME = Symbol("internal-access")
 
 """Findings for each internal access, at name or name chain."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     return map(external.internal_accesses) do access
         return Finding(
@@ -42,7 +42,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 access.span,
                 access.imported ? "imports internal name" : "reaches internal name",
             ),
-            Label[],
+            Label{String}[],
             "owner may rename or remove internal name in any release",
             manual_fix("use public API, or ask `$(access.owner)` to declare name `public`"),
         )

@@ -12,11 +12,13 @@ Syntax stage reads comments (`Facts.opt_out_reads`). This check validates rule n
 """
 module OptOuts
 
+using ErrorTypes: @unwrap_or
 using ..Facts:
     Facts,
     SyntaxFile,
     FactSet,
     Finding,
+    PlainFinding,
     Fix,
     Label,
     Span,
@@ -46,7 +48,7 @@ problem(
     Confidence.definite,
     message,
     Label(Span(file.path, first(bytes), last(bytes), Precision.exact), "opt-out comment"),
-    Label[],
+    Label{String}[],
     why,
     Facts.manual_fix(fix),
 )
@@ -132,8 +134,10 @@ Opt-out that covers repair unit drops unit: waived holder keeps declared types, 
 function guarded(
     finding::Finding, index::AbstractDict{<:AbstractOptOutKey,<:AbstractScopeTree}
 )::Finding
-    fix = finding.fix
-    (isnothing(fix) || fix.tier == Tier.manual) && return finding
+    fix = @unwrap_or(finding.fix, return finding)
+    if fix.tier == Tier.manual
+        return finding
+    end
     function kept_code(edit::Facts.Edit, rules::AbstractVector{Symbol})::Bool
         span = edit.span
         touched = span.first_byte:max(span.first_byte, span.last_byte)
@@ -184,8 +188,8 @@ function apply(
     findings::AbstractVector{<:Finding},
     known::AbstractSet{Symbol},
     checked::AbstractSet{Symbol},
-)::Tuple{Vector{Finding},Vector{Finding}}
-    problems = Finding[]
+)::Tuple{Vector{PlainFinding},Vector{PlainFinding}}
+    problems = PlainFinding[]
     optouts = Dict(file.path => OptOut[] for file in facts.files)
     for file in facts.files, read in file.opt_outs
         unknown = isnothing(read.rules) ? nothing : filter(∉(known), read.rules)
@@ -213,7 +217,7 @@ function apply(
             ),
         )
     end
-    kept, used, index = Finding[], Set{UsedOptOut}(), opt_out_index(optouts)
+    kept, used, index = PlainFinding[], Set{UsedOptOut}(), opt_out_index(optouts)
     for finding in findings
         span = finding.primary.span
         listed = optouts[span.file]

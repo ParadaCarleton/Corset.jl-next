@@ -1,6 +1,7 @@
 """Machine-readable reports: Corset JSON and SARIF 2.1.0. Columns count code points; byte offsets are exact."""
 module Output
 
+using ErrorTypes: map_or, @unwrap_or
 using ..Facts: Finding, Label, Fix
 using ..Config: Level
 using ..Rules: REGISTRY
@@ -61,7 +62,7 @@ function json_report(report::Report)::Dict{String,Any}
                 [label_data(report, cause, false) for cause in finding.causes]
             ],
             # Finding without fix writes JSON `null`.
-            "fix" => isnothing(finding.fix) ? nothing : fix_data(report, finding.fix),
+            "fix" => map_or(fix -> fix_data(report, fix), finding.fix, nothing),
         )
     end
     stale = [
@@ -104,8 +105,11 @@ end
 
 """SARIF fixes of `finding`: one artifact change per edited file."""
 function sarif_fixes(report::Report, finding::Finding)::Vector{Dict{String,Any}}
-    (isnothing(finding.fix) || isempty(finding.fix.edits)) && return Dict{String,Any}[]
-    files = unique(edit.span.file for edit in finding.fix.edits)
+    fix = @unwrap_or(finding.fix, return Dict{String,Any}[])
+    if isempty(fix.edits)
+        return Dict{String,Any}[]
+    end
+    files = unique(edit.span.file for edit in fix.edits)
     changes = map(files) do file
         replacements = [
             record(
@@ -114,7 +118,7 @@ function sarif_fixes(report::Report, finding::Finding)::Vector{Dict{String,Any}}
                     "byteLength" => edit.span.last_byte - edit.span.first_byte + 1,
                 ),
                 "insertedContent" => record("text" => edit.replacement),
-            ) for edit in finding.fix.edits if edit.span.file == file
+            ) for edit in fix.edits if edit.span.file == file
         ]
         return record(
             "artifactLocation" => record("uri" => relpath(file, report.root)),
@@ -122,10 +126,7 @@ function sarif_fixes(report::Report, finding::Finding)::Vector{Dict{String,Any}}
         )
     end
     return [
-        record(
-            "description" => record("text" => finding.fix.text),
-            "artifactChanges" => changes,
-        ),
+        record("description" => record("text" => fix.text), "artifactChanges" => changes)
     ]
 end
 

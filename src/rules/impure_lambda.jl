@@ -113,9 +113,9 @@ function query_name(call::CallFact)::Union{Nothing,String}
 end
 
 """Findings for each call of Base query function whose anonymous function argument writes state; certain write first."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
-    found, sources = Finding[], calls(facts.files)
+    found, sources = PlainFinding[], calls(facts.files)
     for method in effects.methods, call in method.calls
         EffectKind.memory in call.closure_kinds && call.span.precision == Precision.exact ||
             continue

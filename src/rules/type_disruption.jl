@@ -61,7 +61,7 @@ using ...Facts
 const NAME = Symbol("type-disruption")
 
 """Labels of `array`: construction builds it, then exit returns, stores or mixes it; one label when spans coincide."""
-function array_labels(array::HardArray)::Tuple{Label,Vector{Label}}
+function array_labels(array::HardArray)::Tuple{Label,Vector{Label{String}}}
     built = "builds `$(array.array)` for every input array type"
     exit = if array.exit == Exit.returned
         "returns it"
@@ -70,7 +70,8 @@ function array_labels(array::HardArray)::Tuple{Label,Vector{Label}}
     else
         "mixes it with `$(array.template)`"
     end
-    array.exit_span == array.span && return Label(array.span, "$built and $exit"), Label[]
+    array.exit_span == array.span &&
+        return Label(array.span, "$built and $exit"), Label{String}[]
     return Label(array.span, built), [Label(array.exit_span, "$exit here")]
 end
 
@@ -88,9 +89,9 @@ function array_fix(array::HardArray)::Fix
 end
 
 """Findings for each weak value that changes type of returned or stored value, and each hard-coded array."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
-    found = Finding[]
+    found = PlainFinding[]
     for array in inference.hard_arrays
         primary, causes = array_labels(array)
         push!(

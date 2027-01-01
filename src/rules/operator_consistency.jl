@@ -270,7 +270,7 @@ function derived_finding(site::MethodSite, derived::NamedTuple)::Finding
         Confidence.definite,
         "method on `$operator`, which Base derives from `$(derived.source)`",
         Label(name_span(site), "can disagree with `$(derived.source)`"),
-        Label[],
+        Label{String}[],
         "Base defines `a $operator b` as `$(derived.definition)`; own method can drift from it",
         manual_fix("delete method; define `$(derived.source)` only"),
     )
@@ -309,7 +309,7 @@ function float_finding(type::Type, site::MethodSite, confidence::Confidence.T)::
         confidence,
         "`==` defined for `$name` without `isequal`; compared fields hold floats",
         Label(name_span(site), "`isequal` falls back to this `==`"),
-        Label[],
+        Label{String}[],
         "`0.0 == -0.0` holds, but their hashes differ; `isequal` must tell them apart, as it does for `Float64`",
         manual_fix(
             "define `Base.isequal(a::$name, b::$name)` that applies `isequal` to fields `==` compares",
@@ -343,7 +343,7 @@ function identity_finding(type::Type, site::MethodSite)::Finding
         Confidence.possible,
         "`hash` defined for `$name` without `==`",
         Label(name_span(site), "`isequal` still compares by `===`"),
-        Label[],
+        Label{String}[],
         "`Dict` and `Set` compare `$name` keys by identity; values with equal fields stay separate keys",
         manual_fix(
             "define `==` over fields `hash` reads; delete `hash` when identity is intended"
@@ -360,7 +360,7 @@ function seed_finding(type::Type, site::MethodSite)::Finding
         Confidence.definite,
         "1-argument `hash` method for `$name`",
         Label(name_span(site), "replaces Base seed"),
-        Label[],
+        Label{String}[],
         "Base `hash(x)` calls `hash(x, HASH_SEED)`; this method uses other seed, so `isequal` values of other types can hash differently",
         manual_fix("define 2-argument form only; delete default of `h`"),
     )
@@ -396,8 +396,8 @@ function contract_findings(
     all_sites::AbstractVector{<:MethodSite},
     skipped::NTuple{3,Method},
     world::UInt,
-)::Vector{Finding}
-    found = Finding[]
+)::Vector{PlainFinding}
+    found = PlainFinding[]
     for site in named_sites(sites, :hash)
         site.method.nargs == 2 && push!(found, seed_finding(type, site))
     end
@@ -457,11 +457,11 @@ function contract_findings(
 end
 
 """Findings for package methods on derived operators, and for package types whose equality, `hash` and `isless` disagree."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     modules = Set(package.modules)
     skipped = fallbacks(package.world)
-    found = Finding[]
+    found = PlainFinding[]
     SiteList = Vector{eltype(package.methods)}
     types = Dict{Core.TypeName,Tuple{Type,Dict{Symbol,SiteList}}}()
     for site in package.methods

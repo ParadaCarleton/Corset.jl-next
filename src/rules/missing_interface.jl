@@ -178,10 +178,10 @@ function gap_finding(
 end
 
 """Findings for package structs that miss methods of `AbstractArray`, `AbstractString` or iteration interface."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     iterators = iterated_types(package)
-    found = Finding[]
+    found = PlainFinding[]
     for site in package.structs
         type, name = site.type, String(nameof(Base.unwrap_unionall(site.type)))
         if type <: AbstractArray

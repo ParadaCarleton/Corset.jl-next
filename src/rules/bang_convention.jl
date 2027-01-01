@@ -262,9 +262,11 @@ function spurious_finding(
 end
 
 """Findings of package methods that break `!` convention, in method order."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
-    modules, found, scratch = package.modules, Finding[], Set{FieldKey}(lifecycle.scratch)
+    modules, found, scratch = package.modules,
+    PlainFinding[],
+    Set{FieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)

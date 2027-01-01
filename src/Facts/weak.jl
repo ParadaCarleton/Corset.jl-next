@@ -91,7 +91,7 @@ function weak_fix(disruption::Disruption)::Fix
 end
 
 """Cause labels of `disruption`: meeting call, then statement where type changes as `exit_text` says; equal spans merge."""
-function weak_causes(disruption::Disruption, exit_text::String)::Vector{Label}
+function weak_causes(disruption::Disruption, exit_text::String)::Vector{Label{String}}
     meeting = "meets `$(disruption.input)` input here"
     disruption.meeting == disruption.exit_span &&
         return [Label(disruption.meeting, "$meeting and $exit_text")]

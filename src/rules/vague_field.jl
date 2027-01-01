@@ -58,11 +58,11 @@ using ...Facts
 const NAME = Symbol("vague-field")
 
 """Findings for package struct fields with abstract or missing declared type."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     # One fix per struct covers its fields; each field finding carries it.
     fixes = struct_fixes(package, facts.files, concrete_structs(facts.project))
-    return Finding[
+    return PlainFinding[
         finding(
             NAME,
             issue.site.file,

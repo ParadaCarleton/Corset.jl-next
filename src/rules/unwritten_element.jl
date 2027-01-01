@@ -131,9 +131,9 @@ function placeholder_read(array::ArrayLife)::Union{Nothing,ArrayEvent}
 end
 
 """Findings for each array of package method that method reads before write covers element."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     lifecycle = facts.lifecycle
-    found = Finding[]
+    found = PlainFinding[]
     for method in lifecycle.methods, array in method.arrays
         unwritten = unwritten_read(array)
         isnothing(unwritten) && continue

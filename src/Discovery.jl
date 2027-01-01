@@ -53,7 +53,7 @@ function discover(path::String; environment::Union{Nothing,String})::Sources
         isfile(joinpath(path, "Project.toml")) &&
         return closure(entry_files(project), project)
     return Sources(
-        [load(file) for file in walk_files(path)], BlindSpot[], String[], project
+        [load(file) for file in walk_files(path)], BlindSpot{String}[], String[], project
     )
 end
 
@@ -221,7 +221,9 @@ File list holds concrete type that `load` returns: rules on list of abstract `Sy
 """
 closure(entries::AbstractVector{String}, project::Union{Nothing,ProjectFacts})::Sources =
     extend(
-        Sources(map(load, String[]), BlindSpot[], append!(String[], entries), project),
+        Sources(
+            map(load, String[]), BlindSpot{String}[], append!(String[], entries), project
+        ),
         entries,
     )
 

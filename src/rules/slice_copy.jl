@@ -62,9 +62,9 @@ function view_fix(files::AbstractDict{<:AbstractString,<:SyntaxFile}, site::Span
 end
 
 """Findings for each slice of package method that method only reads."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     lifecycle = facts.lifecycle
-    files, found = Dict(file.path => file for file in facts.files), Finding[]
+    files, found = Dict(file.path => file for file in facts.files), PlainFinding[]
     for method in lifecycle.methods, array in method.arrays
         read_only(array) || continue
         read = first(event for event in array.events if event.kind == ArrayEventKind.read)

@@ -42,8 +42,8 @@ function leading_and(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,SyntaxNo
 end
 
 """Findings for `||` whose right operand starts with `&&` without grouping parentheses."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, match in matches(file, PATTERN)
         conjunction = leading_and(file, binding(match, :right))
         isnothing(conjunction) && continue

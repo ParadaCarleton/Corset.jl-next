@@ -335,7 +335,7 @@ function copy_load!(
             )
         end
         # Copy that throws holds part of extension: rules skip it, as Julia skips extension that throws.
-        loads, errors, blind_spots = [root], Finding[], BlindSpot[]
+        loads, errors, blind_spots = [root], PlainFinding[], BlindSpot{String}[]
         for (extension, spot) in zip(project.extensions, spots)
             isnothing(spot) || (push!(blind_spots, something(spot)); continue)
             copied = fresh_copy(

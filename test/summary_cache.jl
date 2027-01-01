@@ -953,7 +953,7 @@ end
     end
 
     @testset "engine stage" begin
-        none = (nothing, BlindSpot[], nothing, BlindSpot[], nothing)
+        none = (nothing, BlindSpot{String}[], nothing, BlindSpot{String}[], nothing)
         # Run without package or effects stage reads no shipped library, so missing artifact cannot fail it.
         unread()::Dict{String,Cache.Stamped} = error("shipped library read")
         @test Corset.Engine.stage_facts(

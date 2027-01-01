@@ -82,7 +82,7 @@ uuid = "5218b696-f38b-4ac9-8b61-a12ec717816d"
 version = "0.17.8"
 
 [[deps.Corset]]
-deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "ConcreteStructs", "Configurations", "EnumX", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
+deps = ["Aqua", "ArgParse", "Argus", "Artifacts", "AutoHashEquals", "ConcreteStructs", "Configurations", "EnumX", "ErrorTypes", "ExplicitImports", "FileWatching", "FillArrays", "IntervalTrees", "JSON", "JuliaSyntax", "Logging", "Moshi", "OffsetArrays", "Pkg", "PrecompileTools", "Printf", "Random", "ReadOnlyArrays", "SHA", "Salsa", "Scratch", "Serialization", "TOML", "Test", "TypedSyntax"]
 path = ".."
 uuid = "09bf9df1-bea6-4267-acd1-e930da7492cc"
 version = "0.6.0-DEV"
@@ -114,6 +114,12 @@ git-tree-sha1 = "c49898e8438c828577f04b92fc9368c388ac783c"
 registries = "General"
 uuid = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
 version = "1.0.7"
+
+[[deps.ErrorTypes]]
+git-tree-sha1 = "4830deb2b4de0716e51ea8ecf571af9c207d2b1d"
+registries = "General"
+uuid = "7f495686-c6d2-4c77-9e8e-e4c865675f9d"
+version = "0.5.2"
 
 [[deps.EvilArrays]]
 deps = ["OffsetArrays"]

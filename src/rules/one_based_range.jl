@@ -64,13 +64,13 @@ const REASON = "array with offset axes starts its indices elsewhere than 1, so t
 const FIX = "take index from `eachindex`, `axes`, `firstindex` or `begin`, or guard with `Base.require_one_based_indexing`"
 
 """Findings for each index without proof into array whose axes can start anywhere, in method or passed to call."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
-    found = Finding[]
+    found = PlainFinding[]
     for method in effects.methods, unproven in method.indices.unproven
         array = isnothing(unproven.array) ? "array" : "`$(unproven.array)`"
         causes =
-            isnothing(unproven.source) ? Label[] :
+            isnothing(unproven.source) ? Label{String}[] :
             [Label(something(unproven.source), "index comes from here")]
         message = "index into $array has no proof that it comes from its axes"
         push!(
@@ -91,9 +91,9 @@ function findings(facts::FactSet)::Vector{Finding}
 end
 
 """Findings for each package call that passes index without proof that it comes from array it indexes in callee."""
-function call_findings(methods::AbstractVector{<:MethodEffects})::Vector{Finding}
+function call_findings(methods::AbstractVector{<:MethodEffects})::Vector{PlainFinding}
     contracts, found, seen = method_contracts(methods),
-    Finding[],
+    PlainFinding[],
     Set{Tuple{Span,Int,Int}}()
     for method in methods,
         call in method.indices.calls, callee in call.callees,

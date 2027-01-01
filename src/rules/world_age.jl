@@ -96,8 +96,8 @@ function latest_fix(file::SyntaxFile, node::SyntaxNode)::Fix
 end
 
 """Findings for calls in same function body after `eval` defines called function."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, definition in forms(file, "function")
         body = children_of(definition)[end]
         kind_name(body) == "block" || continue

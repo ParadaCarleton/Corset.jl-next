@@ -2,10 +2,12 @@
 module Engine
 
 using ConcreteStructs: @concrete
+using ErrorTypes: Option, none, some, unwrap
 using ..Facts:
     Facts,
     FactSet,
     Finding,
+    PlainFinding,
     BlindSpot,
     line_starts,
     RuleEntry,
@@ -22,6 +24,7 @@ using ..Facts:
     Span,
     Edit,
     Fix,
+    PlainFix,
     Label
 using ..Rules: REGISTRY, entry
 using ..Rules.UnusedImport: UnusedImport
@@ -48,6 +51,9 @@ using TOML: TOML
     level::Level.T
     source <: AbstractString
 end
+
+"""`Diagnostic` with `String` texts: element type of lists."""
+const PlainDiagnostic = Diagnostic{PlainFinding,String}
 
 """
 Result of one run: diagnostics, settings, project root, source text per file and its line starts, analyzed file count,
@@ -94,9 +100,9 @@ end
 """Findings of `rules` with built stages, sorted by file and position."""
 function run_rules(
     facts::FactSet, rules::AbstractVector{<:RuleEntry}=REGISTRY
-)::Vector{Finding}
-    # Accumulator keeps result type `Vector{Finding}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
-    findings = Finding[]
+)::Vector{PlainFinding}
+    # Accumulator keeps result type `Vector{PlainFinding}`: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+    findings = PlainFinding[]
     for entry in rules
         Facts.built(facts, entry.stage) || continue
         append!(findings, entry.run(facts))
@@ -111,8 +117,8 @@ end
 """Diagnostics for `findings` under `settings`: drops `allow` findings and findings below confidence setting."""
 function diagnostics(
     findings::AbstractVector{<:Finding}, settings::Settings
-)::Vector{Diagnostic}
-    reported = Diagnostic[]
+)::Vector{PlainDiagnostic}
+    reported = PlainDiagnostic[]
     for finding in findings
         settings.confidence == Confidence.definite &&
             finding.confidence == Confidence.possible &&
@@ -124,9 +130,11 @@ function diagnostics(
 end
 
 """`leveled` with repairs of each fix joined to its edits (`Fixes.repaired`), as fix run at tier of `settings` applies them."""
-function repaired(leveled::Vector{<:Diagnostic}, settings::Settings)::Vector{Diagnostic}
+function repaired(
+    leveled::Vector{<:Diagnostic}, settings::Settings
+)::Vector{PlainDiagnostic}
     findings = Fixes.repaired(
-        Finding[diagnostic.finding for diagnostic in leveled], settings.tier
+        PlainFinding[diagnostic.finding for diagnostic in leveled], settings.tier
     )
     return [
         Diagnostic(finding, diagnostic.level, diagnostic.source) for
@@ -166,7 +174,7 @@ names_bare(
     any(edit -> names_bare(edit, name), edits.uncertain)
 
 """`diagnostic` whose finding carries `fix` in place of its own."""
-function with_fix(diagnostic::Diagnostic, fix::Union{Nothing,Fix})::Diagnostic
+function with_fix(diagnostic::Diagnostic, fix::Option{<:Fix})::Diagnostic
     finding = diagnostic.finding
     return Diagnostic(
         Finding(
@@ -191,12 +199,12 @@ name in more files, and moved macro import would come after its use. Later round
 held(
     diagnostic::Diagnostic, imported::ExplicitImport, others::AbstractImportEdits
 )::Diagnostic =
-    any(name -> names_bare(others, name), imported.names) ? with_fix(diagnostic, nothing) :
-    diagnostic
+    any(name -> names_bare(others, name), imported.names) ?
+    with_fix(diagnostic, none(PlainFix)) : diagnostic
 
 """
 `unused-import` diagnostic of `imported` in `file` whose fix keeps each name that edit in `others` names bare: fixed
-code uses it. `others` holds applicable edits of other code in module of import. Fix is `nothing` when it keeps every
+code uses it. `others` holds applicable edits of other code in module of import. Fix is `none` when it keeps every
 name. `diagnostic` itself when none.
 """
 function revived(
@@ -212,8 +220,10 @@ function revived(
         path for path in unused if !names_bare(others, UnusedImport.bound_name(file, path))
     ]
     length(kept) == length(unused) && return diagnostic
-    fix = isempty(kept) ? nothing : UnusedImport.removal_fix(file, statement, kept, sole)
-    return with_fix(diagnostic, fix)
+    if isempty(kept)
+        return with_fix(diagnostic, none(PlainFix))
+    end
+    return with_fix(diagnostic, some(UnusedImport.removal_fix(file, statement, kept, sole)))
 end
 
 """
@@ -221,16 +231,13 @@ Import fix that fixes of diagnostics at `contributors` need: they drop uses of n
 gives `fix`: `unused-import` removal, or `misplaced-import` move; `reason` names what fixes leave. `deleted` lists
 packages whose loader `fix` deletes (`UnusedImport.deleted_loads`).
 """
-const FollowUp = NamedTuple{
-    (:contributors, :statement, :rule, :fix, :reason, :deleted),
-    <:Tuple{
-        Vector{Int64},
-        Span,
-        Symbol,
-        Fix,
-        String,
-        Vector{@NamedTuple{role::Facts.Role.T,package::String}},
-    },
+const FollowUp = @NamedTuple{
+    contributors::Vector{Int64},
+    statement::Span,
+    rule::Symbol,
+    fix::PlainFix,
+    reason::String,
+    deleted::Vector{@NamedTuple{role::Facts.Role.T,package::String}},
 }
 
 """Wide form of `FollowUp` for argument annotations."""
@@ -266,7 +273,7 @@ function import_follow_up(
     sole::AbstractSet{<:NamedTuple{(:role, :package),<:Tuple{Facts.Role.T,AbstractString}}},
     settings::Settings,
 )::Union{Nothing,FollowUp}
-    edits(index::Integer)::Vector{Edit} = something(leveled[index].finding.fix).edits
+    edits(index::Integer)::Vector{Edit{String}} = unwrap(leveled[index].finding.fix).edits
     dropped = Dict{Symbol,Vector{Int}}()
     kept = @NamedTuple{name::Symbol, span::Span}[]
     for (name, use) in imported.uses
@@ -338,16 +345,16 @@ function followed(
     follows::AbstractVector{<:AbstractFollowUp},
     leveled::AbstractVector{<:Diagnostic},
 )::Diagnostic
-    own = something(diagnostic.finding.fix)
-    fixes = Fix[
+    own = unwrap(diagnostic.finding.fix)
+    fixes = PlainFix[
         own;
         [follow.fix for follow in follows];
         [
-            something(leveled[index].finding.fix) for follow in follows for
+            unwrap(leveled[index].finding.fix) for follow in follows for
             index in follow.contributors
         ]
     ]
-    edits = unique!(Edit[edit for each in fixes for edit in each.edits])
+    edits = unique!(Edit{String}[edit for each in fixes for edit in each.edits])
     for index in eachindex(edits), prior in 1:(index - 1)
         Fixes.overlap(edits[index], edits[prior]) && return diagnostic
     end
@@ -355,7 +362,7 @@ function followed(
         [own.text; ["$(follow.reason): $(follow.fix.text)" for follow in follows]], "; "
     )
     fix = Fix(text, edits, maximum(each.tier for each in fixes))
-    return with_fix(diagnostic, fix)
+    return with_fix(diagnostic, some(fix))
 end
 
 """
@@ -366,7 +373,7 @@ First, `unused-import` fixes keep names other fixes start to use (`revived`), an
 """
 function import_follow_ups(
     facts::FactSet, leveled::Vector{<:Diagnostic}, settings::Settings
-)::Vector{Diagnostic}
+)::Vector{PlainDiagnostic}
     external = facts.external
     applies(diagnostic::Diagnostic)::Bool =
         Fixes.applies(diagnostic.finding.fix, settings.tier)
@@ -400,22 +407,23 @@ function import_follow_ups(
         return Facts.module_scope(includes, modules, file, first_byte)
     end
     # Import fixes rewrite statements, which name what they keep: only fixes of other code use names.
-    written, by_scope = Edit[], Dict{Union{Nothing,Facts.ModuleScope},Vector{Edit}}()
+    written, by_scope = Edit{String}[],
+    Dict{Union{Nothing,Facts.ModuleScope},Vector{Edit{String}}}()
     for index in applicable
         finding = leveled[index].finding
         finding.rule in (UnusedImport.NAME, MisplacedImport.NAME) && continue
-        for edit in something(finding.fix).edits
+        for edit in unwrap(finding.fix).edits
             push!(written, edit)
-            push!(get!(Vector{Edit}, by_scope, scope(edit.span)), edit)
+            push!(get!(Vector{Edit{String}}, by_scope, scope(edit.span)), edit)
         end
     end
     # Bare name binds in own module only; edit Corset cannot place in module counts in every module.
-    none = Edit[]
-    uncertain = get(by_scope, nothing, none)
+    unwritten = Edit{String}[]
+    uncertain = get(by_scope, nothing, unwritten)
     function others(statement::Span)::ImportEdits
         at = scope(statement)
-        isnothing(at) && return (scoped=written, uncertain=none)
-        return (scoped=get(by_scope, at, none), uncertain=uncertain)
+        isnothing(at) && return (scoped=written, uncertain=unwritten)
+        return (scoped=get(by_scope, at, unwritten), uncertain=uncertain)
     end
     # Finding of `unused-import` labels names inside its statement first.
     within(imported::ExplicitImport, span::Span)::Bool =
@@ -440,7 +448,7 @@ function import_follow_ups(
             return held(diagnostic, imported, others(at))
         return diagnostic
     end
-    checked = Diagnostic[
+    checked = PlainDiagnostic[
         reconciled(diagnostic, statement) for
         (diagnostic, statement) in zip(leveled, statements)
     ]
@@ -462,14 +470,14 @@ function import_follow_ups(
     end
     isempty(found) && return leveled
     # Check the import edits against opt-outs of the import rule, including waivers inside a statement.
-    probes = Finding[
+    probes = PlainFinding[
         Finding(
             follow.rule,
             :follow_up,
             Confidence.definite,
             "",
             Label(follow.statement, ""),
-            Label[],
+            Label{String}[],
             "",
             follow.fix,
         ) for follow in found
@@ -512,7 +520,7 @@ function import_follow_ups(
     for follow in found, index in follow.contributors
         push!(get!(Vector{FollowUp}, extra, index), follow)
     end
-    return Diagnostic[
+    return PlainDiagnostic[
         haskey(extra, index) ? followed(diagnostic, extra[index], leveled) : diagnostic for
         (index, diagnostic) in enumerate(leveled)
     ]
@@ -561,7 +569,7 @@ Nothing loads outside package project, and when no enabled rule reads package: `
 """
 load_package(sources::Discovery.Sources, settings::Settings)::Package.Loaded =
     loads(sources.project, settings) ? Package.load(sources) :
-    Package.Loaded(sources, nothing, Finding[], BlindSpot[], Package.Copy[])
+    Package.Loaded(sources, nothing, PlainFinding[], BlindSpot{String}[], Package.Copy[])
 
 """
 Name of method store entry of checked real `path` in cache directory: package name and UUID of its project, and `path`
@@ -639,13 +647,13 @@ function stage_facts(
     timings::Union{Nothing,Sink},
 )::Tuple{
     Union{Nothing,InferenceFacts},
-    Vector{BlindSpot},
+    Vector{BlindSpot{String}},
     Union{Nothing,EffectsFacts},
-    Vector{BlindSpot},
+    Vector{BlindSpot{String}},
     Union{Nothing,LifecycleFacts},
 }
     (isnothing(package) || !inference) &&
-        return nothing, BlindSpot[], nothing, BlindSpot[], nothing
+        return nothing, BlindSpot{String}[], nothing, BlindSpot{String}[], nothing
     method_store =
         isnothing(cache) ? (key="", saved=UInt8[]) :
         timed(() -> read_store(path, package, files, cache), timings, "method store read")
@@ -716,7 +724,7 @@ function stage_facts(
             timings,
             "library write",
         )
-    return isnothing(run) ? (facts, spots, nothing, BlindSpot[], lifecycle_found) :
+    return isnothing(run) ? (facts, spots, nothing, BlindSpot{String}[], lifecycle_found) :
            (facts, spots, run.facts, run.spots, lifecycle_found)
 end
 
@@ -739,7 +747,7 @@ function run_stages(
     timings::Union{Nothing,Sink},
 )::Tuple{
     InferenceFacts,
-    Vector{BlindSpot},
+    Vector{BlindSpot{String}},
     Union{Nothing,Inference.StoreRuntime},
     Union{Nothing,Effects.StageRun},
     Union{Nothing,LifecycleFacts},
@@ -929,10 +937,10 @@ function analyze_loaded(
     )
     root = something(project_root(path), isdir(path) ? path : dirname(path))
     keys = Baseline.finding_keys(
-        facts, root, Finding[diagnostic.finding for diagnostic in leveled]
+        facts, root, PlainFinding[diagnostic.finding for diagnostic in leveled]
     )
     # Element type stated: inference picks type of untyped empty comprehension, which can be `Any`.
-    checks = Diagnostic[
+    checks = PlainDiagnostic[
         [
             Diagnostic(problem, Level.deny, Syntax.PARSE_SOURCE) for
             problem in Syntax.parse_problems(facts)
@@ -1140,7 +1148,7 @@ function fix!(
     settings, analyzed = analysis(found, flags, cache, journal, timings)
     before = report(settings, analyzed)
     edits = Fixes.applicable_edits(
-        Finding[diagnostic.finding for diagnostic in before.diagnostics], settings.tier
+        PlainFinding[diagnostic.finding for diagnostic in before.diagnostics], settings.tier
     )
     # Fix may span files; edit in unread file throws `KeyError` before any write.
     files = unique(edit.span.file for edit in edits)

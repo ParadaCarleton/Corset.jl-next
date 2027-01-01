@@ -28,6 +28,7 @@ using ..Facts:
     SyntaxFile,
     SyntaxNode,
     Finding,
+    PlainFinding,
     Label,
     Span,
     Precision,
@@ -473,14 +474,14 @@ function load_error(
     starts = isnothing(file) ? [1] : file.starts
     path, start =
         isnothing(file) ? (entry, 1) : (file.path, starts[clamp(line, 1, length(starts))])
-    message = first(split(sprint(showerror, unwrapped(error)), '\n'))
+    message = String(first(split(sprint(showerror, unwrapped(error)), '\n')))
     return Finding(
         LOAD_ERROR,
         :load_error,
         Confidence.definite,
         "$subject does not load",
         Label(Span(path, start, start, Precision.line), message),
-        Label[],
+        Label{String}[],
         "Julia cannot load $subject; $missed",
         Facts.manual_fix("fix error at marked line"),
     )
@@ -561,8 +562,8 @@ function load_extensions(
     project::ProjectFacts,
     files::AbstractVector{<:SyntaxFile},
     spots::AbstractVector{<:Union{Nothing,BlindSpot}},
-)::Tuple{Vector{Finding},Vector{BlindSpot}}
-    errors, blind_spots = Finding[], BlindSpot[]
+)::Tuple{Vector{PlainFinding},Vector{BlindSpot{String}}}
+    errors, blind_spots = PlainFinding[], BlindSpot{String}[]
     for (extension, spot) in zip(project.extensions, spots)
         (; name, file) = extension
         isnothing(spot) || (push!(blind_spots, something(spot)); continue)
@@ -590,10 +591,10 @@ end
 Blind spots for packages this process loaded at other version than target Manifest of `project` pins; each at its entry.
 Relaunch moves version only when Corset needs other one; rules then read code target does not run.
 """
-function moved_versions(project::ProjectFacts)::Vector{BlindSpot}
+function moved_versions(project::ProjectFacts)::Vector{BlindSpot{String}}
     manifest = Base.project_file_manifest_path(joinpath(project.root, "Project.toml"))
-    isnothing(manifest) && return BlindSpot[]
-    text, spots = read(manifest, String), BlindSpot[]
+    isnothing(manifest) && return BlindSpot{String}[]
+    text, spots = read(manifest, String), BlindSpot{String}[]
     for (name, entries) in get(parse_toml(manifest), "deps", Dict{String,Any}())
         headers = findall("[[deps.$name]]", text)
         for (index, entry) in enumerate(entries)
@@ -657,7 +658,7 @@ function load(sources::Sources)::Loaded
             Copy[],
         )
     end
-    spots = Union{Nothing,BlindSpot}[
+    spots = Union{Nothing,BlindSpot{String}}[
         trigger_spot(extension) for extension in project.extensions
     ]
     before &&

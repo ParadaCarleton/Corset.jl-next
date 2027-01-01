@@ -33,7 +33,7 @@ using ...Facts
 const NAME = Symbol("method-ambiguity")
 
 """Findings for each ambiguous pair of package methods, at later definition."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     return map(external.ambiguities) do (earlier, later)
         call = call_text(

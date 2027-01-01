@@ -908,10 +908,10 @@ const AbstractCarriedFix = NamedTuple{
 Edits that widen `annotation` as `report` holds: replacement, line that imports each root at module top, then
 definitions of wide aliases.
 """
-function widening_edits(report::Report, annotation::SyntaxNode)::Vector{Edit}
+function widening_edits(report::Report, annotation::SyntaxNode)::Vector{Edit{String}}
     file = report.file
     # Fixes in same module insert same line at same byte: fix run applies it once.
-    inserted = Edit[
+    inserted = Edit{String}[
         something(
             module_top_insertion(file, span(file, annotation).first_byte, import_line(root))
         ) for root in report.imports
@@ -962,7 +962,7 @@ function overspecified_finding(
             unique!(
                 [
                     widening_edits(report, annotation);
-                    Edit[
+                    Edit{String}[
                         edit for other in carried for
                         edit in widening_edits(other.report, other.annotation)
                     ]
@@ -1517,7 +1517,7 @@ function carried_fixes(
 end
 
 """Findings for overspecified argument annotations of package methods on package functions; fast paths pass."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     plan = fix_plan(package)
     cache, frozen = Facts.GapCache(package.world, package.modules), Frozen()
@@ -1542,7 +1542,7 @@ function findings(facts::FactSet)::Vector{Finding}
         outcome = fix_round(facts, package, plan, cache, frozen, memos)
     end
     reports, needed = outcome.built.reports, needed_fixes(plan, outcome.chosen, frozen)
-    return Finding[
+    return PlainFinding[
         overspecified_finding(
             reports[annotation],
             annotation,

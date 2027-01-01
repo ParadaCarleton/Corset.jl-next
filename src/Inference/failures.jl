@@ -384,7 +384,7 @@ function endless_cycles(
     ]
     edges = [reduce(vcat, unit_targets; init=Int[]) for unit_targets in targets]
     reach = [reachable(edges, index) for index in eachindex(nodes)]
-    cycles, seen = IdDict{Method,Tuple{Vector{Label},Bool}}(), BitSet()
+    cycles, seen = IdDict{Method,Tuple{Vector{Label{String}},Bool}}(), BitSet()
     for index in eachindex(nodes)
         index in seen && continue
         cycle = push!(
@@ -402,7 +402,7 @@ function endless_cycles(
         ]
         definite = all(node -> units[first(nodes[node])][2] == Confidence.definite, cycle)
         # Nodes follow method order, so first node holds first method of cycle.
-        found, certain = get(cycles, first(nodes[index]), (Label[], true))
+        found, certain = get(cycles, first(nodes[index]), (Label{String}[], true))
         cycles[first(nodes[index])] = (append!(found, labels), certain && definite)
     end
     return map(filter(in(keys(cycles)), ordered)) do method
