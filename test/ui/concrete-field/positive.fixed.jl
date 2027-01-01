@@ -123,11 +123,11 @@ end
 """Comma ends parameter list: new parameter goes before it."""
 struct Panel{
     T,
-    (S <: Real), I <: Integer, # size of panel
+    (S <: Real), L <: Integer, # size of panel
 }
     content::T
     size::S
-    layer::I
+    layer::L
 end
 
 end

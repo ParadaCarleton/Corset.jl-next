@@ -81,19 +81,29 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
-   --> src/AbstractElementGeneric.jl:147:22
+   --> src/AbstractElementGeneric.jl:155:20
     |
-147 | blank()::Page = Page(Note[], Star())
-    |                      ^^^^ abstract element type
+155 | blank()::Pad = Pad(Note[])
+    |                    ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
     = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
     = docs: corset explain abstract-element
 
-warning[abstract-element]: container holds `Page`, which is not concrete
-   --> src/AbstractElementGeneric.jl:150:88
+warning[abstract-element]: container holds `Pad`, which is not concrete
+   --> src/AbstractElementGeneric.jl:158:25
     |
-150 | latest(pages::Dict{String, Vector{Page}}, name::String)::Int = length(get(pages, name, Page[]))
+158 | no_pads()::Int = length(Pad[])
+    |                         ^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Page`, which is not concrete
+   --> src/AbstractElementGeneric.jl:161:88
+    |
+161 | latest(pages::Dict{String, Vector{Page}}, name::String)::Int = length(get(pages, name, Page[]))
     |                                                                                        ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -101,9 +111,9 @@ warning[abstract-element]: container holds `Page`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Tags.Tag`, which is not concrete
-   --> src/AbstractElementGeneric.jl:153:79
+   --> src/AbstractElementGeneric.jl:164:79
     |
-153 | tags(groups::Dict{String, Vector{Tags.Tag}})::Int = length(get(groups, "all", Tags.Tag[])) + length(Tags.tag("all").text)
+164 | tags(groups::Dict{String, Vector{Tags.Tag}})::Int = length(get(groups, "all", Tags.Tag[])) + length(Tags.tag("all").text)
     |                                                                               ^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -111,9 +121,9 @@ warning[abstract-element]: container holds `Tags.Tag`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Union{Nothing, Note}`, which is not concrete
-   --> src/AbstractElementGeneric.jl:157:13
+   --> src/AbstractElementGeneric.jl:168:13
     |
-157 |     found = Union{Nothing, Note}[]
+168 |     found = Union{Nothing, Note}[]
     |             ^^^^^^^^^^^^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -121,9 +131,9 @@ warning[abstract-element]: container holds `Union{Nothing, Note}`, which is not 
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `MaybeNote`, which is not concrete
-   --> src/AbstractElementGeneric.jl:169:26
+   --> src/AbstractElementGeneric.jl:180:26
     |
-169 | no_notes()::Int = length(MaybeNote[])
+180 | no_notes()::Int = length(MaybeNote[])
     |                          ^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -131,9 +141,9 @@ warning[abstract-element]: container holds `MaybeNote`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
-   --> src/AbstractElementGeneric.jl:172:28
+   --> src/AbstractElementGeneric.jl:183:28
     |
-172 | index()::Int = length(Dict{Note, Edge}())
+183 | index()::Int = length(Dict{Note, Edge}())
     |                            ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -141,9 +151,9 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Edge`, which is not concrete
-   --> src/AbstractElementGeneric.jl:172:34
+   --> src/AbstractElementGeneric.jl:183:34
     |
-172 | index()::Int = length(Dict{Note, Edge}())
+183 | index()::Int = length(Dict{Note, Edge}())
     |                                  ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -151,9 +161,9 @@ warning[abstract-element]: container holds `Edge`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Edge`, which is not concrete
-   --> src/AbstractElementGeneric.jl:175:23
+   --> src/AbstractElementGeneric.jl:186:23
     |
-175 | edges()::Int = length(Edge[]) + Edge(1).weight
+186 | edges()::Int = length(Edge[]) + Edge(1).weight
     |                       ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -161,9 +171,9 @@ warning[abstract-element]: container holds `Edge`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Mixed`, which is not concrete
-   --> src/AbstractElementGeneric.jl:181:26
+   --> src/AbstractElementGeneric.jl:192:26
     |
-181 | no_mixed()::Int = length(Mixed[])
+192 | no_mixed()::Int = length(Mixed[])
     |                          ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -171,9 +181,9 @@ warning[abstract-element]: container holds `Mixed`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Quote`, which is not concrete
-   --> src/AbstractElementGeneric.jl:192:27
+   --> src/AbstractElementGeneric.jl:203:27
     |
-192 | no_quotes()::Int = length(Quote[])
+203 | no_quotes()::Int = length(Quote[])
     |                           ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -181,9 +191,9 @@ warning[abstract-element]: container holds `Quote`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Sheet`, which is not concrete
-   --> src/AbstractElementGeneric.jl:204:27
+   --> src/AbstractElementGeneric.jl:215:27
     |
-204 | no_sheets()::Int = length(Sheet[])
+215 | no_sheets()::Int = length(Sheet[])
     |                           ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -191,9 +201,9 @@ warning[abstract-element]: container holds `Sheet`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Ticket`, which is not concrete
-   --> src/AbstractElementGeneric.jl:218:28
+   --> src/AbstractElementGeneric.jl:229:28
     |
-218 | no_tickets()::Int = queued(Ticket[])
+229 | no_tickets()::Int = queued(Ticket[])
     |                            ^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -201,9 +211,9 @@ warning[abstract-element]: container holds `Ticket`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
-   --> src/AbstractElementGeneric.jl:222:27
+   --> src/AbstractElementGeneric.jl:233:27
     |
-222 |     found::Vector{Note} = Note[]
+233 |     found::Vector{Note} = Note[]
     |                           ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -211,9 +221,9 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Tuple{Note, Array{Int, 2}}`, which is not concrete
-   --> src/AbstractElementGeneric.jl:227:26
+   --> src/AbstractElementGeneric.jl:238:26
     |
-227 | no_pairs()::Int = length(Tuple{Note, Array{Int, 2}}[])
+238 | no_pairs()::Int = length(Tuple{Note, Array{Int, 2}}[])
     |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -221,9 +231,9 @@ warning[abstract-element]: container holds `Tuple{Note, Array{Int, 2}}`, which i
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
-   --> src/AbstractElementGeneric.jl:232:19
+   --> src/AbstractElementGeneric.jl:243:19
     |
-232 |     return length(Note[])
+243 |     return length(Note[])
     |                   ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -231,9 +241,9 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Card`, which is not concrete
-   --> src/AbstractElementGeneric.jl:247:26
+   --> src/AbstractElementGeneric.jl:258:26
     |
-247 | no_cards()::Int = length(Card[])
+258 | no_cards()::Int = length(Card[])
     |                          ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -241,9 +251,9 @@ warning[abstract-element]: container holds `Card`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Entry`, which is not concrete
-   --> src/AbstractElementGeneric.jl:258:28
+   --> src/AbstractElementGeneric.jl:269:28
     |
-258 | no_entries()::Int = length(Entry[])
+269 | no_entries()::Int = length(Entry[])
     |                            ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -251,9 +261,9 @@ warning[abstract-element]: container holds `Entry`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Claim`, which is not concrete
-   --> src/AbstractElementGeneric.jl:272:27
+   --> src/AbstractElementGeneric.jl:283:27
     |
-272 | no_claims()::Int = length(Claim[])
+283 | no_claims()::Int = length(Claim[])
     |                           ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -261,9 +271,9 @@ warning[abstract-element]: container holds `Claim`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Action`, which is not concrete
-   --> src/AbstractElementGeneric.jl:283:28
+   --> src/AbstractElementGeneric.jl:294:28
     |
-283 | no_actions()::Int = length(Action[])
+294 | no_actions()::Int = length(Action[])
     |                            ^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -271,9 +281,9 @@ warning[abstract-element]: container holds `Action`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Scale`, which is not concrete
-   --> src/AbstractElementGeneric.jl:292:27
+   --> src/AbstractElementGeneric.jl:303:27
     |
-292 | no_scales()::Int = length(Scale[])
+303 | no_scales()::Int = length(Scale[])
     |                           ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -281,9 +291,9 @@ warning[abstract-element]: container holds `Scale`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `TextNote`, which is not concrete
-   --> src/AbstractElementGeneric.jl:298:31
+   --> src/AbstractElementGeneric.jl:309:31
     |
-298 | no_text_notes()::Int = length(TextNote[])
+309 | no_text_notes()::Int = length(TextNote[])
     |                               ^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
