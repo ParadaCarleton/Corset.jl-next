@@ -432,7 +432,7 @@ function planned_edits(
     slots::AbstractVector{<:Slot},
     options::AbstractDict{<:JS.AbstractSyntaxNode,<:AbstractVector{Any}},
     choice::AbstractDict{<:JS.AbstractSyntaxNode,<:Integer},
-)::Vector{<:ArgumentEdit}
+)::Vector{PlainArgumentEdit}
     edits = PlainArgumentEdit[]
     for slot in slots
         index = choice[slot.annotation]

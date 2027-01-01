@@ -367,7 +367,7 @@ function endless_cycles(
             AbstractVector{<:Tuple{Type,AbstractVector{<:Pair{Span,<:Type}}}},
         },
     },
-)::Vector{<:EndlessCycle}
+)::Vector{Facts.PlainEndlessCycle}
     ordered = sort!(collect(keys(units)); by=method -> source_position(units[method][1]))
     nodes = Tuple{Method,Type}[
         (method, signature) for method in ordered for (signature, _) in units[method][3]
