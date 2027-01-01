@@ -4207,6 +4207,7 @@ spread(x, count) = count == 0 ? 0 : sum(y -> spread((x, y), count - 1), 1:2)
 nested(x::Int, count) = (nest(x, count), 1)
 deep(x::Int, count) = (depth(x, count), 1)
 spreading(x::Int, count) = (spread(x, count), 1)
+@generated failing(x::Int, count) = error("generator gives no code")
 end
 
 @testset "walk over calls ends when argument type grows with each call" begin
@@ -4226,6 +4227,8 @@ end
     # Recursive call, direct or in closure that Base calls: Corset cannot check each body, so fix is manual.
     @test isnothing(kept(GrowingTypes.deep))
     @test isnothing(kept(GrowingTypes.spreading))
+    # Generator that throws gives inference no body to compare.
+    @test isnothing(kept(GrowingTypes.failing))
 end
 
 @testset "widened type opens abstract parameters" begin
