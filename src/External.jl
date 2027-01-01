@@ -16,8 +16,11 @@ using ..Facts:
     PackageFacts,
     MethodSite,
     InternalAccess,
+    PlainInternalAccess,
     BareUsing,
+    PlainBareUsing,
     ExplicitImport,
+    PlainExplicitImport,
     SyntaxFile,
     SyntaxNode,
     Span,
@@ -155,8 +158,8 @@ end
 """`accesses` in source order, each chain merged: segment that follows `.` right after earlier segment joins it."""
 function merged(
     accesses::AbstractVector{<:InternalAccess}, files::ImportFiles
-)::Vector{InternalAccess}
-    found = InternalAccess[]
+)::Vector{<:InternalAccess}
+    found = PlainInternalAccess[]
     for access in sort(accesses; by=access -> (access.span.file, access.span.first_byte))
         previous = isempty(found) ? nothing : last(found)
         # Condition in `if` keeps narrowing of `previous`; stored in variable, it would drop it.
@@ -205,7 +208,7 @@ function internal_accesses!(
     root = first(package.modules)
     # Extension reaching parent package is access to own package.
     own = Set{Module}(package.modules)
-    found = InternalAccess[]
+    found = PlainInternalAccess[]
     # Barriers: ExplicitImports.jl code calls methods that packages add (`*` on `Any`), so its invalidation stays out of
     # Corset callers.
     qualified_accesses!(
@@ -355,7 +358,9 @@ function bare_usings!(
     package::PackageFacts,
     entry::AbstractString,
     files::ImportFiles,
-    uses::Uses,
+    uses::AbstractDict{
+        <:Tuple{AbstractVector{Symbol},Symbol},<:AbstractVector{<:AbstractString}
+    },
 )::Vector{BareUsing}
     # Barrier, as in `internal_accesses!`.
     imports = Base.inferencebarrier(ExplicitImports.explicit_imports)(
@@ -369,9 +374,11 @@ function bare_usings_in(
     imports::AbstractVector{<:Pair{Module}},
     analysis::ExplicitImports.FileAnalysis,
     files::ImportFiles,
-    uses::Uses,
-)::Vector{BareUsing}
-    found = BareUsing[]
+    uses::AbstractDict{
+        <:Tuple{AbstractVector{Symbol},Symbol},<:AbstractVector{<:AbstractString}
+    },
+)::Vector{<:BareUsing}
+    found = PlainBareUsing[]
     for (mod, rows) in imports
         isnothing(rows) && continue
         for exporter in unique(reduce(vcat, (row.exporters for row in rows); init=Module[]))
@@ -418,7 +425,7 @@ ExplicitImports.jl cannot analyze fully give no entry.
 """
 function explicit_imports(
     analysis::ExplicitImports.FileAnalysis, files::ImportFiles, uses::AbstractUses
-)::Vector{ExplicitImport}
+)::Vector{<:ExplicitImport}
     by_path, statements = files.files, Dict{Span,Tuple{Vector{Symbol},Vector{Symbol}}}()
     for row in analysis.per_usage_info
         row.import_type in (:import_RHS, :blanket_using) &&
@@ -438,7 +445,7 @@ function explicit_imports(
             row.name,
         )
     end
-    found = ExplicitImport[]
+    found = PlainExplicitImport[]
     for (statement, (module_path, names)) in statements
         spans = located(uses, module_path, names, files)
         # Use outside analyzed files (`corset check src/one.jl`) would make import look unused or misplaced.

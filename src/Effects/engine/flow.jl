@@ -503,7 +503,7 @@ end
 Targets of `step` slot over every origin of `objects`. Reuse traces until a dependency changes. Charge work as if heap
 growth cleared all traces, so the work limit keeps its original behavior.
 """
-function load!(flow::Flow, objects::Targets, step::Step.Type)::Targets
+function load!(flow::Flow, objects::Dict{Origin.Type,<:Doubt}, step::Step.Type)::Targets
     flow.progress.stale && (flow.progress.generation += 1; flow.progress.stale=false)
     found = Targets()
     for (origin, doubt) in objects

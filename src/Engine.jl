@@ -582,7 +582,9 @@ Nothing loads outside package project, and when no enabled rule reads package: `
 """
 load_package(sources::Discovery.Sources, settings::Settings)::Package.Loaded =
     loads(sources.project, settings) ? Package.load(sources) :
-    Package.Loaded(sources, nothing, PlainFinding[], BlindSpot{String}[], Package.Copy[])
+    Package.Loaded(
+        sources, nothing, PlainFinding[], BlindSpot{String}[], Package.PlainCopy[]
+    )
 
 """
 Name of method store entry of checked real `path` in cache directory: package name and UUID of its project, and `path`
@@ -604,7 +606,7 @@ function store_key(
     path::String,
     package::PackageFacts,
     files::AbstractVector{<:Facts.SyntaxFile},
-    cache::String,
+    cache::AbstractString,
 )::String
     root = realpath(something(project_root(path)))
     return Cache.method_key(
@@ -628,7 +630,7 @@ function read_store(
     path::String,
     package::PackageFacts,
     files::AbstractVector{<:Facts.SyntaxFile},
-    cache::String,
+    cache::AbstractString,
 )::StoreRead
     key = store_key(path, package, files, cache)
     saved = Cache.lookup(Vector{UInt8}, cache, method_entry(path), key; root=nothing)
@@ -654,7 +656,7 @@ function stage_facts(
     inference::Bool,
     effects::Bool,
     lifecycle::Bool,
-    cache::Union{Nothing,String},
+    cache::Union{Nothing,AbstractString},
     shipped::Union{Nothing,Function},
     directory::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
@@ -905,7 +907,7 @@ end
 function analyze_loaded(
     path::String,
     settings::Settings,
-    cache::Union{Nothing,String},
+    cache::Union{Nothing,AbstractString},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
     loaded::Package.Loaded,
@@ -1037,7 +1039,7 @@ Stage times go to `timings` unless `nothing`.
 analysis(
     path::AbstractString,
     flags::Flags,
-    cache::Union{Nothing,String},
+    cache::Union{Nothing,AbstractString},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{PlainSettings,PlainAnalysis} = analysis(
@@ -1052,7 +1054,7 @@ analysis(
 function analysis(
     found::Tuple{String,Settings,Discovery.Sources},
     flags::Flags,
-    cache::Union{Nothing,String},
+    cache::Union{Nothing,AbstractString},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
 )::Tuple{PlainSettings,PlainAnalysis}
@@ -1135,9 +1137,9 @@ Report for files discovered from `path`; cache directory `cache` serves and stor
 relaunched process passes crash `journal` directory. Stage times go to `timings` unless `nothing`.
 """
 check(
-    path::String;
+    path::AbstractString;
     flags::Flags=Flags(),
-    cache::Union{Nothing,String}=nothing,
+    cache::Union{Nothing,AbstractString}=nothing,
     journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
 )::PlainReport = report(analysis(path, flags, cache, journal, timings)...)
@@ -1158,17 +1160,18 @@ function baseline(settings::Settings, analyzed::Analysis)::Int
 end
 
 """Write baseline at project root of `path` as `baseline` of its analysis does; return entry count. `cache` as in `check`."""
-baseline(path::String; flags::Flags=Flags(), cache::Union{Nothing,String}=nothing)::Int =
-    baseline(analysis(path, flags, cache, nothing, nothing)...)
+baseline(
+    path::AbstractString; flags::Flags=Flags(), cache::Union{Nothing,AbstractString}=nothing
+)::Int = baseline(analysis(path, flags, cache, nothing, nothing)...)
 
 """
 Apply fixes of reported findings under `path` up to fix tier. Return edit count, settings and analysis before edits,
 and whether report of edited files needs fresh process. `cache`, `journal`, `timings` as in `check`.
 """
 function fix!(
-    path::String;
+    path::AbstractString;
     flags::Flags=Flags(),
-    cache::Union{Nothing,String}=nothing,
+    cache::Union{Nothing,AbstractString}=nothing,
     journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
 )::@NamedTuple{count::Int, stale::Bool, settings::PlainSettings, analyzed::PlainAnalysis}

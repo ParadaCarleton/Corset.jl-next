@@ -193,7 +193,7 @@ Growth can expose further field issues in holders. `written` holds field writes 
 """
 function struct_growth(
     structs::AbstractVector{<:StructSite},
-    written::FieldWrites,
+    written::AbstractFieldWrites,
     modules::AbstractVector{Module},
 )::Growth
     grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
@@ -363,7 +363,7 @@ function converts_opened(
     @nospecialize(type::Type),
     grown::AbstractSet{Core.TypeName},
     @nospecialize(declared::Type),
-    world::UInt,
+    world::Integer,
 )::Bool
     opened = opened_grown(type, grown)
     opened == type && return true
@@ -401,7 +401,7 @@ function converts_grown(
     variables::AbstractDict{Symbol,TypeVar},
     grown::AbstractSet{Core.TypeName},
     @nospecialize(declared::Type),
-    world::UInt,
+    world::Integer,
 )::Bool
     value = annotation_value(mod, Meta.parse(source(file, node); raise=false), variables)
     isnothing(value) && return true
@@ -481,7 +481,7 @@ Open type assertions with resolvable type names. Skip assertions with locally bo
 Each unit holds `<:` insertions and grown names they cover.
 """
 function annotation_units(
-    package::PackageFacts, grown::Base.IdSet{Core.TypeName}
+    package::PackageFacts, grown::AbstractSet{Core.TypeName}
 )::Vector{@NamedTuple{edits::Vector{Edit{String}},names::Vector{Core.TypeName}}}
     units = @NamedTuple{edits::Vector{Edit{String}}, names::Vector{Core.TypeName}}[]
     seen = Base.IdSet{SyntaxNode}()

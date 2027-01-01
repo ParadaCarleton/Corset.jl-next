@@ -23,7 +23,7 @@ collection seconds of `stage`, and bytes it allocates on all threads.
 end
 
 """Timing of `stage` from `@timed` result `result` and `tasks` seconds."""
-timing(stage::String, result::NamedTuple, tasks::Union{Nothing,Real})::Timing =
+timing(stage::AbstractString, result::NamedTuple, tasks::Union{Nothing,Real})::Timing =
     Timing(stage, result.time, tasks, result.compile_time, result.gctime, result.bytes)
 
 """Tasks that one timed stage starts; spin lock, so `spawn` never yields (task inside inference must not)."""

@@ -3,6 +3,9 @@
 """Type variable uses, depth first: variable, and name of type parameter it fills (`nothing` outside parameter)."""
 const Uses = Vector{Pair{TypeVar,Union{Nothing,Symbol}}}
 
+"""Wide form of `Uses` for argument annotations."""
+const AbstractUses = AbstractVector{<:Pair{TypeVar,<:Union{Nothing,Symbol}}}
+
 """
 `type` with canonical type variables. Each `where` lists its variables in order of first use; each variable takes name
 of parameter it fills (`T`, `N`), anonymous one (`<:Real`) stays anonymous. Equal types give equal objects and text.
@@ -129,7 +132,9 @@ end
 Name of `variable` outside `taken`: `#s` and number for anonymous variable, else name of first parameter it fills in
 `uses` (`T` when none), with number when taken.
 """
-function fresh_name(variable::TypeVar, uses::Uses, taken::AbstractSet{Symbol})::Symbol
+function fresh_name(
+    variable::TypeVar, uses::AbstractUses, taken::AbstractSet{Symbol}
+)::Symbol
     filled = [name for (used, name) in uses if used === variable && !isnothing(name)]
     base = if startswith(string(variable.name), '#')
         Symbol("#s")

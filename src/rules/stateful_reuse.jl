@@ -60,7 +60,7 @@ const NAME = Symbol("stateful-reuse")
 
 """Message, primary label and cause label (`nothing`: none) of `reuse`."""
 function wording(reuse::Facts.StatefulReuse)::Tuple{String,String,Union{Nothing,String}}
-    iterator = isnothing(reuse.iterator) ? "iterator" : "`$(reuse.iterator)`"
+    iterator = map_or(name -> "`$name`", reuse.iterator, "iterator")
     if !reuse.earlier_escapes && !reuse.later_escapes
         reuse.repeats && return (
             "$iterator starts again on each loop pass",

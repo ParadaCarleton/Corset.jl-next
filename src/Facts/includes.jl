@@ -1,9 +1,7 @@
 # Include index of package files, and module that each piece of code runs in.
 
 """Plain `include(path)` call: `file` and `call` node that run file at path in module around call."""
-const IncludeSite = NamedTuple{
-    (:file, :call),<:Tuple{SyntaxFile,JuliaSyntax.TreeNode{JuliaSyntax.SyntaxData}}
-}
+const IncludeSite = @NamedTuple{file::PlainSyntaxFile, call::SyntaxNode}
 
 """Wide form of `IncludeSite` for argument annotations."""
 const AbstractIncludeSite = NamedTuple{

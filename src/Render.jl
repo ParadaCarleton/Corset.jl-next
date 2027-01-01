@@ -64,7 +64,7 @@ end
 """Write source lines that `marked` entries (line, column, width, marker, label) point at, each followed by its markers."""
 function write_lines(
     io::IO,
-    text::String,
+    text::AbstractString,
     starts::AbstractVector{<:Integer},
     marked::AbstractVector,
     gutter::String,

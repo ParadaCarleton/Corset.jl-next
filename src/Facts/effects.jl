@@ -300,6 +300,9 @@ more than one object, or foreign call. Callable argument access: unit runs calla
     through <: AbstractVector{<:Type}
 end
 
+"""`Access` with concrete type parameters, for container elements."""
+const PlainAccess = Access{Vector{Type}}
+
 """
 Resource hold that throw skips release of (`effects` stage fact, F98): span of acquire, span of statement that may
 throw while method holds resource, confidence (definite count, or `possible` from unknown count), and kind of resource:
@@ -323,6 +326,9 @@ writing function, and confidence: size change of same object gives `definite`.
     confidence::Confidence.T
 end
 
+"""`LoopWrite` with concrete type parameters, for container elements."""
+const PlainLoopWrite = LoopWrite{String}
+
 """
 `!` call that writes operand while it reads same memory through other operand (`effects` stage fact, F50): call span,
 name of writing function, and confidence: same object to function in `ALIAS_BREAKS` gives `definite`.
@@ -333,10 +339,13 @@ name of writing function, and confidence: same object to function in `ALIAS_BREA
     confidence::Confidence.T
 end
 
+"""`SelfAlias` with concrete type parameters, for container elements."""
+const PlainSelfAlias = SelfAlias{String}
+
 """
 Iterator that package method starts twice, or lets escape after start (`effects` stage fact, F51): span of earlier and
 later event, whether each escapes (`false`: starts iteration), whether later event is earlier event on next loop pass,
-source name of iterator (`nothing`: no name), and confidence: definite starts of one object give `definite`.
+source name of iterator (`none`: no name), and confidence: definite starts of one object give `definite`.
 """
 @concrete struct StatefulReuse
     earlier::Span
@@ -344,21 +353,27 @@ source name of iterator (`nothing`: no name), and confidence: definite starts of
     earlier_escapes::Bool
     later_escapes::Bool
     repeats::Bool
-    iterator <: Union{Nothing,AbstractString}
+    iterator <: Option{<:AbstractString}
     confidence::Confidence.T
 end
+
+"""`StatefulReuse` with concrete type parameters, for container elements."""
+const PlainStatefulReuse = StatefulReuse{Option{String}}
 
 """
 Index into array argument with offset axes that has no proof it comes from those axes (`effects` stage fact, F36):
 span of indexing call, span where index comes from (`nothing`: literal, argument or compiler value), source name of
-array (`nothing`: no name), and confidence: absolute index or index of other array gives `definite`.
+array (`none`: no name), and confidence: absolute index or index of other array gives `definite`.
 """
 @concrete struct UnprovenIndex
     site::Span
     source::Union{Nothing,Span}
-    array <: Union{Nothing,AbstractString}
+    array <: Option{<:AbstractString}
     confidence::Confidence.T
 end
+
+"""`UnprovenIndex` with concrete type parameters, for container elements."""
+const PlainUnprovenIndex = UnprovenIndex{Option{String}}
 
 """
 Index argument contract (`effects` stage fact, F36): parameter `index` (its elements when `element`) indexes array
@@ -372,6 +387,9 @@ parameter `array` at index position `position` of `count`, in indexing call `sit
     count <: Integer
     site::Span
 end
+
+"""`IndexContract` with concrete type parameters, for container elements."""
+const PlainIndexContract = IndexContract{Int,Int,Int,Int}
 
 """
 Where index operand of package call comes from: index of array operand, parameter of caller, absolute number, or index
@@ -391,12 +409,18 @@ linear), parameter `target` of caller (0: arithmetic of several), absolute numbe
     dimension <: Integer
 end
 
-"""Array operand of package call whose axes can start anywhere: position, dimension count (`nothing`: open), and caller parameter it is (0: other value)."""
+"""`OperandIndex` with concrete type parameters, for container elements."""
+const PlainOperandIndex = OperandIndex{Int,Int,Int}
+
+"""Array operand of package call whose axes can start anywhere: position, dimension count (`none`: open), and caller parameter it is (0: other value)."""
 @concrete struct ArrayOperand
     operand <: Integer
-    dimensions <: Union{Nothing,Integer}
+    dimensions <: Option{<:Integer}
     parameter <: Integer
 end
+
+"""`ArrayOperand` with concrete type parameters, for container elements."""
+const PlainArrayOperand = ArrayOperand{Int,Option{Int},Int}
 
 """
 Package call with array operand whose axes can start anywhere (`effects` stage fact, F36): call span, signatures of
@@ -409,6 +433,11 @@ package methods it can run, such array operands, and index claims of operands.
     claims <: AbstractVector{<:OperandIndex}
 end
 
+"""`IndexCall` with concrete type parameters, for container elements."""
+const PlainIndexCall = IndexCall{
+    Vector{Type},Vector{PlainArrayOperand},Vector{PlainOperandIndex}
+}
+
 """Index facts of unit or method (F36): indices without proof, index argument contracts, and package calls that pass indices."""
 @concrete struct IndexFacts
     unproven <: AbstractVector{<:UnprovenIndex}
@@ -416,8 +445,14 @@ end
     calls <: AbstractVector{<:IndexCall}
 end
 
+"""`IndexFacts` with concrete type parameters, for container elements."""
+const PlainIndexFacts = IndexFacts{
+    Vector{PlainUnprovenIndex},Vector{PlainIndexContract},Vector{PlainIndexCall}
+}
+
 """Index facts without entries."""
-IndexFacts()::IndexFacts = IndexFacts(UnprovenIndex[], IndexContract[], IndexCall[])
+IndexFacts()::IndexFacts =
+    IndexFacts(PlainUnprovenIndex[], PlainIndexContract[], PlainIndexCall[])
 
 """
 Callee of call statement: `Methods` that dispatch reaches (none when no method matches: call throws), `Builtin` or
@@ -493,6 +528,11 @@ result or lacks proof decides.
     open_dispatch::Bool
 end
 
+"""`CallFact` with concrete type parameters, for container elements."""
+const PlainCallFact = CallFact{
+    Vector{EffectKind.T},Vector{EffectKind.T},Vector{EffectKind.T},Vector{EffectKind.T}
+}
+
 """
 Whether `call` has no effect: code drops its result, and compiler proves it writes nothing, cannot throw and terminates.
 Name trust must see no write either. `Core.donotdelete` is exempt.
@@ -532,6 +572,21 @@ trust lets calls of its function write: `!` name, or Base IO, synchronization, R
     claims <: AbstractVector{Symbol}
 end
 
+"""`MethodEffects` with concrete type parameters, for container elements."""
+const PlainMethodEffects = MethodEffects{
+    PlainMethodSite,
+    Vector{PlainAccess},
+    Vector{PlainAccess},
+    Vector{Place.Type},
+    Vector{UnguardedHold},
+    Vector{PlainCallFact},
+    Vector{PlainLoopWrite},
+    Vector{PlainSelfAlias},
+    Vector{PlainStatefulReuse},
+    PlainIndexFacts,
+    Vector{Symbol},
+}
+
 """
 `effects` stage facts: facts per package method with units. `keyword_bodies`: facts of keyword bodies (`#f#1`) of
 package methods with keywords. Method with keywords calls its body, so rules follow calls into it; no rule reports it.
@@ -542,4 +597,4 @@ package methods with keywords. Method with keywords calls its body, so rules fol
 end
 
 """Effects facts of run without `effects` stage: no method effects."""
-EffectsFacts()::EffectsFacts = EffectsFacts(MethodEffects[], MethodEffects[])
+EffectsFacts()::EffectsFacts = EffectsFacts(PlainMethodEffects[], PlainMethodEffects[])

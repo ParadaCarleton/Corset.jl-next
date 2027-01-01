@@ -190,7 +190,7 @@ function apply(
     checked::AbstractSet{Symbol},
 )::Tuple{Vector{PlainFinding},Vector{PlainFinding}}
     problems = PlainFinding[]
-    optouts = Dict(file.path => OptOut[] for file in facts.files)
+    optouts = Dict(file.path => Facts.PlainOptOut[] for file in facts.files)
     for file in facts.files, read in file.opt_outs
         unknown = isnothing(read.rules) ? nothing : filter(∉(known), read.rules)
         if isnothing(unknown) || isempty(unknown)

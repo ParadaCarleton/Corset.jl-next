@@ -77,10 +77,12 @@ end
 
 """Fix of `array`: build it from template (`likely`: callers see template's array type), else `manual`."""
 function array_fix(array::HardArray)::Fix
-    rebuilt = array.rebuilt
-    isnothing(rebuilt) && return manual_fix(
-        "build it with `similar($(array.template), T, dims)`, so it keeps caller's array type",
-    )
+    if is_error(array.rebuilt)
+        return manual_fix(
+            "build it with `similar($(array.template), T, dims)`, so it keeps caller's array type",
+        )
+    end
+    rebuilt = unwrap(array.rebuilt)
     return Fix(
         "build from `$(array.template)`: `$rebuilt`",
         [Edit(array.span, rebuilt)],

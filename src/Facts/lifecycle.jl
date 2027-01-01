@@ -41,6 +41,9 @@ struct ArrayEvent{I<:Integer,V<:AbstractVector{I}}
     order::I
 end
 
+"""`ArrayEvent` with concrete type parameters, for container elements."""
+const PlainArrayEvent = ArrayEvent{Int,Vector{Int}}
+
 """
 Rebind pair (F41): span of array before loop that loop `φ` joins with this broadcast; whether every array operand of
 broadcast is that `φ` value (`same_axes`), so `.=` keeps axes; whether both arrays have one concrete type (`same_type`);
@@ -62,6 +65,9 @@ field name that is no constant has name `nothing`: it can load any field.
     name::Union{Nothing,Symbol}
 end
 
+"""`FieldKey` with concrete type parameters, for container elements."""
+const PlainFieldKey = FieldKey{String}
+
 """
 Field load whose receiver can be several structs (`Union`, abstract type, `Any`): receiver type, field name (`nothing`:
 any field), and `custom` receiver types that package `getproperty` methods serve (name there can mean any field).
@@ -76,6 +82,17 @@ end
 type_key(type::DataType)::String = "$(type.name.module).$(type.name.name)"
 
 """
+Struct field that array comes from: `None` for allocation, `Known` field of one struct, or `Open` load whose receiver
+can be several structs.
+"""
+@data FieldSource begin
+    None()
+    Known(PlainFieldKey)
+    Open(OpenLoad)
+end
+@derive FieldSource[Hash, Eq, Show]
+
+"""
 Dimensions of array: `Constant` sizes (none: zero-dimensional array), or `Unknown` when size is not constant, comes from
 other array (`similar(x)`) or from field load.
 """
@@ -87,24 +104,29 @@ end
 
 """
 Array allocation or field load in package method. Span and source statement locate it. Source statement stays same
-across units. Field is `nothing` for allocation and `OpenLoad` for receiver of several structs. Events follow source
-statement order. Rebind pair is `nothing` when absent.
+across units. Events follow source statement order. Rebind pair is `nothing` when absent.
 """
 @concrete struct ArrayLife
     site::Span
     statement <: Integer
     kind::AllocationKind.T
-    field <: Union{Nothing,FieldKey,OpenLoad}
+    field::FieldSource.Type
     dimensions::Dimensions.Type
     events <: AbstractVector{<:ArrayEvent}
     rebind::Union{Nothing,Rebind}
 end
+
+"""`ArrayLife` with concrete type parameters, for container elements."""
+const PlainArrayLife = ArrayLife{Int,Vector{PlainArrayEvent}}
 
 """Arrays that one package method allocates, over its units."""
 @concrete struct MethodArrays
     site <: MethodSite
     arrays <: AbstractVector{<:ArrayLife}
 end
+
+"""`MethodArrays` with concrete type parameters, for container elements."""
+const PlainMethodArrays = MethodArrays{PlainMethodSite,Vector{PlainArrayLife}}
 
 """
 `lifecycle` stage facts: arrays of each package method that allocates or loads one, scratch fields of package
@@ -118,4 +140,4 @@ end
 
 """Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
 LifecycleFacts()::LifecycleFacts =
-    LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot{String}[])
+    LifecycleFacts(PlainMethodArrays[], PlainFieldKey[], BlindSpot{String}[])

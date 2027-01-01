@@ -15,6 +15,9 @@ unknown objects that `inner` omits (`untracked`).
     untracked::Bool
 end
 
+"""`Value` with concrete type parameters, for container elements."""
+const PlainValue = Value{Set{Place.Type},Set{Place.Type}}
+
 """Whether `first` and `second` hold same places: fixpoint test compares set contents."""
 Base.:(==)(first::Value, second::Value)::Bool =
     first.fresh == second.fresh &&
@@ -141,11 +144,14 @@ end
 Write of closure method, of `kind`: `target` is position of captured field it writes through, or global binding it
 writes below. `exact` when local it writes through holds one object.
 """
-@concrete struct ClosureWrite
-    target <: Union{GlobalRef,Integer}
+struct ClosureWrite{T<:Union{GlobalRef,Integer}}
+    target::T
     kind::EffectKind.T
     exact::Bool
 end
+
+"""`ClosureWrite` for container elements: one list holds writes of fields and of globals."""
+const PlainClosureWrite = ClosureWrite{Union{GlobalRef,Int}}
 
 """
 IR of one unit with value of each statement, whether compiler proves each statement `effect_free` (`proven`), places
@@ -402,7 +408,7 @@ function call_value(walk::Walk, call::Expr, @nospecialize(type::Any))::Value
         # View lies beneath its array alone and holds index operands: `values[indices] .= 0` writes `values` only.
         indexing = callee in INDEX_VIEWS
         # Result can hold several operands at once (`zip(a, b)`): fresh operand leaves certainty of caller operand.
-        values = Value[
+        values = PlainValue[
             operand_value(walk, operand) for
             operand in aliased_operands(walk, callee, operands)
         ]
@@ -871,15 +877,15 @@ Events of IR statement `index` in `walk` (`effects.md`, Writes and Reads), and w
 """
 function statement_events(
     walk::Walk, index::Integer
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
+)::Tuple{Vector{Event},Vector{PlainClosureWrite}}
     statement = walk.ir.stmts[index][:stmt]
-    statement isa GlobalRef && return global_reads(walk, statement), ClosureWrite[]
+    statement isa GlobalRef && return global_reads(walk, statement), PlainClosureWrite[]
     found = Event[]
     for reference in CC.userefs(statement)
         operand = reference[]
         operand isa GlobalRef && append!(found, global_reads(walk, operand))
     end
-    statement isa Expr || return found, ClosureWrite[]
+    statement isa Expr || return found, PlainClosureWrite[]
     if statement.head === :foreigncall
         count = length(statement.args[3]::Core.SimpleVector)
         for operand in statement.args[6:(5 + count)]
@@ -897,7 +903,7 @@ function statement_events(
         events, writes = call_events(walk, statement, index)
         return append!(found, events), writes
     end
-    return found, ClosureWrite[]
+    return found, PlainClosureWrite[]
 end
 
 """Read of global `binding` (`effects.md`, Reads): non-constant binding, or constant whose value holds mutable object."""
@@ -921,10 +927,10 @@ package closures it invokes. Call that compiler proves `effect_free` invokes no 
 """
 function call_events(
     walk::Walk, call::Expr, index::Integer
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
+)::Tuple{Vector{Event},Vector{PlainClosureWrite}}
     parts = call_parts(walk, call)
     isnothing(parts) &&
-        return splat_events(walk, called_function(walk, call), call), ClosureWrite[]
+        return splat_events(walk, called_function(walk, call), call), PlainClosureWrite[]
     (; callee, operands) = parts
     found = Event[]
     if callee in STORE_BUILTINS

@@ -633,10 +633,11 @@ const LIBRARY_FILES = 4
 const LIBRARY_BYTES = 128 * 2^20
 
 """Entries of library file of `partition` in library `directory`; none when file is missing or has other key."""
-read_library(directory::String, partition::String)::Dict{String,Stamped} = something(
-    lookup(Dict{String,Stamped}, directory, partition, partition; root=nothing),
-    Dict{String,Stamped}(),
-)
+read_library(directory::AbstractString, partition::AbstractString)::Dict{String,Stamped} =
+    something(
+        lookup(Dict{String,Stamped}, directory, partition, partition; root=nothing),
+        Dict{String,Stamped}(),
+    )
 
 """Artifact of shipped library summaries: library directory with one library file, which `Artifacts.toml` of Corset binds."""
 const SHIPPED = "library_summaries"
@@ -730,6 +731,9 @@ file names depot of read (`portable_file`, `local_file`): key names package by t
     path <: AbstractString
     bytes <: AbstractVector{<:Integer}
 end
+
+"""`Frame` with concrete type parameters, for container elements."""
+const PlainFrame = Frame{String,UnitRange{Int}}
 
 """
 Files whose spans store entry keeps only inside its frame: analyzed `files` and every file below project `root`. Store
@@ -1227,9 +1231,9 @@ Value of type `T` stored as entry of `name` under `key` in cache `directory`, pa
 """
 function lookup(
     ::Type{T},
-    directory::String,
-    name::String,
-    key::String;
+    directory::AbstractString,
+    name::AbstractString,
+    key::AbstractString;
     root::Union{Nothing,AbstractString},
 )::Union{Nothing,T} where {T}
     # Other process can prune entry at any time: missing file is miss, and hit touches open file, never path.
@@ -1269,7 +1273,11 @@ Store `value` under `key` as entry of `name` in cache `directory`, paths below p
 none). Fails when root stays in bytes outside strings, such as in `Symbol`. Entry file changes in one step.
 """
 function store!(
-    directory::String, name::String, key::String, value::T; root::Union{Nothing,String}
+    directory::AbstractString,
+    name::AbstractString,
+    key::AbstractString,
+    value::T;
+    root::Union{Nothing,String},
 )::Nothing where {T}
     buffer = IOBuffer()
     serializer =

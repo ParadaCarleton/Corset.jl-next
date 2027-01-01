@@ -49,8 +49,8 @@ const NAME = Symbol("unused-call")
 """Call statements of `files` whose value Julia drops (`discarded`), with their file, by path and byte range."""
 function statements(
     files::AbstractVector{<:SyntaxFile}
-)::Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}
-    found = Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}()
+)::Dict{Tuple{String,Int,Int},Tuple{Facts.PlainSyntaxFile,SyntaxNode}}
+    found = Dict{Tuple{String,Int,Int},Tuple{Facts.PlainSyntaxFile,SyntaxNode}}()
     for file in files, kind in ("call", "juxtapose"), node in forms(file, kind)
         discarded(node) || continue
         bounds = span(file, node)

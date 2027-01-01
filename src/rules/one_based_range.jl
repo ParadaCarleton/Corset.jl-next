@@ -68,7 +68,7 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
     found = PlainFinding[]
     for method in effects.methods, unproven in method.indices.unproven
-        array = isnothing(unproven.array) ? "array" : "`$(unproven.array)`"
+        array = map_or(name -> "`$name`", unproven.array, "array")
         causes =
             isnothing(unproven.source) ? Label{String}[] :
             [Label(something(unproven.source), "index comes from here")]
@@ -97,7 +97,7 @@ function call_findings(methods::AbstractVector{<:MethodEffects})::Vector{PlainFi
     Set{Tuple{Span,Int,Int}}()
     for method in methods,
         call in method.indices.calls, callee in call.callees,
-        contract in get(contracts, Signature(callee), IndexContract[])
+        contract in get(contracts, Signature(callee), Facts.PlainIndexContract[])
 
         confidence, key = broken(call, contract),
         (call.site, contract.index, contract.array)
@@ -140,10 +140,12 @@ and array arguments on to call whose method has contract.
 """
 function method_contracts(
     methods::AbstractVector{<:MethodEffects}
-)::Dict{Signature,Vector{IndexContract}}
-    contracts = Dict{Signature,Vector{IndexContract}}()
+)::Dict{Signature,Vector{Facts.PlainIndexContract}}
+    contracts = Dict{Signature,Vector{Facts.PlainIndexContract}}()
     for method in methods
-        own = get!(Vector{IndexContract}, contracts, Signature(method.site.method.sig))
+        own = get!(
+            Vector{Facts.PlainIndexContract}, contracts, Signature(method.site.method.sig)
+        )
         for contract in method.indices.contracts
             contract in own || push!(own, contract)
         end
@@ -165,7 +167,7 @@ function add_inherited!(
     for method in methods, call in method.indices.calls, callee in call.callees
         own = contracts[Signature(method.site.method.sig)]
         # Copy: recursive call takes contracts of its own method.
-        for contract in copy(get(contracts, Signature(callee), IndexContract[])),
+        for contract in copy(get(contracts, Signature(callee), Facts.PlainIndexContract[])),
             taken in inherited(call, contract)
 
             taken in own && continue
@@ -177,12 +179,14 @@ function add_inherited!(
 end
 
 """Contracts of caller that `call` passes `contract` of its callee to: index and array are both caller arguments."""
-function inherited(call::IndexCall, contract::IndexContract)::Vector{IndexContract}
+function inherited(
+    call::IndexCall, contract::IndexContract
+)::Vector{Facts.PlainIndexContract}
     array = call_array(call, contract)
-    isnothing(array) && return IndexContract[]
+    isnothing(array) && return Facts.PlainIndexContract[]
     parameter = array.parameter
-    parameter == 0 && return IndexContract[]
-    return [
+    parameter == 0 && return Facts.PlainIndexContract[]
+    return Facts.PlainIndexContract[
         IndexContract(
             claim.target,
             contract.element,
@@ -213,12 +217,12 @@ end
 
 """Whether `claim` is index of array argument of `contract` in dimension its position addresses, with array `dimensions`."""
 function proves(
-    claim::OperandIndex, contract::IndexContract, dimensions::Union{Nothing,Integer}
+    claim::OperandIndex, contract::IndexContract, dimensions::Option{<:Integer}
 )::Bool
     claim.source == IndexSource.array || return false
     claim.target == contract.array || return false
     return contract.count == 1 ?
-           claim.dimension == 0 || (claim.dimension == 1 && dimensions == 1) :
+           claim.dimension == 0 || (claim.dimension == 1 && is_ok_and(==(1), dimensions)) :
            claim.dimension == contract.position
 end
 

@@ -302,6 +302,11 @@ Path state of release balance (property simulation, as in ESP): hold counts, and
 """
 const Path = Tuple{Counts,Dict{Any,Bool}}
 
+"""Wide form of `Path` for argument annotations."""
+const AbstractPath = Tuple{
+    AbstractDict{Tuple{Origin.Type,Resource.T},<:HoldCount},AbstractDict{Any,Bool}
+}
+
 """Paths per block entry before they join into one: count that grows round loop collapses there."""
 const PATH_LIMIT = 4
 
@@ -315,7 +320,7 @@ agreed(first::AbstractDict{Any,Bool}, second::AbstractDict{Any,Bool})::Dict{Any,
 Join `path` into `paths`: path with equal counts keeps conditions both agree on; past `PATH_LIMIT` paths, all join into
 one. Return whether `paths` changed.
 """
-function add_path!(paths::AbstractVector{Path}, path::Path)::Bool
+function add_path!(paths::AbstractVector{Path}, path::AbstractPath)::Bool
     counts, conditions = path
     at = findfirst(existing -> first(existing) == counts, paths)
     if isnothing(at)
@@ -338,7 +343,7 @@ function flow_into!(
     entries::AbstractVector{<:AbstractVector{Path}},
     pending::AbstractSet{Int64},
     block::Integer,
-    path::Path,
+    path::AbstractPath,
 )::Nothing
     Base.require_one_based_indexing(entries)
     add_path!(entries[block], path) && push!(pending, block)

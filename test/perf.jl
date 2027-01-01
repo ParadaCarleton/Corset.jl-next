@@ -17,8 +17,8 @@ function quiet(f::Function)::Float64
 end
 
 """
-Package source with iterator that misses `length`, array struct, string struct and function that shadows `Base.first`;
-`batch` names structs apart.
+Package source with iterator that misses `length`, array struct, string struct, struct with optional field and function
+that shadows `Base.first`; `batch` names structs apart.
 """
 structs_source(batch::Int)::String = """
 struct Countdown$batch
@@ -38,6 +38,13 @@ Base.ncodeunits(letters::Letters$batch) = ncodeunits(letters.text)
 Base.codeunit(letters::Letters$batch, index::Int) = codeunit(letters.text, index)
 Base.isvalid(letters::Letters$batch, index::Int) = isvalid(letters.text, index)
 Base.iterate(letters::Letters$batch, index::Int = 1) = iterate(letters.text, index)
+abstract type Mark$batch end
+struct Dot$batch <: Mark$batch
+    filled::Bool
+end
+struct Sign$batch
+    mark::Union{Nothing, Dot$batch}
+end
 """
 
 """Fastest of `runs` timings of `f()` in seconds, after one warm-up call."""
@@ -275,9 +282,11 @@ end
                 finding.rule in RULES
             ])
             @test rules(first(facts)) == RULES
-            before = specializations(Corset)
+            before = Base.IdSet{Core.MethodInstance}(specialized(Corset))
             @test rules(last(facts)) == RULES
-            @test specializations(Corset) == before
+            # Failed test names each method that compiled again.
+            @test filter(instance -> !(instance in before), specialized(Corset)) ==
+                Core.MethodInstance[]
         end
     end
     @testset "effects rules compile independent of package" begin
@@ -329,9 +338,13 @@ end
             ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
-            before = specializations(Corset, Base)
-            @test rules(last(facts)) == found
-            @test specializations(Corset, Base) == before
+            # `last` compiles for type of `facts`, which is no rule code.
+            second = last(facts)
+            before = Base.IdSet{Core.MethodInstance}(specialized(Corset, Base))
+            @test rules(second) == found
+            # Failed test names each method that compiled again.
+            @test filter(instance -> !(instance in before), specialized(Corset, Base)) ==
+                Core.MethodInstance[]
         end
     end
     @testset "growth orders a chain of type variables once" begin

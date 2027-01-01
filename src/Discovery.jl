@@ -44,7 +44,7 @@ Sources for `path`. Package or app root (Project.toml with `name`): entry files 
 File: it and its include closure. Other directory: Julia files under it, without hidden directories and nested projects.
 `environment` is project file of environment that loads package (`nothing` when run loads none); its Manifest gives `test_loads`.
 """
-function discover(path::String; environment::Union{Nothing,String})::Sources
+function discover(path::AbstractString; environment::Union{Nothing,String})::Sources
     path = abspath(path)
     root = project_root(path)
     project = isnothing(root) ? nothing : project_facts(root; environment)
@@ -145,7 +145,7 @@ end
 """Extension `name` of package at `root` with trigger names `triggers`, looked up in `known` (`[deps]` and `[weakdeps]`)."""
 function extension(
     root::AbstractString,
-    name::String,
+    name::AbstractString,
     triggers::AbstractVector{<:AbstractString},
     known::AbstractDict{<:AbstractString,Any},
 )::Extension

@@ -189,7 +189,7 @@ that is no constant, or package `getproperty` method, gives key without name. Re
 """
 function field_load(
     walk::Walk, index::Integer, parts::AbstractCallParts
-)::Union{Nothing,FieldKey,OpenLoad}
+)::Union{Nothing,FieldSource.Type}
     (; callee, operands) = parts
     (callee in (getfield, getproperty) && length(operands) >= 2) || return nothing
     object = operand_type(walk, operands[1])
@@ -199,10 +199,12 @@ function field_load(
     if isnothing(body)
         (array && open_receiver(object)) || return nothing
         constant = constant_value(walk, operands[2])
-        return OpenLoad(
-            object,
-            constant isa Symbol ? constant : nothing,
-            callee === getproperty ? package_getproperty(walk, object) : Union{},
+        return FieldSource.Open(
+            OpenLoad(
+                object,
+                constant isa Symbol ? constant : nothing,
+                callee === getproperty ? package_getproperty(walk, object) : Union{},
+            ),
         )
     end
     default =
@@ -216,8 +218,8 @@ function field_load(
     key = type_key(something(body))
     generic = Base.unwrap_unionall(something(body).name.wrapper)::DataType
     name isa Int && 1 <= name <= fieldcount(generic) && (name = fieldname(generic, name))
-    name isa Symbol || return FieldKey(key, nothing)
-    return array ? FieldKey(key, name) : nothing
+    name isa Symbol || return FieldSource.Known(FieldKey(key, nothing))
+    return array ? FieldSource.Known(FieldKey(key, name)) : nothing
 end
 
 """
@@ -785,7 +787,7 @@ function uses_pass(
     allowed::F,
     walk::Walk,
     users::AbstractVector{<:AbstractVector{<:Integer}},
-    written::Base.IdSet{Any},
+    written::AbstractSet{Any},
     value::Integer,
 )::Bool where {F<:Function}
     pending, seen = [Core.SSAValue(value)], Set{Int}(value)
@@ -814,7 +816,7 @@ function exclusive(
     walk::Walk,
     flow::Flow,
     users::AbstractVector{<:AbstractVector{<:Integer}},
-    written::Base.IdSet{Any},
+    written::AbstractSet{Any},
     earlier::Integer,
     index::Integer,
     phi::Integer,
@@ -897,7 +899,7 @@ function rebind_pair(
     flow::Flow,
     users::AbstractVector{<:AbstractVector{<:Integer}},
     spans::AbstractVector{Span},
-    written::Base.IdSet{Any},
+    written::AbstractSet{Any},
     index::Integer,
     block::Integer,
 )::Union{Nothing,Rebind}
@@ -970,10 +972,10 @@ function array_life(
     users::AbstractVector{<:AbstractVector{<:Integer}},
     lines::AbstractVector{<:Integer},
     spans::AbstractVector{Span},
-    written::Base.IdSet{Any},
+    written::AbstractSet{Any},
     index::Integer,
     kind::AllocationKind.T,
-    field::Union{Nothing,FieldKey,OpenLoad},
+    field::FieldSource.Type,
     @nospecialize(callee::Any),
     operands::AbstractVector{Any},
 )::ArrayLife
@@ -984,7 +986,7 @@ function array_life(
     sizes = allocation_sizes(walk, kind, callee, operands)
     extent = Extent(value, sizes.source, sizes.size, written)
     # Each pending value: whether events through it act through view, and whether it is array itself.
-    events, same, pending, seen = Tuple{Int,ArrayEvent}[],
+    events, same, pending, seen = Tuple{Int,PlainArrayEvent}[],
     Core.SSAValue[], [(value, false, true)],
     Set{Int}(index)
     while !isempty(pending)
@@ -1059,7 +1061,7 @@ function array_life(
         kind,
         field,
         sizes.dimensions,
-        ArrayEvent[event for (_, event) in events],
+        PlainArrayEvent[event for (_, event) in events],
         pair,
     )
 end
@@ -1068,10 +1070,13 @@ end
 @concrete struct ArraySource
     statement <: Integer
     kind::AllocationKind.T
-    field <: Union{Nothing,FieldKey,OpenLoad}
+    field::FieldSource.Type
     callee::Any
     operands <: AbstractVector{Any}
 end
+
+"""`ArraySource` with concrete type parameters, for container elements."""
+const PlainArraySource = ArraySource{Int,Vector{Any}}
 
 """
 Arrays that unit `walk` allocates or loads from package struct field (`lifecycle.md`), with source statement (`lines`)
@@ -1079,14 +1084,14 @@ and span (`spans`) of each IR statement.
 """
 function unit_arrays(
     walk::Walk, lines::AbstractVector{<:Integer}, spans::AbstractVector{Span}
-)::Vector{ArrayLife}
+)::Vector{PlainArrayLife}
     Base.require_one_based_indexing(lines, spans)
-    found = ArraySource[]
+    found = PlainArraySource[]
     for index in 1:length(walk.ir.stmts)
         allocated = allocation(walk, index)
         if !isnothing(allocated)
             kind, callee, operands = something(allocated)
-            push!(found, ArraySource(index, kind, nothing, callee, operands))
+            push!(found, ArraySource(index, kind, FieldSource.None(), callee, operands))
             continue
         end
         statement = walk.ir.stmts[index][:stmt]
@@ -1101,9 +1106,9 @@ function unit_arrays(
             ArraySource(index, AllocationKind.field, field, parts.callee, parts.operands),
         )
     end
-    isempty(found) && return ArrayLife[]
+    isempty(found) && return PlainArrayLife[]
     flow, users, written = unit_flow(walk.ir), statement_users(walk.ir), written_roots(walk)
-    return ArrayLife[
+    return PlainArrayLife[
         array_life(
             walk,
             flow,

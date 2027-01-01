@@ -342,7 +342,7 @@ Exit code of `command` on path `path` with parsed `options`, level `flags` and c
 it; `cache` is `nothing` when off. Stage times go to `timings` unless `nothing`.
 """
 function run_command(
-    command::String,
+    command::AbstractString,
     path::String,
     options::AbstractDict{<:AbstractString,Any},
     flags::Flags,
@@ -368,7 +368,7 @@ function run_command(
             )
         isnothing(stored) ||
             return finish(command, stored..., out, err, options["format"], output)
-        function relaunch(round_args::AbstractVector{String}, stage::String)::Int
+        function relaunch(round_args::AbstractVector{<:AbstractString}, stage::String)::Int
             timed(() -> Launch.build_images(env, target, err), timings, "package images")
             return exit_code(
                 timed(
@@ -452,7 +452,7 @@ function execute(
     @nospecialize(err::IO);
     launch::Bool,
     cache::Union{Nothing,String},
-    journal::Union{Nothing,String}=nothing,
+    journal::Union{Nothing,AbstractString}=nothing,
     loading::Union{Nothing,Timing}=nothing,
 )::Int
     try

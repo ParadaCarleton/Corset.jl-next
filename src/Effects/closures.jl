@@ -8,6 +8,9 @@ using ConcreteStructs: @concrete
     captures <: AbstractVector{Any}
 end
 
+"""`HeldClosure` with concrete type parameters, for container elements."""
+const PlainHeldClosure = HeldClosure{Vector{Any}}
+
 """
 Events of package closures that call `call`, statement `index`, of `callee` with `operands` can invoke (`effects.md`,
 Writes, source 5), and their writes. Closure body writes through captured fields map onto operands its `new` statement
@@ -19,9 +22,9 @@ function closure_events(
     index::Integer,
     @nospecialize(callee::Any),
     operands::AbstractVector{Any},
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
-    found, writes = Event[], ClosureWrite[]
-    closures = HeldClosure[
+)::Tuple{Vector{Event},Vector{PlainClosureWrite}}
+    found, writes = Event[], PlainClosureWrite[]
+    closures = PlainHeldClosure[
         held for operand in invoked_operands(walk, call, callee, operands) for
         held in held_closures(walk, operand)
     ]
@@ -66,23 +69,23 @@ end
 Package closures IR `operand` holds (`held_closure`): closure itself, or value of keyword tuple that `Core.kwcall`
 takes (`NamedTuple{names}(tuple)`).
 """
-function held_closures(walk::Walk, @nospecialize(operand::Any))::Vector{HeldClosure}
+function held_closures(walk::Walk, @nospecialize(operand::Any))::Vector{<:HeldClosure}
     held = held_closure(walk, operand)
-    isnothing(held) || return HeldClosure[held]
+    isnothing(held) || return PlainHeldClosure[held]
     keywords = operand isa Core.SSAValue ? walk.ir.stmts[operand.id][:stmt] : nothing
-    keywords isa Expr || return HeldClosure[]
+    keywords isa Expr || return PlainHeldClosure[]
     (
         keywords.head === :call &&
         length(keywords.args) == 2 &&
         keywords.args[2] isa Core.SSAValue
-    ) || return HeldClosure[]
+    ) || return PlainHeldClosure[]
     type = constant_value(walk, keywords.args[1])
-    (type isa Type && type <: NamedTuple) || return HeldClosure[]
+    (type isa Type && type <: NamedTuple) || return PlainHeldClosure[]
     values = walk.ir.stmts[(keywords.args[2]::Core.SSAValue).id][:stmt]
-    values isa Expr || return HeldClosure[]
+    values isa Expr || return PlainHeldClosure[]
     (values.head === :call && constant_value(walk, values.args[1]) === Core.tuple) ||
-        return HeldClosure[]
-    return HeldClosure[
+        return PlainHeldClosure[]
+    return PlainHeldClosure[
         something(held_closure(walk, value)) for
         value in values.args[2:end] if !isnothing(held_closure(walk, value))
     ]
@@ -149,8 +152,8 @@ end
 Captured fields of closure `type` that its methods in `world` write, by field position: `!` call or builtin store on
 captured field or below it, in lowered code. Lowered code has no types: callable skip reads constant callees.
 """
-function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
-    found = ClosureWrite[]
+function closure_writes(type::Type, world::UInt)::Vector{PlainClosureWrite}
+    found = PlainClosureWrite[]
     # `methods(type)` lists constructors; call methods match call signature of closure instance.
     matches = Base._methods_by_ftype(Tuple{type,Vararg{Any}}, -1, world)
     for method in (
@@ -176,12 +179,13 @@ function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
         append!(
             found,
             (
-                ClosureWrite(field, EffectKind.memory, exact && length(fields) == 1) for
-                fields in written for field in fields
+                PlainClosureWrite(field, EffectKind.memory, exact && length(fields) == 1)
+                for fields in written for field in fields
             ),
         )
         append!(
-            found, (ClosureWrite(binding, EffectKind.memory, true) for binding in globals)
+            found,
+            (PlainClosureWrite(binding, EffectKind.memory, true) for binding in globals),
         )
     end
     return unique!(found)

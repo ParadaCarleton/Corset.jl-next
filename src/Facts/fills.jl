@@ -259,6 +259,11 @@ File indexes for bindings, deferred reads, and global declarations.
     bound <: AbstractSet{<:AbstractString}
 end
 
+"""`FileIndex` with concrete type parameters, for container elements."""
+const PlainFileIndex = FileIndex{
+    Dict{String,Vector{Int}},Deferred,IdDict{SyntaxNode,Set{String}},Set{String}
+}
+
 """Annotation heads whose values iterate as 1-based vector or without shape: comprehension over them gives `Vector`."""
 const ONE_BASED = (
     "Vector",
@@ -516,7 +521,7 @@ function fill_steps!(
     file::SyntaxFile,
     statements::AbstractVector{<:JS.AbstractSyntaxNode},
     target::AbstractString,
-    bound::AbstractSet{String},
+    bound::AbstractSet{<:AbstractString},
 )::Union{Nothing,Pushed}
     isempty(statements) && return nothing
     for statement in @view(statements[1:(end - 1)])
@@ -554,7 +559,7 @@ function loop_steps!(
     file::SyntaxFile,
     loop::SyntaxNode,
     target::AbstractString,
-    bound::AbstractSet{String},
+    bound::AbstractSet{<:AbstractString},
 )::Union{Nothing,Pushed}
     iteration, body = children_of(loop)
     push!(steps, Step.Loop(extent(file, loop, iteration), collect(children_of(iteration))))
@@ -667,6 +672,12 @@ variable(file::SyntaxFile, node::JS.AbstractSyntaxNode)::String =
 function element(file::SyntaxFile, node::SyntaxNode)::String
     kind_name(node) == "tuple" && return tuple_text(file, node)
     return kind_name(node) == "juxtapose" ? source(file, node) : operand(file, node, :(=>))
+end
+
+"""Text of value `node` with assertion of `type`: `(x / 3)::Real`."""
+function asserted(file::SyntaxFile, node::SyntaxNode, type::SyntaxNode)::String
+    text = kind_name(node) == "tuple" ? tuple_text(file, node) : operand(file, node, :(::))
+    return "$text::$(operand(file, type, :(::)))"
 end
 
 """
@@ -848,10 +859,14 @@ end
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
-`bound` holds names that package binds (`bound_names`).
+`bound` holds names that package binds (`bound_names`). `stated` is element type that value asserts, if any.
 """
 function fill_of(
-    file::SyntaxFile, loop::SyntaxNode, target::AbstractString, bound::AbstractSet{String}
+    file::SyntaxFile,
+    loop::SyntaxNode,
+    target::AbstractString,
+    bound::AbstractSet{String},
+    stated::Union{Nothing,SyntaxNode},
 )::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target, bound)
@@ -900,7 +915,11 @@ function fill_of(
     indent =
         match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
     comments = part_comments(file, loop, nodes, parts, rest, pushed.extent)
-    value = element(file, pushed.node)
+    value = if isnothing(stated)
+        element(file, pushed.node)
+    else
+        asserted(file, pushed.node, stated)
+    end
     if !isempty(rest)
         deeper = "\n" * indent * "        "
         lines = [[text_at(file, step.extent) for step in rest]; value]

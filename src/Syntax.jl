@@ -13,7 +13,8 @@ using ..Facts:
     Precision,
     Confidence,
     BindingKind,
-    BindingSite
+    BindingSite,
+    PlainBindingSite
 using ..Facts:
     manual_fix,
     trimmed,
@@ -94,8 +95,8 @@ const NAMED = ("function", "macro", "struct", "abstract", "primitive", "module")
 """Names code in `forms` binds: parameters, assignment targets, loop variables, then definition names and struct fields."""
 function binding_sites(
     forms::AbstractDict{Kind,<:AbstractVector{<:JS.AbstractSyntaxNode}}
-)::Vector{BindingSite}
-    sites = BindingSite[]
+)::Vector{<:BindingSite}
+    sites = PlainBindingSite[]
     nodes(kind::AbstractString)::Vector{SyntaxNode} =
         get(forms, JS.Kind(kind), SyntaxNode[])
     site!(node::SyntaxNode, kind::BindingKind.T)::Nothing = (
@@ -166,7 +167,9 @@ Record in `found` bytes of grouping parentheses that wrap only one child of `nod
 JuliaSyntax keeps them as `parens` green children of parent and drops them from `SyntaxNode` tree.
 """
 function groups!(
-    found::AbstractDict{SyntaxNode,<:UnitRange{<:Integer}}, text::String, node::SyntaxNode
+    found::AbstractDict{SyntaxNode,<:UnitRange{<:Integer}},
+    text::AbstractString,
+    node::SyntaxNode,
 )::Nothing
     JS.is_leaf(node) && return nothing
     children, index, offset = JS.children(node), 1, JS.first_byte(node)
@@ -191,7 +194,7 @@ end
 
 """Bytes of only code inside `parens` node `green` at byte `offset`, through nested parentheses; `nothing` for other contents."""
 function content(
-    text::String, green::JS.GreenNode, offset::Integer
+    text::AbstractString, green::JS.GreenNode, offset::Integer
 )::Union{Nothing,UnitRange{Int}}
     part, start = nothing, offset
     for child in JS.children(green)
