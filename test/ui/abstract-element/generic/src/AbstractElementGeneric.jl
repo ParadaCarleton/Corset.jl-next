@@ -121,8 +121,17 @@ function counted(words::Vector{String})::Tuple{Vector{Note}, Int}
     return [note(word) for word in words], length(words)
 end
 
-"""Annotation converts other struct of tuple, which has two types: fix stays manual."""
+"""Other struct of tuple has two types: annotation takes constant for `Note` alone."""
 paired()::Tuple{Vector{Note}, Vector{Mixed}} = (Note[], [Mixed(1)])
+
+"""Written list returns inside tuple."""
+function gathered(words::Vector{String})::Tuple{Int, Vector{Note}}
+    found = Note[]
+    for word in words
+        length(word) > 1 && push!(found, note(word))
+    end
+    return length(words), found
+end
 
 """Page of words."""
 page(words::Vector{String})::Page = Page([note(word) for word in words], Star())

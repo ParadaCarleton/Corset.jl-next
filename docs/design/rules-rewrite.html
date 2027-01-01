@@ -827,7 +827,7 @@ isempty(words) &amp;&amp; return PlainNote[]
 <li>Container in other module names constant through module that it binds (<code>Facts.PlainNote</code>).</li>
 <li>Module that imports only struct gets constant in same import: <code>using ..Facts: Note</code> becomes <code>using ..Facts: Note, PlainNote</code>. Import that loads before constant keeps fix <code>manual</code>.</li>
 <li>Site keeps fix <code>manual</code> when unit writes value of other type (stand-in included), when <code>convert</code> needs declared container type, or when argument or field type of package does (<code>f(notes::Vector{Note})</code>).</li>
-<li>Result annotation that converts container inside tuple takes constant too: <code>Tuple{Vector{Note},Int}</code> becomes <code>Tuple{Vector{PlainNote},Int}</code>. Other struct in it without plain type keeps fix <code>manual</code>.</li>
+<li>Result annotation that converts container inside tuple takes constant too: <code>Tuple{Vector{Note},Int}</code> becomes <code>Tuple{Vector{PlainNote},Int}</code>. Other parts of tuple stay as written.</li>
 <li>Result annotation of container itself opens as for other fixes. Return that has plain type already loses its conversion.</li>
 <li>Tier <code>breaking</code>: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.</li>
 </ul>

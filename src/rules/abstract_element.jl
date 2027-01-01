@@ -722,9 +722,24 @@ function holds_plain(fact::ElementValues, container::DataType)::Bool
 end
 
 """
-Whether each `convert` of `facts` keeps `container`, which has type `declared` before fix. Result annotation
-`Tuple{Vector{Note},Int}` converts container inside returned tuple: `edits` get plain types of its structs
-(`plain_element!`), so it keeps `container` after fix.
+Parts of result annotation `Tuple{Vector{Note},Int}` that name type `declared`; none for other annotation. Return
+converts container inside tuple to them.
+"""
+function tuple_parts(scope::Scope, file::SyntaxFile, declared::DataType)::Vector{SyntaxNode}
+    annotation = scope.result
+    if isnothing(annotation) || kind_name(annotation) != "curly"
+        return SyntaxNode[]
+    end
+    head, parts... = children_of(annotation)
+    return SyntaxNode[
+        part for part in parts if scoped_type(scope, file, head) === Tuple &&
+            opened_type!(Int[], scope, file, part, false) == declared
+    ]
+end
+
+"""
+Whether each `convert` of `facts` keeps `container`, which has type `declared` before fix. Result annotation that
+converts container inside returned tuple (`tuple_parts`) takes its type: `edits` get plain types (`plain_element!`).
 """
 function keeps_plain!(
     edits::AbstractVector{<:Edit},
@@ -735,22 +750,19 @@ function keeps_plain!(
     container::DataType,
     plains::PlainNames,
 )::Bool
-    annotation = isnothing(scope.result) ? nothing : scoped_type(scope, file, scope.result)
-    inside =
-        annotation isa DataType &&
-        annotation <: Tuple &&
-        declared in annotation.parameters &&
-        any(fact -> fact.escapes, facts)
+    parts = SyntaxNode[]
+    if any(fact -> fact.escapes, facts)
+        append!(parts, tuple_parts(scope, file, declared))
+    end
     for fact in facts, target in fact.converted
-        if !(container <: target) && !(inside && target == annotation)
+        annotated =
+            !isempty(parts) &&
+            target == opened_type!(Int[], scope, file, something(scope.result), false)
+        if !(container <: target || annotated)
             return false
         end
     end
-    if !inside
-        return true
-    end
-    result = plain_element!(edits, scope, file, something(scope.result), plains)
-    return !isnothing(result) && container in result.parameters
+    return all(part -> plain_element!(edits, scope, file, part, plains) == container, parts)
 end
 
 """
