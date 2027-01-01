@@ -109,10 +109,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
                    !Facts.settled(type)
         end
         head <: Type && return false
-        # `NTuple{N, T}` holds `T` alone, as `Tuple{T, T}` does.
-        if head === Tuple || (head === NTuple && length(parts) == 3)
-            return any(part -> vague(scope, file, part), parts[2:end])
-        end
+        head === Tuple && return any(part -> vague(scope, file, part), parts[2:end])
         any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
         return isabstracttype(Base.unwrap_unionall(head)) ||
                free_parameters(head) > length(parts) - 1
