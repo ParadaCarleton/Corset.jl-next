@@ -63,6 +63,18 @@ function users!(lazy::Lazy)::Vector{Int}
     return something(lazy.users)
 end
 
+"""Limits with optional fields and flag."""
+struct Limits
+    strict::Bool
+    upper::Union{Nothing, Int}
+    lower::Union{Nothing, Float64}
+end
+
+"""Optional field of abstract type: constructor has no concrete type to name for empty field, so parameter holds `Nothing`."""
+struct Bounds
+    scale::Union{Nothing, Real}
+end
+
 """Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
 mutable struct Counter
     @atomic ticks::Int

@@ -613,16 +613,162 @@ function earlier_concrete_import(file::SyntaxFile, byte::Integer)::Bool
 end
 
 """
-`@concrete` edits of struct fix. `bounds` follow order of `chosen`, as does `plain`: field whose bound becomes its type.
-Macro gives each untyped field its parameter.
+Field of struct fix. `bound` is text of parameter bound; `direct` makes it field type, without parameter.
+`spare` names type of value that optional field misses: field `Union{Nothing, F}` gives one struct type with and without
+value, and constructor takes `spare` for `F` when field holds `nothing`.
+"""
+@concrete struct PlannedField
+    issue <: FieldIssue
+    bound <: Option{<:AbstractString}
+    direct::Bool
+    spare <: Option{<:AbstractString}
+end
+
+"""Parameter declaration of `field`: `F <: Real`."""
+declaration(field::PlannedField)::String =
+    "$(field.issue.parameter)" * map_or(bound -> " <: $bound", field.bound, "")
+
+"""Field type that fix declares: parameter, its optional form, or bound itself."""
+function planned_type(field::PlannedField)::String
+    if field.direct
+        return unwrap(field.bound)
+    end
+    return is_error(field.spare) ? string(field.issue.parameter) :
+           "Union{Nothing, $(field.issue.parameter)}"
+end
+
+"""Field text of `@concrete` struct: `rate <: Real`, `label`, `fallback::Union{Nothing, F}`."""
+function concrete_text(field::PlannedField)::String
+    name = source(field.issue.site.file, field.issue.node)
+    if field.direct || !is_error(field.spare)
+        return "$name::$(planned_type(field))"
+    end
+    return name * map_or(bound -> " <: $bound", field.bound, "")
+end
+
+"""
+Type of value in optional field `issue` (`Float64` for `Union{Nothing, Float64}`). `nothing` for other field, for type that
+is not concrete, and for type that names `grown` struct: constructor could not name parameter of empty field.
+"""
+function optional_type(
+    issue::FieldIssue, grown::AbstractSet{Core.TypeName}
+)::Union{Nothing,Type}
+    if !(issue.annotated && Nothing <: issue.type)
+        return nothing
+    end
+    present = Base.typesplit(issue.type, Nothing)
+    return isconcretetype(present) && !names_grown(present, grown) ? present : nothing
+end
+
+"""
+Plan of each field in `chosen`. With `splits`, optional field keeps `Nothing` outside its parameter (`optional_type`).
+"""
+function planned_fields(
+    chosen::AbstractVector{<:FieldIssue},
+    grown::AbstractSet{Core.TypeName},
+    mod::Module,
+    splits::Bool,
+)::AbstractVector{<:PlannedField}
+    return map(chosen) do issue
+        direct = !needs_parameter(issue, grown)
+        present = splits && !direct ? optional_type(issue, grown) : nothing
+        if isnothing(present)
+            bound = bound_type(issue, grown)
+            text = isnothing(bound) ? none(String) : some(enclosed_text(bound, mod))
+            return PlannedField(issue, text, direct, none(String))
+        end
+        bound = enclosed_text(widened_type(present), mod)
+        return PlannedField(issue, some(bound), false, some(enclosed_text(present, mod)))
+    end
+end
+
+"""Lines of constructor body that name parameter of each optional field in `plan`, for value or `nothing`."""
+spare_lines(plan::AbstractVector{<:PlannedField})::Vector{String} = [
+    (
+        name=name_text(field.issue.field);
+        "    $(field.issue.parameter) = isnothing($name) ? $(unwrap(field.spare)) : typeof($name)"
+    ) for field in plan if !is_error(field.spare)
+]
+
+"""
+Constructor that struct with optional fields in `plan` needs: `nothing` alone names no type parameter. `@concrete` struct
+(`outer`) takes those parameters first, and macro finds rest. Other struct takes inner constructor with all parameters.
+"""
+function spare_constructor(
+    plan::AbstractVector{<:PlannedField}, site::StructSite, outer::Bool
+)::Vector{String}
+    owner = source(site.file, definition_name(site.node))
+    names = [name_text(name) for name in fieldnames(Base.unwrap_unionall(site.type))]
+    values = join(names, ", ")
+    if outer
+        spared = join(
+            (field.issue.parameter for field in plan if !is_error(field.spare)), ", "
+        )
+        return [
+            "function $owner($values)"
+            spare_lines(plan)
+            "    return $owner{$spared}($values)"
+            "end"
+        ]
+    end
+    typed = Dict(
+        name_text(field.issue.field) =>
+            is_error(field.spare) ? planned_type(field) :
+            "Union{Nothing, $(unwrap(field.bound))}" for field in plan if !field.direct
+    )
+    arguments = join(
+        (haskey(typed, name) ? "$name::$(typed[name])" : name for name in names), ", "
+    )
+    bounds = join(
+        (declaration(field) for field in plan if !field.direct && is_error(field.spare)),
+        ", ",
+    )
+    parameters = join((field.issue.parameter for field in plan if !field.direct), ", ")
+    return [
+        "function $owner($arguments)" * (isempty(bounds) ? "" : " where {$bounds}")
+        spare_lines(plan)
+        "    return new{$parameters}($values)"
+        "end"
+    ]
+end
+
+"""
+Insertion of `spare_constructor` for `plan`: after `@concrete` struct (`outer`), else after last field. `nothing` when no
+field needs it, or code shares line there.
+"""
+function spare_insertion(
+    plan::AbstractVector{<:PlannedField}, site::StructSite, outer::Bool
+)::Union{Nothing,Edit{String}}
+    if all(field -> is_error(field.spare), plan)
+        return nothing
+    end
+    place = outer ? site.node : last(children_of(children_of(site.node)[end]))
+    return insertion_after(site.file, place, spare_constructor(plan, site, outer))
+end
+
+"""
+Whether fix can write constructor for optional fields of `site`: struct has no parameter of its own, no field takes name
+of new parameter, and lines after struct and after last field are free.
+"""
+function splits_optional(chosen::AbstractVector{<:FieldIssue}, site::StructSite)::Bool
+    body = Base.unwrap_unionall(site.type)
+    if !isempty(body.parameters) ||
+        any(issue -> issue.parameter in fieldnames(body), chosen)
+        return false
+    end
+    fields = last(children_of(children_of(site.node)[end]))
+    return all(
+        place -> !isnothing(insertion_after(site.file, place, [""])), (site.node, fields)
+    )
+end
+
+"""
+`@concrete` edits of struct fix. Macro gives each untyped field its parameter.
 Import macro above module code when needed. Return no edit for wrapped structs, `@atomic` fields, or foreign
 `@concrete` bindings.
 """
 function concrete_edits(
-    chosen::AbstractVector{<:FieldIssue},
-    site::StructSite,
-    bounds::AbstractVector{<:Union{Nothing,AbstractString}},
-    plain::AbstractVector{Bool},
+    plan::AbstractVector{<:PlannedField}, site::StructSite
 )::Vector{Edit{String}}
     holder = parent_of(site.node)
     (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit{String}[]
@@ -660,13 +806,27 @@ function concrete_edits(
             "@concrete ",
         ),
     )
-    for (issue, bound, direct) in zip(chosen, bounds, plain)
-        isnothing(bound) || push!(
+    for field in plan
+        if field.issue.annotated
+            push!(
+                edits,
+                Edit(span(site.file, parent_of(field.issue.node)), concrete_text(field)),
+            )
+        end
+    end
+    constructor = spare_insertion(plan, site, true)
+    if !isnothing(constructor)
+        name = span(site.file, definition_name(site.node))
+        spared = join(
+            (declaration(field) for field in plan if !is_error(field.spare)), ", "
+        )
+        push!(
             edits,
             Edit(
-                span(site.file, parent_of(issue.node)),
-                "$(source(site.file, issue.node))$(direct ? "::" : " <: ")$bound",
+                Span(name.file, name.last_byte + 1, name.last_byte, Precision.exact),
+                "{$spared}",
             ),
+            constructor,
         )
     end
     return edits
@@ -691,6 +851,7 @@ Tier `breaking`: constructor keeps argument type (`Model(1)` stores `Int`), and 
 Call that relied on conversion (`Model(Any[])` for `Vector{Leaf}` field) fails: caller must pass declared type.
 Bound may name struct parameter (`D <: AbstractVector{T}`): default constructor still infers it.
 Bound that needs no parameter becomes field type (`needs_parameter`).
+Optional field keeps `Nothing` outside its parameter, and new constructor names parameter of empty field (`PlannedField`).
 Inner constructors, unresolvable bounds, and writes to mutable fields can require manual fixes.
 """
 function struct_fix(
@@ -702,25 +863,15 @@ function struct_fix(
 )::Fix
     mod = Base.unwrap_unionall(site.type).name.module
     owner = source(site.file, definition_name(site.node))
-    bounds = [
-        (
-            type=bound_type(issue, grown);
-            isnothing(type) ? nothing : enclosed_text(type, mod)
-        ) for issue in chosen
-    ]
-    plain = Bool[!needs_parameter(issue, grown) for issue in chosen]
-    declarations = String[
-        isnothing(bound) ? "$(issue.parameter)" : "$(issue.parameter) <: $bound" for
-        (issue, bound, direct) in zip(chosen, bounds, plain) if !direct
-    ]
-    types = String[
-        direct ? something(bound) : string(issue.parameter) for
-        (issue, bound, direct) in zip(chosen, bounds, plain)
-    ]
+    reason = manual_reason(chosen, site, grown, written)
+    plan = planned_fields(
+        chosen, grown, mod, isnothing(reason) && splits_optional(chosen, site)
+    )
+    declarations = [declaration(field) for field in plan if !field.direct]
     declared = join(
         (
-            "`$(source(site.file, issue.node))::$type`" for
-            (issue, type) in zip(chosen, types)
+            "`$(source(site.file, field.issue.node))::$(planned_type(field))`" for
+            field in plan
         ),
         ", ",
     )
@@ -729,19 +880,11 @@ function struct_fix(
     else
         "add type parameter$(length(declarations) > 1 ? "s" : "") $(join(("`$declaration`" for declaration in declarations), ", ")) to `$owner` and declare $declared"
     end
-    reason = manual_reason(chosen, site, grown, written)
     isnothing(reason) || return manual_fix("$text, $reason")
     macro_edits =
-        concrete && !isempty(declarations) ? concrete_edits(chosen, site, bounds, plain) :
-        Edit{String}[]
+        concrete && !isempty(declarations) ? concrete_edits(plan, site) : Edit{String}[]
     if !isempty(macro_edits)
-        fields = join(
-            (
-                "`$(source(site.file, issue.node))$(isnothing(bound) ? "" : direct ? "::$bound" : " <: $bound")`"
-                for (issue, bound, direct) in zip(chosen, bounds, plain)
-            ),
-            ", ",
-        )
+        fields = join(("`$(concrete_text(field))`" for field in plan), ", ")
         return Fix(
             "mark `$owner` `@concrete` (ConcreteStructs.jl) and declare $fields",
             macro_edits,
@@ -762,9 +905,14 @@ function struct_fix(
             ", $list",
         ) : Edit(whole, "$(source(site.file, header)){$list}"),
     )
-    for (issue, type) in zip(chosen, types)
+    constructor = spare_insertion(plan, site, false)
+    if !isnothing(constructor)
+        push!(edits, constructor)
+    end
+    for field in plan
+        issue = field.issue
         if issue.annotated
-            push!(edits, Edit(span(site.file, annotation(issue)), type))
+            push!(edits, Edit(span(site.file, annotation(issue)), planned_type(field)))
         else
             name = span(site.file, issue.node)
             push!(
