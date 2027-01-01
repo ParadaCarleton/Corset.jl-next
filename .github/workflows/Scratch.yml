@@ -1,0 +1,29 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JULIA_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          git config user.email ci@example.com; git config user.name ci
+          julia --color=no --project=. -m Corset fix src --tier breaking > fix.log 2>&1 || true
+          git diff -- src > fix.diff
+          grep -E 'applied|ERROR' fix.log | head; git diff --stat -- src | tail -n 20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fix
+          path: |
+            fix.log
+            fix.diff

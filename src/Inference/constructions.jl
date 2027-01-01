@@ -330,6 +330,7 @@ function placed_elements(
                 construction.contents,
                 construction.written,
                 construction.converted,
+                construction.result,
                 construction.escapes,
                 chosen,
             ),
