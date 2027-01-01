@@ -1,0 +1,35 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  JULIA_NUM_THREADS: "4"
+jobs:
+  grow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          package() {
+            mkdir -p "/tmp/$1/src"
+            printf 'name = "%s"\nuuid = "%s"\nversion = "0.1.0"\n' "$1" "$2" > "/tmp/$1/Project.toml"
+            printf 'module %s\n%s\nend\n' "$1" "$3" > "/tmp/$1/src/$1.jl"
+          }
+          package Nest 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a01 $'export start\nnest(x, n) = n == 0 ? x : nest((x,), n - 1)\nstart(x::Int, n) = (nest(x, n), 1)'
+          package Each 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a02 $'export gather\neach(x, n) = n == 0 ? x : map(y -> each((x, y), n - 1), 1:2)\ngather(x::Int, n) = (each(x, n), 1)'
+          package Plain 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a03 $'export plain\nhelp(x, n) = n == 0 ? x : n\nplain(x::Int, n) = (help(x, n), 1)'
+          for name in Plain Nest Each; do
+            echo "== $name"; start=$(date +%s); code=0
+            timeout -k 10 240 julia --color=no --heap-size-hint=8G --project=. -m Corset check "/tmp/$name" > out.txt 2>&1 || code=$?
+            echo "exit $code after $(( $(date +%s) - start )) s"; tail -n 30 out.txt | cut -c1-200
+          done
