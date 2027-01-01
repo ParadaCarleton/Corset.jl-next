@@ -75,25 +75,45 @@ end
         @test plain(Fixed, Fixed{TUPLE_LENGTH,Int}, Fixed{3,Int}) === Fixed{3,Int}
     end
     @testset "parameter names other generic struct" begin
-        built = (Leaf{String}, Branch{Vector{Leaf},Int})
+        built = (Leaf{String}, Branch{Vector{Leaf{String}},Int})
         @test plain(Branch, built...) === Branch{Vector{Leaf{String}},Int}
         # Bound names struct; no call shows its type.
         @test plain(Holder, built...) === Holder{Branch{Vector{Leaf{String}},Int}}
         @test isnothing(plain(Holder))
-        @test isnothing(plain(Branch, Branch{Vector{Leaf},Int}))
-        @test plain(Ring, Ring{Tuple{Int,Leaf}}, Leaf{String}) ===
+        # Struct stand-in holds bounds: plain type of struct takes its place.
+        @test plain(Ring, Ring{Leaf{AbstractString}}, Leaf{String}) === Ring{Leaf{String}}
+        @test plain(Ring, Ring{Tuple{Int,Leaf{AbstractString}}}, Leaf{String}) ===
             Ring{Tuple{Int,Leaf{String}}}
-        @test plain(Ring, Ring{Union{Nothing,Leaf}}, Leaf{String}) ===
+        @test plain(Ring, Ring{Union{Nothing,Leaf{AbstractString}}}, Leaf{String}) ===
             Ring{Union{Nothing,Leaf{String}}}
-        @test isnothing(plain(Ring, Ring{Union{Nothing,Leaf}}))
+        # `Leaf` has no plain type.
+        @test isnothing(plain(Ring, Ring{Leaf{AbstractString}}))
+        @test isnothing(plain(Ring, Ring{Union{Nothing,Leaf{AbstractString}}}))
         # Type cannot hold itself.
+        @test isnothing(plain(Ring, Ring{Ring{AbstractString}}))
+    end
+    @testset "list of open struct waits for its own fix" begin
+        open = Branch{Vector{Leaf},Int}
+        @test isnothing(plain(Branch, open, Leaf{String}))
+        # One call builds open list; `Branch` still has two types.
+        @test isnothing(plain(Branch, open, Branch{Vector{Leaf{String}},Int}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Vector{Leaf}}, Ring{Int}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Dict{String,Vector{Leaf}}}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Vector{Union{Nothing,Leaf}}}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Tuple{Int,Leaf}}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Union{Nothing,Leaf}}, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Branch{Vector{Leaf},Int}}, Leaf{String}))
         @test isnothing(plain(Ring, Ring{Vector{Ring}}))
-        # Struct stand-in inside container holds bounds: concrete type of struct takes its place.
-        @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Leaf{String}) ===
-            Ring{Vector{Leaf{String}}}
+    end
+    @testset "list of struct stand-in counts for nothing" begin
+        @test isnothing(plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Leaf{String}))
+        @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Ring{Int}) === Ring{Int}
         # Tuple length of struct inside container is choice of Corset.
-        @test plain(Ring, Ring{Vector{Fixed{TUPLE_LENGTH,Int}}}, Fixed{3,Int}) ===
-            Ring{Vector{Fixed{3,Int}}}
+        @test isnothing(plain(Ring, Ring{Vector{Fixed{TUPLE_LENGTH,Int}}}, Fixed{3,Int}))
+        # Bound of variable inside container names struct; list fits it.
+        @test plain(
+            Branch, Branch{Vector{Leaf{String}},Int}, Branch{Vector{L},Int} where {L<:Leaf}
+        ) === Branch{Vector{Leaf{String}},Int}
     end
     @testset "type without value rules out value of other call" begin
         # Optional field: call gives `nothing` or leaf.
@@ -101,7 +121,7 @@ end
         @test isnothing(plain(Ring, Ring{Nothing}, optional, Leaf{String}))
         @test isnothing(plain(Ring, Ring{Nothing}, optional))
         # Builder that gives every value one type covers both.
-        @test plain(Ring, Ring{Union{Nothing,Leaf}}, optional, Leaf{String}) ===
+        @test plain(Ring, Ring{Union{Nothing,Leaf{String}}}, optional, Leaf{String}) ===
             Ring{Union{Nothing,Leaf{String}}}
         # Inference splits union: bound names type of second call.
         @test isnothing(plain(Ring, Ring{Nothing}, Ring{R} where {R<:Leaf}, Leaf{String}))
@@ -125,6 +145,11 @@ end
         @test plain(Ring, Ring{Vector{Real}}) === Ring{Vector{Real}}
         @test plain(Ring, Ring{Vector{Any}}) === Ring{Vector{Any}}
         @test plain(Ring, Ring{Vector{Type}}) === Ring{Vector{Type}}
+        @test plain(Ring, Ring{Vector{Union{Nothing,Int}}}) ===
+            Ring{Vector{Union{Nothing,Int}}}
+        @test plain(Ring, Ring{Vector{Tuple{Vararg{Int}}}}) ===
+            Ring{Vector{Tuple{Vararg{Int}}}}
+        @test plain(Ring, Ring{Array{Int,2}}) === Ring{Array{Int,2}}
         @test isnothing(plain(Ring, Ring{Type}))
         @test isnothing(plain(Ring, Ring{Vector{T}} where {T<:Real}))
         @test isnothing(plain(Ring, Ring{Tuple{Vararg{Int}}}))

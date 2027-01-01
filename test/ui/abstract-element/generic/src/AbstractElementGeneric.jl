@@ -143,8 +143,19 @@ end
 """Page of words."""
 page(words::Vector{String})::Page = Page([note(word) for word in words], Star())
 
+"""Pad of notes."""
+struct Pad{N <: AbstractVector{<:Note}}
+    notes::N
+end
+
+"""Pad of words."""
+pad(words::Vector{String})::Pad = Pad([note(word) for word in words])
+
 """Empty list goes into struct."""
-blank()::Page = Page(Note[], Star())
+blank()::Pad = Pad(Note[])
+
+"""`blank` builds `Pad` with open list: constant for `Pad` waits for fix of that list."""
+no_pads()::Int = length(Pad[])
 
 """Empty list stands for missing key."""
 latest(pages::Dict{String, Vector{Page}}, name::String)::Int = length(get(pages, name, Page[]))

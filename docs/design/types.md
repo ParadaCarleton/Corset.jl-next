@@ -210,7 +210,8 @@ isempty(words) && return PlainNote[]
 - Evidence: types that calls in package units give, types inside containers included. Each parameter collects its own values: two calls can each show one.
 - Value counts when code stores it: concrete type, `Union` of them, or value. Stand-in, abstract bound of struct stand-in, `Any` and tuple length that Corset chose show nothing.
 - Parameter without value takes its bound when bound names struct with plain type: `Holder{B<:Branch}` takes `PlainBranch`.
-- Generic struct inside value takes its plain type: `Vector{Note}` counts as `Vector{PlainNote}`, since list itself waits for fix.
+- Struct stand-in takes plain type of its struct: `Edge{Integer}` counts as `PlainEdge`.
+- Struct that holds open list (`Page(Note[])`) waits: fix of list changes its type first. Next round of `corset fix` writes constant. List that stays open keeps its struct `manual`.
 - Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
 - Call that leaves parameter open rules out value of other call, unless bound admits it. Optional field gives `Reply{Nothing}` and `Reply{<:Answer}`, so struct has two types. `Union` bound admits only `Union` value.
 - Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.

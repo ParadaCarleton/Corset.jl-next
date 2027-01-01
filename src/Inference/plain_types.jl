@@ -64,84 +64,114 @@ struct searched so far; `nothing`: no plain type, or search of struct still runs
 end
 
 """
-Value that type parameter shows, with plain type for each generic package struct inside (`plain_type!`): `Vector{Item}`
-gives `Vector{Item{Int}}`. Type variable shows its bound. `nothing` where part of `value` shows no type that code stores:
-stand-in, abstract type.
+What parameter of built struct says about its value, weakest doubt first. `shown`: value that code stores. `chosen`:
+stand-in of Corset, so other callers pass any type. `bound`: inference knows bound alone, and value must fit it.
+`waiting`: code builds container of open generic struct (`Vector{Item}`); its own fix gives it other type first.
 """
-function shown_value!(
-    search::PlainSearch, @nospecialize(value::Any)
-)::Union{Nothing,Some{Any}}
-    if value isa TypeVar
-        return shown_type!(search, value.ub)
-    elseif value isa Type
-        return shown_type!(search, value)
-    end
-    return Some{Any}(value)
-end
+@enumx Evidence shown chosen bound waiting
 
-"""`shown_value!` of type: abstract type shows none, and container keeps abstract element type code wrote (`Vector{Real}`)."""
-function shown_type!(
-    search::PlainSearch, @nospecialize(type::Any)
-)::Union{Nothing,Some{Any}}
-    if type isa Union
-        left, right = shown_type!(search, type.a), shown_type!(search, type.b)
-        return isnothing(left) || isnothing(right) ? nothing :
-               Some{Any}(Union{something(left),something(right)})
+"""`Evidence` of type parameter, and its value when it is `shown`."""
+const Shown = @NamedTuple{evidence::Evidence.T, value::Any}
+
+"""
+Evidence that `type` inside container gives: container keeps element type that code wrote, abstract one included
+(`Vector{Real}`), so each part must be `shown` as it stands.
+"""
+function held_evidence(search::PlainSearch, @nospecialize(type::Any))::Evidence.T
+    if type isa TypeVar
+        # `Vector{<:Item}` holds items of plain type: bound waits for nothing.
+        named = Base.unwrap_unionall(type.ub)
+        open =
+            type.ub isa UnionAll && named isa DataType && haskey(search.built, named.name)
+        return open ? Evidence.bound : held_evidence(search, type.ub)
+    elseif type isa Union
+        return max(held_evidence(search, type.a), held_evidence(search, type.b))
+    elseif Base.isvarargtype(type)
+        return isdefined(type, :T) ? held_evidence(search, type.T) : Evidence.shown
     end
     body = Base.unwrap_unionall(type)
-    if !(body isa DataType) || parentmodule(body) === StandIns
-        return nothing
+    if !(body isa DataType)
+        return Evidence.shown
+    elseif parentmodule(body) === StandIns
+        return Evidence.chosen
+    end
+    generic = haskey(search.built, body.name)
+    if generic && type isa UnionAll
+        return Evidence.waiting
+    end
+    evidence = Evidence.shown
+    for (position, parameter) in enumerate(body.parameters)
+        # Struct stand-in holds bounds, and tuple length that stand-in signature can hold.
+        chosen =
+            chosen_count(body.name, position, parameter) ||
+            (generic && parameter isa Type && abstract_name(parameter))
+        evidence = max(
+            evidence, chosen ? Evidence.chosen : held_evidence(search, parameter)
+        )
+    end
+    return evidence
+end
+
+"""Evidence of type whose `parts` each give evidence; `joined` makes its value from their values."""
+function joined_evidence(joined::Function, parts::AbstractVector{Shown})::Shown
+    evidence = maximum(part -> part.evidence, parts; init=Evidence.shown)
+    value = evidence == Evidence.shown ? joined(Any[part.value for part in parts]) : nothing
+    return (evidence=evidence, value=value)
+end
+
+"""
+Evidence of parameter that holds `type`. Value of generic package struct has its plain type (`plain_type!`), since code
+builds no other: struct stand-in and bound show it, tuple element and union member too. `exact` type is one that code
+wrote: open struct there stays open.
+"""
+function shown_type!(search::PlainSearch, @nospecialize(type::Any), exact::Bool)::Shown
+    unknown = (evidence=Evidence.bound, value=nothing)
+    if type isa Union
+        members = Shown[
+            shown_type!(search, member, exact) for member in Base.uniontypes(type)
+        ]
+        return joined_evidence(values -> Union{values...}, members)
+    end
+    body = Base.unwrap_unionall(type)
+    if !(body isa DataType)
+        return unknown
     elseif haskey(search.built, body.name)
-        if type isa DataType && shows_all!(search, type)
-            return Some{Any}(type)
+        held = type isa DataType ? held_evidence(search, type) : Evidence.bound
+        if held == Evidence.waiting || (exact && type isa UnionAll)
+            return (evidence=Evidence.waiting, value=nothing)
+        elseif held == Evidence.shown && isconcretetype(type)
+            return (evidence=held, value=type)
         end
         plain = plain_type!(search, body.name)
-        return isnothing(plain) ? nothing : Some{Any}(plain)
-    elseif isabstracttype(body)
-        return nothing
-    elseif isempty(body.parameters)
-        return Some{Any}(type)
+        return isnothing(plain) ? unknown : (evidence=Evidence.shown, value=plain)
+    elseif type isa DataType && body.name === Tuple.name
+        if any(Base.isvarargtype, body.parameters)
+            return unknown
+        end
+        parts = Shown[shown_type!(search, part, exact) for part in body.parameters]
+        return joined_evidence(values -> Tuple{values...}, parts)
     end
-    parameters, same = Any[], type isa DataType
-    for parameter in body.parameters
-        if Base.isvarargtype(parameter)
-            return nothing
-        end
-        # Container of abstract type is type code builds; stand-in or open struct inside still counts.
-        found = if !(parameter isa Type)
-            shown_value!(search, parameter)
-        elseif abstract_name(parameter)
-            Some{Any}(parameter)
-        else
-            shown_type!(search, parameter)
-        end
-        if isnothing(found)
-            return nothing
-        end
-        push!(parameters, something(found))
-        same &= something(found) === parameter
+    held = held_evidence(search, type)
+    if held == Evidence.shown && (isabstracttype(body) || Base.has_free_typevars(type))
+        return unknown
     end
-    return same ? Some{Any}(type) : applied_type(body.name, parameters)
+    return (evidence=held, value=type)
+end
+
+"""Evidence of type `parameter` of built struct: type variable shows its bound."""
+function shown_value!(search::PlainSearch, @nospecialize(parameter::Any))::Shown
+    if parameter isa TypeVar
+        return shown_type!(search, parameter.ub, false)
+    elseif parameter isa Type
+        return shown_type!(search, parameter, true)
+    end
+    return (evidence=Evidence.shown, value=parameter)
 end
 
 """Whether `type` is abstract type itself: `Real`, `AbstractVector{Int}`, `Any`, `Type`."""
 function abstract_name(@nospecialize(type::Type))::Bool
     body = Base.unwrap_unionall(type)
     return body isa DataType && isabstracttype(body)
-end
-
-"""Whether each parameter of struct type `type` shows its own value: struct stand-in holds bounds that no code builds."""
-function shows_all!(search::PlainSearch, type::DataType)::Bool
-    for (position, parameter) in enumerate(type.parameters)
-        if chosen_count(type.name, position, parameter)
-            return false
-        end
-        found = shown_value!(search, parameter)
-        if isnothing(found) || something(found) !== parameter
-            return false
-        end
-    end
-    return isconcretetype(type)
 end
 
 """Whether `parameter` of struct `name` is tuple length that stand-in signature can hold (`TUPLE_LENGTH`)."""
@@ -162,27 +192,24 @@ function applied_type(
 end
 
 """
-Whether `value` can stand at parameter `position` of `type`, which leaves it open. Stand-in and bound leave choice to
-other callers. Variable with `Union` bound says call gives each member, so value that is one member is not
-all; value that is `Union` itself is.
+Whether `value` can stand at parameter `position` of `type`, which leaves it open. Variable with `Union` bound says call
+gives each member, so value that is one member is not all; value that is `Union` itself is.
 """
 function fits_parameter(@nospecialize(value::Any), type::Type, position::Integer)::Bool
     parameter = (Base.unwrap_unionall(type)::DataType).parameters[position]
     bound = parameter isa TypeVar ? parameter.ub : parameter
-    if holds_stand_in(bound)
-        return true
-    elseif parameter isa TypeVar && bound isa Union && !(value isa Union)
+    if parameter isa TypeVar && bound isa Union && !(value isa Union)
         return false
     end
     return value isa Type ? value <: Base.rewrap_unionall(bound, type) : bound === Any
 end
 
 """
-Values that types code builds (`types`) show at `position` of struct `name`, each once. Type variable shows its bound
-only where no type shows value: `found` lists values, `bounds` values of bounds. None when type that leaves parameter
-open rules out value that others show (`fits_parameter`): optional field gives `Item{Nothing}` and `Item{<:Note}`.
-Text from interpolation of value with unknown type is `String` or `AnnotatedString`; only annotated part gives second
-one, so `String` stands for both.
+Values that types code builds show at `position` of struct `name`, each once. Type variable shows its bound only where
+no type shows value: `found` lists values, `bounds` values of bounds. None when one type is `waiting`, or when type that
+leaves parameter open rules out value that others show (`fits_parameter`): optional field gives `Item{Nothing}` and
+`Item{<:Note}`. Text from interpolation of value with unknown type is `String` or `AnnotatedString`; only annotated part
+gives second one, so `String` stands for both.
 """
 function shown_values!(
     search::PlainSearch, name::Core.TypeName, position::Integer
@@ -194,20 +221,23 @@ function shown_values!(
         if chosen_count(name, position, parameter)
             continue
         end
-        value = shown_value!(search, parameter)
-        shown =
-            !isnothing(value) &&
-            !(something(value) isa Type && !Facts.settled(something(value)))
+        (; evidence, value) = shown_value!(search, parameter)
+        if evidence == Evidence.waiting
+            return Any[]
+        elseif evidence == Evidence.chosen
+            continue
+        end
+        shown = evidence == Evidence.shown && !(value isa Type && !Facts.settled(value))
         open = parameter isa TypeVar || parameter === declared.ub
         if type !== name.wrapper && (open || !shown)
             push!(loose, type)
         end
-        if !shown || (open && something(value) isa Union)
+        if !shown || (open && value isa Union)
             continue
         end
         values = open ? bounds : found
-        if !any(other -> other == something(value), values)
-            push!(values, something(value))
+        if !any(other -> other == value, values)
+            push!(values, value)
         end
     end
     if any(value -> value === String, found)
