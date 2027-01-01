@@ -224,7 +224,7 @@ function annotated()::Int
 end
 
 """Number inside element type stays."""
-no_rows()::Int = length(Array{Note, 1}[])
+no_pairs()::Int = length(NTuple{2, Note}[])
 
 """List after call that always throws has no facts: fix stays manual."""
 function refused()::Int

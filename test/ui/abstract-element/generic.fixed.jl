@@ -57,7 +57,11 @@ end
 """Imports structs by name: fix adds constants to import, new one and one that package has."""
 module Readers
 
+using Base: OneTo
 using ..Tags: Link, WholeLink, Tag, PlainTag, tag
+
+"""Import from other package gains no constant."""
+steps()::Int = length(OneTo(3))
 
 """No tag."""
 no_tags()::Int = length(PlainTag[]) + length(tag("one").text)
@@ -222,5 +226,85 @@ queued(tickets::Vector{Ticket})::Int = length(tickets)
 
 """List with concrete element type fits no method: fix stays manual."""
 no_tickets()::Int = queued(Ticket[])
+
+"""Variable takes `Vector{Note}` only: fix stays manual."""
+function annotated()::Int
+    found::Vector{Note} = Note[]
+    return length(found)
+end
+
+"""Number inside element type stays."""
+no_pairs()::Int = length(NTuple{2, PlainNote}[])
+
+"""List after call that always throws has no facts: fix stays manual."""
+function refused()::Int
+    error("no notes")
+    return length(Note[])
+end
+
+"""Suit of card."""
+@enum Suit::Int8 hearts spades
+
+"""Card; its concrete type names enum."""
+struct Card{S}
+    suit::S
+end
+
+"""`Card` with concrete type parameters, for container elements."""
+const PlainCard = Card{Suit}
+
+"""First card."""
+card()::Card = Card(hearts)
+
+"""Constant follows enum and struct."""
+no_cards()::Int = length(PlainCard[])
+
+"""Entry; its concrete type names fields of tuple, and type of other module."""
+struct Entry{P}
+    parts::P
+end
+
+"""`Entry` with concrete type parameters, for container elements."""
+const PlainEntry = Entry{@NamedTuple{tag::Tags.Tag{String}, page::Int64}}
+
+"""Entry with tag."""
+entry()::Entry = Entry((tag = Tags.tag("first"), page = 1))
+
+"""Constant follows module and struct."""
+no_entries()::Int = length(PlainEntry[])
+
+"""Claim with number."""
+struct Claim{N}
+    number::N
+end
+
+"""Takes name of constant that fix would define."""
+const PlainClaim = 1
+
+"""First claim."""
+claim()::Claim = Claim(PlainClaim)
+
+"""Name of constant is taken: fix stays manual."""
+no_claims()::Int = length(Claim[])
+
+"""Action to run."""
+struct Action{F}
+    run::F
+end
+
+"""Action with closure."""
+action()::Action = Action(number -> number + 1)
+
+"""Source has no definition of closure type: fix stays manual."""
+no_actions()::Int = length(Action[])
+
+"""Scale by factor in its type."""
+struct Scale{F} end
+
+"""Scale by one and a half."""
+scale()::Scale = Scale{1.5}()
+
+"""Corset reads no fraction in type text: fix stays manual."""
+no_scales()::Int = length(Scale[])
 
 end
