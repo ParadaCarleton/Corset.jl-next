@@ -923,18 +923,23 @@ function struct_fix(
     end
     header = children_of(site.node)[1]
     kind_name(header) == "<:" && (header = children_of(header)[1])
-    whole = span(site.file, header)
     list = join(declarations, ", ")
     edits = Edit{String}[]
-    # Parametric header gains parameters before `}`; plain name gains whole list.
-    isempty(declarations) || push!(
-        edits,
-        kind_name(header) == "curly" ?
-        Edit(
-            Span(whole.file, whole.last_byte, whole.last_byte - 1, Precision.exact),
-            ", $list",
-        ) : Edit(whole, "$(source(site.file, header)){$list}"),
-    )
+    if !isempty(declarations)
+        # Parametric header gains parameters after its last one, since comma can follow it; plain name gains whole list.
+        last_part = kind_name(header) == "curly" ? children_of(header)[end] : header
+        bytes = get(site.file.groups, last_part) do
+            return trimmed_bytes(site.file.text, last_part)
+        end
+        stop = last(bytes)
+        push!(
+            edits,
+            Edit(
+                Span(site.file.path, stop + 1, stop, Precision.exact),
+                last_part === header ? "{$list}" : ", $list",
+            ),
+        )
+    end
     constructor = spare_insertion(plan, site, false)
     if !isnothing(constructor)
         push!(edits, constructor)

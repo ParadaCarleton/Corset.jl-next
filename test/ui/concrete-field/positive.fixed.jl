@@ -120,4 +120,14 @@ mutable struct Counter{T <: Integer}
     @atomic ticks::T
 end
 
+"""Comma ends parameter list: new parameter goes before it."""
+struct Panel{
+    T,
+    (S <: Real), I <: Integer, # size of panel
+}
+    content::T
+    size::S
+    layer::I
+end
+
 end
