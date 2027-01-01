@@ -55,7 +55,8 @@ function redefined_constants()::Vector{String}
     for holder in modules_of(Corset), name in names(holder; all=true)
         partition = convert(Core.Binding, GlobalRef(holder, name)).partitions
         count = 0
-        while !isnothing(partition)
+        # Julia 1.14 ends partition chain at its binding.
+        while partition isa Core.BindingPartition
             count += Base.binding_kind(partition) == Base.PARTITION_KIND_CONST
             partition = isdefined(partition, :next) ? partition.next : nothing
         end

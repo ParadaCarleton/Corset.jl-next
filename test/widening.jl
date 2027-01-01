@@ -2,7 +2,8 @@ using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Weak, Exit
 using Corset.StandIns: FloatStandIn, IntStandIn, ArrayStandIn
-using Corset.Widening: changes!, swapped, replacement, call_result!, holds_float, ROUNDS
+using Corset.Widening:
+    changes!, swapped, replacement, call_result!, holds_float, reads_slot, temporary, ROUNDS
 
 """Methods `Widening` scans: weak values that change input type, and code that keeps it."""
 module WideningCases
@@ -348,6 +349,20 @@ end
         @test isempty(reported(cases.declared_result, F)) &&
             isempty(reported(cases.computed_result, F))
         @test reported(cases.fetched, F) == [(Weak.literal, 0.5, Exit.intermediate)]
+        # Read of slot: slot itself, returned value, branch condition, or part of call; target of assignment is none.
+        slot, other = Core.SlotNumber(2), Core.SlotNumber(3)
+        @test reads_slot(slot, slot) && !reads_slot(other, slot) && !reads_slot(1, slot)
+        @test reads_slot(Core.ReturnNode(slot), slot) &&
+            !reads_slot(Core.ReturnNode(), slot)
+        @test reads_slot(Core.GotoIfNot(slot, 1), slot)
+        @test reads_slot(Expr(:(=), other, Expr(:call, :f, slot)), slot) &&
+            !reads_slot(Expr(:(=), slot, 1), slot)
+        # Named slot counts as temporary when lowering recorded no source read of it, though code reads it.
+        code = only(code_lowered(x -> (kept=x; kept), (Int,)))
+        named = Core.SlotNumber(findfirst(==(:kept), code.slotnames))
+        @test !temporary(code, named)
+        code.slotflags[named.id] &= ~UInt8(Base.SLOT_USED)
+        @test temporary(code, named)
     end
     @testset "local container" begin
         @test scan(cases.collected, F) ==

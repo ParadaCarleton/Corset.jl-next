@@ -140,7 +140,7 @@ end
                 only(methods(branch)), Tuple{typeof(branch),Val{true},Any}
             ),
         )
-        compiler_tables = output.frame.bb_vartables
+        compiler_tables = Corset.Inference.block_tables(output.frame)
         @test any(isnothing, compiler_tables)
         flow = Corset.Inference.block_flow(output.frame)
         @test length(flow.tables) == length(compiler_tables)

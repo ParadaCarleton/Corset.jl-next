@@ -346,8 +346,11 @@ end
     )
     @test root_kinds(IndexedPattern(@pattern {f}(1))).unfiltered ==
         Set([Corset.Syntax.JS.K"call"])
-    @test root_kinds(IndexedPattern(@pattern {a}.{b})).unfiltered ==
-        Set([Corset.Syntax.JS.K"."])
+    # Julia 1.14 parser rejects brackets after `.`, so source of this file cannot spell pattern there.
+    @static if VERSION < v"1.14.0-"
+        dotted = Core.eval(@__MODULE__, Meta.parse("@pattern {a}.{b}"))
+        @test root_kinds(IndexedPattern(dotted)).unfiltered == Set([Corset.Syntax.JS.K"."])
+    end
     # Relative import path holds leaf `.` nodes, which once crashed root name lookup.
     code = Corset.Syntax.parse_file(
         "t.jl",

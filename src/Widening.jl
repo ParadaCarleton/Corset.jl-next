@@ -197,9 +197,28 @@ function statement_call(@nospecialize(statement::Any))::Union{Nothing,Expr}
     return call isa Expr && call.head === :call ? call : nothing
 end
 
-"""Whether `slot` of `code` is lowering temporary: value of `c ? 0.5 : 1.5`, or result before declared conversion."""
-temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool =
-    (name=string(code.slotnames[slot.id]); isempty(name) || startswith(name, '#'))
+"""Whether `statement` reads `slot`: holds it anywhere but as target of assignment."""
+function reads_slot(@nospecialize(statement::Any), slot::Core.SlotNumber)::Bool
+    statement === slot && return true
+    statement isa Core.ReturnNode &&
+        return isdefined(statement, :val) && statement.val === slot
+    statement isa Core.GotoIfNot && return statement.cond === slot
+    statement isa Expr || return false
+    parts = statement.head === :(=) ? @view(statement.args[2:end]) : statement.args
+    return any(part -> reads_slot(part, slot), parts)
+end
+
+"""
+Whether `slot` of `code` is lowering temporary: value of `c ? 0.5 : 1.5`, or result before declared conversion. Its
+name is empty or starts with `#`. Julia 1.14 lowering names temporary of declared conversion `tmp`, as source can
+name variable too; lowering records no source read of temporary (`Base.SLOT_USED`), though code reads it.
+"""
+function temporary(code::Core.CodeInfo, slot::Core.SlotNumber)::Bool
+    name = string(code.slotnames[slot.id])
+    (isempty(name) || startswith(name, '#')) && return true
+    code.slotflags[slot.id] & Base.SLOT_USED == 0 || return false
+    return any(statement -> reads_slot(statement, slot), code.code)
+end
 
 """Weak value assigned to variable at `statement` (`variable_origins`), with its kind."""
 const AssignmentOrigin = @NamedTuple{statement::Int, value::Any, kind::Weak.T}
