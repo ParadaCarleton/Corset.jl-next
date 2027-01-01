@@ -163,6 +163,18 @@ quoted(text::AbstractString)::Quote = Quote(text)
 """Fix stays manual."""
 no_quotes()::Int = length(Quote[])
 
+"""Struct fix gives `rows` type parameter first: constant waits for it."""
+struct Sheet{T <: AbstractString}
+    title::T
+    rows::AbstractVector{Int}
+end
+
+"""Sheet with one row."""
+sheet()::Sheet = Sheet("first", [1])
+
+"""Fix stays manual."""
+no_sheets()::Int = length(Sheet[])
+
 """Ticket with number."""
 struct Ticket{N <: Integer}
     number::N

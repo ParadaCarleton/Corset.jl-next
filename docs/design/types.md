@@ -213,6 +213,7 @@ isempty(words) && return PlainNote[]
 - Generic struct inside value takes its plain type: `Vector{Note}` counts as `Vector{PlainNote}`, since list itself waits for fix.
 - Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
 - Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
+- Struct that struct fix gives new parameters (`Growth`) waits: constant would lack them. Next round of `corset fix` writes constant.
 - Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
 - Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (`load_key`) keeps fix `manual`.
 - Container in other module names constant through module that it binds (`Facts.PlainNote`).

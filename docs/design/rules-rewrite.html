@@ -821,6 +821,7 @@ isempty(words) &amp;&amp; return PlainNote[]
 <li>Generic struct inside value takes its plain type: <code>Vector{Note}</code> counts as <code>Vector{PlainNote}</code>, since list itself waits for fix.</li>
 <li>Interpolation of value with unknown type gives <code>String</code> or <code>AnnotatedString</code>; <code>String</code> stands for both.</li>
 <li>Parameter with two values leaves struct without plain type: <code>Mixed{Int}</code> and <code>Mixed{Float64}</code>. Fix stays <code>manual</code>.</li>
+<li>Struct that struct fix gives new parameters (<code>Growth</code>) waits: constant would lack them. Next round of <code>corset fix</code> writes constant.</li>
 <li>Constant: one that module of struct has already, under any name; else <code>Plain</code> and struct name. Name that package uses for other value keeps fix <code>manual</code>.</li>
 <li>Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (<code>load_key</code>) keeps fix <code>manual</code>.</li>
 <li>Container in other module names constant through module that it binds (<code>Facts.PlainNote</code>).</li>

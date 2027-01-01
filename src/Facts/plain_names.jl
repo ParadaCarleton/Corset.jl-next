@@ -49,7 +49,10 @@ function defining_statement(node::SyntaxNode)::SyntaxNode
     return node
 end
 
-"""`PlainNames` of `package` in `files` for its plain `types`; no constant is searched yet."""
+"""
+`PlainNames` of `package` in `files` for its plain `types`; no constant is searched yet. Type that names struct which
+struct fix gives new parameters (`Growth`) drops: constant would lack them. Next fix round sees parameters.
+"""
 function plain_names(
     package::PackageFacts,
     files::AbstractVector{<:SyntaxFile},
@@ -63,7 +66,10 @@ function plain_names(
         end
     end
     return (
-        types=IdDict{Core.TypeName,DataType}(type.name => type for type in types),
+        types=IdDict{Core.TypeName,DataType}(
+            type.name => type for type in types if
+            isdisjoint(type_names!(Core.TypeName[], type), package.growth.grown)
+        ),
         sites=IdDict{Core.TypeName,StructSite}(
             Base.unwrap_unionall(site.type).name => site for site in package.structs
         ),
