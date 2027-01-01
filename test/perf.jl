@@ -17,8 +17,8 @@ function quiet(f::Function)::Float64
 end
 
 """
-Package source with iterator that misses `length`, array struct, string struct and function that shadows `Base.first`;
-`batch` names structs apart.
+Package source with iterator that misses `length`, array struct, string struct, struct with optional field and function
+that shadows `Base.first`; `batch` names structs apart.
 """
 structs_source(batch::Int)::String = """
 struct Countdown$batch
@@ -38,6 +38,11 @@ Base.ncodeunits(letters::Letters$batch) = ncodeunits(letters.text)
 Base.codeunit(letters::Letters$batch, index::Int) = codeunit(letters.text, index)
 Base.isvalid(letters::Letters$batch, index::Int) = isvalid(letters.text, index)
 Base.iterate(letters::Letters$batch, index::Int = 1) = iterate(letters.text, index)
+abstract type Mark$batch end
+struct Dot$batch <: Mark$batch end
+struct Sign$batch
+    mark::Union{Nothing, Dot$batch}
+end
 """
 
 """Fastest of `runs` timings of `f()` in seconds, after one warm-up call."""

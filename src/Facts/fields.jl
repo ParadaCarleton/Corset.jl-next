@@ -664,12 +664,15 @@ end
 Text of type `present` of value in optional field `issue`: as source writes it (`Int`, which Julia prints as `Int64`) when
 annotation is `Union{Nothing, Int}`; printed type for alias and other forms.
 """
-function present_text(issue::FieldIssue, present::Type, mod::Module)::String
-    members = filter(
-        text -> writable(text, present, mod, Dict{Symbol,TypeVar}()),
-        [source(issue.site.file, part) for part in children_of(annotation(issue))],
-    )
-    return isempty(members) ? enclosed_text(present, mod) : first(members)
+function present_text(issue::FieldIssue, @nospecialize(present::Type), mod::Module)::String
+    # Loop: closure over type value compiles once per value.
+    for part in children_of(annotation(issue))
+        text = source(issue.site.file, part)
+        if writable(text, present, mod, Dict{Symbol,TypeVar}())
+            return text
+        end
+    end
+    return enclosed_text(present, mod)
 end
 
 """
@@ -772,8 +775,9 @@ of new parameter, and lines after struct and after last field are free.
 """
 function splits_optional(chosen::AbstractVector{<:FieldIssue}, site::StructSite)::Bool
     body = Base.unwrap_unionall(site.type)
+    # No closure over `body`: it would compile once per struct.
     if !isempty(body.parameters) ||
-        any(issue -> issue.parameter in fieldnames(body), chosen)
+        !isdisjoint([issue.parameter for issue in chosen], fieldnames(body))
         return false
     end
     fields = last(children_of(children_of(site.node)[end]))
