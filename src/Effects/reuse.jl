@@ -334,7 +334,7 @@ end
 Iterator events of statement `index` of `walk`: returned value escapes; call starts or lets operands escape. Code that
 consumes `zip` result, or lets it escape to caller, starts each zipped operand (`joint_starts!`).
 """
-function iterator_events(walk::Walk, index::Integer)::Vector{<:IteratorEvent}
+function iterator_events(walk::Walk, index::Integer)::Vector{PlainIteratorEvent}
     statement, found = walk.ir.stmts[index][:stmt], PlainIteratorEvent[]
     if statement isa Core.ReturnNode
         isdefined(statement, :val) && push!(

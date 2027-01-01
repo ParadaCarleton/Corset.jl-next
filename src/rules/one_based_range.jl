@@ -179,12 +179,14 @@ function add_inherited!(
 end
 
 """Contracts of caller that `call` passes `contract` of its callee to: index and array are both caller arguments."""
-function inherited(call::IndexCall, contract::IndexContract)::Vector{<:IndexContract}
+function inherited(
+    call::IndexCall, contract::IndexContract
+)::Vector{Facts.PlainIndexContract}
     array = call_array(call, contract)
     isnothing(array) && return Facts.PlainIndexContract[]
     parameter = array.parameter
     parameter == 0 && return Facts.PlainIndexContract[]
-    return [
+    return Facts.PlainIndexContract[
         IndexContract(
             claim.target,
             contract.element,

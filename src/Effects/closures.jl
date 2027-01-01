@@ -152,7 +152,7 @@ end
 Captured fields of closure `type` that its methods in `world` write, by field position: `!` call or builtin store on
 captured field or below it, in lowered code. Lowered code has no types: callable skip reads constant callees.
 """
-function closure_writes(type::Type, world::UInt)::Vector{<:ClosureWrite}
+function closure_writes(type::Type, world::UInt)::Vector{PlainClosureWrite}
     found = PlainClosureWrite[]
     # `methods(type)` lists constructors; call methods match call signature of closure instance.
     matches = Base._methods_by_ftype(Tuple{type,Vararg{Any}}, -1, world)
