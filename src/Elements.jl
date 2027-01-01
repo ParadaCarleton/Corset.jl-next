@@ -374,11 +374,13 @@ const SkippedUses = @NamedTuple{slots::BitSet, values::BitSet}
 """
 Statements reading each SSA value or slot, and assignments of each slot. `skipped` holds uses out of reach.
 """
-@concrete struct UseIndex
+@concrete struct UseIndex{
+    S<:NamedTuple{(:slots, :values),<:Tuple{AbstractSet{<:Integer},AbstractSet{<:Integer}}}
+}
     value_users <: AbstractVector{<:AbstractVector{<:Integer}}
     slot_users <: AbstractVector{<:AbstractVector{<:Integer}}
     assignments <: AbstractVector{SlotAssignments}
-    skipped::SkippedUses
+    skipped::S
 end
 
 """Push ids of SSA values and slots that `statement` reads to `values` and `slots` (`reads!`): returned value and jump condition too."""

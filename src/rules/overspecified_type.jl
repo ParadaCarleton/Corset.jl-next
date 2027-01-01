@@ -397,6 +397,9 @@ keeps its count). Wrapper, keyword body (`#f#1`) and keyword sorter (`Core.kwcal
     parameter::Any
 end
 
+"""`Slot` with concrete type parameters, for container elements."""
+const PlainSlot = Slot{SyntaxNode,UnitRange{Int64}}
+
 """Slot of `annotation` in `method` at `positions`."""
 Slot(method::Method, annotation::SyntaxNode, positions::UnitRange{Int})::Slot =
     Slot(method, annotation, positions, tuple_parameters(method.sig)[first(positions) + 1])
@@ -835,11 +838,11 @@ function choose_widenings!(
             isnothing(kept) &&
                 foreach(slot -> push!(unverified, slot.annotation), slots[method])
             kept === false || continue
-            live = Slot[
+            live = PlainSlot[
                 slot for slot in slots[method] if
                 before[slot.annotation] <= length(options[slot.annotation])
             ]
-            guilty = Slot[
+            guilty = PlainSlot[
                 slot for slot in live if calls_kept!(
                     cache,
                     baselines,

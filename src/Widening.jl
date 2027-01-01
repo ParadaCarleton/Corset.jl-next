@@ -41,6 +41,9 @@ float stand-in itself for name. `site` is first statement where weak value meets
     site <: Integer
 end
 
+"""`Origin` with concrete type parameters, for container elements."""
+const PlainOrigin = Origin{Int64,Int64,Int64}
+
 """Replacement in lowered code: `value` takes argument `position` of statement `index`; 0 is right side of assignment."""
 const Swap = @NamedTuple{index::Int, position::Int, value::Any}
 
@@ -878,7 +881,7 @@ function changes!(
     edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo
 )::Tuple{Vector{Change},Bool}
     parameters = CC.sptypes_from_meth_instance(instance)
-    found, dropped = Dict{Tuple{Int,Int},Origin}(), Set{Tuple{Int,Int}}()
+    found, dropped = Dict{Tuple{Int,Int},PlainOrigin}(), Set{Tuple{Int,Int}}()
     meetings!(found, dropped, edges, code, parameters) || return Change[], false
     origins() = sort!(collect(values(found)); by=origin -> (origin.index, origin.position))
     baseline, rounds = code, 0

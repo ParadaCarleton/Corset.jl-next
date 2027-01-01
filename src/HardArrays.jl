@@ -40,6 +40,9 @@ type fix takes; `array` is type construction builds.
     array::Type
 end
 
+"""`Construction` with concrete type parameters, for container elements."""
+const PlainConstruction = Construction{Int64,Int64}
+
 """Effect of leaving `construction` unconverted while others convert: type differs at statement `at`, as `exit` says."""
 @concrete struct Change
     construction <: Construction
@@ -102,8 +105,8 @@ end
 """Hard-coded constructions of typed `code` with `slots` as templates."""
 function constructions(
     code::Core.CodeInfo, parameters::Vector{CC.VarState}, slots::AbstractVector{<:Integer}
-)::Vector{Construction}
-    found = Construction[]
+)::Vector{<:Construction}
+    found = PlainConstruction[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
@@ -182,7 +185,7 @@ function changes!(
     isempty(found) && return Change[], false
     baseline = converted!(edges, instance, swaps(instance, found))
     if isnothing(baseline) || breaks(baseline, code)
-        kept = Construction[]
+        kept = PlainConstruction[]
         for construction in found
             alone = converted!(edges, instance, swaps(instance, [construction]))
             isnothing(alone) || breaks(alone, code) || push!(kept, construction)
@@ -194,7 +197,9 @@ function changes!(
     end
     arguments, changed = Int(instance.def.nargs), Change[]
     for construction in found
-        rest = Construction[other for other in found if other.index != construction.index]
+        rest = PlainConstruction[
+            other for other in found if other.index != construction.index
+        ]
         left = isempty(rest) ? code : converted!(edges, instance, swaps(instance, rest))
         isnothing(left) && continue
         exit = exit_statement(left, baseline, parameters, arguments)

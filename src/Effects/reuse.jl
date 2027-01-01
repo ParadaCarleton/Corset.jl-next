@@ -249,7 +249,7 @@ no pair. Pair with start that only specialized method serves is blind spot `SPEC
 """
 function stateful_reuses(
     walk::Walk, method::Method, spans::AbstractVector{Span}
-)::Tuple{Vector{StatefulReuse},Vector{BlindSpot}}
+)::Tuple{Vector{StatefulReuse},Vector{PlainBlindSpot}}
     Base.require_one_based_indexing(spans)
     # Escaping value can hold iterator (returned tuple), so only start needs type of either kind.
     events = IteratorEvent[
@@ -258,7 +258,7 @@ function stateful_reuses(
         event.escapes || start_kind(walk, event.operand) in (Pass.open, Pass.blind)
     ]
     found, spots, following = StatefulReuse[],
-    BlindSpot[],
+    PlainBlindSpot[],
     Dict{Tuple{Int,Vector{Int}},Set{Int}}()
     any(event -> !event.escapes, events) || return found, spots
     for later in events, earlier in events

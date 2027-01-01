@@ -51,6 +51,9 @@ Read of variable `slot` at statement `read` that inference types `found`, though
     found::Type
 end
 
+"""`Loss` with concrete type parameters, for container elements."""
+const PlainLoss = Loss{Int64,Int64,Int64}
+
 """Type control flow proves and statement of its type test."""
 const Proof = @NamedTuple{type::Type, test::Int}
 
@@ -391,7 +394,7 @@ more to collect reads.
 """
 function losses(
     code::Core.CodeInfo, flow::Flow, parameters::Vector{CC.VarState}
-)::Vector{Loss}
+)::Vector{<:Loss}
     blocks = flow.graph.blocks
     (
         length(flow.tables) == length(blocks) &&
@@ -399,7 +402,7 @@ function losses(
     ) || error("control flow graph does not cover typed code")
     states = Union{Nothing,State}[nothing for _ in flow.graph.blocks]
     states[1] = (proven=Proven(), stored=StoredConditions())
-    pending, ignored = [1], Loss[]
+    pending, ignored = [1], PlainLoss[]
     while !isempty(pending)
         block = popfirst!(pending)
         isempty(flow.tables[block]) && continue
@@ -412,7 +415,7 @@ function losses(
             next in pending || push!(pending, next)
         end
     end
-    found = Loss[]
+    found = PlainLoss[]
     for (block, state) in enumerate(states)
         isnothing(state) ||
             isempty(flow.tables[block]) ||

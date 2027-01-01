@@ -11,6 +11,9 @@ Opt-out check (`OptOuts.apply`) validates rule names.
     scope <: AbstractVector{<:Integer}
 end
 
+"""`OptOut` with concrete type parameters, for container elements."""
+const PlainOptOut = OptOut{Vector{Symbol},UnitRange{Int64},UnitRange{Int64}}
+
 """Problem with Corset comment. `rules` holds names from misplaced directive."""
 const CommentProblem = @NamedTuple{
     bytes::UnitRange{Int},
@@ -157,11 +160,11 @@ function opt_out_reads(
     comments::AbstractVector{<:AbstractUnitRange{<:Integer}},
     forms::AbstractDict{Kind,<:AbstractVector{SyntaxNode}},
     leaves::AbstractDict{Kind,<:AbstractVector{SyntaxNode}},
-)::Vector{Union{OptOut,CommentProblem}}
+)::Vector{<:Union{OptOut,CommentProblem}}
     source = String(text)
     addressed = any(bytes -> occursin(ADDRESSED, opt_out_text(source, bytes)), comments)
     layout = addressed ? CodeLayout(source, comments, forms, leaves) : nothing
-    reads = Union{OptOut,CommentProblem}[]
+    reads = Union{PlainOptOut,CommentProblem}[]
     for bytes in comments
         read = read_opt_out(layout, source, bytes)
         isnothing(read) || push!(reads, read)

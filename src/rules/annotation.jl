@@ -64,7 +64,7 @@ guess, and types each guess saw; `manual` when no cause has guess.
 function annotation_fix(
     causes::AbstractVector{<:Label}, guesses::AbstractDict{Span,<:AnnotationGuess}
 )::Fix
-    chosen = AnnotationGuess[
+    chosen = Facts.PlainAnnotationGuess[
         guesses[label.span] for label in causes if haskey(guesses, label.span)
     ]
     isempty(chosen) && return manual_fix(MANUAL)
@@ -85,7 +85,7 @@ end
 
 """Findings for named methods with untyped arguments or no result type; fix uses inference guesses when run has them."""
 function findings(facts::FactSet)::Vector{PlainFinding}
-    guesses = Dict{Span,AnnotationGuess}(
+    guesses = Dict{Span,Facts.PlainAnnotationGuess}(
         guess.cause => guess for guess in facts.inference.guesses
     )
     found = PlainFinding[]

@@ -129,7 +129,7 @@ function constant_place(
         elseif isdefined(owner, name) && binding_owner(owner, name) === owner
             found = DefinitionPlace[
                 placed(file, defining_statement(node)) for (file, node) in
-                get(plains.defined, String(name), Tuple{SyntaxFile,SyntaxNode}[])
+                get(plains.defined, String(name), Tuple{PlainSyntaxFile,SyntaxNode}[])
             ]
             filter!(place -> !isempty(place.loaded), found)
             if length(unique!(place -> place.loaded, found)) != 1
@@ -256,7 +256,7 @@ function constant_key(
     end
     found = filter(
         ((file, node),) -> !isempty(load_key(plains.aliases, owner, file, node, true)),
-        get(plains.defined, String(plain.alias.wider), Tuple{SyntaxFile,SyntaxNode}[]),
+        get(plains.defined, String(plain.alias.wider), Tuple{PlainSyntaxFile,SyntaxNode}[]),
     )
     return length(found) == 1 ? package_key(plains.aliases, only(found)...) : nothing
 end

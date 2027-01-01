@@ -160,6 +160,9 @@ spot: its own frame reports failure inside it.
     confidence::Union{Nothing,Confidence.T}
 end
 
+"""`CallVerdict` with concrete type parameters, for container elements."""
+const PlainCallVerdict = CallVerdict{Int64}
+
 """
 Verdicts on call statements that never return in `output` of `method` on unit `signature` (`infer`), with compiler edges
 of inferences they read. Skips unknown callees and throw helpers (`helper_verdict!`). Inference threads run it
@@ -171,8 +174,8 @@ function call_verdicts!(
     signature::Type,
     output::Output,
     files::AbstractDict{<:AbstractString,<:SyntaxFile},
-)::Tuple{Vector{CallVerdict},Vector{Any}}
-    verdicts, edges, codes = CallVerdict[],
+)::Tuple{Vector{PlainCallVerdict},Vector{Any}}
+    verdicts, edges, codes = PlainCallVerdict[],
     Any[],
     IdDict{Any,Union{Nothing,Core.CodeInfo}}()
     code, parameters = output.code, CC.sptypes_from_meth_instance(output.instance)

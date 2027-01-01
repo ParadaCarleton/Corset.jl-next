@@ -12,6 +12,7 @@ using ..Facts:
     BlindSpot,
     Coverage,
     FieldKey,
+    PlainFieldKey,
     LifecycleFacts,
     MethodArrays,
     MethodSite,
@@ -223,8 +224,8 @@ function scratch_fields(
         (field=array.field, full=refilled(array)) for method in methods for
         array in method.arrays if array.kind == AllocationKind.field
     ]
-    loads = FieldKey[field for (; field) in found if field isa FieldKey]
-    failed = Set{FieldKey}(
+    loads = PlainFieldKey[field for (; field) in found if field isa FieldKey]
+    failed = Set{PlainFieldKey}(
         field for (; field, full) in found if field isa FieldKey && !full
     )
     open = [(; load=field, full) for (; field, full) in found if field isa OpenLoad]
