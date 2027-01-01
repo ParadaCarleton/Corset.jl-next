@@ -11,7 +11,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ConcreteStructs: @concrete
-using ..Facts: Facts, Contents, ResultAnnotation
+using ..Facts: Facts, Contents, PlainResultAnnotation, ResultAnnotation
 using Moshi.Data: isa_variant
 using ..Widening:
     statement_call,
@@ -108,7 +108,7 @@ const Built = @NamedTuple{
     contents::Contents.Type,
     written::Vector{Type},
     converted::Vector{Type},
-    result::Union{Nothing,ResultAnnotation},
+    result::Union{Nothing,PlainResultAnnotation},
     escapes::Bool,
 }
 
@@ -154,7 +154,7 @@ Add dependencies of untyped constructions to `edges`. `chosen`: unit signature i
 function constructions!(
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     chosen::Bool,
 )::Vector{Built}
     found = Built[]
@@ -215,9 +215,7 @@ end
 
 """Constant value of `argument` in typed `code`; `nothing` for argument without constant."""
 function constant(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Any
     found = code_argextype(argument, code, parameters)
     return found isa Core.Const ? found.val : nothing
@@ -228,9 +226,7 @@ Type that `argument` of `isa` or `convert` names in typed `code`; `nothing` when
 no constant for `Vector{<:Real}`: it gives `Type{Vector{<:Real}}`.
 """
 function target_type(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Union{Nothing,Type}
     found = code_argextype(argument, code, parameters)
     found isa Core.Const && return found.val isa Type ? found.val : nothing
@@ -240,9 +236,7 @@ end
 
 """Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`."""
 function vague_type(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Union{Nothing,Type}
     type = constant(argument, code, parameters)
     return type isa Type && !Facts.settled(type) ? type : nothing
@@ -319,7 +313,7 @@ function contents!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     index::Integer,
     chosen::Bool,
     own::AbstractVector{<:Integer}=Int[],
@@ -475,10 +469,7 @@ Store counts when conditional jump on that test sits right before `push!`, or ju
 `setindex!` takes next. Other statement that writes into array is write of unit, as after `T[...]` bound to variable.
 """
 function fills(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    index::Integer,
-    uses::UseIndex,
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, index::Integer, uses::UseIndex
 )::Vector{Int}
     call = statement_call(code.code[index])
     (
@@ -520,7 +511,7 @@ Else `Promoting`: without element type, array takes type that values at run time
 """
 function filled(
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     declared::Type,
     own::AbstractVector{<:Integer},
 )::Contents.Type
@@ -550,7 +541,7 @@ function written_types!(
     @nospecialize(callee::Any),
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Vector{Type}
     argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee in (push!, pushfirst!) &&
@@ -603,7 +594,7 @@ Function that `call` reaches, and position of its first argument. Keyword call `
 `Core.kwcall((by=f,), sort!, xs)`: function is `sort!`. Function is `nothing` when inference gives no constant.
 """
 function called(
-    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    call::Expr, code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::@NamedTuple{callee::Any, first::Int}
     callee = constant(call.args[1], code, parameters)
     callee === Core.kwcall && length(call.args) >= 3 || return (callee=callee, first=2)
@@ -624,13 +615,18 @@ Tuple, constructor, and named function without `!` qualify. Builtins such as `se
 Potentially writing function arguments disqualify call unless positional `ELEMENTWISE` callee gives them only elements.
 """
 function keeps_arguments(
-    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    call::Expr, code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Bool
     (; callee, first) = called(call, code, parameters)
-    callee === tuple && return true
-    callee isa Type ||
-        (callee isa Function && !(callee isa Core.Builtin) && !can_write(typeof(callee))) ||
+    if callee === tuple
+        return true
+    elseif callee isa Function
+        if callee isa Core.Builtin || can_write(typeof(callee))
+            return false
+        end
+    elseif !(callee isa Type)
         return false
+    end
     # Keyword `init` can pass the whole container to reduction callback.
     first == 2 && callee in ELEMENTWISE && return true
     types = Type[
@@ -638,7 +634,9 @@ function keeps_arguments(
     ]
     if first == 4
         keywords = argument_type(code, call.args[2], parameters)
-        keywords isa DataType && isconcretetype(keywords) || return false
+        if !(keywords isa DataType) || !isconcretetype(keywords)
+            return false
+        end
         append!(types, fieldtypes(keywords))
     end
     return !any(can_write, types)
@@ -658,7 +656,7 @@ Result annotation can lower to `slot = Core.typeassert(convert(T, slot), T)`.
 """
 function reconverted(
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     slot::Core.SlotNumber,
     bound::Integer,
     assignments::AbstractSlotAssignments,
@@ -666,18 +664,18 @@ function reconverted(
     assignments.count == 2 || return nothing
     position = bound == assignments.first ? assignments.last : assignments.first
     assert = statement_call(code.code[position])
-    (
-        !isnothing(assert) &&
-        length(assert.args) == 3 &&
-        constant(assert.args[1], code, parameters) === Core.typeassert &&
-        assert.args[2] isa Core.SSAValue
-    ) || return nothing
+    if isnothing(assert) ||
+        length(assert.args) != 3 ||
+        constant(assert.args[1], code, parameters) !== Core.typeassert ||
+        !(assert.args[2] isa Core.SSAValue)
+        return nothing
+    end
     conversion = statement_call(code.code[assert.args[2].id])
-    (
-        !isnothing(conversion) &&
-        length(conversion.args) == 3 &&
-        constant(conversion.args[1], code, parameters) === convert
-    ) || return nothing
+    if isnothing(conversion) ||
+        length(conversion.args) != 3 ||
+        constant(conversion.args[1], code, parameters) !== convert
+        return nothing
+    end
     source = conversion.args[3]
     return source isa Core.SSAValue && code.code[source.id] == slot ? position : nothing
 end
@@ -715,10 +713,7 @@ Types of values that `code` returns through result annotation, before conversion
 skip return that other callers reach: `Any` stands for it. Types can repeat.
 """
 function returned_types(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    uses::UseIndex,
-    chosen::Bool,
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, uses::UseIndex, chosen::Bool
 )::Vector{Type}
     found = Type[]
     chosen && skips_return(code) && push!(found, Any)
@@ -743,7 +738,7 @@ Uses of one container that scan follows (`writes!`). `held` records values and v
 """
 @kwdef mutable struct Trace{
     E<:AbstractVector{Any},
-    P<:AbstractVector{CC.VarState},
+    P<:Vector{CC.VarState},
     U<:UseIndex,
     H<:AbstractSet{<:Union{Core.SSAValue,Core.SlotNumber}},
     O<:AbstractSet{<:Integer},
@@ -1135,7 +1130,7 @@ then escapes as conversion does: only when `T` is not concrete. When test fails,
 function writes!(
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     index::Integer,
     uses::UseIndex,
     narrowed::Union{Nothing,Type},

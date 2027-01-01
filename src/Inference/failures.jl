@@ -36,9 +36,7 @@ Function or type `call` in typed `code` (lowered or IR) calls, when inference kn
 (`Core._apply_iterate`) and keyword call (`Core.kwcall`); else `nothing`.
 """
 function called(
-    code::Union{Core.CodeInfo,CC.IRCode},
-    call::Expr,
-    parameters::AbstractVector{CC.VarState},
+    code::Union{Core.CodeInfo,CC.IRCode}, call::Expr, parameters::Vector{CC.VarState}
 )::Any
     callee = callable(code_argextype(call.args[1], code, parameters))
     callee in (Core._apply_iterate, Core.kwcall) &&
@@ -51,7 +49,7 @@ end
 function package_call(
     code::Core.CodeInfo,
     call::Expr,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     files::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Bool
     types = Any[
@@ -137,7 +135,7 @@ Reached call statements of typed `code` that never return, with callee that infe
 index, call and callee. `parameters` are static parameters of instance of `code`.
 """
 function never_returning(
-    code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Vector{Tuple{Int,Expr,Any}}
     found = Tuple{Int,Expr,Any}[]
     for (index, statement) in enumerate(code.code)
