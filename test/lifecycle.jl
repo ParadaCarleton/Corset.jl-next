@@ -1,7 +1,14 @@
 using Test: @test, @test_throws, @testset
 using Corset: Corset
 using Corset.Facts:
-    Facts, ArrayLife, Dimensions, AllocationKind, ArrayEventKind, Coverage, ArrayPath
+    Facts,
+    @match,
+    ArrayLife,
+    Dimensions,
+    AllocationKind,
+    ArrayEventKind,
+    Coverage,
+    ArrayPath
 using Corset.Inference: infer_package
 using Corset.Effects: Effects
 using Corset.Lifecycle: lifecycle_facts
@@ -34,7 +41,7 @@ const FOUND = case_facts()
 const CASES, PACKAGE, FACTS = FOUND.cases, FOUND.package, FOUND.lifecycle
 
 """Arrays that fixture method `name` allocates; fixture names are unique."""
-arrays(name::Symbol)::Vector{ArrayLife} =
+arrays(name::Symbol)::Vector{Facts.PlainArrayLife} =
     only(found for found in FACTS.methods if found.site.method.name == name).arrays
 
 """Kind, coverage, indices, path and view flag of each event of `array`."""
@@ -320,7 +327,7 @@ end
         span(1),
         1,
         AllocationKind.filled,
-        nothing,
+        Facts.FieldSource.None(),
         Dimensions.Constant(dimensions),
         events,
         rebind,
@@ -354,7 +361,7 @@ end
             span(1),
             2,
             AllocationKind.filled,
-            nothing,
+            Facts.FieldSource.None(),
             Dimensions.Constant([2]),
             [write],
             nothing,
@@ -386,7 +393,7 @@ end
         Facts.FieldKey("LifecycleCases.$type", name)
     loaded = only(arrays(:scratch_sum))
     @test loaded.kind == AllocationKind.field &&
-        loaded.field == key("Work", :buffer) &&
+        loaded.field == Facts.FieldSource.Known(key("Work", :buffer)) &&
         loaded.dimensions == Dimensions.Unknown()
     @test events(loaded) == [
         (SHAPE, UNKNOWN, Int[], SURE, false),
@@ -397,11 +404,12 @@ end
     ]
     # Position names field too; source of other extent writes unknown part.
     again = only(arrays(:scratch_again))
-    @test again.field == key("Work", :buffer) &&
+    @test again.field == Facts.FieldSource.Known(key("Work", :buffer)) &&
         first(events(again)) == (SHAPE, UNKNOWN, Int[], SURE, false) &&
         events(again)[2][1:2] == (WRITE, UNKNOWN)
-    @test only(arrays(:dynamic_load)).field == key("Dynamic", nothing)
-    @test only(arrays(:leaked)).field == key("Leaky", :leak)
+    @test only(arrays(:dynamic_load)).field ==
+        Facts.FieldSource.Known(key("Dynamic", nothing))
+    @test only(arrays(:leaked)).field == Facts.FieldSource.Known(key("Leaky", :leak))
     # Refill before read: memo read, escape, view write, load of any field, and generated method fail it.
     @test FACTS.scratch == [
         key("Bounded", :bounded),
@@ -421,18 +429,23 @@ end
         ) == expected
     end
     # Units of abstract argument load fields of two structs at one statement: keys sort by struct name.
-    @test [array.field for array in arrays(:corner_total)] == [key("Circle", :corners), key("Square", :corners)]
+    @test [array.field for array in arrays(:corner_total)] == [
+        Facts.FieldSource.Known(key("Circle", :corners)),
+        Facts.FieldSource.Known(key("Square", :corners)),
+    ]
     # Load of `Any` field can be array: its read fails field that other method fills.
-    @test only(arrays(:held_read)).field == key("Holder", :held) &&
+    @test only(arrays(:held_read)).field == Facts.FieldSource.Known(key("Holder", :held)) &&
         Corset.Lifecycle.refilled(only(arrays(:held_filled)))
     # Parameter field bounded by `Vector` through other parameter counts as `Array`.
     @test key("Bounded", :bounded) in FACTS.scratch
     # Field not declared `Array`: write can change length of other array type, so refilled load still fails field.
-    @test only(arrays(:tape_sum)).field == key("Tape", :strip) &&
+    @test only(arrays(:tape_sum)).field == Facts.FieldSource.Known(key("Tape", :strip)) &&
         Corset.Lifecycle.refilled(only(arrays(:tape_sum)))
     # Receiver of several structs (union, abstract field, `Any`): open load fails field of its name in each struct it
     # meets, unless refilled. Package `getproperty` that receiver can run makes name unknown: it fails every field.
-    open_field(name::Symbol)::Facts.OpenLoad = only(arrays(name)).field
+    open_field(name::Symbol)::Facts.OpenLoad = @match only(arrays(name)).field begin
+        Facts.FieldSource.Open(load) => load
+    end
     @test open_field(:union_read) ==
           Facts.OpenLoad(Union{CASES.Plate,CASES.Dish}, :plate, Union{}) &&
         open_field(:rack_read) == Facts.OpenLoad(CASES.Tray, :rim, Union{})
@@ -462,7 +475,8 @@ end
         !Corset.Lifecycle.refilled(only(arrays(:slots_seen)))
     site(name::Symbol)::Facts.MethodSite =
         only(site for site in PACKAGE.methods if site.method.name == name)
-    @test only(arrays(:staged_filled)).field == key("Staged", :staged) &&
+    @test only(arrays(:staged_filled)).field ==
+          Facts.FieldSource.Known(key("Staged", :staged)) &&
         Corset.Lifecycle.refilled(only(arrays(:staged_filled)))
     # Text of unproven method fails field of name it holds, in every struct: text cannot tell struct.
     scratch(unproven::AbstractVector{<:Facts.MethodSite})::Vector{Facts.FieldKey} =

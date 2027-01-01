@@ -170,7 +170,7 @@ default RNG, since draw still touches `Task` state; `possible` when several argu
 """
 function chosen_rng(
     accesses::AbstractVector{<:Access}, positions::AbstractVector{<:Integer}
-)::Vector{Access}
+)::Vector{PlainAccess}
     isempty(positions) && return accesses
     moved(access::Access, position::Integer)::Access = Access(
         Place.At(Root.Parameter(position), NO_STEPS),

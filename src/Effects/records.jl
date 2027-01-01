@@ -3,13 +3,10 @@ using ..Cache: Cache, Frame, deserialized, framed
 using Moshi.Data: isa_variant
 
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
-const UnitCalls = Vector{<:Pair{Tuple{Int64,Span},<:CallFact}}
+const UnitCalls = Vector{Pair{Tuple{Int,Span},PlainCallFact}}
 
 """Wide form of `UnitCalls` for argument annotations."""
 const AbstractUnitCalls = AbstractVector{<:Pair{<:Tuple{Integer,Span},<:CallFact}}
-
-(::Type{UnitCalls})(arguments::Any...; keywords...)::UnitCalls =
-    (Vector{Pair{Tuple{Int64,Span},CallFact}})(arguments...; keywords...)
 
 """
 Effects of one unit for facts of its method (`effects.md`, Units and IR): accesses with cause spans, result aliases,
@@ -35,6 +32,21 @@ blind spot. Method store entry of unit keeps record (`record_bytes`), so stored 
     cut::Union{Nothing,Span}
 end
 
+"""`UnitEffects` with concrete type parameters, for container elements."""
+const PlainUnitEffects = UnitEffects{
+    Vector{PlainAccess},
+    Vector{PlainAccess},
+    Vector{Place.Type},
+    Vector{UnguardedHold},
+    UnitCalls,
+    Vector{PlainLoopWrite},
+    Vector{PlainSelfAlias},
+    Vector{PlainStatefulReuse},
+    PlainIndexFacts,
+    Vector{PlainArrayLife},
+    Vector{PlainBlindSpot},
+}
+
 """`record` with call facts `calls`."""
 with_calls(record::UnitEffects, calls::AbstractUnitCalls)::UnitEffects = UnitEffects(
     (
@@ -49,10 +61,7 @@ with_callee(fact::CallFact, callee::Callee.Type)::CallFact = CallFact(
 )
 
 """Call facts of unit as method store keeps them: fact with open callee, and its callee (`stored_callee`)."""
-const StoredCalls = Vector{<:Tuple{Tuple{Int64,Span},CallFact,Any}}
-
-(::Type{StoredCalls})(arguments::Any...; keywords...)::StoredCalls =
-    (Vector{Tuple{Tuple{Int64,Span},CallFact,Any}})(arguments...; keywords...)
+const StoredCalls = Vector{Tuple{Tuple{Int,Span},PlainCallFact,Any}}
 
 """
 Method store bytes of unit `record` and engine `verdict`, spans counted from `frame`. Both tiers judge same units, so

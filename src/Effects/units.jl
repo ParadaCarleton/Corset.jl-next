@@ -47,7 +47,7 @@ function unit_effects(
             PlainSelfAlias[],
             PlainStatefulReuse[],
             IndexFacts(),
-            ArrayLife[],
+            PlainArrayLife[],
             [BlindSpot(ALWAYS_THROWS, typed.site.span)],
             false,
             false,
@@ -60,8 +60,8 @@ function unit_effects(
     ir = walk.ir
     walk_values!(walk, 2 * length(ir.stmts) + 10)
     users = statement_users(ir)
-    writes, reads, aliases, calls, callee_claimed, new_result = Access[],
-    Access[], Set{Place.Type}(), UnitCalls(), false,
+    writes, reads, aliases, calls, callee_claimed, new_result = PlainAccess[],
+    PlainAccess[], Set{Place.Type}(), UnitCalls(), false,
     false
     spans = Span[
         line in eachindex(typed.spans) ? typed.spans[line] : typed.site.span for
@@ -381,10 +381,7 @@ index_key(unproven::UnprovenIndex)::Tuple{String,Int,Int,Int,String} =
     (unproven.site.file, unproven.site.first_byte, unproven.site.last_byte, 0, "")
 
 """Call facts of one method by source statement and span."""
-const Calls = Dict{Tuple{Int64,Span},<:CallFact}
-
-(::Type{Calls})(arguments::Any...; keywords...)::Calls =
-    (Dict{Tuple{Int64,Span},CallFact})(arguments...; keywords...)
+const Calls = Dict{Tuple{Int,Span},PlainCallFact}
 
 """Fact of call statement over two units of method: unit that may throw, writes, uses result or lacks proof decides."""
 function merge_calls(first::CallFact, second::CallFact)::CallFact
@@ -421,12 +418,13 @@ function add_calls!(
 end
 
 """Call facts of `calls` in source order."""
-call_order(calls::Dict{<:Tuple{Integer,Span},<:CallFact})::Vector{CallFact} = [
-    fact for (_, fact) in sort!(
-        collect(calls);
-        by=(((line, span), _),) -> (span.file, span.first_byte, span.last_byte, line),
-    )
-]
+call_order(calls::Dict{<:Tuple{Integer,Span},<:CallFact})::Vector{PlainCallFact} =
+    PlainCallFact[
+        fact for (_, fact) in sort!(
+            collect(calls);
+            by=(((line, span), _),) -> (span.file, span.first_byte, span.last_byte, line),
+        )
+    ]
 
 """Effects `@assume_effects` on `method` claims, as `Base.EffectsOverride` field names in field order; block claims excluded."""
 claimed_effects(method::Method)::Vector{Symbol} = (
@@ -439,11 +437,11 @@ claimed_effects(method::Method)::Vector{Symbol} = (
 """Facts of all units of one method: holds throws skip, call facts, loop writes, self aliases, stateful reuses, index facts."""
 const Collected = Tuple{
     Vector{UnguardedHold},
-    Dict{Tuple{Int64,Span},<:CallFact},
-    Vector{<:LoopWrite},
-    Vector{<:SelfAlias},
-    Vector{<:StatefulReuse},
-    Vector{<:IndexFacts},
+    Calls,
+    Vector{PlainLoopWrite},
+    Vector{PlainSelfAlias},
+    Vector{PlainStatefulReuse},
+    Vector{PlainIndexFacts},
 }
 
 """
@@ -473,10 +471,10 @@ function method_facts(
             () -> (
                 UnguardedHold[],
                 Calls(),
-                LoopWrite[],
-                SelfAlias[],
-                StatefulReuse[],
-                IndexFacts[],
+                PlainLoopWrite[],
+                PlainSelfAlias[],
+                PlainStatefulReuse[],
+                PlainIndexFacts[],
             ),
             found,
             method,
@@ -521,7 +519,7 @@ function method_facts(
             claimed_effects(site.method),
         )
     end
-    methods = MethodEffects[]
+    methods = PlainMethodEffects[]
     for site in package.methods
         haskey(found, site.method) || continue
         effects = site_effects(site)
@@ -531,7 +529,7 @@ function method_facts(
             isempty(effects.writes) &&
             push!(spots, BlindSpot(CUT, cuts[site.method]))
     end
-    bodies = MethodEffects[
+    bodies = PlainMethodEffects[
         site_effects(site) for site in package.keyword_bodies if haskey(found, site.method)
     ]
     return EffectsFacts(methods, bodies), unique!(spots)
@@ -579,7 +577,7 @@ function name_records(
         position in firsts
     )
     # Typed tables and loops: untyped element store converts through `convert(::Type{<:Tuple}, ::Any)`, which packages extend.
-    fresh = Union{Nothing,UnitEffects}[nothing for _ in eachindex(units)]
+    fresh = Union{Nothing,PlainUnitEffects}[nothing for _ in eachindex(units)]
     edges = fill(OffsetEdges.Skipped(), length(units))
     for position in firsts
         alone[position] || continue
@@ -621,7 +619,7 @@ function effects_facts(
         timings,
         "effects records",
     )::Vector{<:KeptRecord}
-    stored = Union{Nothing,UnitEffects}[
+    stored = Union{Nothing,PlainUnitEffects}[
         isnothing(pair) ? nothing : first(pair) for pair in kept
     ]
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(

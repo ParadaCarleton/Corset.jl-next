@@ -55,7 +55,7 @@ using ...Facts
 const NAME = Symbol("hidden-input")
 
 """Write of package method with method."""
-const Write = Tuple{MethodEffects,Access}
+const Write = Tuple{Facts.PlainMethodEffects,Facts.PlainAccess}
 
 """Writes of package methods to package globals, by root global and by each object their path passes now."""
 @concrete struct Writes
@@ -67,22 +67,11 @@ end
 const Match = Union{Nothing,Tuple{MethodEffects,Access,Confidence.T}}
 
 """Hidden input of read, read access, and write that changes it."""
-const Hidden = NamedTuple{
-    (:input, :access, :match),
-    <:Tuple{
-        Union{GlobalRef,Symbol},
-        Access,
-        Union{Nothing,Tuple{MethodEffects,Access,Confidence.T}},
-    },
-}
-
-(::Type{Hidden})(arguments::Any...; keywords...)::Hidden = (@NamedTuple{
+const Hidden = @NamedTuple{
     input::Union{GlobalRef,Symbol},
-    access::Access,
-    match::Union{Nothing,Tuple{MethodEffects,Access,Confidence.T}},
-})(
-    arguments...; keywords...
-)
+    access::Facts.PlainAccess,
+    match::Union{Nothing,Tuple{Facts.PlainMethodEffects,Facts.PlainAccess,Confidence.T}},
+}
 
 """Wide form of `Hidden` for argument annotations."""
 const AbstractHidden = NamedTuple{
@@ -264,6 +253,9 @@ end
     splat::Bool
 end
 
+"""`Forwarded` with concrete type parameters, for container elements."""
+const PlainForwarded = Forwarded{Int}
+
 """Value body computes for wrapped call, of `type`; `rng` when value is default RNG."""
 struct Computed
     type::Any
@@ -271,7 +263,7 @@ struct Computed
 end
 
 """Argument of wrapped call: argument of method or value body computes."""
-const Passed = Union{Forwarded,Computed}
+const Passed = Union{PlainForwarded,Computed}
 
 """Call of own function with `arguments`."""
 @concrete struct Wrapped
