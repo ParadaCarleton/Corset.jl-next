@@ -1,0 +1,43 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JULIA_NUM_THREADS: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: perf-before, source: 500e96a0a16ffe337f369bf08c992574e30e28e6, files: perf.jl}
+          - {name: perf-after, source: 4e445b053b096e94ad5a72875f6a2ee1cc3efba8, files: perf.jl}
+          - {name: ui-after, source: 4e445b053b096e94ad5a72875f6a2ee1cc3efba8, files: ui.jl units.jl registry.jl own_code.jl}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source }}
+          path: other
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          rm -r src && mv other/src src && rm -rf other
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          if [ "${{ matrix.files }}" = perf.jl ]; then
+            julia --color=no --check-bounds=yes --code-coverage=none --project=test test/perf.jl > tests.log 2>&1 && status=0 || status=$?
+          else
+            julia --color=no --project=. -e 'using Pkg; Pkg.test(; julia_args = `--check-bounds=yes`, test_args = ARGS)' ${{ matrix.files }} > tests.log 2>&1 && status=0 || status=$?
+          fi
+          grep -E 'Test Failed at|Error During Test at|Evaluated|Overall|LoadError' tests.log | cut -c1-3000 || true
+          tail -n 3 tests.log | cut -c1-300
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-${{ matrix.name }}
+          path: tests.log
