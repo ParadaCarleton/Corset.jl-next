@@ -108,8 +108,13 @@ function shown_type!(
             return nothing
         end
         # Container of abstract type is type code builds; stand-in or open struct inside still counts.
-        kept = parameter isa Type && abstract_name(parameter)
-        found = kept ? Some{Any}(parameter) : shown_value!(search, parameter)
+        found = if !(parameter isa Type)
+            shown_value!(search, parameter)
+        elseif abstract_name(parameter)
+            Some{Any}(parameter)
+        else
+            shown_type!(search, parameter)
+        end
         if isnothing(found)
             return nothing
         end
