@@ -946,13 +946,13 @@ function index_call(
     for (position, operand) in enumerate(operands)
         type = operand_type(proof.walk, operand)
         (holds_stand_in(type) && offset_axes!(proof.offsets, type)) || continue
-        array_root = root(proof, operand)
+        array_root, count = root(proof, operand), dimension_count(type)
         guarded(proof, domtree, guards, array_root, index) && continue
         push!(
             arrays,
             ArrayOperand(
                 position,
-                dimension_count(type),
+                isnothing(count) ? none(Int) : some(count),
                 array_root isa Core.Argument ? array_root.n - 1 : 0,
             ),
         )

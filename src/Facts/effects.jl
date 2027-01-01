@@ -345,7 +345,7 @@ const PlainSelfAlias = SelfAlias{String}
 """
 Iterator that package method starts twice, or lets escape after start (`effects` stage fact, F51): span of earlier and
 later event, whether each escapes (`false`: starts iteration), whether later event is earlier event on next loop pass,
-source name of iterator (`nothing`: no name), and confidence: definite starts of one object give `definite`.
+source name of iterator (`none`: no name), and confidence: definite starts of one object give `definite`.
 """
 @concrete struct StatefulReuse
     earlier::Span
@@ -353,19 +353,19 @@ source name of iterator (`nothing`: no name), and confidence: definite starts of
     earlier_escapes::Bool
     later_escapes::Bool
     repeats::Bool
-    iterator <: Union{Nothing,AbstractString}
+    iterator <: Option{<:AbstractString}
     confidence::Confidence.T
 end
 
 """
 Index into array argument with offset axes that has no proof it comes from those axes (`effects` stage fact, F36):
 span of indexing call, span where index comes from (`nothing`: literal, argument or compiler value), source name of
-array (`nothing`: no name), and confidence: absolute index or index of other array gives `definite`.
+array (`none`: no name), and confidence: absolute index or index of other array gives `definite`.
 """
 @concrete struct UnprovenIndex
     site::Span
     source::Union{Nothing,Span}
-    array <: Union{Nothing,AbstractString}
+    array <: Option{<:AbstractString}
     confidence::Confidence.T
 end
 
@@ -400,10 +400,10 @@ linear), parameter `target` of caller (0: arithmetic of several), absolute numbe
     dimension <: Integer
 end
 
-"""Array operand of package call whose axes can start anywhere: position, dimension count (`nothing`: open), and caller parameter it is (0: other value)."""
+"""Array operand of package call whose axes can start anywhere: position, dimension count (`none`: open), and caller parameter it is (0: other value)."""
 @concrete struct ArrayOperand
     operand <: Integer
-    dimensions <: Union{Nothing,Integer}
+    dimensions <: Option{<:Integer}
     parameter <: Integer
 end
 

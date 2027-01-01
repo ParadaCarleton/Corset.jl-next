@@ -1,5 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
+using ErrorTypes: some, unwrap_or
 using Corset.Facts:
     Facts,
     MethodEffects,
@@ -314,7 +315,7 @@ end
     )
     call = only(effects(:literal_pick).indices.calls)
     @test call.callees == [only(methods(CASES.picked_at)).sig] &&
-        call.arrays == [ArrayOperand(1, 1, 1)]
+        call.arrays == [ArrayOperand(1, some(1), 1)]
     @test call.claims == [OperandIndex(2, false, IndexSource.absolute, 0, 0)]
     # Index of array that call does not pass is index of other array.
     @test !isempty(only(effects(:other_pick).indices.calls).claims) && all(
@@ -773,8 +774,12 @@ end
 
 """Escape kinds, iterator text and confidence of each stateful reuse of fixture method `name`."""
 reuse_shape(name::Symbol)::Vector{Tuple{Bool,Bool,Union{Nothing,String},Confidence.T}} = [
-    (reuse.earlier_escapes, reuse.later_escapes, reuse.iterator, reuse.confidence) for
-    reuse in effects(name).stateful_reuses
+    (
+        reuse.earlier_escapes,
+        reuse.later_escapes,
+        unwrap_or(reuse.iterator, nothing),
+        reuse.confidence,
+    ) for reuse in effects(name).stateful_reuses
 ]
 
 @testset "call parts require positional operands" begin

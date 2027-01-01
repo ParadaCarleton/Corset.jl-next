@@ -55,6 +55,7 @@ Rule sees methods inference reaches. Fix is `manual`.
 """
 module OneBasedRange
 
+using ErrorTypes: Option, is_ok_and, map_or
 using ...Facts
 
 const NAME = Symbol("one-based-range")
@@ -68,7 +69,7 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
     found = PlainFinding[]
     for method in effects.methods, unproven in method.indices.unproven
-        array = isnothing(unproven.array) ? "array" : "`$(unproven.array)`"
+        array = map_or(name -> "`$name`", unproven.array, "array")
         causes =
             isnothing(unproven.source) ? Label{String}[] :
             [Label(something(unproven.source), "index comes from here")]
@@ -213,12 +214,12 @@ end
 
 """Whether `claim` is index of array argument of `contract` in dimension its position addresses, with array `dimensions`."""
 function proves(
-    claim::OperandIndex, contract::IndexContract, dimensions::Union{Nothing,Integer}
+    claim::OperandIndex, contract::IndexContract, dimensions::Option{<:Integer}
 )::Bool
     claim.source == IndexSource.array || return false
     claim.target == contract.array || return false
     return contract.count == 1 ?
-           claim.dimension == 0 || (claim.dimension == 1 && dimensions == 1) :
+           claim.dimension == 0 || (claim.dimension == 1 && is_ok_and(==(1), dimensions)) :
            claim.dimension == contract.position
 end
 

@@ -579,11 +579,11 @@ function held_operands(walk::Walk, @nospecialize(statement::Any))::Vector{Any}
     return holding ? operands : Any[]
 end
 
-"""Source text of value `operand` of `walk` in `method`: its one caller place, else `nothing`."""
-function value_text(
-    walk::Walk, method::Method, @nospecialize(operand::Any)
-)::Union{Nothing,String}
+"""Source text of value `operand` of `walk` in `method`: its one caller place, else `none`."""
+function value_text(walk::Walk, method::Method, @nospecialize(operand::Any))::Option{String}
     value = operand_value(walk, operand)
-    (value.fresh || length(value.places) != 1) && return nothing
-    return place_text(method, only(value.places))
+    if value.fresh || length(value.places) != 1
+        return none(String)
+    end
+    return some(place_text(method, only(value.places)))
 end
