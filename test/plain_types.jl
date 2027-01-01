@@ -92,6 +92,26 @@ end
         @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Leaf{String}) ===
             Ring{Vector{Leaf{String}}}
     end
+    @testset "type without value rules out value of other call" begin
+        # Optional field: call gives `nothing` or leaf.
+        optional = Ring{R} where {R<:Union{Nothing,Leaf}}
+        @test isnothing(plain(Ring, Ring{Nothing}, optional, Leaf{String}))
+        @test isnothing(plain(Ring, Ring{Nothing}, optional))
+        # `Branch` has no concrete type, and it is not `Nothing`.
+        @test isnothing(plain(Ring, Ring{Nothing}, Ring{Branch}))
+        # Third call rules out one of two values: struct still has two types.
+        @test isnothing(plain(Ring, Ring{Nothing}, Ring{Int}, Ring{R} where {R<:Integer}))
+        # Other callers choose these types.
+        @test plain(Ring, Ring{Int}, Ring{IntStandIn}) === Ring{Int}
+        @test plain(Ring, Ring{Int}, Ring{R} where {R<:Integer}) === Ring{Int}
+        @test plain(Fixed, Fixed{3,Int}, Fixed{N,Int} where {N}) === Fixed{3,Int}
+        # Bound names other parameter.
+        @test plain(
+            Narrow,
+            Narrow{Int,Vector{Int}},
+            Narrow{T,V} where {T<:Integer,V<:AbstractVector{T}},
+        ) === Narrow{Int,Vector{Int}}
+    end
     @testset "containers keep element types code wrote" begin
         @test plain(Ring, Ring{Vector{Real}}) === Ring{Vector{Real}}
         @test plain(Ring, Ring{Vector{Any}}) === Ring{Vector{Any}}

@@ -157,30 +157,42 @@ function applied_type(
 end
 
 """
+Whether `value` can stand at parameter `position` of `type`, which shows no value there itself. Stand-in and bound leave
+choice to other callers. Variable with `Union` bound says call gives each member, so one value is not all.
+"""
+function fits_parameter(@nospecialize(value::Any), type::Type, position::Integer)::Bool
+    parameter = (Base.unwrap_unionall(type)::DataType).parameters[position]
+    bound = parameter isa TypeVar ? parameter.ub : parameter
+    if holds_stand_in(bound)
+        return true
+    elseif parameter isa TypeVar && bound isa Union
+        return false
+    end
+    return value isa Type ? value <: Base.rewrap_unionall(bound, type) : bound === Any
+end
+
+"""
 Values that types code builds (`types`) show at `position` of struct `name`, each once. Type variable shows its bound
-only where no type shows value: `found` lists values, `bounds` values of bounds. Text from interpolation of value with
-unknown type is `String` or `AnnotatedString`; only annotated part gives second one, so `String` stands for both.
+only where no type shows value: `found` lists values, `bounds` values of bounds. None when type that shows no value
+rules out one that others show (`fits_parameter`). Text from interpolation of value with unknown type is `String` or
+`AnnotatedString`; only annotated part gives second one, so `String` stands for both.
 """
 function shown_values!(
     search::PlainSearch, name::Core.TypeName, position::Integer
 )::Vector{Any}
-    found, bounds = Any[], Any[]
+    found, bounds, unsure = Any[], Any[], Type[]
     declared = (Base.unwrap_unionall(name.wrapper)::DataType).parameters[position]::TypeVar
-    parameters = Any[
-        (Base.unwrap_unionall(type)::DataType).parameters[position] for
-        type in search.built[name]
-    ]
-    for parameter in push!(parameters, declared)
+    for type in [search.built[name]; name.wrapper]
+        parameter = (Base.unwrap_unionall(type)::DataType).parameters[position]
         if chosen_count(name, position, parameter)
             continue
         end
         value = shown_value!(search, parameter)
-        if isnothing(value) ||
-            (something(value) isa Type && !Facts.settled(something(value)))
-            continue
-        end
         open = parameter isa TypeVar || parameter === declared.ub
-        if open && something(value) isa Union
+        if isnothing(value) ||
+            (something(value) isa Type && !Facts.settled(something(value))) ||
+            (open && something(value) isa Union)
+            type === name.wrapper || push!(unsure, type)
             continue
         end
         values = open ? bounds : found
@@ -191,7 +203,9 @@ function shown_values!(
     if any(value -> value === String, found)
         filter!(value -> !(value isa Type && value <: Base.AnnotatedString), found)
     end
-    return isempty(found) ? bounds : found
+    values = isempty(found) ? bounds : found
+    fits = all(fits_parameter(value, type, position) for value in values, type in unsure)
+    return fits ? values : Any[]
 end
 
 """
