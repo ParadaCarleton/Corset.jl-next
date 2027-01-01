@@ -1,0 +1,81 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JULIA_NUM_THREADS: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: cli, files: cli.jl}
+          - {name: effects, files: effects.jl}
+          - {name: light, files: units.jl ui.jl properties.jl cache.jl session.jl inference.jl}
+          - {name: rest, files: rest}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          julia --color=no --project=. -e 'using Pkg
+              block = match(r"const FILES = \[(.*?)\]"s, read("test/runtests.jl", String))[1]
+              listed = [String(found[1]) for found in eachmatch(r"\"([^\"]+)\"", block)]
+              named = split("cli.jl effects.jl units.jl ui.jl properties.jl cache.jl session.jl inference.jl invalidation.jl")
+              issubset(named, listed) || error("unknown test file")
+              picked = ARGS == ["rest"] ? setdiff(listed, named) : ARGS
+              println("PICKED ", join(picked, " "))
+              Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`, test_args = Cmd(String.(picked)))' ${{ matrix.files }} > tests.log 2>&1 && status=0 || status=$?
+          grep -E 'PICKED|Overall|Test Failed at|Error During Test at' tests.log | cut -c1-400
+          grep -q Overall tests.log || { tail -n 30 tests.log; exit 1; }
+          exit $status
+      - uses: julia-actions/julia-processcoverage@v1
+        if: always()
+        with:
+          directories: src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lcov-${{ matrix.name }}
+          path: lcov.info
+  merge:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - run: |
+          ls parts; test "$(ls parts/*/lcov.info | wc -l)" = 4
+          python3 - <<'PY'
+          import glob, collections
+          hits = collections.defaultdict(lambda: collections.defaultdict(int))
+          for name in glob.glob("parts/*/lcov.info"):
+              file = None
+              for line in open(name):
+                  line = line.strip()
+                  if line.startswith("SF:"): file = line[3:]
+                  elif line.startswith("DA:"):
+                      number, count = line[3:].split(",")[:2]; hits[file][int(number)] += int(count)
+          with open("lcov.info", "w") as out:
+              for file, lines in sorted(hits.items()):
+                  out.write(f"SF:{file}\n" + "".join(f"DA:{n},{c}\n" for n, c in sorted(lines.items())))
+                  out.write(f"LH:{sum(c > 0 for c in lines.values())}\nLF:{len(lines)}\nend_of_record\n")
+          total = sum(len(l) for l in hits.values()); covered = sum(c > 0 for l in hits.values() for c in l.values())
+          print(f"MERGED {covered} of {total} lines covered")
+          for file, lines in sorted(hits.items()):
+              missing = [n for n, c in sorted(lines.items()) if c == 0]
+              if missing: print("UNCOVERED", file, missing)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged
+          path: lcov.info
