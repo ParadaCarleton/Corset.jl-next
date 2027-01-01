@@ -1,0 +1,148 @@
+using Test: @test, @testset
+using Corset: Corset
+using Corset.Facts: Facts, Role
+using Corset.Inference: PlainSearch, built_types, plain_type!
+using Corset.Signatures: TUPLE_LENGTH
+using Corset.StandIns: ArrayStandIn, IntStandIn
+
+"""Generic structs whose concrete types tests search, and code that builds them."""
+module PlainCases
+struct Leaf{T<:AbstractString}
+    text::T
+end
+struct Branch{L<:AbstractVector{<:Leaf},N}
+    leaves::L
+    count::N
+end
+struct Holder{B<:Branch}
+    branch::B
+end
+struct Fixed{N,T}
+    values::NTuple{N,T}
+end
+struct Ring{R}
+    next::R
+end
+struct Narrow{T<:Real,V<:AbstractVector{T}}
+    values::V
+end
+leaf(word::String) = Leaf(word)
+leaves(words::Vector{String}) = map(leaf, words)
+same(leaf::Leaf) = (leaf; 1)
+end
+
+"""Name of struct `type`."""
+struct_name(type::Type)::Core.TypeName = Base.unwrap_unionall(type).name
+
+"""Concrete type of `type` when package code builds `built` types of `PlainCases` structs."""
+function plain(type::Type, built::Type...)::Union{Nothing,DataType}
+    search = PlainSearch(
+        IdDict{Core.TypeName,Vector{Type}}(
+            struct_name(getglobal(PlainCases, name)) => Type[] for
+            name in (:Leaf, :Branch, :Holder, :Fixed, :Ring, :Narrow)
+        ),
+        IdDict{Core.TypeName,Union{Nothing,DataType}}(),
+    )
+    for item in built
+        push!(search.built[struct_name(item)], item)
+    end
+    found = plain_type!(search, struct_name(type))
+    # Second search of same struct reads memo.
+    @test plain_type!(search, struct_name(type)) === found
+    return found
+end
+
+@testset "plain type of generic struct" begin
+    (; Leaf, Branch, Holder, Fixed, Ring, Narrow) = PlainCases
+    @testset "one value per parameter" begin
+        @test plain(Leaf, Leaf{String}) === Leaf{String}
+        @test isnothing(plain(Leaf))
+        @test isnothing(plain(Leaf, Leaf{String}, Leaf{SubString{String}}))
+        # Two calls each show one parameter.
+        @test plain(
+            Branch,
+            Branch{Vector{Leaf{String}},N} where {N},
+            Branch{L,Int} where {L<:AbstractVector{<:Leaf}},
+        ) === Branch{Vector{Leaf{String}},Int}
+    end
+    @testset "types Corset chose count for nothing" begin
+        @test isnothing(plain(Leaf, Leaf{AbstractString}))
+        @test plain(Leaf, Leaf{AbstractString}, Leaf{String}) === Leaf{String}
+        @test isnothing(plain(Ring, Ring{IntStandIn}))
+        @test isnothing(plain(Ring, Ring{ArrayStandIn{IntStandIn,1}}))
+        @test isnothing(plain(Ring, Ring{Any}))
+        @test isnothing(plain(Fixed, Fixed{TUPLE_LENGTH,Int}))
+        @test plain(Fixed, Fixed{TUPLE_LENGTH,Int}, Fixed{3,Int}) === Fixed{3,Int}
+    end
+    @testset "parameter names other generic struct" begin
+        built = (Leaf{String}, Branch{Vector{Leaf},Int})
+        @test plain(Branch, built...) === Branch{Vector{Leaf{String}},Int}
+        # Bound names struct; no call shows its type.
+        @test plain(Holder, built...) === Holder{Branch{Vector{Leaf{String}},Int}}
+        @test isnothing(plain(Holder))
+        @test isnothing(plain(Branch, Branch{Vector{Leaf},Int}))
+        @test plain(Ring, Ring{Tuple{Int,Leaf}}, Leaf{String}) ===
+            Ring{Tuple{Int,Leaf{String}}}
+        @test plain(Ring, Ring{Union{Nothing,Leaf}}, Leaf{String}) ===
+            Ring{Union{Nothing,Leaf{String}}}
+        @test isnothing(plain(Ring, Ring{Union{Nothing,Leaf}}))
+        # Type cannot hold itself.
+        @test isnothing(plain(Ring, Ring{Vector{Ring}}))
+        # Struct stand-in inside container holds bounds: concrete type of struct takes its place.
+        @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Leaf{String}) ===
+            Ring{Vector{Leaf{String}}}
+    end
+    @testset "containers keep element types code wrote" begin
+        @test plain(Ring, Ring{Vector{Real}}) === Ring{Vector{Real}}
+        @test plain(Ring, Ring{Vector{Any}}) === Ring{Vector{Any}}
+        @test isnothing(plain(Ring, Ring{Vector{T}} where {T<:Real}))
+        @test isnothing(plain(Ring, Ring{Tuple{Vararg{Int}}}))
+        @test plain(Ring, Ring{:name}) === Ring{:name}
+        @test plain(Ring, Ring{nothing}) === Ring{nothing}
+    end
+    @testset "text of unknown value is plain string" begin
+        annotated = Base.AnnotatedString{String}
+        @test plain(Leaf, Leaf{String}, Leaf{annotated}) === Leaf{String}
+        @test plain(Leaf, Leaf{annotated}) === Leaf{annotated}
+    end
+    @testset "bounds reject parameters that separate calls show" begin
+        @test isnothing(
+            plain(
+                Narrow,
+                Narrow{Int,V} where {V<:AbstractVector{Int}},
+                Narrow{T,Vector{Float64}} where {T<:Real},
+            ),
+        )
+    end
+end
+
+"""Typed code of `method` on argument `types`."""
+code(method::Function, types::Type...)::Core.CodeInfo =
+    first(only(code_typed(method, types; optimize=false)))
+
+@testset "types that calls build" begin
+    (; Leaf, leaf, leaves, same) = PlainCases
+    structs = Base.IdSet{Core.TypeName}([struct_name(Leaf)])
+    @test built_types(code(leaf, String), structs) == [Leaf{String}]
+    @test built_types(code(leaves, Vector{String}), structs) == [Leaf{String}]
+    # Argument type is choice of caller.
+    @test isempty(built_types(code(same, Leaf{String}), structs))
+    @test isempty(built_types(code(leaf, String), Base.IdSet{Core.TypeName}()))
+    (; Branch) = PlainCases
+    push!(structs, struct_name(Branch))
+    """Types of `structs` inside `type`."""
+    function inside(type::Type)::Vector{Type}
+        found = Type[]
+        Corset.Inference.struct_types!(found, Base.IdSet{Type}(), type, TypeVar[], structs)
+        return found
+    end
+    # Bare struct name shows no parameter.
+    @test isempty(inside(Union{Nothing,Leaf}))
+    @test inside(Dict{String,Leaf{String}}) == [Leaf{String}]
+    @test inside(Tuple{Leaf{String},Vector{Leaf{String}}}) == [Leaf{String}]
+    @test inside(Union{Nothing,Branch{Vector{Leaf{String}},Int}}) ==
+        [Branch{Vector{Leaf{String}},Int}, Leaf{String}]
+    # Type variables around struct close it.
+    @test inside(Ref{Branch{Vector{Leaf},N}} where {N<:Integer}) ==
+        [Branch{Vector{Leaf},N} where {N<:Integer}]
+end

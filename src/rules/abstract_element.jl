@@ -39,6 +39,10 @@ Loop that fills empty container becomes comprehension, whose values give element
 `out = [y for x in xs for y in (f(x),) if !isnothing(y)]`. Every write must store one concrete type.
 Returned list asserts its element type when other callers can pass abstract element types: `[(x / 3)::Real for x in xs]`.
 Without assertion, empty list is `Any[]`. Returned `Dict` and list of generic structs stay `manual` there.
+Container of generic structs that no value types (`Item[]` as argument, early return or default) names concrete type that
+package builds: fix adds `const PlainItem = Item{String, Int}` after struct and writes `PlainItem[]`. It uses constant
+that package has already. Fix is `breaking`: list rejects `Item` with other parameters. It stays `manual` when package
+builds struct with several types, or type comes from caller.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement

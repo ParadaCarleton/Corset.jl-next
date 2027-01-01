@@ -188,7 +188,37 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
 - Returned list in unit with chosen argument types: value asserts written type, `[(x / 3)::Real for x in xs]`. Other callers can pass `Vector{Real}`; inference then gives `Any`, and empty list would be `Any[]`.
 - Assertion types empty container only when `promote_typejoin_union` keeps it in written type. Generic struct without its parameters widens to `Any`, and empty `Dict` is `Dict{Any, Any}`: both stay `manual`.
-- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes, fill loop that does other work.
+- Other sites take plain type of generic struct (next section), or stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, fill loop that does other work.
+
+### Plain type of generic struct (`abstract-element` fix)
+
+Empty container shows no element type: `Finding[]` as argument, field, early return or default of `get`. Two-way inference would read type from other uses. Package answers once per struct (owner, 2027-01-01): fix writes type as constant next to struct and names constant in container.
+
+```julia
+struct Note{T<:AbstractString, C<:Integer}
+    text::T
+    count::C
+end
+
+"""`Note` with concrete type parameters, for container elements."""
+const PlainNote = Note{String, Int64}
+
+isempty(words) && return PlainNote[]
+```
+
+- Fact (`InferenceFacts.plain_types`): for each generic package struct, concrete type that package code builds. Struct without one has no entry.
+- Evidence: types that calls in package units give, types inside containers included. Each parameter collects its own values: two calls can each show one.
+- Value counts when code stores it: concrete type, `Union` of them, or value. Stand-in, abstract bound of struct stand-in, `Any` and tuple length that Corset chose show nothing.
+- Parameter without value takes its bound when bound names struct with plain type: `Holder{B<:Branch}` takes `PlainBranch`.
+- Generic struct inside value takes its plain type: `Vector{Note}` counts as `Vector{PlainNote}`, since list itself waits for fix.
+- Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
+- Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
+- Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
+- Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (`load_key`) keeps fix `manual`.
+- Container in other module names constant through module that it binds (`Facts.PlainNote`). Module without such binding keeps fix `manual`.
+- Site keeps fix `manual` when unit writes value of other type (stand-in included), when `convert` needs declared container type, or when argument or field type of package does (`f(notes::Vector{Note})`).
+- Result annotation opens as for other fixes. Return that has plain type already loses its conversion.
+- Tier `breaking`: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.
 
 ### Index proof (`one-based-range`)
 

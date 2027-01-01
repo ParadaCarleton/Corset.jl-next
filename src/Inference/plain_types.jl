@@ -2,7 +2,6 @@
 # generic struct).
 
 using ConcreteStructs: @concrete
-using ..Facts: settled
 using ..Signatures: TUPLE_LENGTH, length_parameter!
 
 """
@@ -173,7 +172,7 @@ function shown_values!(
             continue
         end
         value = shown_value!(search, parameter)
-        if isnothing(value) || (something(value) isa Type && !settled(something(value)))
+        if isnothing(value) || (something(value) isa Type && !Facts.settled(something(value)))
             continue
         end
         open = parameter isa TypeVar || parameter === declared.ub
