@@ -634,6 +634,12 @@ function element(file::SyntaxFile, node::SyntaxNode)::String
     return kind_name(node) == "juxtapose" ? source(file, node) : operand(file, node, :(=>))
 end
 
+"""Text of value `node` with assertion of `type`: `(x / 3)::Real`."""
+function asserted(file::SyntaxFile, node::SyntaxNode, type::SyntaxNode)::String
+    text = kind_name(node) == "tuple" ? tuple_text(file, node) : operand(file, node, :(::))
+    return "$text::$(operand(file, type, :(::)))"
+end
+
 """
 `for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`.
 Merge independent bindings unless guard at or beyond `position` tests them. `tested` indexes each name's last test.
@@ -813,10 +819,14 @@ end
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
-`bound` holds names that package binds (`bound_names`).
+`bound` holds names that package binds (`bound_names`). `stated` is element type that value asserts, if any.
 """
 function fill_of(
-    file::SyntaxFile, loop::SyntaxNode, target::AbstractString, bound::AbstractSet{String}
+    file::SyntaxFile,
+    loop::SyntaxNode,
+    target::AbstractString,
+    bound::AbstractSet{String},
+    stated::Union{Nothing,SyntaxNode},
 )::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target, bound)
@@ -865,7 +875,11 @@ function fill_of(
     indent =
         match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
     comments = part_comments(file, loop, nodes, parts, rest, pushed.extent)
-    value = element(file, pushed.node)
+    value = if isnothing(stated)
+        element(file, pushed.node)
+    else
+        asserted(file, pushed.node, stated)
+    end
     if !isempty(rest)
         deeper = "\n" * indent * "        "
         lines = [[text_at(file, step.extent) for step in rest]; value]

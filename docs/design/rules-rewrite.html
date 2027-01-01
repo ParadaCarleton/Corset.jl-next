@@ -795,6 +795,8 @@ Each ban holds <code>reason</code> and one target: Argus <code>pattern</code>, o
 <li>Fix, empty with writes that no loop below fits (planned): <code>Vector{Base.promote_op(f, eltype(xs))}()</code> when pushed value reads loop variable and names bound before construction.</li>
 <li>Loop that fills empty container (<code>Filled</code>) becomes comprehension (<code>Facts.Fills</code>), whose values give element type. <code>Set</code> takes generator: <code>Set(v for …)</code>. Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.</li>
 <li>Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of <code>push-loop</code> keep it <code>manual</code>.</li>
+<li>Returned list in unit with chosen argument types: value asserts written type, <code>[(x / 3)::Real for x in xs]</code>. Other callers can pass <code>Vector{Real}</code>; inference then gives <code>Any</code>, and empty list would be <code>Any[]</code>.</li>
+<li>Assertion types empty container only when <code>promote_typejoin_union</code> keeps it in written type. Generic struct without its parameters widens to <code>Any</code>, and empty <code>Dict</code> is <code>Dict{Any, Any}</code>: both stay <code>manual</code>.</li>
 <li>Other sites stay <code>manual</code>: <code>Promoting</code>, union or abstract <code>Untyped</code> type, write of other type, empty without writes, fill loop that does other work.</li>
 </ul>
 </div><div class="decision"><h3>Index proof (<code>one-based-range</code>)</h3>
