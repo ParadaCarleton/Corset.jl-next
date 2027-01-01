@@ -8,7 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
-using ErrorTypes: Option, none, some
+using ErrorTypes: Option, is_error, map_or, none, some, unwrap
 using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive

@@ -10,6 +10,13 @@ struct Model
     label
 end
 
+"""Plan with optional fields: struct keeps one type with and without values, and constructor names type of missing value."""
+struct Plan
+    steps::Int
+    budget::Union{Nothing, Float64}
+    notes::Union{Nothing, Vector{String}}
+end
+
 """Mutable struct with field of own parameter: parameter stays whole field type, so macro takes it."""
 mutable struct Counter{T}
     start::T

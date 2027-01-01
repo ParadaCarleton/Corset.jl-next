@@ -344,10 +344,33 @@ end
         task
     )::@NamedTuple{findings::AbstractVector{<:Corset.Facts.Finding}, mod::Module}
     @test !fixable(fixed.findings)
-    name == "growth" || continue
-    # Repairs open code that names grown structs: values of grown types pass where source named old type.
     call(function_name::Symbol, arguments...)::Any =
         Base.invokelatest(getglobal(fixed.mod, function_name), arguments...)
+    if name in ("positive", "concrete") && rule == "concrete-field"
+        # Optional fields keep one struct type with and without values, for values of any type bound takes.
+        builder, given = if name == "concrete"
+            :Plan, (3, 2.5, ["draft"])
+        else
+            :Limits, (true, 4, 0.5)
+        end
+        full = call(builder, given...)
+        bare = call(builder, first(given), nothing, nothing)
+        @test typeof(full) === typeof(bare)
+        @test isconcretetype(typeof(bare))
+        @test isnothing(getfield(bare, 2))
+        @test isnothing(getfield(bare, 3))
+        @test getfield(call(builder, given[1], given[2], nothing), 2) === given[2]
+        single = call(builder, given[1], big(given[2]), nothing)
+        @test getfield(single, 2) isa Union{BigInt,BigFloat}
+        optional = Tuple{
+            typeof(given[1]),Union{Nothing,typeof(given[2])},Union{Nothing,typeof(given[3])}
+        }
+        struct_type = getglobal(fixed.mod, builder)
+        @test Base.invokelatest(Base.infer_return_type, struct_type, optional) ===
+            typeof(full)
+    end
+    name == "growth" || continue
+    # Repairs open code that names grown structs: values of grown types pass where source named old type.
     leaf = call(:Leaf, "oak")
     @test call(:count_leaves, [leaf]) == 1
     @test call(:count_leaves, [leaf], 2) == 3
