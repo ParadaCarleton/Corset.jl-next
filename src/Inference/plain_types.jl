@@ -138,6 +138,9 @@ function shown_type!(search::PlainSearch, @nospecialize(type::Any), exact::Bool)
     body = Base.unwrap_unionall(type)
     if !(body isa DataType)
         return unknown
+    elseif parentmodule(body) === StandIns
+        # Check of Corset itself lists stand-in types as package structs, so this test goes first.
+        return (evidence=Evidence.chosen, value=nothing)
     elseif haskey(search.built, body.name)
         held = type isa DataType ? held_evidence(search, type) : Evidence.bound
         if held == Evidence.waiting || (exact && type isa UnionAll)

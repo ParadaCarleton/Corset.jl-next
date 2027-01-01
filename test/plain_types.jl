@@ -43,6 +43,8 @@ function plain(type::Type, built::Type...)::Union{Nothing,DataType}
         ),
         IdDict{Core.TypeName,Union{Nothing,DataType}}(),
     )
+    # Package under check can be Corset itself: stand-in types are structs of package there.
+    search.built[struct_name(ArrayStandIn)] = Type[]
     for item in built
         push!(search.built[struct_name(item)], item)
     end
@@ -70,6 +72,10 @@ end
         @test plain(Leaf, Leaf{AbstractString}, Leaf{String}) === Leaf{String}
         @test isnothing(plain(Ring, Ring{IntStandIn}))
         @test isnothing(plain(Ring, Ring{ArrayStandIn{IntStandIn,1}}))
+        @test plain(Ring, Ring{ArrayStandIn{IntStandIn,1}}, Ring{Int}) === Ring{Int}
+        @test plain(Ring, Ring{A} where {A<:ArrayStandIn{<:Real,1}}, Ring{Int}) ===
+            Ring{Int}
+        @test plain(Ring, Ring{ArrayStandIn{T,1} where {T<:Leaf}}, Ring{Int}) === Ring{Int}
         @test isnothing(plain(Ring, Ring{Any}))
         @test isnothing(plain(Fixed, Fixed{TUPLE_LENGTH,Int}))
         @test plain(Fixed, Fixed{TUPLE_LENGTH,Int}, Fixed{3,Int}) === Fixed{3,Int}
