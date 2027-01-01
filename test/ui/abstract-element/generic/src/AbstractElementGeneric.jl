@@ -21,6 +21,9 @@ end
 """Link type that package names already."""
 const WholeLink = Link{Int}
 
+"""Link of weight one."""
+link()::Link = Link(1)
+
 """Shape of pin."""
 abstract type AbstractShape end
 
