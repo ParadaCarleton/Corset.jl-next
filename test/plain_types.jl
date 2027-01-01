@@ -100,6 +100,9 @@ end
         # Builder that gives every value one type covers both.
         @test plain(Ring, Ring{Union{Nothing,Leaf}}, optional, Leaf{String}) ===
             Ring{Union{Nothing,Leaf{String}}}
+        # Inference splits union: bound names type of second call.
+        @test isnothing(plain(Ring, Ring{Nothing}, Ring{R} where {R<:Leaf}, Leaf{String}))
+        @test plain(Ring, Ring{R} where {R<:Leaf}, Leaf{String}) === Ring{Leaf{String}}
         # `Branch` has no concrete type, and it is not `Nothing`.
         @test isnothing(plain(Ring, Ring{Nothing}, Ring{Branch}))
         # Third call rules out one of two values: struct still has two types.

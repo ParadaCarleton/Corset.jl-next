@@ -212,7 +212,7 @@ isempty(words) && return PlainNote[]
 - Parameter without value takes its bound when bound names struct with plain type: `Holder{B<:Branch}` takes `PlainBranch`.
 - Generic struct inside value takes its plain type: `Vector{Note}` counts as `Vector{PlainNote}`, since list itself waits for fix.
 - Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
-- Call that gives type without value rules out value of other call, unless bound admits it. `Union` bound never does: optional field holds `nothing` or value, so `ElementValues{Nothing}` alone is not whole answer.
+- Call that leaves parameter open rules out value of other call, unless bound admits it. Optional field gives `Reply{Nothing}` and `Reply{<:Answer}`, so struct has two types. `Union` bound admits only `Union` value.
 - Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
 - Struct that struct fix gives new parameters (`Growth`) waits: constant would lack them. Next round of `corset fix` writes constant.
 - Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
