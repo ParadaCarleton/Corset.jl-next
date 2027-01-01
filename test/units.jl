@@ -3112,7 +3112,7 @@ end
         Label(Span("f.jl", 1, 1, Precision.exact), "l"),
         Label{String}[],
         "w",
-        nothing,
+        none(PlainFix),
     )
     definite_only = Config.settings(nothing, Flags(), REGISTRY)
     @test isempty(Corset.Engine.diagnostics([possible], definite_only))
