@@ -1,0 +1,46 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JULIA_NUM_THREADS: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [results, optional]
+        copy: [1, 2, 3]
+        include:
+          - {name: results, commit: 608e8e6aa34bdbedac8f3f6976b883869f322924}
+          - {name: optional, commit: 36cebd99be2f90862d8b5607ca349f39a417dbc7}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: probe
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          path: tree
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - working-directory: tree
+        run: |
+          cp ../probe/test/perf.jl ../probe/test/compilation.jl test/
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          failed=0
+          for round in 1 2; do
+            julia --color=no --check-bounds=yes --code-coverage=none --project=test test/perf.jl > "perf$round.log" 2>&1 || failed=1
+            grep -E 'Test Failed at|Error During Test at|Evaluated|Overall' "perf$round.log" | cut -c1-3000 || true
+            echo "ROUND $round ${{ matrix.name }}: $(grep -c 'Test Failed at' "perf$round.log") failures, $(tail -n 1 "perf$round.log" | cut -c1-200)"
+          done
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.name }}-${{ matrix.copy }}
+          path: tree/perf*.log
