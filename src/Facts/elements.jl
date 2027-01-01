@@ -54,10 +54,13 @@ Result annotation `f(x)::T` that container passes through: `type` is `T` (`Any` 
 `returned` holds types of all values that unit returns through it, before conversion to `T`. `Any` stands for return that
 unit with `chosen` argument types never reaches: other callers can.
 """
-struct ResultAnnotation
+@concrete struct ResultAnnotation
     type::Type
-    returned::Vector{Type}
+    returned <: AbstractVector{<:Type}
 end
+
+"""`ResultAnnotation` with concrete type parameters, for container elements."""
+const PlainResultAnnotation = ResultAnnotation{Vector{Type}}
 
 """
 Construction in package unit of container whose element type is not `settled` (`inference` stage fact).

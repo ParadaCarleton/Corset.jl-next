@@ -351,7 +351,7 @@ function meetings!(
     dropped::AbstractSet{<:Tuple{Integer,Integer}},
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Bool
     variables = variable_origins(code)
     empty_origins = AssignmentOrigin[]
@@ -513,9 +513,7 @@ breaks(changed::Core.CodeInfo, code::Core.CodeInfo)::Bool =
 
 """Type of `argument` in typed `code`, widened."""
 argument_type(
-    code::Core.CodeInfo,
-    @nospecialize(argument::Any),
-    parameters::AbstractVector{CC.VarState},
+    code::Core.CodeInfo, @nospecialize(argument::Any), parameters::Vector{CC.VarState}
 )::Type = CC.widenconst(code_argextype(argument, code, parameters))
 
 """
@@ -525,7 +523,7 @@ call, which `CC.argextype` rejects: it gives tuple of element types. Other neste
 function code_argextype(
     @nospecialize(argument::Any),
     code::Union{Core.CodeInfo,CC.IRCode},
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Any
     if argument isa Expr && argument.head === :call
         CC.argextype(argument.args[1], code, parameters) == Core.Const(Core.tuple) ||
@@ -573,7 +571,7 @@ target type, store); target `nothing` for return, store `callee => call` for con
 function exit_value(
     code::Core.CodeInfo,
     @nospecialize(statement::Any),
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     arguments::Integer,
 )::Union{Nothing,Tuple{Any,Any,Any}}
     statement isa Core.ReturnNode &&
@@ -627,7 +625,7 @@ function converts(
     code::Core.CodeInfo,
     @nospecialize(target::Any),
     @nospecialize(store::Any),
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Bool
     isnothing(store) && return isconcretetype(target)
     callee, call = store
@@ -651,7 +649,7 @@ convert value (`converts`).
 function exit_statement(
     left::Core.CodeInfo,
     baseline::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     arguments::Integer,
 )::Union{Nothing,Tuple{Int,Exit.T}}
     for (index, statement) in enumerate(left.code)
@@ -672,7 +670,7 @@ end
 function exit_types(
     left::Core.CodeInfo,
     baseline::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     arguments::Integer,
     index::Integer,
 )::Tuple{Type,Type}
@@ -691,9 +689,7 @@ carries_number(type::Type)::Bool =
 First call of typed `left` that computes number, with other number type in `baseline`; `nothing` when none. Slot read
 computes nothing: `x::T = 0.5` converts constant.
 """
-function widened_statement(
-    left::Core.CodeInfo, baseline::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
-)::Union{Nothing,Int}
+function widened_statement(left::Core.CodeInfo, baseline::Core.CodeInfo)::Union{Nothing,Int}
     for (index, statement) in enumerate(left.code)
         call = statement_call(statement)
         isnothing(call) && continue
@@ -739,9 +735,7 @@ end
 
 """Whether `argument` of `code` is result of `Core.get_binding_type`: declared type of global."""
 function binding_type(
-    code::Core.CodeInfo,
-    @nospecialize(argument::Any),
-    parameters::AbstractVector{CC.VarState},
+    code::Core.CodeInfo, @nospecialize(argument::Any), parameters::Vector{CC.VarState}
 )::Bool
     argument isa Core.SSAValue || return false
     call = statement_call(code.code[argument.id])
@@ -816,9 +810,7 @@ inference folds condition. Other length can take other branch (`N == 3`, `length
 parameter types of `instance`.
 """
 function length_branch(
-    code::Core.CodeInfo,
-    instance::Core.MethodInstance,
-    parameters::AbstractVector{CC.VarState},
+    code::Core.CodeInfo, instance::Core.MethodInstance, parameters::Vector{CC.VarState}
 )::Bool
     method = instance.def::Method
     variables = type_variables(method.sig)
@@ -914,7 +906,7 @@ function changes!(
         isnothing(left) && continue
         exit = exit_statement(left, baseline, parameters, arguments)
         if isnothing(exit)
-            widened = widened_statement(left, baseline, parameters)
+            widened = widened_statement(left, baseline)
             isnothing(widened) && continue
             exit = (widened, Exit.intermediate)
         end
