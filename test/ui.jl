@@ -712,6 +712,47 @@ end
     @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
 end
 
+@testset "abstract-element states element type where list can come out empty" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    for (text, declared, expected) in (
+        ("Real[item / 2 for item in items]", Vector{Real}, ["", "(item / 2)::Real"]),
+        ("Real[(item, 1)[1] for item in items]", Vector{Real}, ["", "(item, 1)[1]::Real"]),
+        ("Set{Real}(item for item in items)", Set{Real}, ["Set", "item::Real"]),
+        ("Real[item, 2item]", Vector{Real}, [""]),
+        ("Real[items...]", Vector{Real}, nothing),
+        ("Vector{Real}(items)", Vector{Real}, nothing),
+        ("IntegralDict{Int, Real}(items)", Dict{Int,Real}, nothing),
+    )
+        file = Corset.Syntax.parse_file("elements.jl", text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        head = first(Corset.Facts.children_of(node))
+        stated =
+            Corset.Facts.kind_name(head) == "curly" ? last(Corset.Facts.children_of(head)) :
+            head
+        @test replacements(rule.drop_edits(scope, file, node, declared, stated)) == expected
+    end
+    @test rule.bound_holds(Vector{Real})
+    @test rule.bound_holds(Set{Union{Nothing,AbstractString}})
+    @test !rule.bound_holds(Vector{Ref})
+    @test !rule.bound_holds(Dict{Int,Real})
+end
+
+"""Fixed source of `abstract-element` cases, as callers load it."""
+const FixedElements = Module(:FixedElements)
+Base.include(FixedElements, joinpath(UI, "abstract-element", "positive.fixed.jl"))
+
+@testset "abstract-element fix keeps element type of list that comes out empty" begin
+    (; halves_over, halves_of, halves_in) = FixedElements.AbstractElementPositive
+    for halves in (halves_over, halves_of, halves_in), values in (Real[], Real[0.5], Int[])
+        found = halves(values)
+        @test isempty(found)
+        @test eltype(found) <: Real
+    end
+    @test halves_over(Real[4, 2.5]) == halves_of(Real[4, 2.5]) == [2.0, 1.25]
+    @test halves_in(Real[4, 2.5]) == Set([2.0, 1.25])
+end
+
 @testset "overspecified-type checks siblings without signature edits" begin
     rule = Corset.Rules.OverspecifiedType
     package =

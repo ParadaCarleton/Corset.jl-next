@@ -37,6 +37,8 @@ Fill loop is exception: comprehension takes types that each caller gives.
 Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`):
 `out = Real[]; for x in xs; y = f(x); isnothing(y) && continue; push!(out, y); end` becomes
 `out = [y for x in xs for y in (f(x),) if !isnothing(y)]`. Every write must store one concrete type.
+Returned list asserts its element type when other callers can pass abstract element types: `[(x / 3)::Real for x in xs]`.
+Without assertion, empty list is `Any[]`. Returned `Dict` and list of generic structs stay `manual` there.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
@@ -303,6 +305,50 @@ function drop_edit(
     return Edit(span(file, callee), source(file, head))
 end
 
+"""
+Whether callers receive container of `facts` and can give argument types that hide its element type from inference.
+Empty comprehension then gives `Any[]`, which `Vector{<:Real}` rejects.
+"""
+needs_bound(facts::AbstractVector{<:ElementValues})::Bool =
+    any(fact -> fact.chosen, facts) && any(fact -> fact.escapes, facts)
+
+"""
+Whether assertion of `declared` element type on each value types empty container. Base widens generic struct without
+its parameters to `Any`, and gives `Dict{Any, Any}` for pairs without concrete type.
+"""
+function bound_holds(declared::DataType)::Bool
+    Facts.HELD[declared.name] == 1 || return false
+    element = first(declared.parameters)
+    return Base.promote_typejoin_union(element) <: element
+end
+
+"""
+Edits that drop element type of construction `node` (`drop_edit`). With `stated` type, value of comprehension or generator
+asserts it. `Refused` for other construction that can come out empty: splat, and constructor call on other container.
+"""
+function drop_edits(
+    scope::Scope,
+    file::SyntaxFile,
+    node::SyntaxNode,
+    declared::DataType,
+    stated::Union{Nothing,SyntaxNode},
+)::Rewrite.Type
+    dropped = drop_edit(scope, file, node, declared)
+    isnothing(dropped) && return Rewrite.Refused()
+    isnothing(stated) && return Rewrite.Edits([dropped])
+    parts = kind_name(node) == "call" ? call_arguments(node) : children_of(node)[2:end]
+    if kind_name(node) == "ref"
+        splat = any(part -> kind_name(part) == "...", parts)
+        return splat ? Rewrite.Refused() : Rewrite.Edits([dropped])
+    end
+    source_node = only(parts)
+    kind_name(source_node) == "generator" || return Rewrite.Refused()
+    element = first(children_of(source_node))
+    return Rewrite.Edits([
+        dropped, Edit(span(file, element), Fills.asserted(file, element, stated))
+    ])
+end
+
 """Local that `assignment` binds to empty container, and `loop` that fills it."""
 const Filling = @NamedTuple{target::String, assignment::SyntaxNode, loop::SyntaxNode}
 
@@ -386,7 +432,7 @@ end
 """
 Edits that state fill loop of empty container `node` as comprehension; `Refused` when loop does other work
 (`Fills.fill_of`), or comprehension has hazard (`Fills.hazard`). Loop that takes source step by step only: other
-comprehension takes length of source first, and `push-loop` reports such loop.
+comprehension takes length of source first, and `push-loop` reports such loop. Values assert `stated` type, if any.
 """
 function fill_edits(
     scope::Scope,
@@ -394,12 +440,13 @@ function fill_edits(
     node::SyntaxNode,
     declared::DataType,
     index::Fills.FileIndex,
+    stated::Union{Nothing,SyntaxNode},
     world::UInt,
 )::Rewrite.Type
     found = filling(node)
     isnothing(found) && return Rewrite.Refused()
     (; target, assignment, loop) = found
-    fill = Fills.fill_of(file, loop, target, index.bound)
+    fill = Fills.fill_of(file, loop, target, index.bound, stated)
     isnothing(fill) && return Rewrite.Refused()
     fill.stepwise || return Rewrite.Refused()
     captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
@@ -526,11 +573,13 @@ Fix of construction `node` from element `facts` of its units: drop written eleme
 unit (`typed_by_values`). Unit with chosen argument types (stand-ins) that writes into container keeps fix `manual`:
 other callers can write values that narrowed type rejects. `element_tier` gives tier.
 Container that starts empty takes values of its fill loop (`fill_edits`); `indexes` holds index of each file with one.
+Values assert written type in `elements` when inference of other callers needs it (`needs_bound`).
 """
 function construction_fix(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
+    elements::AbstractVector{SyntaxNode},
     facts::AbstractVector{<:ElementValues},
     indexes::AbstractDict{String,Fills.FileIndex},
     world::UInt,
@@ -538,14 +587,20 @@ function construction_fix(
     (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
         return manual_fix(MANUAL)
     declared = first(facts).declared::DataType
+    bounded = needs_bound(facts)
+    if bounded && !bound_holds(declared)
+        return manual_fix(MANUAL)
+    end
+    stated = bounded ? only(elements) : nothing
     if all(filled_by_writes, facts)
         text = "replace fill loop with comprehension"
-        container = fill_edits(scope, file, node, declared, indexes[file.path], world)
+        container = fill_edits(
+            scope, file, node, declared, indexes[file.path], stated, world
+        )
     elseif all(typed_by_values, facts) &&
         !any(fact -> fact.chosen && !isempty(fact.written), facts)
         text = "drop element type"
-        dropped = drop_edit(scope, file, node, declared)
-        container = isnothing(dropped) ? Rewrite.Refused() : Rewrite.Edits([dropped])
+        container = drop_edits(scope, file, node, declared, stated)
     else
         return manual_fix(MANUAL)
     end
@@ -707,7 +762,7 @@ function findings(facts::FactSet)::Vector{PlainFinding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, matched, indexes, package.world)
+        fix = construction_fix(scope, file, node, elements, matched, indexes, package.world)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

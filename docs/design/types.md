@@ -186,6 +186,8 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Fix, empty with writes that no loop below fits (planned): `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
 - Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.
 - Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
+- Returned list in unit with chosen argument types: value asserts written type, `[(x / 3)::Real for x in xs]`. Other callers can pass `Vector{Real}`; inference then gives `Any`, and empty list would be `Any[]`.
+- Assertion types empty container only when `promote_typejoin_union` keeps it in written type. Generic struct without its parameters widens to `Any`, and empty `Dict` is `Dict{Any, Any}`: both stay `manual`.
 - Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes, fill loop that does other work.
 
 ### Index proof (`one-based-range`)
