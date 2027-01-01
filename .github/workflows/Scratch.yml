@@ -28,6 +28,7 @@ jobs:
           package Nest 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a01 $'export start\nnest(x, n) = n == 0 ? x : nest((x,), n - 1)\nstart(x::Int, n) = (nest(x, n), 1)'
           package Each 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a02 $'export gather\neach(x, n) = n == 0 ? x : map(y -> each((x, y), n - 1), 1:2)\ngather(x::Int, n) = (each(x, n), 1)'
           package Plain 7d3b0a52-3f0e-4c51-9a58-0d7b1d1c0a03 $'export plain\nhelp(x, n) = n == 0 ? x : n\nplain(x::Int, n) = (help(x, n), 1)'
+          julia --color=no --project=. -m Corset check /tmp/Plain > warm.txt 2>&1 || true; tail -n 3 warm.txt
           for name in Plain Nest Each; do
             echo "== $name"; start=$(date +%s); code=0
             timeout -k 10 240 julia --color=no --heap-size-hint=8G --project=. -m Corset check "/tmp/$name" > out.txt 2>&1 || code=$?
