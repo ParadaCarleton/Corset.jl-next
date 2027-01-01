@@ -1,0 +1,31 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  bless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JULIA_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+      - run: |
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl fills.jl > fills.log 2>&1 || true
+          CORSET_BLESS=1 julia --color=no --project=test --check-bounds=yes test/runtests.jl ui.jl > bless.log 2>&1 || true
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl ui.jl > ui.log 2>&1 && status=0 || status=$?
+          git diff -- test/ui > ui.diff; git diff --stat -- test/ui
+          for log in fills.log ui.log; do echo "== $log"; grep -E 'Overall|Test Failed at|Error During Test at|ERROR' "$log" | cut -c1-300; done
+          grep -q Overall ui.log && exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bless
+          path: |
+            *.log
+            ui.diff
