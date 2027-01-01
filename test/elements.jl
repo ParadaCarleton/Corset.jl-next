@@ -237,6 +237,7 @@ function converted_copy(x::Int)
 end
 refill!(items) = (empty!(items); push!(items, 0.5))
 refilled(x::Int) = (out=Real[x]; refill!(out); length(out))
+handed_over(x::Int, receiver::Function) = (out=Real[x]; receiver(out); length(out))
 # Type `NamedTuple` names no keyword, so `init` can be among them.
 spread_keywords(x::Int, options::NamedTuple) = (out=Real[x]; sum(out; options...))
 abstract type Marker end
@@ -612,6 +613,7 @@ end
 
 @testset "call that can write into its arguments adds unknown write" begin
     @test only(built(ElementCases.refilled, Tuple{Int})).written == [Any]
+    @test only(built(ElementCases.handed_over, Tuple{Int,Function})).written == [Any]
     @test only(built(ElementCases.spread_keywords, Tuple{Int,NamedTuple})).written == [Any]
 end
 
