@@ -1201,10 +1201,11 @@ end
             id for (id, method) in context.index if
             haskey(context.sites, method) && !startswith(string(method.name), '#')
         )
-        method, digest = context.index[sited], method_text_now!(context, sited)
-        delete!(context.sites, method)
-        @test !isempty(digest) && method_text_now!(context, sited) == digest
-        @test haskey(context.sites, method)
+        sited_method, sited_text = context.index[sited], method_text_now!(context, sited)
+        delete!(context.sites, sited_method)
+        @test !isempty(sited_text)
+        @test method_text_now!(context, sited) == sited_text
+        @test haskey(context.sites, sited_method)
         # Signature this world cannot rebuild reads empty input: deleted type, name bound to function, bytes cut short.
         id, ghost = minimum(keys(context.index)),
         Corset.Cache.serialized(Tuple{Haunted.Ghost})

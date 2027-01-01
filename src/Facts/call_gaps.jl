@@ -208,8 +208,6 @@ function ssa_uses!(found::AbstractVector{Int}, @nospecialize(statement::Any))::N
         foreach(argument -> ssa_uses!(found, argument), statement.args)
     elseif statement isa Core.GotoIfNot
         ssa_uses!(found, statement.cond)
-    elseif statement isa Core.PiNode
-        ssa_uses!(found, statement.val)
     elseif statement isa Core.ReturnNode && isdefined(statement, :val)
         ssa_uses!(found, statement.val)
     end
