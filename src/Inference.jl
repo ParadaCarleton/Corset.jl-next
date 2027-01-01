@@ -14,6 +14,7 @@ using ErrorTypes: Option, is_error, none, some, unwrap
 using ..Cache:
     Cache,
     Frame,
+    PlainFrame,
     serialized,
     deserialized,
     framed,
@@ -90,6 +91,11 @@ cuts (`cuts!`). Span is exact where syntax node spells statement (`statement_nod
     cuts <: AbstractVector{<:Integer}
 end
 
+"""`TypedCode` with concrete type parameters, for container elements."""
+const PlainTypedCode = TypedCode{
+    Facts.PlainMethodSite,Vector{Span},BitSet,Vector{Provenance.T},Vector{Int}
+}
+
 """
 Unit that method store served (`unit_summary!`): method site, signature, serialized `effects` stage record (empty when
 store keeps none; `effects_record!`), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
@@ -102,6 +108,9 @@ store keeps none; `effects_record!`), frame its spans count from in this run (`e
     frame <: Frame
     position <: Integer
 end
+
+"""`StoredUnit` with concrete type parameters, for container elements."""
+const PlainStoredUnit = StoredUnit{Facts.PlainMethodSite,Vector{UInt8},PlainFrame,Int}
 
 """
 Units of `inference` stage run, for `effects` stage: typed code of each unit inferred this run, methods whose results
@@ -162,6 +171,9 @@ of generated code. Generator can call any package code, so store checks its outp
     code <: AbstractString
 end
 
+"""`Staged` with concrete type parameters, for container elements."""
+const PlainStaged = Staged{String,Vector{UInt8},String,String}
+
 """Text that spans of store entry count from: lines of method definition (`region`), or whole file of method."""
 @enumx Scope region file
 
@@ -193,6 +205,16 @@ can name closure type that edit removed.
     inferred <: AbstractVector{<:Integer}
     effects <: AbstractVector{<:Integer}
 end
+
+"""`Entry` with concrete type parameters, for container elements."""
+const PlainEntry = Entry{
+    PlainSource,
+    Vector{Pair{String,String}},
+    Vector{PlainStaged},
+    Vector{Pair{String,String}},
+    Vector{UInt8},
+    Vector{UInt8},
+}
 
 include("Inference/journal.jl")
 
@@ -1247,10 +1269,10 @@ function infer_package(
     # Count compares summaries run infers again with saved ones, so it reads them before run replaces them.
     tally = isnothing(runtime) ? nothing : store_context(something(runtime)).tally
     saved =
-        isnothing(tally) ? Dict{String,Tuple{Source,Vector{UInt8}}}() :
+        isnothing(tally) ? Dict{String,Tuple{PlainSource,Vector{UInt8}}}() :
         saved_summaries(something(runtime))
-    typed, stored, seen, counts, coded = TypedCode[],
-    StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
+    typed, stored, seen, counts, coded = PlainTypedCode[],
+    PlainStoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
     failing, gaps, settled, disrupting, narrowing = Facts.PlainFailingCall[],
     BlindSpot{String}[], Set{Tuple{Method,Int}}(), Facts.PlainDisruption[],

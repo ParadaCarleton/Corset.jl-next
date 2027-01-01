@@ -505,6 +505,7 @@ end
         returned::Type=declared,
         chosen::Bool=false,
         built::Bool=false,
+        written::Bool=true,
     )::Union{Nothing,Vector{String}}
         file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
         annotation = Corset.Facts.result_annotation(
@@ -521,7 +522,17 @@ end
             chosen,
         )
         edits = rule.annotation_edits(
-            rule.Scope(Base, Set([:T]), annotation), file, [fact], [given], built
+            rule.Scope(
+                Base,
+                Set([:T]),
+                Corset.Facts.optional(
+                    Corset.Facts.SyntaxNode, written ? annotation : nothing
+                ),
+            ),
+            file,
+            [fact],
+            [given],
+            built,
         )
         return replacements(edits)
     end
@@ -562,7 +573,7 @@ end
     annotation_file = Corset.Syntax.parse_file("opened.jl", "Vector{Real}", Role.package)
     root_type = only(Corset.Facts.children_of(annotation_file.tree))
     starts = UInt16[]
-    scope = rule.Scope(Base, Set{Symbol}(), root_type)
+    scope = rule.Scope(Base, Set{Symbol}(), some(root_type))
     @test rule.opened_type!(starts, scope, annotation_file, root_type, true) ==
         Vector{<:Real}
     @test starts == [8]
@@ -570,6 +581,8 @@ end
     @test opened("Vector{Real}", lists, Vector{Int}; chosen=true) == ["Vector{<:Real}"]
     # Return that chosen argument types skip.
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Any, chosen=true))
+    # Definition whose source shows no annotation gives no text to edit.
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; written=false))
     # Local type parameter, unknown name, and other value that needs conversion keep annotation.
     @test isnothing(opened("Vector{T}", lists, Vector{Int}))
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
@@ -699,7 +712,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}(), nothing)
+    scope = rule.Scope(Base, Set{Symbol}(), none(Corset.Facts.SyntaxNode))
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -752,7 +765,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), none(Corset.Facts.SyntaxNode))
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
@@ -767,7 +780,7 @@ end
 
 @testset "abstract-element states element type where list can come out empty" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), none(Corset.Facts.SyntaxNode))
     for (text, declared, expected) in (
         ("Real[item / 2 for item in items]", Vector{Real}, ["", "(item / 2)::Real"]),
         ("Real[(item, 1)[1] for item in items]", Vector{Real}, ["", "(item, 1)[1]::Real"]),

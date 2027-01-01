@@ -208,7 +208,7 @@ PackageFacts()::PackageFacts = PackageFacts(
         blocked=IdDict{Core.TypeName,String}(),
     ),
     (values=Base.IdSet{Any}(), calls=GuardedCall[]),
-    IdDict{Method,Dict{Int,ArgumentUse}}(),
+    IdDict{Method,Dict{Int,PlainArgumentUse}}(),
 )
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""

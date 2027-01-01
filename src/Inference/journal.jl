@@ -36,7 +36,7 @@ function whole_records(path::AbstractString)::Tuple{Vector{PlainRecord},Int}
     isfile(path) || return PlainRecord[], 0
     size = filesize(path)
     return open(path) do io
-        found, ending = Record[], 0
+        found, ending = PlainRecord[], 0
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
@@ -51,7 +51,7 @@ function whole_records(path::AbstractString)::Tuple{Vector{PlainRecord},Int}
 end
 
 """Records of journal `directory`, oldest first; empty before first run writes any (`whole_records`)."""
-records(directory::AbstractString)::Vector{Record} =
+records(directory::AbstractString)::Vector{PlainRecord} =
     first(whole_records(journal_file(directory)))
 
 """

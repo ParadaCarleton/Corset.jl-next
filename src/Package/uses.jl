@@ -8,10 +8,7 @@ const Origin = Union{Int,Symbol}
 const AbstractOrigin = Union{Integer,Symbol}
 
 """Argument uses of one method during `argument_uses`, by position and by captured field name."""
-const Uses = Dict{Union{Int64,Symbol},<:ArgumentUse}
-
-(::Type{Uses})(arguments::Any...; keywords...)::Uses =
-    (Dict{Union{Int64,Symbol},ArgumentUse})(arguments...; keywords...)
+const Uses = Dict{Union{Int,Symbol},Facts.PlainArgumentUse}
 
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[], false)
@@ -489,7 +486,7 @@ arguments, including keyword bodies (`Core.kwcall`), and of closure fields into 
 function argument_uses(
     bodies::AbstractVector{<:Tuple{Method,AbstractVector{Any},Type}},
     modules::AbstractSet{Module},
-)::IdDict{Method,Dict{Int,ArgumentUse}}
+)::IdDict{Method,Dict{Int,Facts.PlainArgumentUse}}
     exact, inexact_keys, inexact_methods, closures = IdDict{Type,Vector{Method}}(),
     Type[], Method[],
     IdDict{Core.TypeName,Vector{Method}}()
@@ -537,8 +534,9 @@ function argument_uses(
             isnothing(use) || (grown |= record!(into, key, use))
         end
     end
-    return IdDict{Method,Dict{Int,ArgumentUse}}(
-        method => Dict{Int,ArgumentUse}(key => use for (key, use) in found if key isa Int)
-        for (method, found) in uses if any(key -> key isa Int, keys(found))
+    return IdDict{Method,Dict{Int,Facts.PlainArgumentUse}}(
+        method => Dict{Int,Facts.PlainArgumentUse}(
+            key => use for (key, use) in found if key isa Int
+        ) for (method, found) in uses if any(key -> key isa Int, keys(found))
     )
 end

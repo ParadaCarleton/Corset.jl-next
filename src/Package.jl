@@ -524,8 +524,8 @@ struct Loaded{
 end
 
 """Copies whose modules `loaded` took facts from: root, and extensions that loaded. Failed extension copy stays out."""
-facts_copies(loaded::Loaded)::Vector{Copy} =
-    isnothing(loaded.facts) ? Copy[] :
+facts_copies(loaded::Loaded)::Vector{PlainCopy} =
+    isnothing(loaded.facts) ? PlainCopy[] :
     filter(copied -> copied.root in loaded.facts.modules, loaded.copies)
 
 """
