@@ -126,7 +126,8 @@ Result of inferring one method on one signature, as method store keeps it.
 `endless` rates confidence that unit neither returns nor throws. `endless_calls` holds spans and signatures of its nonreturning package calls.
 `coded` marks whether inference gave code. `tests_type` marks type tests.
 Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterators.Stateful` calls.
-`element_values` holds facts about containers built with unsettled element type.
+`element_values` holds facts about containers built with unsettled element type. `built` lists types of generic package
+structs that calls of unit give (`built_types`).
 """
 @concrete struct Inferred
     returned::Type
@@ -142,6 +143,7 @@ Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterat
     narrowings <: AbstractVector{<:NarrowingLoss}
     stateful_iterates <: AbstractVector{<:StatefulIterate}
     element_values <: AbstractVector{<:ElementValues}
+    built <: AbstractVector{<:Type}
 end
 
 """
@@ -849,6 +851,7 @@ function stateful_iterates(
 end
 
 include("Inference/constructions.jl")
+include("Inference/plain_types.jl")
 
 """
 Disruption facts of `typed` code of `instance` from weak value `changes` (`Widening.changes!`); `nodes` are its
@@ -1239,6 +1242,7 @@ function infer_package(
     StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),
     IdDict{Method,Union{Nothing,Core.CodeInfo}}()
     looping = EndlessUnits()
+    generic, built = generic_structs(package), Type[]
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
         head = 1:min(length(pending), WAVE * Threads.nthreads(:default))
@@ -1301,6 +1305,7 @@ function infer_package(
                         NarrowingLoss[],
                         StatefulIterate[],
                         ElementValues[],
+                        Type[],
                     )
                 else
                     (; output, verdicts, verdict_edges, endless, endless_edges) = result
@@ -1371,6 +1376,7 @@ function infer_package(
                         lost,
                         stateful_iterates(last(typed), instance, nodes),
                         element_values!(edges, last(typed), instance),
+                        built_types(code, generic),
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
@@ -1474,6 +1480,7 @@ function infer_package(
             append!(narrowing, inferred.narrowings)
             append!(iterates, inferred.stateful_iterates)
             append!(elements, inferred.element_values)
+            append!(built, inferred.built)
         end
     end
     append!(
@@ -1503,6 +1510,7 @@ function infer_package(
         annotation_guesses(package, observed, incomplete),
         unique!(call -> call.span, iterates),
         elements,
+        plain_types(package, built, generic),
     )
     return facts, unique!(append!(spots, gaps)), Units(typed, incomplete, stored), runtime
 end

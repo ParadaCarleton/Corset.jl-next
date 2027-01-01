@@ -314,6 +314,18 @@ importable(root::Module, mod::Module, loadable::AbstractSet{Base.PkgId})::Bool =
 """Packages that fix can import nowhere: text names type through bindings module sees."""
 const NO_IMPORTS = Set{Base.PkgId}()
 
+"""Names that `mod` binds to modules, imports included."""
+function module_handles(mod::Module)::Vector{Pair{Symbol,Module}}
+    handles = Pair{Symbol,Module}[]
+    for binding in names(mod; all=true, imported=true, usings=true)
+        # Deprecated binding warns, or throws under `--depwarn=error`, when read.
+        (isdefined(mod, binding) && !Base.isdeprecated(mod, binding)) || continue
+        value = getglobal(mod, binding)
+        value isa Module && push!(handles, binding => value)
+    end
+    return handles
+end
+
 """
 Shortest text that names module `target` in `mod`: binding of `mod` (`module_handle`) for `target` or module around
 it, then submodule names down to `target`. Root module without binding gets import when `mod` can load it
@@ -391,13 +403,7 @@ function type_naming(
         !(isdefined(mod, name.name) && getglobal(mod, name.name) === name.wrapper)
     ]
     isempty(hidden) && return (; text, imports=Module[])
-    handles = Pair{Symbol,Module}[]
-    for binding in names(mod; all=true, imported=true, usings=true)
-        # Deprecated binding warns, or throws under `--depwarn=error`, when read.
-        (isdefined(mod, binding) && !Base.isdeprecated(mod, binding)) || continue
-        value = getglobal(mod, binding)
-        value isa Module && push!(handles, binding => value)
-    end
+    handles = module_handles(mod)
     replacements, imports = Pair{String,String}[], Module[]
     for name in hidden
         printed, visible = sprint(Base.show_type_name, name; context=:module => mod),
@@ -917,18 +923,17 @@ function struct_fix(
     end
     header = children_of(site.node)[1]
     kind_name(header) == "<:" && (header = children_of(header)[1])
-    whole = span(site.file, header)
     list = join(declarations, ", ")
     edits = Edit{String}[]
-    # Parametric header gains parameters before `}`; plain name gains whole list.
-    isempty(declarations) || push!(
-        edits,
-        kind_name(header) == "curly" ?
-        Edit(
-            Span(whole.file, whole.last_byte, whole.last_byte - 1, Precision.exact),
-            ", $list",
-        ) : Edit(whole, "$(source(site.file, header)){$list}"),
-    )
+    if !isempty(declarations) && kind_name(header) == "curly"
+        # New parameters go after last one: comma can follow it.
+        final = children_of(header)[end]
+        bytes = get(() -> trimmed_bytes(site.file.text, final), site.file.groups, final)
+        after = Span(site.file.path, last(bytes) + 1, last(bytes), Precision.exact)
+        push!(edits, Edit(after, ", $list"))
+    elseif !isempty(declarations)
+        push!(edits, Edit(span(site.file, header), "$(source(site.file, header)){$list}"))
+    end
     constructor = spare_insertion(plan, site, false)
     if !isnothing(constructor)
         push!(edits, constructor)

@@ -55,6 +55,7 @@ export JS,
     Disruption,
     HardArray,
     ElementValues,
+    ResultAnnotation,
     Contents,
     NarrowingLoss,
     AnnotationGuess,
@@ -145,6 +146,7 @@ export definition_name,
     callee_node,
     call_arguments,
     argument_annotations,
+    result_annotation,
     resolve_type,
     struct_fields,
     include_calls,
@@ -160,6 +162,10 @@ export FieldIssue,
     struct_growth,
     written_fields,
     struct_fixes,
+    PlainNames,
+    plain_names,
+    plain_name!,
+    plain_use,
     opened_grown,
     concrete_structs,
     written_type,
@@ -621,6 +627,7 @@ include("Facts/elements.jl")
 Report weak values, hard-coded arrays, and `Iterators.Stateful` calls by span.
 Keep lost narrowing by type test and annotation guesses by cause.
 `element_values` holds facts about each construction with unsettled element type, one per unit.
+`plain_types` holds concrete type of each generic package struct that package code builds as one type.
 """
 @concrete struct InferenceFacts
     failing <: AbstractVector{<:FailingCall}
@@ -631,6 +638,7 @@ Keep lost narrowing by type test and annotation guesses by cause.
     guesses <: AbstractVector{<:AnnotationGuess}
     stateful_iterates <: AbstractVector{<:StatefulIterate}
     element_values <: AbstractVector{<:ElementValues}
+    plain_types <: AbstractVector{<:DataType}
 end
 
 """Inference facts of run without `inference` stage: no inferred method."""
@@ -643,6 +651,7 @@ InferenceFacts()::InferenceFacts = InferenceFacts(
     AnnotationGuess[],
     StatefulIterate[],
     ElementValues[],
+    DataType[],
 )
 
 include("Facts/effects.jl")
@@ -955,6 +964,16 @@ const NO_CHILDREN = ReadOnlyVector(SyntaxNode[])
 children_of(node::SyntaxNode)::ReadOnlyVector{SyntaxNode,Vector{SyntaxNode}} =
     JS.is_leaf(node) ? NO_CHILDREN : ReadOnlyVector(JS.children(node))
 
+"""Result annotation node of method definition `definition`: `T` of `f(x)::T`, under `where`; `nothing` when absent."""
+function result_annotation(definition::SyntaxNode)::Union{Nothing,SyntaxNode}
+    head = children_of(definition)[1]
+    while kind_name(head) == "where" && length(children_of(head)) == 2
+        head = children_of(head)[1]
+    end
+    return kind_name(head) == "::" && length(children_of(head)) == 2 ?
+           children_of(head)[2] : nothing
+end
+
 """
 Name node of definition `node` (function, macro, struct, module): strips `where`, result type, arguments, type parameters,
 supertype. Infix definition `a ⊕ b = …` names operator; callable object method `(s::S)(x) = …` names type `S`.
@@ -1263,6 +1282,7 @@ include("Facts/weak.jl")
 include("Facts/annotations.jl")
 include("Facts/includes.jl")
 include("Facts/fields.jl")
+include("Facts/plain_names.jl")
 include("Facts/growth.jl")
 include("Facts/comments.jl")
 include("Statements.jl")

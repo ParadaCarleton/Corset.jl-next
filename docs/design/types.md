@@ -154,8 +154,8 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 
 - Fact (`Elements` scan, `inference` stage): each construction with written element type that is not settled. Records values it holds when built (`Contents`), types later writes of unit store, and escape.
 - Constructions: typed literal (`getindex(T, …)`), typed comprehension (`collect(T, generator)`), constructor of array, set or dict type with written parameters (`Dict{K, V}(pairs)`, `Vector{T}()`, `Vector{T}(undef, n)`).
-- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
-- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container, as result annotation makes. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
+- `Untyped`: native inference of construction without element type (`Base.vect`, `collect`, bare constructor) at operand types. `Promoting`: literal values differ in type. `Real[1, 2.0]` keeps `1` as `Int`; untyped `[1, 2.0]` converts it to `1.0`. `Empty`: no values when built. `Filled`: no values when built, and each write of unit stores one concrete type, so container of that type fits. Scan then reads uses again at that type. `Overloaded`: package method takes construction without element type, so Base inference does not apply.
+- Writes: `push!`, `pushfirst!`, `append!`, `prepend!`, `insert!`, `setindex!` with container first. Fact records target types of `convert` calls on container. It records result annotation apart, with types of all values that unit returns through it. Return that chosen argument types never reach counts as `Any`. Variable that such statement names counts as unknown use. Read or write that reaches package method on narrowed container type (after fix) gives `Overloaded`: fix would change behavior.
 - Fact marks unit whose signature is narrower than method signature (`chosen`): stand-in unit, or unit that call in package reaches. Other callers can give other values and writes. Literal of several values in such unit counts as `Promoting`: `f(1, 2.0)` would promote `Real[x, y]` once type goes.
 - Variadic writer (`push!(out, a, b)`, `append!(out, xs, ys)`) on narrowed container gives `Overloaded`: Base delegates it through other writers, which package can overload.
 - Scan follows container through variable bound once, result of writer (`push!`) and result of call that moves elements (`sort!`, `filter!`).
@@ -177,11 +177,53 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
 - Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
-- Tier `safe` without escape; `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
+- Tier `safe` without escape, or `likely` when unit has chosen argument types: package method for type that other callers give can take over. Tier `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
-- `convert` of container to type that untyped type does not subtype keeps fix `manual`: result annotation `::Vector{Real}` would copy it back.
-- Fix, empty with writes in unit (planned): comprehension when loop fits; else `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
-- Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes.
+- `convert` of container to type that new type does not subtype keeps fix `manual`: it would copy container back.
+- Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.
+- Every value that method returns must pass written and opened annotation without conversion. Early return of `1:0` or `[1]` keeps fix `manual`.
+- Annotation through alias (`::Reals`) spells no element type, so fix stays `manual`.
+- Fix, empty with writes that no loop below fits (planned): `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
+- Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.
+- Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
+- Returned list in unit with chosen argument types: value asserts written type, `[(x / 3)::Real for x in xs]`. Other callers can pass `Vector{Real}`; inference then gives `Any`, and empty list would be `Any[]`.
+- Assertion types empty container only when `promote_typejoin_union` keeps it in written type. Generic struct without its parameters widens to `Any`, and empty `Dict` is `Dict{Any, Any}`: both stay `manual`.
+- Other sites take plain type of generic struct (next section), or stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, fill loop that does other work.
+
+### Plain type of generic struct (`abstract-element` fix)
+
+Empty container shows no element type: `Finding[]` as argument, field, early return or default of `get`. Two-way inference would read type from other uses. Package answers once per struct (owner, 2027-01-01): fix writes type as constant next to struct and names constant in container.
+
+```julia
+struct Note{T<:AbstractString, C<:Integer}
+    text::T
+    count::C
+end
+
+"""`Note` with concrete type parameters, for container elements."""
+const PlainNote = Note{String, Int64}
+
+isempty(words) && return PlainNote[]
+```
+
+- Fact (`InferenceFacts.plain_types`): for each generic package struct, concrete type that package code builds. Struct without one has no entry.
+- Evidence: types that calls in package units give, types inside containers included. Each parameter collects its own values: two calls can each show one.
+- Value counts when code stores it: concrete type, `Union` of them, or value. Stand-in, abstract bound of struct stand-in, `Any` and tuple length that Corset chose show nothing.
+- Parameter without value takes its bound when bound names struct with plain type: `Holder{B<:Branch}` takes `PlainBranch`.
+- Struct stand-in takes plain type of its struct: `Edge{Integer}` counts as `PlainEdge`.
+- Struct that holds open list (`Page(Note[])`) waits: fix of list changes its type first. Next round of `corset fix` writes constant. List that stays open keeps its struct `manual`.
+- Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
+- Call that leaves parameter open rules out value of other call, unless bound admits it. Optional field gives `Reply{Nothing}` and `Reply{<:Answer}`, so struct has two types. `Union` bound admits only `Union` value.
+- Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
+- Struct that struct fix gives new parameters (`Growth`) waits: constant would lack them. Next round of `corset fix` writes constant.
+- Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
+- Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (`load_key`) keeps fix `manual`.
+- Container in other module names constant through module that it binds (`Facts.PlainNote`).
+- Module that imports only struct gets constant in same import: `using ..Facts: Note` becomes `using ..Facts: Note, PlainNote`. Import that loads before constant keeps fix `manual`.
+- Site keeps fix `manual` when unit writes value of other type (stand-in included), when `convert` needs declared container type, or when argument or field type of package does (`f(notes::Vector{Note})`).
+- Result annotation that converts container inside tuple takes constant too: `Tuple{Vector{Note},Int}` becomes `Tuple{Vector{PlainNote},Int}`. Other parts of tuple stay as written.
+- Result annotation of container itself opens as for other fixes. Return that has plain type already loses its conversion.
+- Tier `breaking`: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.
 
 ### Index proof (`one-based-range`)
 

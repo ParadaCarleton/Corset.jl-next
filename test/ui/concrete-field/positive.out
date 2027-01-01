@@ -220,3 +220,13 @@ warning[concrete-field]: field `ticks` of `Counter` has concrete type `Int`
     = fix: add type parameter `T <: Integer` to `Counter` and declare `ticks::T`   [breaking]
     = docs: corset explain concrete-field
 
+warning[concrete-field]: field `layer` of `Panel` has concrete type `Int`
+   --> src/ConcreteFieldPositive.jl:113:5
+    |
+113 |     layer::Int
+    |     ^^^^^ stores only this type
+    |
+    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
+    = fix: add type parameter `L <: Integer` to `Panel` and declare `layer::L`   [breaking]
+    = docs: corset explain concrete-field
+

@@ -399,6 +399,7 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     contents=Corset.Facts.Contents.Empty(),
     written=Type[],
     converted=Type[],
+    result=nothing,
     escapes=false,
 )
 
@@ -1317,6 +1318,7 @@ end
             Corset.Facts.NarrowingLoss[],
             Corset.Facts.StatefulIterate[],
             Corset.Facts.ElementValues[],
+            Type[],
         )
         site = first(
             site for site in PACKAGE.methods if
@@ -1518,6 +1520,7 @@ end
                     Corset.Facts.AnnotationGuess[],
                     Corset.Facts.StatefulIterate[],
                     Corset.Facts.ElementValues[],
+                    DataType[],
                 ),
                 Corset.Facts.BlindSpot{String}[],
                 Corset.Inference.Units(

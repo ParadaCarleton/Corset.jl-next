@@ -11,6 +11,7 @@ using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
 using ErrorTypes: is_ok_and
 using Moshi.Data: isa_variant
+using Moshi.Match: @match
 using Test: @test, @testset, @test_logs, @test_throws
 using TOML: TOML
 
@@ -466,6 +467,7 @@ end
         Contents.Untyped(Vector{Sample}),
         Type[Sample],
         Type[],
+        nothing,
         false,
         false,
     )
@@ -475,11 +477,205 @@ end
         Contents.Untyped(Dict{Int,Sample}),
         Type[Pair{Int,Sample}],
         Type[],
+        nothing,
         false,
         false,
     )
     @test AbstractElement.typed_by_values(vector)
     @test AbstractElement.typed_by_values(table)
+end
+
+"""Replacement text of each edit in `rewrite`; `nothing` for refused one."""
+replacements(
+    rewrite::Corset.Rules.AbstractElement.Rewrite.Type
+)::Union{Nothing,Vector{String}} = @match rewrite begin
+    Corset.Rules.AbstractElement.Rewrite.Edits(edits) =>
+        [edit.replacement for edit in edits]
+    Corset.Rules.AbstractElement.Rewrite.Refused() => nothing
+end
+
+@testset "abstract-element opens element types of result annotation" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
+    span = Span("element-fix.jl", 1, 1, Precision.exact)
+    function opened(
+        text::AbstractString,
+        declared::Type,
+        given::Type;
+        returned::Type=declared,
+        chosen::Bool=false,
+        built::Bool=false,
+    )::Union{Nothing,Vector{String}}
+        file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
+        annotation = Corset.Facts.result_annotation(
+            only(Corset.Facts.children_of(file.tree))
+        )
+        fact = ElementValues(
+            span,
+            declared,
+            Contents.Untyped(given),
+            Type[],
+            Type[],
+            ResultAnnotation(declared, Type[returned]),
+            false,
+            chosen,
+        )
+        edits = rule.annotation_edits(
+            rule.Scope(Base, Set([:T]), annotation), file, [fact], [given], built
+        )
+        return replacements(edits)
+    end
+    lists = Vector{Real}
+    for (text, declared, given, result) in (
+        ("Vector{Real}", lists, Vector{Int}, "Vector{<:Real}"),
+        ("(Vector{Real})", lists, Vector{Int}, "Vector{<:Real}"),
+        ("Array{Real, 1}", lists, Vector{Int}, "Array{<:Real, 1}"),
+        ("Dict{Int, Real}", Dict{Int,Real}, Dict{Int,Int}, "Dict{Int, <:Real}"),
+        (
+            "Union{Nothing, Vector{Real}}",
+            lists,
+            Vector{Int},
+            "Union{Nothing, Vector{<:Real}}",
+        ),
+        (
+            "Dict{<:Integer, Real}",
+            Dict{<:Integer,Real},
+            Dict{Int,Int},
+            "Dict{<:Integer, <:Real}",
+        ),
+        (
+            "Vector{Tuple{Int, Real}}",
+            Vector{Tuple{Int,Real}},
+            Vector{Tuple{Int,Int}},
+            "Vector{<:Tuple{Int, Real}}",
+        ),
+        (
+            "Vector{Vector{Real}}",
+            Vector{Vector{Real}},
+            Vector{Vector{Int}},
+            "Vector{<:Vector{<:Real}}",
+        ),
+    )
+        @test opened(text, declared, given) == [result]
+    end
+    @test opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}) == []
+    annotation_file = Corset.Syntax.parse_file("opened.jl", "Vector{Real}", Role.package)
+    root_type = only(Corset.Facts.children_of(annotation_file.tree))
+    starts = UInt16[]
+    scope = rule.Scope(Base, Set{Symbol}(), root_type)
+    @test rule.opened_type!(starts, scope, annotation_file, root_type, true) ==
+        Vector{<:Real}
+    @test starts == [8]
+    @test isempty(opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}; chosen=true))
+    @test opened("Vector{Real}", lists, Vector{Int}; chosen=true) == ["Vector{<:Real}"]
+    # Return that chosen argument types skip.
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Any, chosen=true))
+    # Local type parameter, unknown name, and other value that needs conversion keep annotation.
+    @test isnothing(opened("Vector{T}", lists, Vector{Int}))
+    @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
+    # Fix that names concrete type makes return of that type lose its conversion.
+    @test opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}, built=true) ==
+        ["Vector{<:Real}"]
+    @test isnothing(
+        opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}, built=true)
+    )
+end
+
+@testset "abstract-element takes one write in unit with chosen argument types" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for (written, chosen, fills) in (
+        (Type[Int], false, true),
+        (Type[Int], true, true),
+        (Type[Int, Int], false, true),
+        (Type[Int, Int], true, false),
+    )
+        fact = ElementValues(
+            span,
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            written,
+            Type[],
+            nothing,
+            false,
+            chosen,
+        )
+        @test rule.filled_by_writes(fact) == fills
+    end
+    # Conversion that new container type passes keeps it; other conversion would copy it back.
+    for (target, fills) in (AbstractVector{<:Real} => true, Vector{Real} => false)
+        fact = ElementValues(
+            span,
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[target],
+            nothing,
+            false,
+            false,
+        )
+        @test rule.filled_by_writes(fact) == fills
+    end
+end
+
+@testset "abstract-element claims no proof for unseen callers" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for (escapes, chosen, tier) in (
+        (false, false, Tier.safe),
+        (false, true, Tier.likely),
+        (true, false, Tier.breaking),
+        (true, true, Tier.breaking),
+    )
+        contents = Contents.Untyped(Vector{Int})
+        fact = ElementValues(
+            span, Vector{Real}, contents, Type[], Type[], nothing, escapes, chosen
+        )
+        @test rule.element_tier([fact]) == tier
+    end
+end
+
+@testset "abstract-element trusts Base methods only" begin
+    rule = Corset.Rules.AbstractElement
+    world = Base.get_world_counter()
+    (; Sample) = ElementFixCases
+    @test rule.reaches_base(Tuple{Type{Set},Base.Generator}, world)
+    @test !rule.reaches_base(Tuple{typeof(eltype),Type{Vector{Sample}}}, world)
+end
+
+@testset "abstract-element distinguishes fill types from literal types" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for (contents, given, written) in (
+        (Contents.Filled(Vector{Int}), Vector{Int}, Vector{Int}),
+        (Contents.Untyped(Vector{Int}), Vector{Int}, nothing),
+        (Contents.Promoting(), nothing, nothing),
+    )
+        fact = ElementValues(
+            span, Vector{Real}, contents, Type[], Type[], nothing, false, false
+        )
+        @test rule.given_type(fact) === given
+        @test rule.written_type(fact) === written
+        @test rule.typed_by_values(fact) == (isnothing(written) && !isnothing(given))
+    end
+end
+
+@testset "abstract-element keeps comments inside the empty initializer" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        "out = Vector{#= stored type =# Real}() # fill below\nfor x in xs\n    push!(out, x)\nend",
+        Role.package,
+    )
+    assignment, loop = Corset.Facts.children_of(file.tree)
+    edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
+    @test last(replacements(edits)) ==
+        "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
@@ -489,7 +685,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}())
+    scope = rule.Scope(Base, Set{Symbol}(), nothing)
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -515,10 +711,17 @@ end
     exact = Span("elements.jl", 3, 9, Precision.exact)
     line = Span(exact.file, 1, 1, Precision.line)
     known = ElementValues(
-        exact, Vector{Real}, Contents.Untyped(Vector{Int}), Type[], Type[], false, false
+        exact,
+        Vector{Real},
+        Contents.Untyped(Vector{Int}),
+        Type[],
+        Type[],
+        nothing,
+        false,
+        false,
     )
     ambiguous = ElementValues(
-        line, Vector{Real}, Contents.Promoting(), Type[], Type[], false, false
+        line, Vector{Real}, Contents.Promoting(), Type[], Type[], nothing, false, false
     )
     by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
     head = Base.unwrap_unionall(Array).name
@@ -528,7 +731,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
@@ -539,6 +742,67 @@ end
     @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int,Real}))
     @test rule.drop_edit(scope, file, table, Dict{Int,Real}).replacement == "Dict"
     @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
+end
+
+@testset "abstract-element states element type where list can come out empty" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    for (text, declared, expected) in (
+        ("Real[item / 2 for item in items]", Vector{Real}, ["", "(item / 2)::Real"]),
+        ("Real[(item, 1)[1] for item in items]", Vector{Real}, ["", "(item, 1)[1]::Real"]),
+        ("Set{Real}(item for item in items)", Set{Real}, ["Set", "item::Real"]),
+        ("Real[item, 2item]", Vector{Real}, [""]),
+        ("Real[items...]", Vector{Real}, nothing),
+        ("Vector{Real}(items)", Vector{Real}, nothing),
+        ("IntegralDict{Int, Real}(items)", Dict{Int,Real}, nothing),
+    )
+        file = Corset.Syntax.parse_file("elements.jl", text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        head = first(Corset.Facts.children_of(node))
+        stated =
+            Corset.Facts.kind_name(head) == "curly" ? last(Corset.Facts.children_of(head)) :
+            head
+        @test replacements(rule.drop_edits(scope, file, node, declared, stated)) == expected
+    end
+    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
+    annotation = ResultAnnotation(Vector{Real}, Type[Vector{Real}])
+    for (result, escapes, chosen, needs) in (
+        (nothing, false, true, false),
+        (nothing, true, true, true),
+        (annotation, false, true, true),
+        (annotation, true, false, false),
+    )
+        fact = ElementValues(
+            Span("element-bound.jl", 1, 1, Precision.exact),
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[],
+            result,
+            escapes,
+            chosen,
+        )
+        @test rule.needs_bound([fact]) == needs
+    end
+    @test rule.bound_holds(Vector{Real})
+    @test rule.bound_holds(Set{Union{Nothing,AbstractString}})
+    @test !rule.bound_holds(Vector{Ref})
+    @test !rule.bound_holds(Dict{Int,Real})
+end
+
+"""Fixed source of `abstract-element` cases, as callers load it."""
+const FixedElements = Module(:FixedElements)
+Base.include(FixedElements, joinpath(UI, "abstract-element", "positive.fixed.jl"))
+
+@testset "abstract-element fix keeps element type of list that comes out empty" begin
+    (; halves_over, halves_of, halves_in) = FixedElements.AbstractElementPositive
+    for halves in (halves_over, halves_of, halves_in), values in (Real[], Real[0.5], Int[])
+        found = halves(values)
+        @test isempty(found)
+        @test eltype(found) <: Real
+    end
+    @test halves_over(Real[4, 2.5]) == halves_of(Real[4, 2.5]) == [2.0, 1.25]
+    @test halves_in(Real[4, 2.5]) == Set([2.0, 1.25])
 end
 
 @testset "overspecified-type checks siblings without signature edits" begin
@@ -571,6 +835,15 @@ function optional_collection_findings(
         facts = package_facts(directory, Stage.package)
         return Corset.Rules.OptionalCollection.findings(facts)
     end
+end
+
+@testset "optional-collection reads result annotations through Facts" begin
+    found = optional_collection_findings("""
+        function lookup(key::T)::Union{Nothing, Vector{Int}} where {T}
+            return nothing
+        end
+        """)
+    @test occursin("Union{Nothing, Vector{Int}}", only(found).message)
 end
 
 @testset "optional-collection flattens union members" begin
