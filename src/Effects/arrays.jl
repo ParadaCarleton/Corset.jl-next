@@ -984,7 +984,7 @@ function array_life(
     sizes = allocation_sizes(walk, kind, callee, operands)
     extent = Extent(value, sizes.source, sizes.size, written)
     # Each pending value: whether events through it act through view, and whether it is array itself.
-    events, same, pending, seen = Tuple{Int,ArrayEvent}[],
+    events, same, pending, seen = Tuple{Int,PlainArrayEvent}[],
     Core.SSAValue[], [(value, false, true)],
     Set{Int}(index)
     while !isempty(pending)
@@ -1059,7 +1059,7 @@ function array_life(
         kind,
         field,
         sizes.dimensions,
-        ArrayEvent[event for (_, event) in events],
+        PlainArrayEvent[event for (_, event) in events],
         pair,
     )
 end

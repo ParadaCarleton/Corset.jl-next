@@ -595,7 +595,7 @@ function index_facts(
     one_based_guards(proof),
     axes_agreements(proof)
     found, contracts, calls, spots = Tuple{PlainUnprovenIndex,Any,Any}[],
-    IndexContract[], IndexCall[],
+    PlainIndexContract[], PlainIndexCall[],
     PlainBlindSpot[]
     for index in 1:count
         site = span_of(index)
@@ -871,12 +871,12 @@ function index_contracts(
     agreements::AbstractVector{<:Tuple{Integer,Any,Any}},
     index::Integer,
     site::Span,
-)::Tuple{Vector{IndexContract},Vector{PlainBlindSpot}}
+)::Tuple{Vector{PlainIndexContract},Vector{PlainBlindSpot}}
     parts = offset_indexing(proof, domtree, guards, index)
-    isnothing(parts) && return IndexContract[], PlainBlindSpot[]
+    isnothing(parts) && return PlainIndexContract[], PlainBlindSpot[]
     _, array_root, block, indices, dimensions = parts
-    array_root isa Core.Argument || return IndexContract[], PlainBlindSpot[]
-    found, spots = IndexContract[], PlainBlindSpot[]
+    array_root isa Core.Argument || return PlainIndexContract[], PlainBlindSpot[]
+    found, spots = PlainIndexContract[], PlainBlindSpot[]
     for (position, operand) in enumerate(indices)
         selects_all(proof, operand) && continue
         claims = operand_claims(proof, operand)
@@ -928,7 +928,7 @@ function index_call(
     guards::AbstractVector{<:Tuple{Integer,Any}},
     agreements::AbstractVector{<:Tuple{Integer,Any,Any}},
     index::Integer,
-)::Union{Nothing,Tuple{Vector{Type},Vector{ArrayOperand},Vector{OperandIndex}}}
+)::Union{Nothing,Tuple{Vector{Type},Vector{PlainArrayOperand},Vector{PlainOperandIndex}}}
     statement = proof.walk.ir.stmts[index][:stmt]
     statement isa Expr || return nothing
     statement.head === :call || return nothing
@@ -942,7 +942,7 @@ function index_call(
         match.method.sig for match in matches if match.method.module in proof.walk.modules
     ]
     isempty(callees) && return nothing
-    arrays = ArrayOperand[]
+    arrays = PlainArrayOperand[]
     for (position, operand) in enumerate(operands)
         type = operand_type(proof.walk, operand)
         (holds_stand_in(type) && offset_axes!(proof.offsets, type)) || continue
@@ -958,7 +958,7 @@ function index_call(
         )
     end
     isempty(arrays) && return nothing
-    claims, block = OperandIndex[], CC.block_for_inst(proof.walk.ir.cfg, index)
+    claims, block = PlainOperandIndex[], CC.block_for_inst(proof.walk.ir.cfg, index)
     for (position, operand) in enumerate(operands), claim in operand_claims(proof, operand)
         claim.path in ((), (0,)) || continue
         element, source = claim.path == (0,), claim.root

@@ -98,6 +98,9 @@ Fix of positional argument: `positions` it fills and parameter `type` of fixed s
     type::Any
 end
 
+"""`ArgumentEdit` with concrete type parameters, for container elements."""
+const PlainArgumentEdit = ArgumentEdit{UnitRange{Int}}
+
 """Signature `signature` with each of `edits` applied."""
 function edited(signature::Type, edits::Union{Tuple{},AbstractVector{<:ArgumentEdit}})::Type
     isempty(edits) && return signature
@@ -109,11 +112,11 @@ function edited(signature::Type, edits::Union{Tuple{},AbstractVector{<:ArgumentE
 end
 
 """Every subset of `edits`, empty and full included."""
-function subsets(edits::AbstractVector{<:ArgumentEdit})::Vector{Vector{ArgumentEdit}}
-    chosen = [ArgumentEdit[]]
+function subsets(edits::AbstractVector{<:ArgumentEdit})::Vector{Vector{PlainArgumentEdit}}
+    chosen = [PlainArgumentEdit[]]
     # Each edit doubles subsets: those without it, and same ones with it.
     for edit in edits
-        append!(chosen, [ArgumentEdit[subset; edit] for subset in chosen])
+        append!(chosen, [PlainArgumentEdit[subset; edit] for subset in chosen])
     end
     return chosen
 end
@@ -161,7 +164,7 @@ Return `nothing` past `COMBINATION_LIMIT`.
 function dispatch_safe(
     method::Method, edit::ArgumentEdit, edits::MethodEdits, world::UInt
 )::Union{Nothing,Bool}
-    own = ArgumentEdit[
+    own = PlainArgumentEdit[
         other for other in edits.built[method] if other.positions != edit.positions
     ]
     callee = tuple_parameters(method.sig)[1]
@@ -173,7 +176,7 @@ function dispatch_safe(
         length(own) + length(theirs) > COMBINATION_LIMIT && return nothing
         their_subsets = subsets(theirs)
         for mine in subsets(own)
-            wide = edited(method.sig, ArgumentEdit[edit; mine])
+            wide = edited(method.sig, PlainArgumentEdit[edit; mine])
             for others in their_subsets
                 other = edited(sibling.sig, others)
                 keeps_dispatch(wide, other, method.sig, sibling.sig) || return false
@@ -429,8 +432,8 @@ function planned_edits(
     slots::AbstractVector{<:Slot},
     options::AbstractDict{<:JS.AbstractSyntaxNode,<:AbstractVector{Any}},
     choice::AbstractDict{<:JS.AbstractSyntaxNode,<:Integer},
-)::Vector{ArgumentEdit}
-    edits = ArgumentEdit[]
+)::Vector{PlainArgumentEdit}
+    edits = PlainArgumentEdit[]
     for slot in slots
         index = choice[slot.annotation]
         index <= length(options[slot.annotation]) && push!(
@@ -442,22 +445,15 @@ function planned_edits(
 end
 
 """Fixes of no method."""
-const NO_EDITS = ArgumentEdit[]
+const NO_EDITS = PlainArgumentEdit[]
 
 """
 `edits` holds fixes for each package method in one pass of `choose_widenings!`.
 `extras` memoizes `widened_extra!` by body. `nothing` means inference could not check a body.
 """
-const Planned = NamedTuple{
-    (:edits, :extras),
-    <:Tuple{IdDict{Method,<:Vector{<:ArgumentEdit}},Dict{Facts.BodyKey,Any}},
+const Planned = @NamedTuple{
+    edits::IdDict{Method,Vector{PlainArgumentEdit}}, extras::Dict{Facts.BodyKey,Any}
 }
-
-(::Type{Planned})(arguments::Any...; keywords...)::Planned = (@NamedTuple{
-    edits::IdDict{Method,Vector{ArgumentEdit}}, extras::Dict{Facts.BodyKey,Any}
-})(
-    arguments...; keywords...
-)
 
 """Answer of walk over bodies: `type`, and whether walk met no body twice (`whole`)."""
 const Walked = @NamedTuple{type::Any, whole::Bool}
@@ -819,7 +815,7 @@ function choose_widenings!(
     while choice != previous
         before = copy(choice)
         planned = Planned((
-            IdDict{Method,Vector{ArgumentEdit}}(
+            IdDict{Method,Vector{PlainArgumentEdit}}(
                 method => planned_edits(slots[method], options, before) for method in order
             ),
             Dict{Facts.BodyKey,Any}(),
@@ -897,10 +893,19 @@ Fix of overspecified annotation in `file`: widened text, required imports and wi
     }
 end
 
-"""Callee annotation and report carried in a grouped fix."""
-const CarriedFix = NamedTuple{
-    (:annotation, :report),<:Tuple{JS.TreeNode{JS.SyntaxData},Report}
+"""`Report` with concrete type parameters, for container elements."""
+const PlainReport = Report{
+    Facts.PlainSyntaxFile,
+    String,
+    Vector{Module},
+    Vector{Facts.WideAlias},
+    String,
+    Vector{SyntaxNode},
+    Vector{@NamedTuple{method::Method,edit::Union{Nothing,PlainArgumentEdit}}},
 }
+
+"""Callee annotation and report carried in a grouped fix."""
+const CarriedFix = @NamedTuple{annotation::SyntaxNode, report::PlainReport}
 
 """Wide form of `CarriedFix` for argument annotations."""
 const AbstractCarriedFix = NamedTuple{
@@ -1194,86 +1199,9 @@ end
 """
 Memos of fix text: packages each root module binds by name (`loadable_packages`), and wide aliases (`Facts.wide_alias!`).
 """
-const TextMemos = NamedTuple{
-    (:loadable, :aliases),
-    <:Tuple{
-        IdDict{Module,Set{Base.PkgId}},
-        NamedTuple{
-            (:files, :found, :includes, :siblings),
-            <:Tuple{
-                Array{<:SyntaxFile,1},
-                Dict{
-                    @NamedTuple{owner::Module,name::Symbol},
-                    <:Union{
-                        Nothing,
-                        NamedTuple{
-                            (:name, :wider, :type, :expression, :edits, :loaded),
-                            <:Tuple{Symbol,Symbol,Any,Any,Array{<:Edit,1},Array{Int64,1}},
-                        },
-                    },
-                },
-                Dict{
-                    String,
-                    <:Array{
-                        <:NamedTuple{
-                            (:file, :call),<:Tuple{SyntaxFile,JS.TreeNode{JS.SyntaxData}}
-                        },
-                        1,
-                    },
-                },
-                Dict{
-                    @NamedTuple{owner::Module,name::Symbol},
-                    Array{
-                        @NamedTuple{
-                            name::Symbol,
-                            loaded::Union{
-                                Nothing,@NamedTuple{root::String,key::Array{Int64,1}}
-                            },
-                        },
-                        1,
-                    },
-                },
-            },
-        },
-    },
+const TextMemos = @NamedTuple{
+    loadable::IdDict{Module,Set{Base.PkgId}}, aliases::Facts.WideAliases
 }
-
-(::Type{TextMemos})(arguments::Any...; keywords...)::TextMemos = (@NamedTuple{
-    loadable::IdDict{Module,Set{Base.PkgId}},
-    aliases::@NamedTuple{
-        files::Array{SyntaxFile,1},
-        found::Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            Union{
-                Nothing,
-                @NamedTuple{
-                    name::Symbol,
-                    wider::Symbol,
-                    type,
-                    expression,
-                    edits::Array{Edit,1},
-                    loaded::Array{Int64,1},
-                },
-            },
-        },
-        includes::Dict{
-            String,
-            Array{@NamedTuple{file::SyntaxFile,call::JS.TreeNode{JS.SyntaxData}},1},
-        },
-        siblings::Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            Array{
-                @NamedTuple{
-                    name::Symbol,
-                    loaded::Union{Nothing,@NamedTuple{root::String,key::Array{Int64,1}}},
-                },
-                1,
-            },
-        },
-    },
-})(
-    arguments...; keywords...
-)
 
 """
 Reports for annotations with selected option, in first report `order`. `edits` holds fixes of each checked method
@@ -1300,12 +1228,12 @@ function fix_reports(
 )::Reports
     # Fixes of every method come first: blocker of one method needs fixes of others.
     edits = MethodEdits(
-        IdDict{Method,Vector{ArgumentEdit}}(
-            method => ArgumentEdit[] for method in plan.checked
+        IdDict{Method,Vector{PlainArgumentEdit}}(
+            method => PlainArgumentEdit[] for method in plan.checked
         ),
         Base.IdSet{Method}(),
     )
-    reports, order, others = IdDict{SyntaxNode,Report}(),
+    reports, order, others = IdDict{SyntaxNode,PlainReport}(),
     SyntaxNode[],
     Base.IdSet{SyntaxNode}()
     for item in plan.pending
@@ -1385,7 +1313,7 @@ function fix_reports(
                     plain,
                     reported,
                     item.unknown,
-                    @NamedTuple{method::Method, edit::Union{Nothing,ArgumentEdit}}[],
+                    @NamedTuple{method::Method, edit::Union{Nothing,PlainArgumentEdit}}[],
                 )
             ),
             reports,

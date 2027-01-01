@@ -388,6 +388,9 @@ parameter `array` at index position `position` of `count`, in indexing call `sit
     site::Span
 end
 
+"""`IndexContract` with concrete type parameters, for container elements."""
+const PlainIndexContract = IndexContract{Int,Int,Int,Int}
+
 """
 Where index operand of package call comes from: index of array operand, parameter of caller, absolute number, or index
 of other array.
@@ -406,12 +409,18 @@ linear), parameter `target` of caller (0: arithmetic of several), absolute numbe
     dimension <: Integer
 end
 
+"""`OperandIndex` with concrete type parameters, for container elements."""
+const PlainOperandIndex = OperandIndex{Int,Int,Int}
+
 """Array operand of package call whose axes can start anywhere: position, dimension count (`none`: open), and caller parameter it is (0: other value)."""
 @concrete struct ArrayOperand
     operand <: Integer
     dimensions <: Option{<:Integer}
     parameter <: Integer
 end
+
+"""`ArrayOperand` with concrete type parameters, for container elements."""
+const PlainArrayOperand = ArrayOperand{Int,Option{Int},Int}
 
 """
 Package call with array operand whose axes can start anywhere (`effects` stage fact, F36): call span, signatures of
@@ -424,6 +433,11 @@ package methods it can run, such array operands, and index claims of operands.
     claims <: AbstractVector{<:OperandIndex}
 end
 
+"""`IndexCall` with concrete type parameters, for container elements."""
+const PlainIndexCall = IndexCall{
+    Vector{Type},Vector{PlainArrayOperand},Vector{PlainOperandIndex}
+}
+
 """Index facts of unit or method (F36): indices without proof, index argument contracts, and package calls that pass indices."""
 @concrete struct IndexFacts
     unproven <: AbstractVector{<:UnprovenIndex}
@@ -432,7 +446,8 @@ end
 end
 
 """Index facts without entries."""
-IndexFacts()::IndexFacts = IndexFacts(PlainUnprovenIndex[], IndexContract[], IndexCall[])
+IndexFacts()::IndexFacts =
+    IndexFacts(PlainUnprovenIndex[], PlainIndexContract[], PlainIndexCall[])
 
 """
 Callee of call statement: `Methods` that dispatch reaches (none when no method matches: call throws), `Builtin` or

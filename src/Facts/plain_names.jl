@@ -2,8 +2,8 @@
 # writes them next to structs.
 
 """Definition in package file: form that holds it, and its load key in body of its module (`load_key`)."""
-const DefinitionPlace = NamedTuple{
-    (:file, :node, :loaded),<:Tuple{SyntaxFile,JS.TreeNode{JS.SyntaxData},Vector{Int}}
+const DefinitionPlace = @NamedTuple{
+    file::PlainSyntaxFile, node::SyntaxNode, loaded::Vector{Int}
 }
 
 """Constant that names plain type, and place of its definition; `place` is `nothing` when package has constant already."""
@@ -15,9 +15,9 @@ Plain types of generic package structs by struct name (`types`), their `sites`, 
 """
 const PlainNames = @NamedTuple{
     types::IdDict{Core.TypeName,DataType},
-    sites::IdDict{Core.TypeName,StructSite},
+    sites::IdDict{Core.TypeName,PlainStructSite},
     found::IdDict{Core.TypeName,Union{Nothing,PlainName}},
-    defined::Dict{String,Vector{Tuple{SyntaxFile,SyntaxNode}}},
+    defined::Dict{String,Vector{Tuple{PlainSyntaxFile,SyntaxNode}}},
     aliases::WideAliases,
 }
 
@@ -58,11 +58,13 @@ function plain_names(
     files::AbstractVector{<:SyntaxFile},
     types::AbstractVector{<:Type},
 )::PlainNames
-    defined = Dict{String,Vector{Tuple{SyntaxFile,SyntaxNode}}}()
+    defined = Dict{String,Vector{Tuple{PlainSyntaxFile,SyntaxNode}}}()
     for file in files, kind in (isempty(types) ? () : DEFINING), node in forms(file, kind)
         name = defined_name(file, node)
         if !isnothing(name)
-            push!(get!(Vector{Tuple{SyntaxFile,SyntaxNode}}, defined, name), (file, node))
+            push!(
+                get!(Vector{Tuple{PlainSyntaxFile,SyntaxNode}}, defined, name), (file, node)
+            )
         end
     end
     return (
@@ -70,7 +72,7 @@ function plain_names(
             type.name => type for type in types if
             isdisjoint(type_names!(Core.TypeName[], type), package.growth.grown)
         ),
-        sites=IdDict{Core.TypeName,StructSite}(
+        sites=IdDict{Core.TypeName,PlainStructSite}(
             Base.unwrap_unionall(site.type).name => site for site in package.structs
         ),
         found=IdDict{Core.TypeName,Union{Nothing,PlainName}}(),

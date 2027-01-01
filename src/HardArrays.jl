@@ -50,6 +50,9 @@ const PlainConstruction = Construction{Int64,Int64}
     at <: Integer
 end
 
+"""`Change` with concrete type parameters, for container elements."""
+const PlainChange = Change{PlainConstruction,Int}
+
 """
 Whether `type` holds array stand-in, parameters, variable bounds and union members included: lazy broadcast of
 input holds one, view of open stand-in holds it as bound.
@@ -178,11 +181,11 @@ tests type (`Widening.type_branch`). Construction whose conversion makes stateme
 """
 function changes!(
     edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo
-)::Tuple{Vector{Change},Bool}
+)::Tuple{Vector{PlainChange},Bool}
     parameters, slots = CC.sptypes_from_meth_instance(instance), templates(instance)
-    isempty(slots) && return Change[], false
+    isempty(slots) && return PlainChange[], false
     found = constructions(code, parameters, slots)
-    isempty(found) && return Change[], false
+    isempty(found) && return PlainChange[], false
     baseline = converted!(edges, instance, swaps(instance, found))
     if isnothing(baseline) || breaks(baseline, code)
         kept = PlainConstruction[]
@@ -193,9 +196,9 @@ function changes!(
         found = kept
         baseline =
             isempty(found) ? nothing : converted!(edges, instance, swaps(instance, found))
-        (isnothing(baseline) || breaks(baseline, code)) && return Change[], false
+        (isnothing(baseline) || breaks(baseline, code)) && return PlainChange[], false
     end
-    arguments, changed = Int(instance.def.nargs), Change[]
+    arguments, changed = Int(instance.def.nargs), PlainChange[]
     for construction in found
         rest = PlainConstruction[
             other for other in found if other.index != construction.index

@@ -1025,9 +1025,13 @@ Wide alias `wider` for the widened `type` of package alias `name`.
 `expression` represents the widened type before the definition loads. `edits` define the alias and its dependencies.
 `loaded` is load key of alias definition (`load_key`): code with greater key loads after wide alias.
 """
-const WideAlias = NamedTuple{
-    (:name, :wider, :type, :expression, :edits, :loaded),
-    <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
+const WideAlias = @NamedTuple{
+    name::Symbol,
+    wider::Symbol,
+    type::Any,
+    expression::Any,
+    edits::Vector{PlainEdit},
+    loaded::Vector{Int},
 }
 
 """
@@ -1046,41 +1050,11 @@ const AliasKey = @NamedTuple{owner::Module, name::Symbol}
 Memo of `wide_alias!` over package `files`: answer by module and alias name (`found`; `nothing`: no wide alias).
 `includes` lists include sites of each file path. `siblings` memoizes `sibling_aliases` of aliases of other modules.
 """
-const WideAliases = NamedTuple{
-    (:files, :found, :includes, :siblings),
-    <:Tuple{
-        Array{<:SyntaxFile,1},
-        Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            <:Union{
-                Nothing,
-                NamedTuple{
-                    (:name, :wider, :type, :expression, :edits, :loaded),
-                    <:Tuple{Symbol,Symbol,Any,Any,Array{<:Edit,1},Array{Int64,1}},
-                },
-            },
-        },
-        Dict{
-            String,
-            <:Array{
-                <:NamedTuple{
-                    (:file, :call),
-                    <:Tuple{SyntaxFile,JuliaSyntax.TreeNode{JuliaSyntax.SyntaxData}},
-                },
-                1,
-            },
-        },
-        Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            Array{
-                @NamedTuple{
-                    name::Symbol,
-                    loaded::Union{Nothing,@NamedTuple{root::String,key::Array{Int64,1}}},
-                },
-                1,
-            },
-        },
-    },
+const WideAliases = @NamedTuple{
+    files::Vector{PlainSyntaxFile},
+    found::Dict{AliasKey,Union{Nothing,WideAlias}},
+    includes::Dict{String,Vector{IncludeSite}},
+    siblings::Dict{AliasKey,Vector{Sibling}},
 }
 
 """Empty `WideAliases` of `files`, with their include index (`include_sites`)."""
@@ -1094,20 +1068,7 @@ function wide_aliases(files::AbstractVector{<:SyntaxFile})::WideAliases
 end
 
 """Name that can stand for part of type text: alias `text`, type it names, and wide alias fix must define (`wide`)."""
-const AliasName = NamedTuple{
-    (:text, :type, :wide),
-    <:Tuple{
-        String,
-        Any,
-        Union{
-            Nothing,
-            NamedTuple{
-                (:name, :wider, :type, :expression, :edits, :loaded),
-                <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
-            },
-        },
-    },
-}
+const AliasName = @NamedTuple{text::String, type::Any, wide::Union{Nothing,WideAlias}}
 
 """Whether constant binding `name` of `mod` holds type under other name: alias (`const Counts = Dict{Symbol, Int}`)."""
 function type_alias(mod::Module, name::Symbol)::Bool

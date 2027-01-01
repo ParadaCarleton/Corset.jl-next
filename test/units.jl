@@ -4156,7 +4156,7 @@ end
     file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
     caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
     wider = "AbstractVector{<:Number}"
-    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.ArgumentEdit}}[]
+    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.PlainArgumentEdit}}[]
     report = rule.Report(
         file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
     )
@@ -4165,6 +4165,26 @@ end
     @test [edit.replacement for edit in fixed.edits] == [wider, "using Base: Base\n", wider]
     @test Corset.Fixes.apply_edits(text, fixed.edits) ==
         "using Base: Base\ncaller(xs::$wider) = callee(xs)\ncallee(xs::$wider) = xs\n"
+end
+
+@testset "callee fixes that one fix carries follow source order" begin
+    rule = Corset.Rules.OverspecifiedType
+    text = "caller(xs::Vector{Int}) = callee(xs) + other(xs)\ncallee(xs::Vector{Int}) = 1\nother(xs::Vector{Int}) = 2\n"
+    file = Corset.Syntax.parse_file("carried.jl", text, Role.package)
+    caller, callee, other = (
+        last(Facts.children_of(form)) for form in Facts.forms(file, "::")
+    )
+    wider = "AbstractVector{<:Number}"
+    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.PlainArgumentEdit}}[]
+    report = rule.Report(
+        file, wider, Module[], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
+    )
+    needed = IdDict{Facts.SyntaxNode,Vector{Facts.SyntaxNode}}(caller => [other, callee])
+    carried = rule.carried_fixes(caller, needed, IdDict(callee => report, other => report))
+    @test length(carried) == 2
+    @test first(carried).annotation === callee
+    @test last(carried).annotation === other
+    @test isempty(rule.carried_fixes(callee, needed, IdDict(callee => report)))
 end
 
 @testset "type text names types through bindings module sees" begin
