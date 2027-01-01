@@ -264,8 +264,8 @@ function constant_key(
 end
 
 """
-Edit that adds constant of `plain` to import of its struct `name` in `mod`: `using ..Items: Item` becomes `using ..Items:
-Item, PlainItem`. `nothing` when `mod` has that name for other binding, imports struct by no such statement, or runs
+Edit that adds constant of `plain` to import of its struct `name` in `mod`: `using ..Facts: Edit` becomes `using ..Facts:
+Edit, PlainEdit`. `nothing` when `mod` has that name for other binding, imports struct by no such statement, or runs
 import before constant exists.
 """
 function constant_import(
