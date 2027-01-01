@@ -789,7 +789,7 @@ function entry_frame(source::Source, site::MethodSite)::Frame
 end
 
 """Source and serialized bytes of inferred result (`framed_result`)."""
-const FramedResult = NamedTuple{(:source, :bytes),<:Tuple{Source,Vector{UInt8}}}
+const FramedResult = @NamedTuple{source::PlainSource, bytes::Vector{UInt8}}
 
 """
 Source and bytes of `inferred` result of `site`: region scope when its spans lie in method lines (`region`), else file
@@ -836,8 +836,8 @@ function method_digests!(
 end
 
 """Method and generator digests that store entry reads (`entry_digests!`)."""
-const EntryDigests = NamedTuple{
-    (:methods, :staged),<:Tuple{Vector{Pair{String,String}},Vector{<:Staged}}
+const EntryDigests = @NamedTuple{
+    methods::Vector{Pair{String,String}}, staged::Vector{PlainStaged}
 }
 
 """
@@ -850,7 +850,7 @@ function entry_digests!(
     generated::AbstractVector{Core.MethodInstance},
     journal::Union{Nothing,Journal},
 )::Union{Nothing,EntryDigests}
-    staged = Staged[]
+    staged = PlainStaged[]
     for specialized in generated
         record = staged_record(memo, specialized, journal)
         isnothing(record) && return nothing

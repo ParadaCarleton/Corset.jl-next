@@ -20,10 +20,40 @@ warning[concrete-field]: field `weights` of `Model` has concrete type `Vector{Fl
   = fix: mark `Model` `@concrete` (ConcreteStructs.jl) and declare `rate <: Real`, `weights <: AbstractVector{<:Real}`, `label`   [breaking]
   = docs: corset explain concrete-field
 
-warning[concrete-field]: field `count` of `Counter` has concrete type `Int`
+warning[concrete-field]: field `steps` of `Plan` has concrete type `Int`
+  --> src/ConcreteFieldConcrete.jl:15:5
+   |
+15 |     steps::Int
+   |     ^^^^^ stores only this type
+   |
+   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
+   = fix: mark `Plan` `@concrete` (ConcreteStructs.jl) and declare `steps <: Integer`, `budget::Union{Nothing, B}`, `notes::Union{Nothing, N}`   [breaking]
+   = docs: corset explain concrete-field
+
+warning[concrete-field]: field `budget` of `Plan` has concrete type `Union{Nothing, Float64}`
   --> src/ConcreteFieldConcrete.jl:16:5
    |
-16 |     count::Int
+16 |     budget::Union{Nothing, Float64}
+   |     ^^^^^^ stores only this type
+   |
+   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
+   = fix: mark `Plan` `@concrete` (ConcreteStructs.jl) and declare `steps <: Integer`, `budget::Union{Nothing, B}`, `notes::Union{Nothing, N}`   [breaking]
+   = docs: corset explain concrete-field
+
+warning[concrete-field]: field `notes` of `Plan` has concrete type `Union{Nothing, Vector{String}}`
+  --> src/ConcreteFieldConcrete.jl:17:5
+   |
+17 |     notes::Union{Nothing, Vector{String}}
+   |     ^^^^^ stores only this type
+   |
+   = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
+   = fix: mark `Plan` `@concrete` (ConcreteStructs.jl) and declare `steps <: Integer`, `budget::Union{Nothing, B}`, `notes::Union{Nothing, N}`   [breaking]
+   = docs: corset explain concrete-field
+
+warning[concrete-field]: field `count` of `Counter` has concrete type `Int`
+  --> src/ConcreteFieldConcrete.jl:23:5
+   |
+23 |     count::Int
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
@@ -31,9 +61,9 @@ warning[concrete-field]: field `count` of `Counter` has concrete type `Int`
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
-  --> src/ConcreteFieldConcrete.jl:21:5
+  --> src/ConcreteFieldConcrete.jl:28:5
    |
-21 |     rate::Float64
+28 |     rate::Float64
    |     ^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete
@@ -41,9 +71,9 @@ warning[concrete-field]: field `rate` of `Clock` has concrete type `Float64`
    = docs: corset explain concrete-field
 
 warning[concrete-field]: field `depth` of `Options` has concrete type `Int`
-  --> src/ConcreteFieldConcrete.jl:28:5
+  --> src/ConcreteFieldConcrete.jl:35:5
    |
-28 |     depth::Int = 1
+35 |     depth::Int = 1
    |     ^^^^^ stores only this type
    |
    = why: constructor converts or rejects other values; type parameter keeps each value as given, still concrete

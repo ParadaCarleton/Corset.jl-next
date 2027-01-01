@@ -5,7 +5,7 @@ warning[abstract-element]: container holds `Real`, which is not concrete
   |                                                  ^^^^ abstract element type
   |
   = why: abstract storage can box elements and leave concrete types unknown on read
-  = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+  = fix: drop element type and open result annotation: values give element type   [breaking]
   = docs: corset explain abstract-element
   = note: warn from performance group, library preset
   = note: opt out with `# corset: allow abstract-element -- <reason>`
@@ -87,7 +87,7 @@ warning[abstract-element]: container holds `Real`, which is not concrete
    |                                     ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [safe]
+   = fix: drop element type: values give element type   [safe]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Integer`, which is not concrete
@@ -97,46 +97,236 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
    |            ^^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [safe]
-   = docs: corset explain abstract-element
-
-warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:41:59
-   |
-41 | halves(keys::Vector{Int})::Dict{Int, Float64} = Dict{Int, Real}(key => key / 2 for key in keys)
-   |                                                           ^^^^ abstract element type
-   |
-   = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [safe]
+   = fix: drop element type: values give element type   [safe]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Integer`, which is not concrete
-  --> src/AbstractElementPositive.jl:45:11
+  --> src/AbstractElementPositive.jl:42:12
    |
-45 |     out = Integer[value for value in values]
+42 |     kept = Integer[value for value in values if value > 0]
+   |            ^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type: values give element type   [likely]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+  --> src/AbstractElementPositive.jl:47:59
+   |
+47 | halves(keys::Vector{Int})::Dict{Int, Float64} = Dict{Int, Real}(key => key / 2 for key in keys)
+   |                                                           ^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type: values give element type   [safe]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementPositive.jl:51:11
+   |
+51 |     out = Integer[value for value in values]
    |           ^^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [safe]
+   = fix: drop element type: values give element type   [safe]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:51:23
+  --> src/AbstractElementPositive.jl:57:23
    |
-51 | exposed(x::Float64) = Real[x, 2x]
+57 | exposed(x::Float64) = Real[x, 2x]
    |                       ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [breaking]
+   = fix: drop element type: values give element type   [breaking]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-  --> src/AbstractElementPositive.jl:55:11
+  --> src/AbstractElementPositive.jl:61:11
    |
-55 |     out = Real[x]
+61 |     out = Real[x]
    |           ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+  --> src/AbstractElementPositive.jl:68:12
+   |
+68 |     kept = Real[] # halves
+   |            ^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: replace fill loop with comprehension: values give element type   [safe]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `AbstractString`, which is not concrete
+  --> src/AbstractElementPositive.jl:82:11
+   |
+82 |     out = AbstractString[]
+   |           ^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: replace fill loop with comprehension: values give element type   [breaking]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `AbstractString`, which is not concrete
+  --> src/AbstractElementPositive.jl:94:17
+   |
+94 |     found = Set{AbstractString}()
+   |                 ^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: replace fill loop with comprehension: values give element type   [safe]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:103:11
+    |
+103 |     out = Real[]
+    |           ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:114:11
+    |
+114 |     out = Real[]
+    |           ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:124:11
+    |
+124 |     out = Real[]
+    |           ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+   --> src/AbstractElementPositive.jl:137:16
+    |
+137 |         kept = Integer[]
+    |                ^^^^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: replace fill loop with comprehension: values give element type   [safe]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:148:13
+    |
+148 |     found = Real[]
+    |             ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: replace fill loop with comprehension and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:159:22
+    |
+159 |     return Dict{Int, Real}(value => value / 6 for value in values)
+    |                      ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:164:21
+    |
+164 |     halve && return Real[value / 2 for value in values]
+    |                     ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:165:12
+    |
+165 |     return Real[2value for value in values]
+    |            ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:171:12
+    |
+171 |     return Real[value / 5 for value in values]
+    |            ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:178:37
+    |
+178 | named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
+    |                                     ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:182:13
+    |
+182 |     found = Real[]
+    |             ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: replace fill loop with comprehension and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:191:59
+    |
+191 | halves_of(values::AbstractVector{<:Real})::Vector{Real} = Real[value / 2 for value in values if value > 1]
+    |                                                           ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:194:60
+    |
+194 | halves_in(values::AbstractVector{<:Real})::Set{Real} = Set{Real}(value / 2 for value in values if value > 1)
+    |                                                            ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:197:72
+    |
+197 | halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+    |                                                                        ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Sample`, which is not concrete
+   --> src/AbstractElementPositive.jl:205:59
+    |
+205 | samples(values::AbstractVector{<:Real})::Vector{Sample} = Sample[Sample(value) for value in values]
+    |                                                           ^^^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
 

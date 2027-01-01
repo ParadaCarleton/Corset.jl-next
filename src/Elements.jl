@@ -11,7 +11,7 @@ values each one holds when built (`Contents`), types that later writes of unit s
 module Elements
 
 using ConcreteStructs: @concrete
-using ..Facts: Facts, Contents
+using ..Facts: Facts, Contents, PlainResultAnnotation, ResultAnnotation
 using Moshi.Data: isa_variant
 using ..Widening:
     statement_call,
@@ -99,8 +99,8 @@ const READERS = Base.IdSet{Any}([
 ])
 
 """
-Construction at statement `index`: container type it declares, values when built, types that later writes store, and
-whether container escapes.
+Construction at statement `index`: container type it declares, values when built, types that later writes store,
+conversions, result annotation it passes, and whether it escapes.
 """
 const Built = @NamedTuple{
     index::Int,
@@ -108,11 +108,30 @@ const Built = @NamedTuple{
     contents::Contents.Type,
     written::Vector{Type},
     converted::Vector{Type},
+    result::Union{Nothing,PlainResultAnnotation},
     escapes::Bool,
 }
 
 """Container type that construction declares, and values it holds when built."""
 const Declared = @NamedTuple{declared::Type, contents::Contents.Type}
+
+"""
+Type that container of `declared` type takes when it holds only what writes store (`written`): `Vector{Int}` for
+`Real[]` that takes `Int` values. `nothing` unless all writes store one concrete type that `declared` admits.
+"""
+function written_container(
+    declared::Type, written::AbstractVector{<:Type}
+)::Union{Nothing,DataType}
+    declared isa DataType || return nothing
+    (!isempty(written) && allequal(written)) || return nothing
+    stored = first(written)
+    held = Facts.HELD[declared.name]
+    (isconcretetype(stored) && (held == 1 || stored <: Pair)) || return nothing
+    parts = held == 1 ? Core.svec(stored) : stored.parameters
+    all(position -> parts[position] <: declared.parameters[position], 1:held) ||
+        return nothing
+    return declared.name.wrapper{parts...,declared.parameters[(held + 1):end]...}
+end
 
 """
 Whether syntax of `call` in `code` spells type of its container. `T[x]` and `T[x for x in xs]` lower to call of Base global in
@@ -135,29 +154,43 @@ Add dependencies of untyped constructions to `edges`. `chosen`: unit signature i
 function constructions!(
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     chosen::Bool,
 )::Vector{Built}
     found = Built[]
     uses = nothing
+    returned = nothing
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
         isnothing(uses) &&
             constant(call.args[1], code, parameters) === Base._array_for &&
-            (uses = use_index(code))
+            (uses = use_index(code, chosen))
         own = isnothing(uses) ? Int[] : fills(code, parameters, index, uses)
         construction = contents!(edges, call, code, parameters, index, chosen, own)
         (isnothing(construction) || !spelled(call, code)) && continue
-        isnothing(uses) && (uses = use_index(code))
+        isnothing(uses) && (uses = use_index(code, chosen))
         narrowed =
             isa_variant(construction.contents, Contents.Untyped) ?
             construction.contents.type : nothing
-        (; written, converted, escapes, overloaded) = writes!(
+        (; written, converted, result, escapes, overloaded) = writes!(
             edges, code, parameters, index, uses, narrowed, own
         )
+        contents = construction.contents
+        filled_type =
+            isa_variant(contents, Contents.Empty) ?
+            written_container(construction.declared, written) : nothing
+        if !isnothing(filled_type)
+            # Writes give type of container, so uses need second look at that type.
+            (; written, converted, result, escapes, overloaded) = writes!(
+                edges, code, parameters, index, uses, filled_type, own
+            )
+            # Use that can change at that type adds `Any` to writes.
+            written_container(construction.declared, written) === filled_type &&
+                (contents = Contents.Filled(filled_type))
+        end
         # Use that reaches package method at narrowed type would change behavior after fix.
-        contents = overloaded ? Contents.Overloaded() : construction.contents
+        overloaded && (contents = Contents.Overloaded())
         push!(
             found,
             (
@@ -166,6 +199,13 @@ function constructions!(
                 contents=contents,
                 written=written,
                 converted=converted,
+                result=if isnothing(result)
+                    nothing
+                else
+                    isnothing(returned) &&
+                        (returned = returned_types(code, parameters, uses, chosen))
+                    ResultAnnotation(result, returned)
+                end,
                 escapes=escapes,
             ),
         )
@@ -175,9 +215,7 @@ end
 
 """Constant value of `argument` in typed `code`; `nothing` for argument without constant."""
 function constant(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Any
     found = code_argextype(argument, code, parameters)
     return found isa Core.Const ? found.val : nothing
@@ -188,9 +226,7 @@ Type that `argument` of `isa` or `convert` names in typed `code`; `nothing` when
 no constant for `Vector{<:Real}`: it gives `Type{Vector{<:Real}}`.
 """
 function target_type(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Union{Nothing,Type}
     found = code_argextype(argument, code, parameters)
     found isa Core.Const && return found.val isa Type ? found.val : nothing
@@ -200,9 +236,7 @@ end
 
 """Written element type of literal or comprehension at `argument`, when it is not `settled`; else `nothing`."""
 function vague_type(
-    @nospecialize(argument::Any),
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    @nospecialize(argument::Any), code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Union{Nothing,Type}
     type = constant(argument, code, parameters)
     return type isa Type && !Facts.settled(type) ? type : nothing
@@ -234,7 +268,7 @@ base_dispatch!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Bool = base_methods!(
     edges, Tuple{(argument_type(code, operand, parameters) for operand in call.args)...}
 )
@@ -279,7 +313,7 @@ function contents!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     index::Integer,
     chosen::Bool,
     own::AbstractVector{<:Integer}=Int[],
@@ -324,32 +358,100 @@ function contents!(
     )
 end
 
-"""Statements reading each SSA value or slot, and assignment count of each slot."""
-@concrete struct UseIndex
+"""Assignment count and first and last assignment positions of a slot."""
+const SlotAssignments = @NamedTuple{count::Int, first::Int, last::Int}
+
+"""Wide form of `SlotAssignments` for argument annotations."""
+const AbstractSlotAssignments = NamedTuple{
+    (:count, :first, :last),<:Tuple{Integer,Integer,Integer}
+}
+
+"""
+Slots and SSA values that unreached statements use, in unit with chosen argument types: other callers can reach them.
+"""
+const SkippedUses = @NamedTuple{slots::BitSet, values::BitSet}
+
+"""
+Statements reading each SSA value or slot, and assignments of each slot. `skipped` holds uses out of reach.
+"""
+@concrete struct UseIndex{
+    S<:NamedTuple{(:slots, :values),<:Tuple{AbstractSet{<:Integer},AbstractSet{<:Integer}}}
+}
     value_users <: AbstractVector{<:AbstractVector{<:Integer}}
     slot_users <: AbstractVector{<:AbstractVector{<:Integer}}
-    assignments <: AbstractVector{<:Integer}
+    assignments <: AbstractVector{SlotAssignments}
+    skipped::S
 end
 
-"""Index reads and assignments in unoptimized `code` once per unit."""
-function use_index(code::Core.CodeInfo)::UseIndex
+"""Push ids of SSA values and slots that `statement` reads to `values` and `slots` (`reads!`): returned value and jump condition too."""
+function statement_reads!(
+    values::AbstractVector{<:Integer},
+    slots::AbstractVector{<:Integer},
+    @nospecialize(statement::Any),
+    lengths::AbstractSet{<:Integer},
+)::Nothing
+    if statement isa Core.ReturnNode
+        isdefined(statement, :val) && reads!(values, slots, statement.val, lengths)
+    elseif statement isa Core.GotoIfNot
+        reads!(values, slots, statement.cond, lengths)
+    else
+        reads!(values, slots, statement, lengths)
+    end
+    return nothing
+end
+
+"""Whether unreached assignment of `value` to `slot` stores conversion of value that `slot` holds already, as result annotation does."""
+function reads_itself(
+    code::Core.CodeInfo, slot::Core.SlotNumber, @nospecialize(value::Any)
+)::Bool
+    values, slots = Int[], Int[]
+    statement_reads!(values, slots, value, BitSet())
+    slot.id in slots && return true
+    return any(values) do id
+        inner = code.code[id]
+        reads_itself(code, slot, inner isa Core.Const ? inner.val : inner)
+    end
+end
+
+"""
+Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`. Variable counts when statement
+reads or assigns it. Lowering temporary counts when statement assigns it other value (`c ? 1:0 : Real[x]`): conversion of
+result annotation is out of reach for value that has its type (`reads_itself`).
+"""
+function skipped_uses(code::Core.CodeInfo)::SkippedUses
+    values, slots, lengths, assigned = Int[], Int[], BitSet(), BitSet()
+    for statement in code.code
+        statement isa Core.Const || continue
+        skipped = statement.val
+        if Meta.isexpr(skipped, :(=)) && skipped.args[1] isa Core.SlotNumber
+            slot = skipped.args[1]
+            (temporary(code, slot) && reads_itself(code, slot, skipped.args[2])) ||
+                push!(assigned, slot.id)
+        end
+        statement_reads!(values, slots, skipped, lengths)
+    end
+    variables = Iterators.filter(slot -> !temporary(code, Core.SlotNumber(slot)), slots)
+    return (slots=union!(assigned, variables), values=BitSet(values))
+end
+
+"""Index reads and assignments in unoptimized `code` once per unit. `chosen`: other callers can give other argument types."""
+function use_index(code::Core.CodeInfo, chosen::Bool)::UseIndex
     value_users, slot_users = [Int[] for _ in code.code], [Int[] for _ in code.slotnames]
-    assignments = zeros(Int, length(code.slotnames))
+    assignments = fill((count=0, first=0, last=0), length(code.slotnames))
     values, slots, lengths = Int[], Int[], BitSet()
     for (position, statement) in enumerate(code.code)
         empty!(values)
         empty!(slots)
-        if statement isa Core.ReturnNode && isdefined(statement, :val)
-            reads!(values, slots, statement.val, lengths)
-        elseif statement isa Core.GotoIfNot
-            reads!(values, slots, statement.cond, lengths)
-        else
-            if statement isa Expr && statement.head === :(=)
-                target = statement.args[1]
-                target isa Core.SlotNumber && (assignments[target.id] += 1)
+        if statement isa Expr && statement.head === :(=)
+            target = statement.args[1]
+            if target isa Core.SlotNumber
+                (; count, first) = assignments[target.id]
+                assignments[target.id] = (
+                    count=count + 1, first=iszero(count) ? position : first, last=position
+                )
             end
-            reads!(values, slots, statement, lengths)
         end
+        statement_reads!(values, slots, statement, lengths)
         for id in values
             push!(value_users[id], position)
         end
@@ -357,7 +459,8 @@ function use_index(code::Core.CodeInfo)::UseIndex
             push!(slot_users[id], position)
         end
     end
-    return UseIndex(value_users, slot_users, assignments)
+    skipped = chosen ? skipped_uses(code) : (slots=BitSet(), values=BitSet())
+    return UseIndex(value_users, slot_users, assignments, skipped)
 end
 
 """
@@ -368,10 +471,7 @@ Store counts when conditional jump on that test sits right before `push!`, or ju
 `setindex!` takes next. Other statement that writes into array is write of unit, as after `T[...]` bound to variable.
 """
 function fills(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    index::Integer,
-    uses::UseIndex,
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, index::Integer, uses::UseIndex
 )::Vector{Int}
     call = statement_call(code.code[index])
     (
@@ -413,7 +513,7 @@ Else `Promoting`: without element type, array takes type that values at run time
 """
 function filled(
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     declared::Type,
     own::AbstractVector{<:Integer},
 )::Contents.Type
@@ -443,7 +543,7 @@ function written_types!(
     @nospecialize(callee::Any),
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Vector{Type}
     argument(position::Integer)::Type = argument_type(code, call.args[position], parameters)
     callee in (push!, pushfirst!) &&
@@ -467,7 +567,7 @@ function narrowed_base!(
     edges::AbstractVector{Any},
     call::Expr,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     tracked::Function,
     @nospecialize(narrowed::Union{Nothing,Type}),
 )::Bool
@@ -496,7 +596,7 @@ Function that `call` reaches, and position of its first argument. Keyword call `
 `Core.kwcall((by=f,), sort!, xs)`: function is `sort!`. Function is `nothing` when inference gives no constant.
 """
 function called(
-    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    call::Expr, code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::@NamedTuple{callee::Any, first::Int}
     callee = constant(call.args[1], code, parameters)
     callee === Core.kwcall && length(call.args) >= 3 || return (callee=callee, first=2)
@@ -517,13 +617,18 @@ Tuple, constructor, and named function without `!` qualify. Builtins such as `se
 Potentially writing function arguments disqualify call unless positional `ELEMENTWISE` callee gives them only elements.
 """
 function keeps_arguments(
-    call::Expr, code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    call::Expr, code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Bool
     (; callee, first) = called(call, code, parameters)
-    callee === tuple && return true
-    callee isa Type ||
-        (callee isa Function && !(callee isa Core.Builtin) && !can_write(typeof(callee))) ||
+    if callee === tuple
+        return true
+    elseif callee isa Function
+        if callee isa Core.Builtin || can_write(typeof(callee))
+            return false
+        end
+    elseif !(callee isa Type)
         return false
+    end
     # Keyword `init` can pass the whole container to reduction callback.
     first == 2 && callee in ELEMENTWISE && return true
     types = Type[
@@ -531,7 +636,9 @@ function keeps_arguments(
     ]
     if first == 4
         keywords = argument_type(code, call.args[2], parameters)
-        keywords isa DataType && isconcretetype(keywords) || return false
+        if !(keywords isa DataType) || !isconcretetype(keywords)
+            return false
+        end
         append!(types, fieldtypes(keywords))
     end
     return !any(can_write, types)
@@ -551,34 +658,80 @@ Result annotation can lower to `slot = Core.typeassert(convert(T, slot), T)`.
 """
 function reconverted(
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     slot::Core.SlotNumber,
     bound::Integer,
+    assignments::AbstractSlotAssignments,
 )::Union{Nothing,Int}
-    position = something(
-        findfirst(
-            index ->
-                index != bound &&
-                Meta.isexpr(code.code[index], :(=)) &&
-                code.code[index].args[1] == slot,
-            eachindex(code.code),
-        ),
-    )
+    assignments.count == 2 || return nothing
+    position = bound == assignments.first ? assignments.last : assignments.first
     assert = statement_call(code.code[position])
-    (
-        !isnothing(assert) &&
-        length(assert.args) == 3 &&
-        constant(assert.args[1], code, parameters) === Core.typeassert &&
-        assert.args[2] isa Core.SSAValue
-    ) || return nothing
+    if isnothing(assert) ||
+        length(assert.args) != 3 ||
+        constant(assert.args[1], code, parameters) !== Core.typeassert ||
+        !(assert.args[2] isa Core.SSAValue)
+        return nothing
+    end
     conversion = statement_call(code.code[assert.args[2].id])
-    (
-        !isnothing(conversion) &&
-        length(conversion.args) == 3 &&
-        constant(conversion.args[1], code, parameters) === convert
-    ) || return nothing
+    if isnothing(conversion) ||
+        length(conversion.args) != 3 ||
+        constant(conversion.args[1], code, parameters) !== convert
+        return nothing
+    end
     source = conversion.args[3]
     return source isa Core.SSAValue && code.code[source.id] == slot ? position : nothing
+end
+
+"""
+Whether lowering temporary `slot` takes result of `f(x)::T`: code returns its reads. Typed local (`y::T = x`) assigns
+read of its temporary to variable.
+"""
+function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber)::Bool
+    returned = false
+    for read in uses.slot_users[slot.id]
+        code.code[read] === slot || continue
+        for user in uses.value_users[read]
+            reader = code.code[user]
+            Meta.isexpr(reader, :(=)) && return false
+            returned |= reader isa Core.ReturnNode
+        end
+    end
+    return returned
+end
+
+"""
+Whether inference reached no `return` of some value in `code`. Lowering ends code that never returns with
+`return nothing`, which returns no value.
+"""
+skips_return(code::Core.CodeInfo)::Bool = any(code.code) do statement
+    statement isa Core.Const &&
+        statement.val isa Core.ReturnNode &&
+        isdefined(statement.val, :val) &&
+        statement.val.val isa Union{Core.SSAValue,Core.SlotNumber}
+end
+
+"""
+Types of values that `code` returns through result annotation, before conversion. Unit with `chosen` argument types can
+skip return that other callers reach: `Any` stands for it. Types can repeat.
+"""
+function returned_types(
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, uses::UseIndex, chosen::Bool
+)::Vector{Type}
+    found = Type[]
+    chosen && skips_return(code) && push!(found, Any)
+    for (position, statement) in enumerate(code.code)
+        Meta.isexpr(statement, :(=)) || continue
+        slot, bound = statement.args
+        slot isa Core.SlotNumber || continue
+        (temporary(code, slot) && takes_result(code, uses, slot)) || continue
+        # Second assignment stores conversion of first.
+        assignments = uses.assignments[slot.id]
+        (
+            assignments.count == 1 ||
+            !isnothing(reconverted(code, parameters, slot, position, assignments))
+        ) && push!(found, argument_type(code, bound, parameters))
+    end
+    return found
 end
 
 """
@@ -587,7 +740,7 @@ Uses of one container that scan follows (`writes!`). `held` records values and v
 """
 @kwdef mutable struct Trace{
     E<:AbstractVector{Any},
-    P<:AbstractVector{CC.VarState},
+    P<:Vector{CC.VarState},
     U<:UseIndex,
     H<:AbstractSet{<:Union{Core.SSAValue,Core.SlotNumber}},
     O<:AbstractSet{<:Integer},
@@ -607,6 +760,7 @@ Uses of one container that scan follows (`writes!`). `held` records values and v
     const kept::K = Set{Core.SSAValue}()
     const written::W = Type[]
     const converted::C = Type[]
+    result::Union{Nothing,Type} = nothing
     escapes::Bool = false
     overloaded::Bool = false
     annotated::Bool = false
@@ -650,23 +804,35 @@ end
 
 """
 Follow `slot` that statement `position` binds to container: variable with one assignment, or lowering temporary up to its declared
-conversion (`reconverted`). Other slot can hold other value: container is lost.
+conversion (`reconverted`). Other slot can hold other value, and slot that unreached statements use (`skipped_uses`) can
+have other uses: container is lost.
 """
 function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
+    slot.id in trace.uses.skipped.slots && return lose!(trace)
     assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
-    if assignments == 1
+    if assignments.count == 1
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
     end
     last =
-        assignments == 2 && short ?
-        reconverted(trace.code, trace.parameters, slot, position) : nothing
+        short ? reconverted(trace.code, trace.parameters, slot, position, assignments) :
+        nothing
     isnothing(last) && return lose!(trace)
     return follow!(trace, slot, trace.kept, last)
 end
 
-"""Follow result of statement `position`, which is container itself (`push!`, `sort!`)."""
+"""
+Follow result of statement `position`, which is container itself (`push!`, `sort!`). Container that unreached statement
+uses is lost. Comprehension has such statement always: lowering writes two stores, and `fills` finds reached one.
+"""
 function result!(trace::Trace, position::Integer)::Nothing
     statement = trace.code.code[position]
+    if position in trace.uses.skipped.values
+        call = statement_call(statement)
+        comprehension =
+            !isnothing(call) &&
+            constant(call.args[1], trace.code, trace.parameters) === Base._array_for
+        comprehension || return lose!(trace)
+    end
     Meta.isexpr(statement, :(=)) && return statement.args[1] isa Core.SlotNumber ?
            bound!(trace, statement.args[1], position) : lose!(trace)
     push!(trace.held, Core.SSAValue(position))
@@ -793,10 +959,22 @@ function only_returned!(
     return true
 end
 
+"""Record conversion to `target` of container that `operand` reads: result annotation, or other conversion."""
+function target!(trace::Trace, @nospecialize(operand::Any), target::Type)::Nothing
+    (; code, uses) = trace
+    slot = operand isa Core.SSAValue ? code.code[operand.id] : operand
+    if slot isa Core.SlotNumber && temporary(code, slot) && takes_result(code, uses, slot)
+        trace.result = target
+    else
+        push!(trace.converted, target)
+    end
+    return nothing
+end
+
 """Conversion of container at statement `position`: `convert(T, container)`."""
 function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
     target = target_type(call.args[2], trace.code, trace.parameters)
-    push!(trace.converted, something(target, Any))
+    target!(trace, call.args[3], something(target, Any))
     # Concrete target fixes result type before and after fix; abstract target passes narrowed type on.
     fixed = !isnothing(target) && isconcretetype(target)
     fixed || (trace.escapes = true)
@@ -880,7 +1058,7 @@ function use!(trace::Trace, position::Integer)::Nothing
         call.args[2] in trace.kept &&
         code.ssavaluetypes[position] == Core.Const(true)
         target = target_type(call.args[3], code, parameters)
-        push!(trace.converted, something(target, Any))
+        target!(trace, call.args[2], something(target, Any))
         (!isnothing(target) && isconcretetype(target)) || (trace.escapes = true)
         trace.annotated = true
     elseif callee === isa &&
@@ -889,7 +1067,8 @@ function use!(trace::Trace, position::Integer)::Nothing
         !(call.args[2] in trace.kept)
         target = target_type(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
-        !isnothing(target) && before isa Core.Const || return lose!(trace)
+        isnothing(target) && return lose!(trace)
+        before isa Core.Const || return lose!(trace)
         after = trace.narrowed
         stable =
             before.val === true ? after <: target : typeintersect(after, target) === Union{}
@@ -938,7 +1117,7 @@ Use `uses` to check whether container escapes beyond known reads and writes: ret
 Call that keeps its arguments unwritten by its name (`keeps_arguments`) escapes only. Its result can hold container, so it
 must reach `return` alone (`only_returned!`). Use other than known read, write, conversion, such call or return can write
 unseen: it adds `Any` to `written`. Container in reassigned slot does too, since later writes can reach it.
-`converted` holds target types of `convert` calls on container, as result annotation makes. Call to abstract target
+`converted` holds target types of `convert` calls on container; `result` holds target of result annotation. Call to abstract target
 escapes: its result keeps narrowed type.
 Result of writer (`push!`) and of call that moves elements (`sort!`) is container: scan follows it, and variables that
 statements bind to it once.
@@ -953,13 +1132,17 @@ then escapes as conversion does: only when `T` is not concrete. When test fails,
 function writes!(
     edges::AbstractVector{Any},
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     index::Integer,
     uses::UseIndex,
     narrowed::Union{Nothing,Type},
     own::AbstractVector{<:Integer}=Int[],
 )::@NamedTuple{
-    written::Vector{Type}, converted::Vector{Type}, escapes::Bool, overloaded::Bool
+    written::Vector{Type},
+    converted::Vector{Type},
+    result::Union{Nothing,Type},
+    escapes::Bool,
+    overloaded::Bool,
 }
     trace = Trace(;
         edges,
@@ -979,8 +1162,8 @@ function writes!(
         push!(trace.done, position)
         use!(trace, position)
     end
-    (; written, converted, escapes, overloaded) = trace
-    return (; written, converted, escapes, overloaded)
+    (; written, converted, result, escapes, overloaded) = trace
+    return (; written, converted, result, escapes, overloaded)
 end
 
 end

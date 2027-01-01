@@ -1143,6 +1143,7 @@ end))
                             Corset.Facts.NarrowingLoss[],
                             Corset.Facts.StatefulIterate[],
                             Corset.Facts.ElementValues[],
+                            Type[],
                         ),
                     )
                     held.value = (

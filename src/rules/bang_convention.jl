@@ -266,7 +266,7 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
     modules, found, scratch = package.modules,
     PlainFinding[],
-    Set{FieldKey}(lifecycle.scratch)
+    Set{Facts.PlainFieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)

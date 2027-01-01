@@ -10,9 +10,11 @@ and code it read stay same.
 module Inference
 
 using ConcreteStructs: @concrete
+using ErrorTypes: Option, is_error, none, some, unwrap
 using ..Cache:
     Cache,
     Frame,
+    PlainFrame,
     serialized,
     deserialized,
     framed,
@@ -36,6 +38,7 @@ using ..Facts:
     NarrowingLoss,
     StatefulIterate,
     ElementValues,
+    PlainResultAnnotation,
     MethodSite,
     SyntaxFile,
     SyntaxNode,
@@ -88,6 +91,11 @@ cuts (`cuts!`). Span is exact where syntax node spells statement (`statement_nod
     cuts <: AbstractVector{<:Integer}
 end
 
+"""`TypedCode` with concrete type parameters, for container elements."""
+const PlainTypedCode = TypedCode{
+    Facts.PlainMethodSite,Vector{Span},BitSet,Vector{Provenance.T},Vector{Int}
+}
+
 """
 Unit that method store served (`unit_summary!`): method site, signature, serialized `effects` stage record (empty when
 store keeps none; `effects_record!`), frame its spans count from in this run (`entry_frame`), and count of typed units inferred before it, so
@@ -100,6 +108,9 @@ store keeps none; `effects_record!`), frame its spans count from in this run (`e
     frame <: Frame
     position <: Integer
 end
+
+"""`StoredUnit` with concrete type parameters, for container elements."""
+const PlainStoredUnit = StoredUnit{Facts.PlainMethodSite,Vector{UInt8},PlainFrame,Int}
 
 """
 Units of `inference` stage run, for `effects` stage: typed code of each unit inferred this run, methods whose results
@@ -120,13 +131,17 @@ end
     analyzed::Bool
 end
 
+"""`SingleCall` with concrete type parameters, for container elements."""
+const PlainSingleCall = SingleCall{Int64}
+
 """
 Result of inferring one method on one signature, as method store keeps it.
 `calls` and `reached` hold package call information. `failures` lists calls that never return by statement index.
 `endless` rates confidence that unit neither returns nor throws. `endless_calls` holds spans and signatures of its nonreturning package calls.
 `coded` marks whether inference gave code. `tests_type` marks type tests.
 Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterators.Stateful` calls.
-`element_values` holds facts about containers built with unsettled element type.
+`element_values` holds facts about containers built with unsettled element type. `built` lists types of generic package
+structs that calls of unit give (`built_types`).
 """
 @concrete struct Inferred
     returned::Type
@@ -142,6 +157,7 @@ Analysis lists cover weak values, hard-coded arrays, lost narrowing, and `Iterat
     narrowings <: AbstractVector{<:NarrowingLoss}
     stateful_iterates <: AbstractVector{<:StatefulIterate}
     element_values <: AbstractVector{<:ElementValues}
+    built <: AbstractVector{<:Type}
 end
 
 """
@@ -155,6 +171,9 @@ of generated code. Generator can call any package code, so store checks its outp
     code <: AbstractString
 end
 
+"""`Staged` with concrete type parameters, for container elements."""
+const PlainStaged = Staged{String,Vector{UInt8},String,String}
+
 """Text that spans of store entry count from: lines of method definition (`region`), or whole file of method."""
 @enumx Scope region file
 
@@ -167,6 +186,9 @@ that text stays same: edit outside scope moves spans with scope start (`Cache.Fr
     scope::Scope.T
     digest <: AbstractString
 end
+
+"""`Source` with concrete type parameters, for container elements."""
+const PlainSource = Source{String,String}
 
 """
 Method store entry that run makes for unit queries (`unit_summary!`, `effects_record!`): `Source` of method; `code_digest` of
@@ -183,6 +205,16 @@ can name closure type that edit removed.
     inferred <: AbstractVector{<:Integer}
     effects <: AbstractVector{<:Integer}
 end
+
+"""`Entry` with concrete type parameters, for container elements."""
+const PlainEntry = Entry{
+    PlainSource,
+    Vector{Pair{String,String}},
+    Vector{PlainStaged},
+    Vector{Pair{String,String}},
+    Vector{UInt8},
+    Vector{UInt8},
+}
 
 include("Inference/journal.jl")
 
@@ -682,16 +714,22 @@ function converted_text(
     node::Union{Nothing,JS.AbstractSyntaxNode},
     origin::Widening.Origin,
     conversion::Union{Nothing,Pair{<:AbstractString,<:AbstractString}},
-)::Union{Nothing,String}
-    (isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)) &&
-        return nothing
-    kind_name(parent_of(node)) == "juxtapose" && return nothing
-    all(
-        ancestor ->
-            kind_name(ancestor) != "macrocall" || base_macro(ancestor) in PLAIN_MACROS,
-        ancestors(node),
-    ) || return nothing
-    return first(something(conversion)) * source(file, node) * last(something(conversion))
+)::Option{String}
+    if isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)
+        return none(String)
+    end
+    plain =
+        kind_name(parent_of(node)) != "juxtapose" && all(
+            ancestor ->
+                kind_name(ancestor) != "macrocall" || base_macro(ancestor) in PLAIN_MACROS,
+            ancestors(node),
+        )
+    if !plain
+        return none(String)
+    end
+    return some(
+        first(something(conversion)) * source(file, node) * last(something(conversion))
+    )
 end
 
 """Container name of `Array` type `array`: `Vector`, `Matrix`, else `Array`. Element type of stand-in would mislead."""
@@ -718,7 +756,7 @@ end
 
 """
 Text that builds array of construction `node` with `similar(template, T, dims)`, so it keeps template's array type:
-`zeros(n)` gives `fill!(similar(xs, Float64, n), 0.0)`, `Vector{T}(undef, n)` gives `similar(xs, T, n)`. `nothing`
+`zeros(n)` gives `fill!(similar(xs, Float64, n), 0.0)`, `Vector{T}(undef, n)` gives `similar(xs, T, n)`. `none`
 when code assigns template name or call has other form: no dimensions, `fill` value other than literal or name, or type
 without parameter syntax. Keyword call lowers to `kwcall`, which is no construction.
 """
@@ -728,12 +766,12 @@ function rebuilt(
     construction::HardArrays.Construction,
     node::Union{Nothing,SyntaxNode},
     template::AbstractString,
-)::Union{Nothing,String}
-    (
-        isnothing(node) ||
+)::Option{String}
+    if isnothing(node) ||
         !Base.isidentifier(template) ||
         Symbol(template) in assigned_names(typed.code)
-    ) && return nothing
+        return none(String)
+    end
     file, callee, parts = typed.site.file, construction.callee, call_arguments(node)
     texts = [source(file, part) for part in parts]
     if callee === zeros || callee === ones
@@ -768,9 +806,11 @@ function rebuilt(
         element = type_parameter(file, callee === similar ? parts[1] : callee_node(node))
         value, dimensions = nothing, texts[2:end]
     end
-    (isnothing(element) || isempty(dimensions)) && return nothing
+    if isnothing(element) || isempty(dimensions)
+        return none(String)
+    end
     built = "similar($template, $element, $(join(dimensions, ", ")))"
-    return isnothing(value) ? built : "fill!($built, $value)"
+    return some(isnothing(value) ? built : "fill!($built, $value)")
 end
 
 """
@@ -784,9 +824,9 @@ function hard_arrays(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:HardArrays.Change},
     branch::Bool,
-)::Vector{HardArray}
+)::Vector{<:HardArray}
     Base.require_one_based_indexing(nodes)
-    found, file = HardArray[], typed.site.file
+    found, file = Facts.PlainHardArray[], typed.site.file
     for change in changes
         construction = change.construction
         node = nodes[construction.index]
@@ -827,8 +867,8 @@ function stateful_iterates(
     typed::TypedCode,
     instance::Core.MethodInstance,
     nodes::AbstractVector{<:Union{Nothing,JS.AbstractSyntaxNode}},
-)::Vector{StatefulIterate}
-    found, file, parameters = StatefulIterate[],
+)::Vector{<:StatefulIterate}
+    found, file, parameters = Facts.PlainStatefulIterate[],
     typed.site.file,
     CC.sptypes_from_meth_instance(instance)
     for (statement, node) in zip(typed.code.code, nodes)
@@ -849,6 +889,7 @@ function stateful_iterates(
 end
 
 include("Inference/constructions.jl")
+include("Inference/plain_types.jl")
 
 """
 Disruption facts of `typed` code of `instance` from weak value `changes` (`Widening.changes!`); `nodes` are its
@@ -860,9 +901,9 @@ function disruptions(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:Widening.Change},
     branch::Bool,
-)::Vector{Disruption}
+)::Vector{<:Disruption}
     Base.require_one_based_indexing(nodes)
-    found, conversion = Disruption[],
+    found, conversion = Facts.PlainDisruption[],
     isempty(changes) ? nothing : converter(typed, instance)
     for change in changes
         origin, file = change.origin, typed.site.file
@@ -892,7 +933,8 @@ function disruptions(
                 exit,
                 origin.kind,
                 isnothing(node) ? repr(origin.value) : source(file, node),
-                origin.value isa AbstractFloat ? Float64(origin.value)::Float64 : nothing,
+                origin.value isa AbstractFloat ? some(Float64(origin.value)::Float64) :
+                none(Float64),
                 string(
                     origin.kind == Weak.name ? origin.value : typeof(origin.value)
                 )::String,
@@ -917,9 +959,9 @@ function narrowings(
     typed::TypedCode,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     losses::AbstractVector{<:Narrowing.Loss},
-)::Vector{NarrowingLoss}
+)::Vector{<:NarrowingLoss}
     Base.require_one_based_indexing(nodes)
-    found, file = NarrowingLoss[], typed.site.file
+    found, file = Facts.PlainNarrowingLoss[], typed.site.file
     for loss in losses
         node = nodes[loss.test]
         guarded = isnothing(node) ? nothing : Narrowing.guard(file, node)
@@ -970,9 +1012,9 @@ function single_calls(
     code::Core.CodeInfo,
     instance::Core.MethodInstance,
     by_path::AbstractDict{<:AbstractString,<:SyntaxFile},
-)::Vector{SingleCall}
+)::Vector{<:SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
-    found = SingleCall[]
+    found = PlainSingleCall[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
@@ -1227,18 +1269,21 @@ function infer_package(
     # Count compares summaries run infers again with saved ones, so it reads them before run replaces them.
     tally = isnothing(runtime) ? nothing : store_context(something(runtime)).tally
     saved =
-        isnothing(tally) ? Dict{String,Tuple{Source,Vector{UInt8}}}() :
+        isnothing(tally) ? Dict{String,Tuple{PlainSource,Vector{UInt8}}}() :
         saved_summaries(something(runtime))
-    typed, stored, seen, counts, coded = TypedCode[],
-    StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
+    typed, stored, seen, counts, coded = PlainTypedCode[],
+    PlainStoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
-    failing, gaps, settled, disrupting, narrowing = FailingCall[],
-    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Disruption[],
-    NarrowingLoss[]
-    hard, iterates, elements, observed, declared = HardArray[],
-    StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),
+    failing, gaps, settled, disrupting, narrowing = Facts.PlainFailingCall[],
+    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Facts.PlainDisruption[],
+    Facts.PlainNarrowingLoss[]
+    hard, iterates, elements, observed, declared = Facts.PlainHardArray[],
+    Facts.PlainStatefulIterate[],
+    Facts.PlainElementValues[],
+    IdDict{Method,Vector{Tuple{Type,Type}}}(),
     IdDict{Method,Union{Nothing,Core.CodeInfo}}()
     looping = EndlessUnits()
+    generic, built = generic_structs(package), Type[]
     while !isempty(pending)
         # Queue head is one wave; merge queues reached calls behind rest, in order one queue would give.
         head = 1:min(length(pending), WAVE * Threads.nthreads(:default))
@@ -1286,7 +1331,7 @@ function infer_package(
                     record!(journal, start_record(key, method_label(site.method), true))
                 edges = Any[]
                 result = outputs[position].output
-                inferred = if isnothing(result)
+                inferred = if is_error(result)
                     Inferred(
                         Union{},
                         Tuple{Type,Type}[],
@@ -1296,14 +1341,15 @@ function infer_package(
                         Pair{Span,Type}[],
                         false,
                         false,
-                        Disruption[],
-                        HardArray[],
-                        NarrowingLoss[],
-                        StatefulIterate[],
-                        ElementValues[],
+                        Facts.PlainDisruption[],
+                        Facts.PlainHardArray[],
+                        Facts.PlainNarrowingLoss[],
+                        Facts.PlainStatefulIterate[],
+                        Facts.PlainElementValues[],
+                        Type[],
                     )
                 else
-                    (; output, verdicts, verdict_edges, endless, endless_edges) = result
+                    (; output, verdicts, verdict_edges, endless, endless_edges) = unwrap(result)
                     (; instance, code, returned, frame) = output
                     append!(edges, output.edges, call_signatures(code, instance))
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
@@ -1371,6 +1417,7 @@ function infer_package(
                         lost,
                         stateful_iterates(last(typed), instance, nodes),
                         element_values!(edges, last(typed), instance),
+                        built_types(code, generic),
                     )
                 end
                 isnothing(journal) || record!(journal, finish_record(key))
@@ -1474,6 +1521,7 @@ function infer_package(
             append!(narrowing, inferred.narrowings)
             append!(iterates, inferred.stateful_iterates)
             append!(elements, inferred.element_values)
+            append!(built, inferred.built)
         end
     end
     append!(
@@ -1503,6 +1551,7 @@ function infer_package(
         annotation_guesses(package, observed, incomplete),
         unique!(call -> call.span, iterates),
         elements,
+        plain_types(package, built, generic),
     )
     return facts, unique!(append!(spots, gaps)), Units(typed, incomplete, stored), runtime
 end

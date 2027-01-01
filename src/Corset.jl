@@ -132,7 +132,7 @@ function package_rules(
         Facts.FactSet(
             files,
             entries,
-            Facts.Ban[],
+            Facts.PlainBan[],
             project,
             package,
             inference,
@@ -197,7 +197,7 @@ function package_workload()::Nothing
             package,
             Facts.PlainFinding[],
             Facts.BlindSpot{String}[],
-            Package.Copy[],
+            Package.PlainCopy[],
         )
         facts, _ = Engine.analyze_loaded(
             path,

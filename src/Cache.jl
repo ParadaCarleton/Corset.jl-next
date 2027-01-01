@@ -731,6 +731,9 @@ file names depot of read (`portable_file`, `local_file`): key names package by t
     bytes <: AbstractVector{<:Integer}
 end
 
+"""`Frame` with concrete type parameters, for container elements."""
+const PlainFrame = Frame{String,UnitRange{Int}}
+
 """
 Files whose spans store entry keeps only inside its frame: analyzed `files` and every file below project `root`. Store
 names them relative to root, so span outside frame there would name file of original in copy of project (`owns`).

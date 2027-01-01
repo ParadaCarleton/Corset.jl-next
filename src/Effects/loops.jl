@@ -18,9 +18,9 @@ its step when none exists.
 """
 function loop_writes(
     walk::Walk, spans::AbstractVector{Span}
-)::Tuple{Vector{LoopWrite},Vector{BlindSpot}}
+)::Tuple{Vector{PlainLoopWrite},Vector{PlainBlindSpot}}
     Base.require_one_based_indexing(spans)
-    found, spots = LoopWrite[], BlindSpot[]
+    found, spots = PlainLoopWrite[], PlainBlindSpot[]
     starts, steps = IdDict{Any,Int}(), NamedTuple{(:index, :collection),Tuple{Int,Any}}[]
     for index in 1:length(walk.ir.stmts)
         operands = iterate_operands(walk, index)

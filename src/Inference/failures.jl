@@ -36,9 +36,7 @@ Function or type `call` in typed `code` (lowered or IR) calls, when inference kn
 (`Core._apply_iterate`) and keyword call (`Core.kwcall`); else `nothing`.
 """
 function called(
-    code::Union{Core.CodeInfo,CC.IRCode},
-    call::Expr,
-    parameters::AbstractVector{CC.VarState},
+    code::Union{Core.CodeInfo,CC.IRCode}, call::Expr, parameters::Vector{CC.VarState}
 )::Any
     callee = callable(code_argextype(call.args[1], code, parameters))
     callee in (Core._apply_iterate, Core.kwcall) &&
@@ -51,7 +49,7 @@ end
 function package_call(
     code::Core.CodeInfo,
     call::Expr,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     files::AbstractDict{<:AbstractString,<:SyntaxFile},
 )::Bool
     types = Any[
@@ -137,7 +135,7 @@ Reached call statements of typed `code` that never return, with callee that infe
 index, call and callee. `parameters` are static parameters of instance of `code`.
 """
 function never_returning(
-    code::Core.CodeInfo, parameters::AbstractVector{CC.VarState}
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}
 )::Vector{Tuple{Int,Expr,Any}}
     found = Tuple{Int,Expr,Any}[]
     for (index, statement) in enumerate(code.code)
@@ -162,6 +160,9 @@ spot: its own frame reports failure inside it.
     confidence::Union{Nothing,Confidence.T}
 end
 
+"""`CallVerdict` with concrete type parameters, for container elements."""
+const PlainCallVerdict = CallVerdict{Int64}
+
 """
 Verdicts on call statements that never return in `output` of `method` on unit `signature` (`infer`), with compiler edges
 of inferences they read. Skips unknown callees and throw helpers (`helper_verdict!`). Inference threads run it
@@ -173,8 +174,8 @@ function call_verdicts!(
     signature::Type,
     output::Output,
     files::AbstractDict{<:AbstractString,<:SyntaxFile},
-)::Tuple{Vector{CallVerdict},Vector{Any}}
-    verdicts, edges, codes = CallVerdict[],
+)::Tuple{Vector{PlainCallVerdict},Vector{Any}}
+    verdicts, edges, codes = PlainCallVerdict[],
     Any[],
     IdDict{Any,Union{Nothing,Core.CodeInfo}}()
     code, parameters = output.code, CC.sptypes_from_meth_instance(output.instance)
@@ -366,7 +367,7 @@ function endless_cycles(
             AbstractVector{<:Tuple{Type,AbstractVector{<:Pair{Span,<:Type}}}},
         },
     },
-)::Vector{EndlessCycle}
+)::Vector{Facts.PlainEndlessCycle}
     ordered = sort!(collect(keys(units)); by=method -> source_position(units[method][1]))
     nodes = Tuple{Method,Type}[
         (method, signature) for method in ordered for (signature, _) in units[method][3]

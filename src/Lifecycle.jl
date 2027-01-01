@@ -2,18 +2,23 @@
 module Lifecycle
 
 using AutoHashEquals: @auto_hash_equals
+using Moshi.Match: @match
 using ..Facts:
-    AllocationKind,
     ArrayEvent,
+    PlainArrayEvent,
     ArrayEventKind,
     ArrayLife,
+    PlainArrayLife,
     Dimensions,
     ArrayPath,
     BlindSpot,
     Coverage,
     FieldKey,
+    FieldSource,
+    PlainFieldKey,
     LifecycleFacts,
     MethodArrays,
+    PlainMethodArrays,
     MethodSite,
     OpenLoad,
     PackageFacts,
@@ -32,15 +37,16 @@ const GENERATED_ARRAY = "generated method allocates or loads array"
 Merge key of array over units: allocation span bytes, source statement, and loaded field. Mapping can give two
 allocations one span; units of abstract argument can load field of other struct at one statement.
 """
-@auto_hash_equals struct ArrayKey{
-    F<:AbstractString,F2<:Integer,L<:Integer,S<:Integer,F3<:Union{Nothing,FieldKey,OpenLoad}
-}
+@auto_hash_equals struct ArrayKey{F<:AbstractString,F2<:Integer,L<:Integer,S<:Integer}
     file::F
     first_byte::F2
     last_byte::L
     statement::S
-    field::F3
+    field::FieldSource.Type
 end
+
+"""`ArrayKey` with concrete type parameters, for container elements."""
+const PlainArrayKey = ArrayKey{String,Int,Int,Int}
 
 """Merge key of `array` (`ArrayKey`)."""
 array_key(array::ArrayLife)::ArrayKey = ArrayKey(
@@ -56,11 +62,12 @@ Order of `key`: `FieldKey` has no `isless`, so loads from two structs at one sta
 `OpenLoad` comes after, by receiver text.
 """
 function sort_key(key::ArrayKey)::Tuple{String,Int,Int,Int,Int,String,String}
-    field = key.field
     head = (key.file, key.first_byte, key.last_byte, key.statement)
-    field isa FieldKey && return (head..., 0, field.type, string(field.name))
-    field isa OpenLoad && return (head..., 1, string(field.receiver), string(field.name))
-    return (head..., 0, "", "")
+    return @match key.field begin
+        FieldSource.None() => (head..., 0, "", "")
+        FieldSource.Known(field) => (head..., 0, field.type, string(field.name))
+        FieldSource.Open(load) => (head..., 1, string(load.receiver), string(load.name))
+    end
 end
 
 """
@@ -78,6 +85,9 @@ compiles once for any mix of `nothing` fields; tuple key would compile once per 
     view::Bool
     order::I
 end
+
+"""`EventKey` with concrete type parameters, for container elements."""
+const PlainEventKey = EventKey{Int,Vector{Int}}
 
 """Merge key of `event` over units (`EventKey`)."""
 event_key(event::ArrayEvent)::EventKey = EventKey(
@@ -112,7 +122,7 @@ One array from its facts in each unit of method: events of all units, each once 
 lacks is `branch` at best, since that unit skips it. Dimensions and rebind pair only when units agree.
 """
 function merged_array(units::AbstractVector{<:ArrayLife})::ArrayLife
-    events, present = Dict{EventKey,ArrayEvent}(), Dict{EventKey,BitSet}()
+    events, present = Dict{PlainEventKey,PlainArrayEvent}(), Dict{PlainEventKey,BitSet}()
     for (position, unit) in enumerate(units), event in unit.events
         key = event_key(event)
         found = get(events, key, event)
@@ -206,6 +216,36 @@ function reaches_struct(site::MethodSite, @nospecialize(type::Type))::Bool
     )
 end
 
+"""Load whose receiver can be several structs, and whether it is `refilled` (`full`)."""
+const OpenRefill = @NamedTuple{load::OpenLoad, full::Bool}
+
+"""
+Loads of struct fields in `methods`: field of each load (`loads`), fields that some load does not refill (`failed`), and
+loads whose receiver can be several structs, each with whether it is `refilled` (`open`).
+"""
+const FieldLoads = @NamedTuple{
+    loads::Vector{PlainFieldKey}, failed::Set{PlainFieldKey}, open::Vector{OpenRefill}
+}
+
+"""Loads of struct fields in `methods` (`FieldLoads`)."""
+function field_loads(methods::AbstractVector{<:MethodArrays})::FieldLoads
+    found = FieldLoads((PlainFieldKey[], Set{PlainFieldKey}(), OpenRefill[]))
+    for method in methods, array in method.arrays
+        full = refilled(array)
+        @match array.field begin
+            FieldSource.None() => nothing
+            FieldSource.Known(key) => begin
+                push!(found.loads, key)
+                if !full
+                    push!(found.failed, key)
+                end
+            end
+            FieldSource.Open(load) => push!(found.open, (; load, full))
+        end
+    end
+    return found
+end
+
 """
 Scratch fields of package (`lifecycle.md`, Field arrays), in key order: fields that `methods` load, where each load is
 `refilled`, no load of struct has field name that is no constant, and no `unproven` method can name field or reach
@@ -219,15 +259,7 @@ function scratch_fields(
     unproven::AbstractVector{<:MethodSite},
     structs::AbstractVector{<:StructSite},
 )::Vector{FieldKey}
-    found = [
-        (field=array.field, full=refilled(array)) for method in methods for
-        array in method.arrays if array.kind == AllocationKind.field
-    ]
-    loads = FieldKey[field for (; field) in found if field isa FieldKey]
-    failed = Set{FieldKey}(
-        field for (; field, full) in found if field isa FieldKey && !full
-    )
-    open = [(; load=field, full) for (; field, full) in found if field isa OpenLoad]
+    (; loads, failed, open) = field_loads(methods)
     dynamic = Set{String}(key.type for key in loads if isnothing(key.name))
     types = Dict{String,Type}(
         type_key(Base.unwrap_unionall(site.type)::DataType) => site.type for site in structs
@@ -278,7 +310,9 @@ function lifecycle_facts(
     package::PackageFacts,
     records::AbstractVector{<:Pair{Method,<:Union{Nothing,UnitEffects}}},
 )::LifecycleFacts
-    found, generated, unverified = IdDict{Method,Dict{ArrayKey,Vector{ArrayLife}}}(),
+    found, generated, unverified = IdDict{
+        Method,Dict{PlainArrayKey,Vector{PlainArrayLife}}
+    }(),
     Base.IdSet{Method}(),
     Base.IdSet{Method}()
     for (method, record) in records
@@ -288,13 +322,13 @@ function lifecycle_facts(
             push!(generated, method)
             continue
         end
-        arrays = get!(Dict{ArrayKey,Vector{ArrayLife}}, found, method)
+        arrays = get!(Dict{PlainArrayKey,Vector{PlainArrayLife}}, found, method)
         foreach(
-            array -> push!(get!(Vector{ArrayLife}, arrays, array_key(array)), array),
+            array -> push!(get!(Vector{PlainArrayLife}, arrays, array_key(array)), array),
             record.arrays,
         )
     end
-    methods = MethodArrays[]
+    methods = PlainMethodArrays[]
     for site in package.methods
         arrays = get(found, site.method, nothing)
         (isnothing(arrays) || isempty(arrays)) && continue
@@ -302,7 +336,7 @@ function lifecycle_facts(
             methods,
             MethodArrays(
                 site,
-                ArrayLife[
+                PlainArrayLife[
                     merged_array(arrays[key]) for
                     key in sort!(collect(keys(arrays)); by=sort_key)
                 ],

@@ -234,11 +234,11 @@ function effects(name::Symbol, types::Type...)::MethodVerdict
 end
 
 """Place, coverage and confidence of each of `accesses`."""
-shape(accesses::Vector{Access})::Vector{Tuple{Place.Type,Bool,Confidence.T}} =
+shape(accesses::Vector{<:Access})::Vector{Tuple{Place.Type,Bool,Confidence.T}} =
     [(access.place, access.below, access.confidence) for access in accesses]
 
 """Place, coverage and cause of each blind access of `accesses`."""
-blind_shape(accesses::Vector{BlindAccess})::Vector{Tuple{Place.Type,Bool,String}} =
+blind_shape(accesses::Vector{<:BlindAccess})::Vector{Tuple{Place.Type,Bool,String}} =
     [(access.place, access.below, access.spot.cause) for access in accesses]
 
 """Source line that holds first byte of `span` in fixture files."""
@@ -411,7 +411,7 @@ draw_beside_rand(values::Vector{Float64})::Float64 = first(draw_after_rand(value
 end
 
 @testset "caller-chosen default RNG" begin
-    rng_kinds(accesses::Vector{Access})::Set{Tuple{Place.Type,EffectKind.T}} = Set(
+    rng_kinds(accesses::Vector{<:Access})::Set{Tuple{Place.Type,EffectKind.T}} = Set(
         (access.place, access.kind) for access in accesses if
         access.kind in (EffectKind.default_rng, EffectKind.rng_argument)
     )

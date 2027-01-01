@@ -8,10 +8,7 @@ const Origin = Union{Int,Symbol}
 const AbstractOrigin = Union{Integer,Symbol}
 
 """Argument uses of one method during `argument_uses`, by position and by captured field name."""
-const Uses = Dict{Union{Int64,Symbol},<:ArgumentUse}
-
-(::Type{Uses})(arguments::Any...; keywords...)::Uses =
-    (Dict{Union{Int64,Symbol},ArgumentUse})(arguments...; keywords...)
+const Uses = Dict{Union{Int,Symbol},Facts.PlainArgumentUse}
 
 """Use without need: start of join (`record!`)."""
 const NO_USE = ArgumentUse(Any[], Symbol[], FieldName[], false)
@@ -32,6 +29,11 @@ builds index once per body, so slot read scans no statement.
     origins <: AbstractDict{<:Integer,<:AbstractVector{<:Union{Integer,Symbol}}}
     constants <: AbstractDict{<:Integer,Some{Any}}
 end
+
+"""`Locals` with concrete type parameters, for container elements."""
+const PlainLocals = Locals{
+    Dict{Int64,Vector{Any}},Dict{Int64,Vector{Union{Int64,Symbol}}},Dict{Int64,Some{Any}}
+}
 
 """
 Origins (`Origin`) value `operand` of lowered `code` can hold, for method with `nargs` arguments: argument or field of
@@ -391,8 +393,11 @@ function use_steps!(
     targets::Targets,
     closures::AbstractDict{Core.TypeName,<:AbstractVector{Method}},
     modules::AbstractSet{Module},
-)::Tuple{Vector{Tuple{Origin,ArgumentUse}},Vector{Tuple{Origin,Vector{Method},Int}}}
-    fixed, links = Tuple{Origin,ArgumentUse}[], Tuple{Origin,Vector{Method},Int}[]
+)::Tuple{
+    Vector{Tuple{Origin,Facts.PlainArgumentUse}},Vector{Tuple{Origin,Vector{Method},Int}}
+}
+    fixed, links = Tuple{Origin,Facts.PlainArgumentUse}[],
+    Tuple{Origin,Vector{Method},Int}[]
     nargs = Int(method.nargs)
     for (index, callee, head, operands) in lowered_calls(code)
         held = Vector{Origin}[origins(code, nargs, locals, operand) for operand in operands]
@@ -481,7 +486,7 @@ arguments, including keyword bodies (`Core.kwcall`), and of closure fields into 
 function argument_uses(
     bodies::AbstractVector{<:Tuple{Method,AbstractVector{Any},Type}},
     modules::AbstractSet{Module},
-)::IdDict{Method,Dict{Int,ArgumentUse}}
+)::IdDict{Method,Dict{Int,Facts.PlainArgumentUse}}
     exact, inexact_keys, inexact_methods, closures = IdDict{Type,Vector{Method}}(),
     Type[], Method[],
     IdDict{Core.TypeName,Vector{Method}}()
@@ -500,7 +505,7 @@ function argument_uses(
     targets = Targets(exact, inexact_keys, inexact_methods, IdDict{Type,Vector{Method}}())
     uses = IdDict{Method,Uses}(method => Uses() for (method, _, _) in bodies)
     links = Tuple{Uses,Origin,Vector{Method},Int}[]
-    locals = Locals[body_locals(code, method) for (method, code, _) in bodies]
+    locals = PlainLocals[body_locals(code, method) for (method, code, _) in bodies]
     sites, captured = capture_sites(bodies, closures), IdDict{Core.TypeName,Captures}()
     for (index, (method, code, key)) in pairs(bodies)
         name = closure_name(key, closures)
@@ -529,8 +534,9 @@ function argument_uses(
             isnothing(use) || (grown |= record!(into, key, use))
         end
     end
-    return IdDict{Method,Dict{Int,ArgumentUse}}(
-        method => Dict{Int,ArgumentUse}(key => use for (key, use) in found if key isa Int)
-        for (method, found) in uses if any(key -> key isa Int, keys(found))
+    return IdDict{Method,Dict{Int,Facts.PlainArgumentUse}}(
+        method => Dict{Int,Facts.PlainArgumentUse}(
+            key => use for (key, use) in found if key isa Int
+        ) for (method, found) in uses if any(key -> key isa Int, keys(found))
     )
 end

@@ -15,6 +15,9 @@ struct MethodSite{
     span::Span
 end
 
+"""`MethodSite` with concrete type parameters, for container elements."""
+const PlainMethodSite = MethodSite{PlainSyntaxFile,Union{Nothing,SyntaxNode}}
+
 """
 Struct package code defines, as written (`UnionAll` for parametric struct), and its `struct` form in analyzed `file`.
 """
@@ -23,6 +26,9 @@ Struct package code defines, as written (`UnionAll` for parametric struct), and 
     file <: SyntaxFile
     node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
 end
+
+"""`StructSite` with concrete type parameters, for container elements."""
+const PlainStructSite = StructSite{PlainSyntaxFile,SyntaxNode}
 
 """Problem with declared type of struct field: `Concrete` type, or `Vague` type (abstract or missing)."""
 @data FieldProblem begin
@@ -44,6 +50,9 @@ Field of package struct whose declared type is not type parameter: `concrete-fie
     problem::FieldProblem.Type
     parameter::Symbol
 end
+
+"""`FieldIssue` with concrete type parameters, for container elements."""
+const PlainFieldIssue = FieldIssue{PlainStructSite,SyntaxNode}
 
 """Field selector by name or position."""
 const FieldName = Union{Symbol,Int}
@@ -92,6 +101,9 @@ named tuple, array, `Pair`, `Ref`); function argument that other call runs.
     fields <: AbstractVector{<:Union{Integer,Symbol}}
     written::Bool
 end
+
+"""`ArgumentUse` with concrete type parameters, for container elements."""
+const PlainArgumentUse = ArgumentUse{Vector{Any},Vector{Symbol},Vector{Union{Int64,Symbol}}}
 
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
 const RESIZE_FUNCTIONS = Base.IdSet{Any}(
@@ -184,19 +196,19 @@ PackageFacts()::PackageFacts = PackageFacts(
     Base.get_world_counter(),
     Module[],
     Base.IdSet{Any}(),
-    MethodSite[],
-    MethodSite[],
-    Tuple{MethodSite,MethodSite}[],
-    StructSite[],
-    FieldIssue[],
+    PlainMethodSite[],
+    PlainMethodSite[],
+    Tuple{PlainMethodSite,PlainMethodSite}[],
+    PlainStructSite[],
+    PlainFieldIssue[],
     (
         grown=Base.IdSet{Core.TypeName}(),
-        issues=FieldIssue[],
+        issues=PlainFieldIssue[],
         written=(selectors=Set{FieldName}(), computed=false),
         blocked=IdDict{Core.TypeName,String}(),
     ),
     (values=Base.IdSet{Any}(), calls=GuardedCall[]),
-    IdDict{Method,Dict{Int,ArgumentUse}}(),
+    IdDict{Method,Dict{Int,PlainArgumentUse}}(),
 )
 
 """Methods that call of tuple type `signature` (callee type first) can reach in `world`, as `methods` orders them."""

@@ -17,7 +17,7 @@ using TOML: TOML
 using ..Config: ConfigError, parse_toml
 using ..Facts: ProjectFacts, TestDeps
 using ..Package: package_id
-using ..Inference: Record, records, unfinished, log_file
+using ..Inference: PlainRecord, records, unfinished, log_file
 using ..Cache: corset_root
 
 """Load path of relaunched process: active project, then standard library."""
@@ -580,7 +580,7 @@ function supervise(
         before = length(records(journal))
         process = relaunch(env, args, cache, journal, out, err)
         crash =
-            process.termsignal == 0 ? Record[] :
+            process.termsignal == 0 ? PlainRecord[] :
             unfinished(records(journal)[(before + 1):end])
         if isempty(crash)
             crashes == 0 && rm(journal; recursive=true)

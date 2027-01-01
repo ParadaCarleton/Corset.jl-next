@@ -31,6 +31,10 @@ end
 ## Limitations
 Rule reads `struct` forms that package code loads; struct from macro without `struct` form passes.
 Fix is `breaking`: one fix per struct adds parameter for each field that `concrete-field` or `vague-field` reports.
+Optional field keeps `Nothing` outside its parameter: `fallback::Union{Nothing, Float64}` becomes
+`fallback::Union{Nothing, F}`, so struct has one type with and without value. Fix adds constructor that takes `F` from
+value, or `Float64` for `nothing`. Parameter holds `Nothing` too (`F <: Union{Nothing, Real}`) when struct has other
+parameters, value type is abstract, union or grown struct, or code shares line where constructor goes.
 `DataType` field gets `::Type` instead: parameter would compile constructor once per type value.
 Both rules give same fix, so one `corset fix` pass applies it whole. Constructor then keeps argument type (`Model(1)`
 stores `Int`), and code that names `Model{...}` breaks. Call that relied on conversion fails: `Model(Any[])` for

@@ -37,6 +37,9 @@ consumes), IR `operand`, whether it escapes (`false`: starts iteration), certain
     specialized::Bool
 end
 
+"""`IteratorEvent` with concrete type parameters, for container elements."""
+const PlainIteratorEvent = IteratorEvent{Int,Vector{Int}}
+
 """
 Kind of iterator that type gives: `multi` restarts at each start, `stateful` advances, `open` depends on value (finding),
 `blind` depends on `iterate` body that Corset does not read (blind spot).
@@ -249,16 +252,16 @@ no pair. Pair with start that only specialized method serves is blind spot `SPEC
 """
 function stateful_reuses(
     walk::Walk, method::Method, spans::AbstractVector{Span}
-)::Tuple{Vector{StatefulReuse},Vector{BlindSpot}}
+)::Tuple{Vector{PlainStatefulReuse},Vector{PlainBlindSpot}}
     Base.require_one_based_indexing(spans)
     # Escaping value can hold iterator (returned tuple), so only start needs type of either kind.
-    events = IteratorEvent[
+    events = PlainIteratorEvent[
         event for index in 1:length(walk.ir.stmts) for
         event in iterator_events(walk, index) if
         event.escapes || start_kind(walk, event.operand) in (Pass.open, Pass.blind)
     ]
-    found, spots, following = StatefulReuse[],
-    BlindSpot[],
+    found, spots, following = PlainStatefulReuse[],
+    PlainBlindSpot[],
     Dict{Tuple{Int,Vector{Int}},Set{Int}}()
     any(event -> !event.escapes, events) || return found, spots
     for later in events, earlier in events
@@ -331,8 +334,8 @@ end
 Iterator events of statement `index` of `walk`: returned value escapes; call starts or lets operands escape. Code that
 consumes `zip` result, or lets it escape to caller, starts each zipped operand (`joint_starts!`).
 """
-function iterator_events(walk::Walk, index::Integer)::Vector{IteratorEvent}
-    statement, found = walk.ir.stmts[index][:stmt], IteratorEvent[]
+function iterator_events(walk::Walk, index::Integer)::Vector{PlainIteratorEvent}
+    statement, found = walk.ir.stmts[index][:stmt], PlainIteratorEvent[]
     if statement isa Core.ReturnNode
         isdefined(statement, :val) && push!(
             found,
@@ -579,11 +582,11 @@ function held_operands(walk::Walk, @nospecialize(statement::Any))::Vector{Any}
     return holding ? operands : Any[]
 end
 
-"""Source text of value `operand` of `walk` in `method`: its one caller place, else `nothing`."""
-function value_text(
-    walk::Walk, method::Method, @nospecialize(operand::Any)
-)::Union{Nothing,String}
+"""Source text of value `operand` of `walk` in `method`: its one caller place, else `none`."""
+function value_text(walk::Walk, method::Method, @nospecialize(operand::Any))::Option{String}
     value = operand_value(walk, operand)
-    (value.fresh || length(value.places) != 1) && return nothing
-    return place_text(method, only(value.places))
+    if value.fresh || length(value.places) != 1
+        return none(String)
+    end
+    return some(place_text(method, only(value.places)))
 end
