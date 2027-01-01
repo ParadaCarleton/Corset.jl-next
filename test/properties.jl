@@ -163,6 +163,21 @@ function statement(value::Any)::Any
 end
 
 """
+Statements that `expression` stands for in block: docstring that interpolates runs its code, as string above definition
+does, so it gives string and definition. Other docstring gives definition alone.
+"""
+function statements(expression::Any)::Vector{Any}
+    if !(
+        Meta.isexpr(expression, :macrocall) &&
+        expression.args[1] == GlobalRef(Core, Symbol("@doc"))
+    )
+        return Any[expression]
+    end
+    text, definition = expression.args[(end - 1):end]
+    return is_string(text) ? Any[definition] : Any[text, definition]
+end
+
+"""
 `expression` without line numbers, docstrings, dropped string statements, and `return` on last statement of method body.
 Julia drops value of string statement unless it is last of block whose value counts; module, loop and `finally` bodies
 drop every value.
@@ -170,10 +185,10 @@ Statement whose value Julia drops (`dropped`) takes `if` form (`statement`). Fil
 """
 function normalized(expression::Any, dropped::Bool=false)::Any
     expression isa Expr || return expression
-    expression.head === :macrocall &&
-        expression.args[1] == GlobalRef(Core, Symbol("@doc")) &&
-        return normalized(expression.args[end], dropped)
     kept = Any[argument for argument in expression.args if !(argument isa LineNumberNode)]
+    if expression.head in (:block, :toplevel)
+        kept = Any[part for argument in kept for part in statements(argument)]
+    end
     arguments = Any[
         normalized(argument, flag) for (argument, flag) in
         zip(kept, dropped_arguments(expression.head, length(kept), dropped))
@@ -460,6 +475,10 @@ end
     @test same("while f()\n\"a\"\nend\n", "while f()\nend\n") &&
         same("try\nf()\nfinally\n\"a\"\nend\n", "try\nf()\nfinally\nend\n")
     @test !same("f() = \"a\"\n", "f() = nothing\n") && !same("\"a\"\n", "")
+    # Docstring that interpolates runs same code as string that blank line detaches from definition.
+    @test same("\"\$a\"\n\nb = c\n", "\"\$a\"\nb = c\n")
+    @test !same("\"\$a\"\nb = c\n", "b = c\n")
+    @test same("\"a\"\nb = c\n", "b = c\n")
     # Block whose value module drops drops its last string too.
     @test same(
         "module M\nbegin\nf()\n\"a\"\nend\nend\n", "module M\nbegin\nf()\nend\nend\n"

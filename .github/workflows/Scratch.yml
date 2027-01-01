@@ -1,0 +1,42 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      CORSET_PROPERTY_EXAMPLES: "10000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+      - run: |
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl properties.jl > tests.log 2>&1 && status=0 || status=$?
+          grep -E -A8 'Overall|Test Failed at|Error During Test at|Found counterexample' tests.log | cut -c1-400
+          exit $status
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: git checkout ce406fd6a1db5644c10a2e97aefb0ab6f333fdb3 -- src
+      - run: julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+      - run: |
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl properties.jl > tests.log 2>&1 || true
+          grep -E -A8 'Overall|Test Failed at|Error During Test at|Found counterexample' tests.log | cut -c1-400
