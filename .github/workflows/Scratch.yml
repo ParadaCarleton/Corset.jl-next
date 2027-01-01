@@ -1,0 +1,42 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+env:
+  JULIA_NUM_THREADS: "4"
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [asis, vector]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - if: matrix.arm == 'vector'
+        run: |
+          grep -rl 'AbstractVector{CC.VarState}' src | xargs sed -i 's/AbstractVector{CC.VarState}/Vector{CC.VarState}/g'
+          git diff --stat | tail -n 1
+      - run: |
+          git config user.email ci@example.com; git config user.name ci
+          git commit -qam arm || true
+          julia --color=no --project=. -m Corset fix src --tier breaking > fix.log 2>&1 || true
+          git diff -- src > fix.diff
+          grep -E 'applied|ERROR|internal error|^corset: [0-9]' fix.log | head
+          grep -oE '^(warning|error)\[[a-z-]+' fix.log | sort | uniq -c
+          echo "constants $(grep -c '^+const Plain' fix.diff)"
+          echo "widened back $(grep -c '^+.*AbstractVector{CC.VarState}' fix.diff)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fix-${{ matrix.arm }}
+          path: |
+            fix.log
+            fix.diff
