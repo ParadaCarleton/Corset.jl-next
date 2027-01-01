@@ -419,6 +419,25 @@ end
         replace(text, "Vector{Tuple" => "Vector{<:Tuple")
 end
 
+@testset "growth repairs open bounds of where clause" begin
+    text = "f(groups::Vector{T} where {T<:Vector{Leaf}}) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    argument = only(
+        something(Facts.signature(only(Facts.forms(file, "function")))).arguments
+    )
+    edits, names = Edit[], Core.TypeName[]
+    Facts.opening_edits!(
+        edits,
+        names,
+        GrowthCases,
+        file,
+        only(Facts.argument_annotations(argument)),
+        Dict{Symbol,TypeVar}(),
+        Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name]),
+    )
+    @test occursin("T<:Vector{<:Leaf}", Corset.Fixes.apply_edits(text, edits))
+end
+
 @testset "growth repairs open type of grown struct in trait method" begin
     # `eltype(typeof(leaf))` passes `Leaf{T}` once `Leaf` grows: `Type{Leaf}` matches only `UnionAll`.
     open_text(text::AbstractString)::String = begin
@@ -492,6 +511,50 @@ end
     @test any(
         edit -> occursin("::Type{ExportedLeaves}", edit.replacement),
         only(repaired.units).edits,
+    )
+end
+
+const CROWDED_TEXT = """
+module CrowdedGrowth
+export CrowdedLeaves
+struct Leaf
+    name::String
+end
+const CrowdedLeaves = Vector{Leaf}; const LIMIT = 3
+end
+"""
+const CROWDED = Base.include_string(@__MODULE__, CROWDED_TEXT, "/p/crowded.jl")
+
+@testset "public alias that shares its line leaves growth manual" begin
+    file = Corset.Syntax.parse_file("/p/crowded.jl", CROWDED_TEXT, Role.package)
+    package = Corset.Package.package_facts([CROWDED], [file])
+    reason = "then add method that builds old type of alias `CrowdedLeaves` by hand"
+    repaired = Facts.alias_units(package, [file], package.growth.grown)
+    @test isempty(repaired.units)
+    @test repaired.blocked[CROWDED.Leaf.name] == reason
+    facts = Facts.FactSet(
+        [file], String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing
+    )
+    fix = something(only(Corset.Rules.ConcreteField.findings(facts)).fix)
+    @test fix.tier == Tier.manual && endswith(fix.text, reason)
+end
+
+@testset "result annotation under where clause converts, dictionary converts its values" begin
+    signature = Corset.Syntax.parse_file(
+        "h.jl", "(h(x::T)::Vector{Leaf}) where {T} = x\n", Role.package
+    )
+    @test count(Facts.converting_annotation, Facts.forms(signature, "::")) == 1
+    file = Corset.Syntax.parse_file(
+        "g.jl", "g(x) = (table::Dict{String, Leaf} = x; table)\n", Role.package
+    )
+    @test Facts.converts_grown(
+        GrowthCases,
+        file,
+        Facts.children_of(only(Facts.forms(file, "::")))[2],
+        Dict{Symbol,TypeVar}(),
+        Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name]),
+        Tuple{},
+        Base.get_world_counter(),
     )
 end
 
@@ -706,6 +769,7 @@ end
         @atomicreplace x.slot nothing => Int[]
         @atomic :monotonic x.total + 1
         @atomic x.other + 1
+        @atomic x.highest max 3
         seen = @atomic x.seen
         setproperty!(x, :label, "a")
         setproperty!(x, :var"other field", 1)
@@ -728,6 +792,7 @@ end
         :slot,
         :total,
         :other,
+        :highest,
         :label,
         Symbol("other field"),
         2,
@@ -1103,6 +1168,58 @@ end
         "test",
     )
     @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
+    # Fix of other rule inside import statement stays as it is.
+    inside = Diagnostic(
+        sample_finding(
+            1:5;
+            fix=Fix(
+                "rewrite",
+                [Edit(Span(waived.path, 1, 5, Precision.exact), "using")],
+                Tier.safe,
+            ),
+        ),
+        Level.deny,
+        "test",
+    )
+    @test only(engine.import_follow_ups(facts, [inside], settings)) === inside
+    # Fix drops use in file of import: other file alone uses name, so import moves there.
+    near = Corset.Syntax.parse_file(
+        "near.jl", "using .Boxes: IntBox\nf(x::IntBox) = x\n", Role.package
+    )
+    far = Corset.Syntax.parse_file("far.jl", "g(x::IntBox) = x\n", Role.package)
+    function box_use(file::Facts.SyntaxFile)::Span
+        bytes = something(findlast("IntBox", file.text))
+        return Span(file.path, first(bytes), last(bytes), Precision.exact)
+    end
+    shared = Facts.ExplicitImport(
+        Facts.span(near, only(Facts.forms(near, "using"))),
+        [:IntBox],
+        [(:IntBox, box_use(near)), (:IntBox, box_use(far))],
+    )
+    leaving = Diagnostic(
+        sample_finding(1:1; fix=Fix("widen", [Edit(box_use(near), "Number")], Tier.safe)),
+        Level.deny,
+        "test",
+    )
+    moving = Config.settings(
+        nothing,
+        Flags(;
+            kind=Kind.library, tier=Tier.likely, levels=["misplaced-import" => Level.deny]
+        ),
+        REGISTRY,
+    )
+    moved = engine.import_follow_up(
+        shared,
+        near,
+        Dict(file.path => file for file in (near, far)),
+        [leaving],
+        [1],
+        no_edits,
+        sole,
+        moving,
+    )
+    @test moved.rule == Symbol("misplaced-import") && isempty(moved.deleted)
+    @test moved.reason == "fix leaves `IntBox` used only in `far.jl`"
     # Fix in same module starts to use macro whose import moves to other file: move waits for next round.
     parent = Corset.Syntax.parse_file(
         "parent.jl", "using Marks: @mark\nstruct Plain end\n", Role.package
@@ -1204,6 +1321,15 @@ end
             first(engine.import_follow_ups(nested_facts, [widen, elsewhere], settings)).finding.fix,
         ).text,
     )
+    # Files that include each other run in no known module and have no load order.
+    cycle = [
+        Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in
+        (("/p/one.jl", "include(\"two.jl\")\n"), ("/p/two.jl", "include(\"one.jl\")\n"))
+    ]
+    looped, call = Facts.wide_aliases(cycle), only(Facts.forms(cycle[1], "call"))
+    @test isnothing(Facts.module_scope(looped.includes, Module[], cycle[1], 1))
+    @test isempty(Facts.load_key(looped, Main, cycle[1], call, false))
+    @test isnothing(Facts.package_key(looped, cycle[1], call))
     # Included file runs in module around its include call.
     parts = [
         Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (
@@ -1212,6 +1338,9 @@ end
         )
     ]
     includes = Facts.include_sites(parts)
+    included = only(Facts.forms(parts[2], "function"))
+    @test Facts.package_key(Facts.wide_aliases(parts), parts[2], included) ==
+        (root="/p/main.jl", key=[1 + length("module Main2\n"), 1])
     standard = Base.include_string(@__MODULE__, "module Main2\nend\n", "/p/main.jl")
     @test Facts.module_scope(includes, [standard], parts[2], 1) ==
         (path="/p/main.jl", first_byte=1)
@@ -1404,6 +1533,22 @@ end
     @test only(
         engine.import_follow_ups(loading(first.(cases)), contributors[1:1], settings)
     ) !== contributors[1]
+    # Rule deletes other loader itself: follow-up would delete last one, so it waits.
+    idle = Facts.ExplicitImport(cases[2][1].statement, [:b], Tuple{Symbol,Span}[])
+    removal = Diagnostic(
+        something(
+            Corset.Rules.UnusedImport.unused_finding(
+                loaders[2], idle, Set{Corset.Rules.UnusedImport.PackageLoad}()
+            ),
+        ),
+        Level.deny,
+        "test",
+    )
+    @test first(
+        engine.import_follow_ups(
+            loading([cases[1][1], idle]), [contributors[1], removal], settings
+        ),
+    ) === contributors[1]
     # Rule itself keeps both unused loaders for person to decide.
     unused = [
         Facts.ExplicitImport(imported.statement, imported.names, Tuple{Symbol,Span}[]) for
@@ -3865,6 +4010,10 @@ end
             Core.ReturnNode(Core.SSAValue(1)),
         ],
     ) == [false, false, false]
+    # Return of argument uses no statement.
+    @test Corset.Facts.returned_values(
+        Any[Expr(:call, :f), Core.ReturnNode(Core.SlotNumber(2))]
+    ) == [false, false]
     # `invoke` selects method by type it names, which inference does not check against widened argument.
     forward = Corset.Facts.body_gaps!(
         cache,
@@ -4283,6 +4432,8 @@ end
     @test Corset.Facts.annotation_value(ShadowedAny, :(@NamedTuple{a}), none) ==
         Some{Any}(NamedTuple{(:a,),Tuple{Int}})
     @test isnothing(Corset.Facts.annotation_value(Main, :((:a, no_such_name)), none))
+    # Julia rejects second parameter of `Vector`.
+    @test isnothing(Corset.Facts.annotation_value(Main, :(Vector{Int,2}), none))
 end
 
 @testset "module top insertion goes above Corset comments" begin
@@ -4303,6 +4454,19 @@ end
         inserted("#= Note\n=# # corset: allow vague-field -- test\nstruct S end\n")
     )
     @test inserted("# Header.\nf() = 1\n") == "# Header.\nusing A: A\nf() = 1\n"
+end
+
+@testset "keyword sorter and field reads of widened arguments" begin
+    rule, world = Corset.Rules.OverspecifiedType, Base.get_world_counter()
+    @test isnothing(rule.keyword_sorter(only(Base.methods(GapCases.forward)), world))
+    reads(fields::AbstractVector{<:Facts.FieldName}) =
+        (properties=Symbol[], fields=Facts.FieldName[fields...], written=false)
+    @test rule.reads_kept(Union{}, UseCases.Solid, reads([:size]), world)
+    @test !rule.reads_kept(UseCases.Solid, UseCases.Virtual, reads([:size]), world)
+    # Inference alone reads these bodies elsewhere.
+    @test Facts.property_read((size=1,), Val(:size)) ==
+        Facts.field_read((size=1,), Val(1)) ==
+        1
 end
 
 @testset "property kept" begin

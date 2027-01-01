@@ -414,13 +414,11 @@ function keyword_sorter(wrapper::Method, world::UInt)::Union{Nothing,Method}
     signature = Base.rewrap_unionall(
         Tuple{typeof(Core.kwcall),NamedTuple,parameters...}, wrapper.sig
     )
-    for method in matching_methods(signature, world)
-        method.file === wrapper.file &&
-            method.line == wrapper.line &&
-            length(tuple_parameters(method.sig)) == length(parameters) + 2 &&
-            return method
+    candidates = filter(matching_methods(signature, world)) do method
+        method.file === wrapper.file && method.line == wrapper.line || return false
+        return length(tuple_parameters(method.sig)) == length(parameters) + 2
     end
-    return nothing
+    return isempty(candidates) ? nothing : first(candidates)
 end
 
 """Fixes of `slots` that widen each annotation to option it holds (`choice` into `options`); annotation past last gives none."""
@@ -900,11 +898,6 @@ end
 const CarriedFix = NamedTuple{
     (:annotation, :report),<:Tuple{JS.TreeNode{JS.SyntaxData},Report}
 }
-
-(::Type{CarriedFix})(arguments::Any...; keywords...)::CarriedFix =
-    (@NamedTuple{annotation::JS.TreeNode{JS.SyntaxData}, report::Report})(
-        arguments...; keywords...
-    )
 
 """Wide form of `CarriedFix` for argument annotations."""
 const AbstractCarriedFix = NamedTuple{

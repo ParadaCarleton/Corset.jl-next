@@ -255,9 +255,6 @@ Opt-out of one of `rules` that covers unit code drops unit.
 """
 const Repair = NamedTuple{(:edits, :rules),<:Tuple{Vector{<:Edit},Vector{Symbol}}}
 
-(::Type{Repair})(arguments::Any...; keywords...)::Repair =
-    (@NamedTuple{edits::Vector{Edit}, rules::Vector{Symbol}})(arguments...; keywords...)
-
 """
 Fix shown under finding. `manual` fix carries no edits. `repairs` join `edits` before output: each unit whose edits
 overlap no other chosen edit (`Fixes.repaired`).

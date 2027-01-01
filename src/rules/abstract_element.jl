@@ -387,16 +387,6 @@ const Construction = NamedTuple{
     },
 }
 
-(::Type{Construction})(arguments::Any...; keywords...)::Construction = (@NamedTuple{
-    file::SyntaxFile,
-    node::JS.TreeNode{JS.SyntaxData},
-    line::Span,
-    scope::Scope,
-    elements::Array{JS.TreeNode{JS.SyntaxData},1},
-})(
-    arguments...; keywords...
-)
-
 """Wide form of `Construction` for argument annotations."""
 const AbstractConstruction = NamedTuple{
     (:file, :node, :line, :scope, :elements),

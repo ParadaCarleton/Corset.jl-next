@@ -853,17 +853,6 @@ const WideAlias = NamedTuple{
     <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
 }
 
-(::Type{WideAlias})(arguments::Any...; keywords...)::WideAlias = (@NamedTuple{
-    name::Symbol,
-    wider::Symbol,
-    type,
-    expression,
-    edits::Vector{Edit},
-    loaded::Vector{Int64},
-})(
-    arguments...; keywords...
-)
-
 """
 Place of code in package load order: path of file that no plain include loads (`root`), then start byte of each
 include call from there down, then of code. Keys of one root sort in load order.

@@ -1196,6 +1196,15 @@ end
             generated_code_now!(context, "gone", "gone", signature) ==
             file_digest_now(context, "/gone.jl") ==
             ""
+        # Method without site gets one, and its lines give same digest.
+        sited = minimum(
+            id for (id, method) in context.index if
+            haskey(context.sites, method) && !startswith(string(method.name), '#')
+        )
+        method, digest = context.index[sited], method_text_now!(context, sited)
+        delete!(context.sites, method)
+        @test !isempty(digest) && method_text_now!(context, sited) == digest
+        @test haskey(context.sites, method)
         # Signature this world cannot rebuild reads empty input: deleted type, name bound to function, bytes cut short.
         id, ghost = minimum(keys(context.index)),
         Corset.Cache.serialized(Tuple{Haunted.Ghost})

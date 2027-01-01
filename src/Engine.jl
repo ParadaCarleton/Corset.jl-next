@@ -285,11 +285,9 @@ function import_follow_up(
         index -> any(edit -> Fixes.overlap(edit, Edit(whole, "")), edits(index)), applicable
     ) && return nothing
     introduced(name::Symbol)::Bool = names_bare(others, name)
+    remaining = Set{Symbol}(item.name for item in kept)
     gone = sort!(
-        Symbol[
-            name for name in keys(dropped) if
-            !any(item -> item.name == name, kept) && !introduced(name)
-        ],
+        filter(name -> !(name in remaining || introduced(name)), collect(keys(dropped)))
     )
     named = join(
         ("`$name`" for name in (isempty(gone) ? sort!(collect(keys(dropped))) : gone)), ", "

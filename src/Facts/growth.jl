@@ -199,7 +199,9 @@ function struct_growth(
     grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
     # Each round adds struct or blocks one; block starts growth again from fewer structs, so rounds stop by struct count
     # squared.
-    for _ in 0:((length(structs) + 1) ^ 2)
+    for round in Iterators.countfrom(0)
+        round <= (length(structs) + 1)^2 ||
+            error("struct growth of $(length(structs)) structs reached no fixed point")
         issues = field_issues(structs, grown)
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
@@ -223,7 +225,6 @@ function struct_growth(
             return (grown=grown, issues=issues, written=written, blocked=blocked)
         grown = joined
     end
-    error("struct growth of $(length(structs)) structs reached no fixed point")
 end
 
 """Names `where` clauses bind in method signature `signature`, outermost first."""
