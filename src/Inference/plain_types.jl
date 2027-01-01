@@ -91,7 +91,8 @@ function held_evidence(search::PlainSearch, @nospecialize(type::Any))::Evidence.
     end
     body = Base.unwrap_unionall(type)
     if !(body isa DataType)
-        return Evidence.shown
+        # Inference gives `Vector{Union{}}` for comprehension that can be empty: it says nothing about other lists.
+        return type isa Type ? Evidence.bound : Evidence.shown
     elseif parentmodule(body) === StandIns
         return Evidence.chosen
     end
@@ -103,8 +104,10 @@ function held_evidence(search::PlainSearch, @nospecialize(type::Any))::Evidence.
     for (position, parameter) in enumerate(body.parameters)
         # Struct stand-in holds bounds, and tuple length that stand-in signature can hold.
         chosen =
-            chosen_count(body.name, position, parameter) ||
-            (generic && parameter isa Type && abstract_name(parameter))
+            generic && (
+                chosen_count(body.name, position, parameter) ||
+                (parameter isa Type && abstract_name(parameter))
+            )
         evidence = max(
             evidence, chosen ? Evidence.chosen : held_evidence(search, parameter)
         )

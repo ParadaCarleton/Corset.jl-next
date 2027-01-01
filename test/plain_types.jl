@@ -149,8 +149,12 @@ end
             Ring{Vector{Union{Nothing,Int}}}
         @test plain(Ring, Ring{Vector{Tuple{Vararg{Int}}}}) ===
             Ring{Vector{Tuple{Vararg{Int}}}}
+        # Dimension count equals `TUPLE_LENGTH`, and `Array` holds it as tuple length.
         @test plain(Ring, Ring{Array{Int,2}}) === Ring{Array{Int,2}}
         @test isnothing(plain(Ring, Ring{Type}))
+        # Comprehension that can be empty.
+        @test isnothing(plain(Ring, Ring{Vector{Union{}}}))
+        @test isnothing(plain(Ring, Ring{Vector{Union{}}}, Ring{Vector{Int}}))
         @test isnothing(plain(Ring, Ring{Vector{T}} where {T<:Real}))
         @test isnothing(plain(Ring, Ring{Tuple{Vararg{Int}}}))
         @test plain(Ring, Ring{:name}) === Ring{:name}
