@@ -652,6 +652,26 @@ end
             head
         @test replacements(rule.drop_edits(scope, file, node, declared, stated)) == expected
     end
+    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
+    annotation = ResultAnnotation(Vector{Real}, Type[Vector{Real}])
+    for (result, escapes, chosen, needs) in (
+        (nothing, false, true, false),
+        (nothing, true, true, true),
+        (annotation, false, true, true),
+        (annotation, true, false, false),
+    )
+        fact = ElementValues(
+            Span("element-bound.jl", 1, 1, Precision.exact),
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[],
+            result,
+            escapes,
+            chosen,
+        )
+        @test rule.needs_bound([fact]) == needs
+    end
     @test rule.bound_holds(Vector{Real})
     @test rule.bound_holds(Set{Union{Nothing,AbstractString}})
     @test !rule.bound_holds(Vector{Ref})

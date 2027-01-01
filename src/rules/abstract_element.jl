@@ -303,11 +303,12 @@ function drop_edit(
 end
 
 """
-Whether callers receive container of `facts` and can give argument types that hide its element type from inference.
-Empty comprehension then gives `Any[]`, which `Vector{<:Real}` rejects.
+Whether callers receive container of `facts`, through result annotation or other escape, and can give argument types that
+hide its element type from inference. Empty comprehension then gives `Any[]`, which `Vector{<:Real}` rejects.
 """
 needs_bound(facts::AbstractVector{ElementValues})::Bool =
-    any(fact -> fact.chosen, facts) && any(fact -> fact.escapes, facts)
+    any(fact -> fact.chosen, facts) &&
+    any(fact -> fact.escapes || !isnothing(fact.result), facts)
 
 """
 Whether assertion of `declared` element type on each value types empty container. Base widens generic struct without
