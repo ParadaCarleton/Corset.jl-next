@@ -412,7 +412,8 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     unread = Corset.Package.method_sites(Method[], Corset.Facts.SyntaxFile[])
     @test eltype(unread) == Corset.Package.site_type(Corset.Facts.SyntaxFile)
     @test isempty(Corset.Package.keyword_body_sites(unread))
-    none = Corset.Package.method_sites(Method[], FILES)
+    # `case_facts` widens its file list; `identity.` gives back list of concrete type, as in real run.
+    none = Corset.Package.method_sites(Method[], identity.(FILES))
     @test typeof(none) == typeof(PACKAGE.methods)
     @test typeof(Corset.Package.overwrites(none)) ==
         Vector{NTuple{2,eltype(PACKAGE.methods)}}
