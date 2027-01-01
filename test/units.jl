@@ -3986,6 +3986,8 @@ function parsed(::Type{T}, name::String)::T where {T<:Enum}
 end
 arity(xs::Vararg{Int,N}) where {N} = N == 0 ? 0 : "nonempty"
 tagged(::Val{Tag}, name::String) where {Tag} = (Tag, name)
+each(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+convert_each(type::DataType, items) = map(item -> convert(type, item), items)
 end
 
 @testset "call gaps of widened body" begin
@@ -4106,6 +4108,54 @@ end
     )
     @test something(Corset.Facts.body_gaps!(cache, tag)).result ===
         Tuple{Missing,AbstractString}
+end
+
+@testset "call gaps of closure that Base calls" begin
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    walked(f::Function, signature::Type) = Corset.Facts.call_gaps!(
+        cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
+    ).bodies
+    wide = Tuple{typeof(GapCases.each),AbstractVector{<:Number},Any}
+    found = [gap for body in values(walked(GapCases.each, wide)) for gap in body.gaps]
+    # Generator body sees captured argument with type that fix gives it.
+    @test Tuple{Type{IOBuffer},AbstractVector{<:Number}} == only(
+        gap.call for gap in found if gap.method !== only(Base.methods(GapCases.each))
+    )
+    # Captured `DataType` gives closure type with two members; each has body.
+    split = Tuple{typeof(GapCases.convert_each),DataType,Any}
+    method = only(Base.methods(GapCases.convert_each))
+    @test count(key -> key.method !== method, keys(walked(GapCases.convert_each, split))) ==
+        2
+end
+
+@testset "fix keeps calls that found method" begin
+    rule = Corset.Rules.OverspecifiedType
+    f = typeof(GapCases.paired)
+    @test rule.widened_call(Tuple{f,Any,Int}, Tuple{f,Any,Integer})
+    # Other union split of same call, and call with other argument count.
+    @test !rule.widened_call(Tuple{f,String,Int}, Tuple{f,Int,Integer})
+    @test !rule.widened_call(Tuple{f,Any,String}, Tuple{f,Any,Union{Integer,String}})
+    @test !rule.widened_call(Tuple{f,Any}, Tuple{f,Any,Integer})
+    pair_float = only(Base.methods(GapCases.pair_float))
+    g = typeof(GapCases.pair_float)
+    wide = Tuple{g,Any,Number}
+    @test rule.kept_part(Tuple{g,Any,Int}, pair_float, wide) == Tuple{g,Float64,Number}
+    # Method of other function takes no part; call with unknown argument count has no part to compare.
+    @test rule.kept_part(Tuple{f,Any,Int}, pair_float, wide) == wide
+    @test rule.kept_part(Tuple{g,Vararg{Any}}, pair_float, Tuple{g,Vararg{Any}}) ==
+        Tuple{g,Vararg{Any}}
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    body = something(
+        Corset.Facts.body_gaps!(
+            cache, Corset.Facts.BodyKey(pair_float, Tuple{g,Number,Integer})
+        ),
+    )
+    gap = only(body.gaps)
+    @test isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Float64,Integer}))
+    both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
+    @test both.ambiguous && length(both.matched) == 2
+    none = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,String,Integer}))
+    @test isempty(none.matched) && !none.ambiguous
 end
 
 module ReturnChains

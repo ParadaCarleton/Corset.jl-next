@@ -30,7 +30,7 @@ becomes `AbstractVector{Float64}`. Argument stored into struct field, or convert
 passes when its widened type does not fit target type: conversion copies it, and `Union` target converts no member.
 Number target converts by value. Uses count through local, `for` loop, closure
 capture, keyword call and package callee whose parameter type can take argument (`PackageFacts.uses`).
-Fix keeps calls in the body and in reachable package code. `IOBuffer(bytes)` loses its method under `AbstractVector{<:Integer}`.
+Fix keeps calls in the body, in its closures and in reachable package code. `IOBuffer(bytes)` loses its method under `AbstractVector{<:Integer}`.
 The fix then tries `AbstractVector{UInt8}`, followed by `Vector{<:Integer}`. The argument passes if all options fail.
 Call that finds two methods equally specific (ambiguous) loses its method too.
 Another fix can provide a method for the call. Its result must fit the inferred type unless the caller returns it directly.
@@ -58,7 +58,8 @@ Fix stays `likely` when package code tests for methods in closure, keyword body 
 or splatted argument, or by `try` around caller: rule follows positional arguments and calls directly inside `try` only.
 Rule reads type of keyword annotation from its text: name that is not constant, or call, leaves it unknown and unreported.
 Fix widens written container: caller with view, range or static array gets `MethodError` at resize.
-Rule follows calls into package code only: package closure that Base code calls (`map(f, xs)`) keeps no call.
+Rule follows calls into package code and closures it builds. It infers closure on argument types closure declares, since
+Base code can call it (`map(f, xs)`). Fix keeps call there for argument types that found method before.
 Call with more matching methods than inference follows counts as kept.
 The rule skips a caller if it consumes a wider result from a widened package callee.
 Inference of the caller uses the original result type.
@@ -557,12 +558,11 @@ const GapKey = @NamedTuple{method::Method, statement::Int}
 const AbstractGapKey = NamedTuple{(:method, :statement),<:Tuple{Method,Integer}}
 
 """
-Gaps of method on declared signature (`Facts.call_gaps!`): bodies, argument types of each call without method by
-`GapKey`, statement counts.
+Gaps of method on declared signature (`Facts.call_gaps!`): bodies, gaps of each call by `GapKey`, statement counts.
 """
 const Baseline = @NamedTuple{
     bodies::Dict{Facts.BodyKey,Facts.BodyGaps},
-    gaps::Dict{GapKey,Vector{Type}},
+    gaps::Dict{GapKey,Vector{Facts.CallGap}},
     lengths::IdDict{Method,Int},
 }
 
@@ -570,40 +570,8 @@ const Baseline = @NamedTuple{
 const AbstractBaseline = NamedTuple{
     (:bodies, :gaps, :lengths),
     <:Tuple{
-        AbstractDict{
-            Facts.BodyKey,
-            <:NamedTuple{
-                (:length, :gaps, :callees, :result, :invokes),
-                <:Tuple{
-                    Integer,
-                    AbstractVector{
-                        <:NamedTuple{
-                            (
-                                :method,
-                                :statement,
-                                :call,
-                                :matched,
-                                :result,
-                                :returned,
-                                :ambiguous,
-                            ),
-                            <:Tuple{
-                                Method,Integer,Type,AbstractVector{Method},Any,Bool,Bool
-                            },
-                        },
-                    },
-                    AbstractVector{
-                        <:NamedTuple{
-                            (:key, :statement, :result, :returned, :full),
-                            <:Tuple{Facts.BodyKey,Integer,Any,Bool,Bool},
-                        },
-                    },
-                    Any,
-                    Bool,
-                },
-            },
-        },
-        AbstractDict{<:AbstractGapKey,<:AbstractVector{<:Type}},
+        AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps},
+        AbstractDict{<:AbstractGapKey,<:AbstractVector{<:Facts.AbstractCallGap}},
         AbstractDict{Method,<:Integer},
     },
 }
@@ -617,62 +585,84 @@ function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing,Baselin
 end
 
 """`Baseline` from gaps of each declared body."""
-function baseline(
-    bodies::AbstractDict{
-        Facts.BodyKey,
-        <:NamedTuple{
-            (:length, :gaps, :callees, :result, :invokes),
-            <:Tuple{
-                Integer,
-                AbstractVector{
-                    <:NamedTuple{
-                        (
-                            :method,
-                            :statement,
-                            :call,
-                            :matched,
-                            :result,
-                            :returned,
-                            :ambiguous,
-                        ),
-                        <:Tuple{Method,Integer,Type,AbstractVector{Method},Any,Bool,Bool},
-                    },
-                },
-                AbstractVector{
-                    <:NamedTuple{
-                        (:key, :statement, :result, :returned, :full),
-                        <:Tuple{Facts.BodyKey,Integer,Any,Bool,Bool},
-                    },
-                },
-                Any,
-                Bool,
-            },
-        },
-    },
-)::Baseline
-    gaps, lengths = Dict{GapKey,Vector{Type}}(), IdDict{Method,Int}()
+function baseline(bodies::AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps})::Baseline
+    gaps, lengths = Dict{GapKey,Vector{Facts.CallGap}}(), IdDict{Method,Int}()
     for (key, body) in bodies
         lengths[key.method] = body.length
         for gap in body.gaps
             push!(
-                get!(Vector{Type}, gaps, (method=gap.method, statement=gap.statement)),
-                gap.call,
+                get!(
+                    Vector{Facts.CallGap},
+                    gaps,
+                    (method=gap.method, statement=gap.statement),
+                ),
+                gap,
             )
         end
     end
     return (bodies=bodies, gaps=gaps, lengths=lengths)
 end
 
-"""Whether declared body (`before`) lacks method at same call for each argument type of `gap`: fix adds no gap."""
-function old_gap(
-    before::AbstractBaseline,
-    gap::NamedTuple{
-        (:method, :statement, :call, :matched, :result, :returned, :ambiguous),
-        <:Tuple{Method,Integer,Type,AbstractVector{Method},Any,Bool,Bool},
-    },
-)::Bool
-    calls = get(before.gaps, (method=gap.method, statement=gap.statement), nothing)
-    return !isnothing(calls) && gap.call <: Union{calls...}
+"""
+Whether fix can turn argument types `declared` of call into `wide`: each equal, or wider. Union on one side alone is other
+union split of same call.
+"""
+function widened_call(declared::Type, wide::Type)::Bool
+    old, new = tuple_parameters(declared), tuple_parameters(wide)
+    return length(old) == length(new) && all(zip(old, new)) do (narrow, broad)
+        return narrow == broad || (
+            narrow isa Type &&
+            broad isa Type &&
+            narrow <: broad &&
+            (narrow isa Union) == (broad isa Union)
+        )
+    end
+end
+
+"""
+Part of call `wide` that fix must keep for `method`, which takes part of `declared` call: types fix widens, beside types of
+other arguments that `method` takes. All of `wide` when Corset cannot tell part.
+"""
+function kept_part(declared::Type, method::Method, wide::Type)::Type
+    taken = typeintersect(declared, method.sig)
+    # Empty intersection, and one that splits into several tuples, have no single list of types.
+    if !(Base.unwrap_unionall(taken) isa DataType)
+        return wide
+    end
+    old, new, part = map(tuple_parameters, (declared, wide, taken))
+    if length(part) != length(old)
+        return wide
+    end
+    return Tuple{
+        (
+            old[i] == new[i] ? Base.rewrap_unionall(part[i], taken) : new[i] for
+            i in eachindex(old)
+        )...,
+    }
+end
+
+"""
+Calls of `gap` that fix must keep (`narrowed_gap`): those that found method in declared body (`before`). Argument can have
+unknown type there (closure that Base calls), so declared call found method for some values alone.
+"""
+function lost_calls(
+    cache::Facts.GapCache, before::AbstractBaseline, gap::Facts.AbstractCallGap
+)::Vector{Facts.CallGap}
+    declared = get(
+        before.gaps, (method=gap.method, statement=gap.statement), Facts.CallGap[]
+    )
+    if gap.call <: Union{(old.call for old in declared)...}
+        return Facts.CallGap[]
+    end
+    compared = filter(old -> widened_call(old.call, gap.call), declared)
+    if isempty(compared)
+        return Facts.CallGap[gap]
+    end
+    narrowed = (
+        Facts.narrowed_gap(cache, gap, kept_part(old.call, method, gap.call)) for
+        old in compared for method in old.matched
+    )
+    return Facts.CallGap[something(lost) for lost in narrowed if !isnothing(lost)]
 end
 
 """
@@ -705,50 +695,21 @@ Record these methods in `credits`. Return `nothing` for changed generated statem
 function gaps_covered!(
     cache::Facts.GapCache,
     before::Baseline,
-    after::AbstractDict{
-        Facts.BodyKey,
-        <:NamedTuple{
-            (:length, :gaps, :callees, :result, :invokes),
-            <:Tuple{
-                Integer,
-                AbstractVector{
-                    <:NamedTuple{
-                        (
-                            :method,
-                            :statement,
-                            :call,
-                            :matched,
-                            :result,
-                            :returned,
-                            :ambiguous,
-                        ),
-                        <:Tuple{Method,Integer,Type,AbstractVector{Method},Any,Bool,Bool},
-                    },
-                },
-                AbstractVector{
-                    <:NamedTuple{
-                        (:key, :statement, :result, :returned, :full),
-                        <:Tuple{Facts.BodyKey,Integer,Any,Bool,Bool},
-                    },
-                },
-                Any,
-                Bool,
-            },
-        },
-    },
+    after::AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps},
     planned::Planned,
     credits::AbstractSet{Method},
 )::Union{Nothing,Bool}
     for (key, body) in after
         (body.invokes || get(before.lengths, key.method, body.length) != body.length) &&
             return nothing
-        for gap in body.gaps
-            old_gap(before, gap) && continue
-            covered!(cache, gap, planned) || return false
+        for gap in body.gaps, lost in lost_calls(cache, before, gap)
+            if !covered!(cache, lost, planned)
+                return false
+            end
             foreach(
                 callee ->
                     isempty(get(planned.edits, callee, NO_EDITS)) || push!(credits, callee),
-                gap.matched,
+                lost.matched,
             )
         end
         # Package callee that lookup covers can return wider value once fixes apply (`widened_extra!`).

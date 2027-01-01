@@ -331,4 +331,17 @@ catch
     0
 end
 
+"""Buffer per label; generator body calls `IOBuffer`, which takes byte vectors alone, so fix keeps `UInt8`."""
+buffers(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+
+"""Label beside count."""
+labeled_count(label::AbstractString, count::Integer) = (label, count)
+"""Count per label; labels have unknown type, yet each text that found method still finds one, so fix widens."""
+labeled_counts(count::Int, labels) = map(label -> labeled_count(label, count), labels)
+
+"""Label beside buffer."""
+labeled_buffer(label::AbstractString, bytes::Vector{UInt8}) = (label, IOBuffer(bytes))
+"""Buffer per label through package function that takes `Vector{UInt8}`: both fixes widen together."""
+labeled_buffers(bytes::Vector{UInt8}, labels) = map(label -> labeled_buffer(label, bytes), labels)
+
 end
