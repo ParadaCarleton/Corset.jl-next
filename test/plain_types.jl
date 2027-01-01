@@ -97,6 +97,9 @@ end
         optional = Ring{R} where {R<:Union{Nothing,Leaf}}
         @test isnothing(plain(Ring, Ring{Nothing}, optional, Leaf{String}))
         @test isnothing(plain(Ring, Ring{Nothing}, optional))
+        # Builder that gives every value one type covers both.
+        @test plain(Ring, Ring{Union{Nothing,Leaf}}, optional, Leaf{String}) ===
+            Ring{Union{Nothing,Leaf{String}}}
         # `Branch` has no concrete type, and it is not `Nothing`.
         @test isnothing(plain(Ring, Ring{Nothing}, Ring{Branch}))
         # Third call rules out one of two values: struct still has two types.

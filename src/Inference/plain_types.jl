@@ -158,14 +158,15 @@ end
 
 """
 Whether `value` can stand at parameter `position` of `type`, which shows no value there itself. Stand-in and bound leave
-choice to other callers. Variable with `Union` bound says call gives each member, so one value is not all.
+choice to other callers. Variable with `Union` bound says call gives each member, so value that is one member is not
+all; value that is `Union` itself is.
 """
 function fits_parameter(@nospecialize(value::Any), type::Type, position::Integer)::Bool
     parameter = (Base.unwrap_unionall(type)::DataType).parameters[position]
     bound = parameter isa TypeVar ? parameter.ub : parameter
     if holds_stand_in(bound)
         return true
-    elseif parameter isa TypeVar && bound isa Union
+    elseif parameter isa TypeVar && bound isa Union && !(value isa Union)
         return false
     end
     return value isa Type ? value <: Base.rewrap_unionall(bound, type) : bound === Any
