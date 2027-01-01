@@ -862,20 +862,26 @@ const ELSEWHERE = Place.At(Root.Elsewhere(), NO_STEPS)
 const STDOUT_PLACE = Place.At(Root.Global(GlobalRef(Base, :stdout)), NO_STEPS)
 
 """
-Events of IR statement `index` in `walk` (`effects.md`, Writes and Reads), and writes of package closures call invokes
-(`closure_events`).
+Events of one statement: `trusted` events come from name of callee alone (`effects.md`, Writes, sources 2 and 3), so
+facts of package callees replace them (`PackageCall`); `other` events hold on any callee. `closures`: writes of package
+closures call invokes (`closure_events`).
 """
-function statement_events(
-    walk::Walk, index::Integer
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
+const StatementEvents = @NamedTuple{
+    trusted::Vector{Event}, other::Vector{Event}, closures::Vector{ClosureWrite}
+}
+
+"""Events of IR statement `index` in `walk` (`effects.md`, Writes and Reads)."""
+function statement_events(walk::Walk, index::Integer)::StatementEvents
     statement = walk.ir.stmts[index][:stmt]
-    statement isa GlobalRef && return global_reads(walk, statement), ClosureWrite[]
+    statement isa GlobalRef && return (;
+        trusted=Event[], other=global_reads(walk, statement), closures=ClosureWrite[]
+    )
     found = Event[]
     for reference in CC.userefs(statement)
         operand = reference[]
         operand isa GlobalRef && append!(found, global_reads(walk, operand))
     end
-    statement isa Expr || return found, ClosureWrite[]
+    statement isa Expr || return (; trusted=Event[], other=found, closures=ClosureWrite[])
     if statement.head === :foreigncall
         count = length(statement.args[3]::Core.SimpleVector)
         for operand in statement.args[6:(5 + count)]
@@ -890,10 +896,14 @@ function statement_events(
             )
         end
     elseif statement.head === :call
-        events, writes = call_events(walk, statement, index)
-        return append!(found, events), writes
+        events = call_events(walk, statement, index)
+        return (;
+            trusted=events.trusted,
+            other=append!(found, events.other),
+            closures=events.closures,
+        )
     end
-    return found, ClosureWrite[]
+    return (; trusted=Event[], other=found, closures=ClosureWrite[])
 end
 
 """Read of global `binding` (`effects.md`, Reads): non-constant binding, or constant whose value holds mutable object."""
@@ -913,16 +923,18 @@ end
 
 """
 Events of call `call`, statement `index` (`effects.md`, Writes, sources 1 to 3, 5 and 6, and Reads), and writes of
-package closures it invokes. Call that compiler proves `effect_free` invokes no closure that writes caller state.
+package closures it invokes (`StatementEvents`). Call that compiler proves `effect_free` invokes no closure that writes
+caller state.
 """
-function call_events(
-    walk::Walk, call::Expr, index::Integer
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
+function call_events(walk::Walk, call::Expr, index::Integer)::StatementEvents
     parts = call_parts(walk, call)
-    isnothing(parts) &&
-        return splat_events(walk, called_function(walk, call), call), ClosureWrite[]
+    isnothing(parts) && return (;
+        trusted=Event[],
+        other=splat_events(walk, called_function(walk, call), call),
+        closures=ClosureWrite[],
+    )
     (; callee, operands) = parts
-    found = Event[]
+    found, trusted = Event[], Event[]
     if callee in STORE_BUILTINS
         append!(
             found,
@@ -957,14 +969,14 @@ function call_events(
             ),
         )
     elseif bang_function(callee)
-        append!(found, bang_events(walk, callee, operands, keyword_value(walk, call)))
+        append!(trusted, bang_events(walk, callee, operands, keyword_value(walk, call)))
     else
-        append!(found, exception_events(walk, callee, operands))
+        append!(trusted, exception_events(walk, callee, operands))
     end
     closures, writes = closure_events(walk, call, index, callee, operands)
     append!(found, closures)
     append!(found, read_events(walk, callee, operands))
-    return found, writes
+    return (; trusted, other=found, closures=writes)
 end
 
 """Events of splatted call: `!` callee or exception callee writes every operand place, `possible`: splat hides positions."""
@@ -1006,15 +1018,17 @@ function bang_events(
         # Immutable operand counts as written one too: `kernel!(CPU(), 4)` writes no global state.
         skipped |=
             io || rng || (!callable(walk, operand) && immutable_operand(walk, operand))
-        streams =
-            io || rng ?
-            value_events(
-                walk,
-                operand_value(walk, operand),
-                io ? EffectKind.io : EffectKind.rng_argument,
-                true,
-                true,
-            ) : Event[]
+        streams = if io
+            value_events(walk, operand_value(walk, operand), EffectKind.io, true, true)
+        elseif rng
+            rng_events(walk, operand, true, true)
+        else
+            Event[]
+        end
+        # Random `!` function draws: it reads RNG it advances.
+        rng &&
+            callee in RNG_FILL_FUNCTIONS &&
+            append!(streams, rng_events(walk, operand, false, true))
         # Optional operand (`rng::Union{Nothing, AbstractRNG}`) takes write only when it is present.
         append!(
             found,
@@ -1052,7 +1066,48 @@ function bang_events(
         # `!!` call writes operand only when it can (`push!!` on tuple returns new tuple).
         append!(found, double_bang(callee) ? possible_events(written) : written)
     end
+    # Random `!` function without RNG operand draws default RNG.
+    callee in RNG_FILL_FUNCTIONS &&
+        !any(@nospecialize(operand) -> rng_operand(walk, operand), operands) &&
+        push!(
+            found,
+            Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, true),
+            Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, false),
+        )
     return found
+end
+
+"""
+Events of draw through RNG `operand`, write or read, with coverage `below` (`effects.md`, Writes, source 3): RNG
+argument kind on its places. `TaskLocalRNG` value is default RNG of current task and has no place: one that argument
+passed in stays at that argument, since caller chose it; other is default RNG unit chose itself.
+"""
+function rng_events(
+    walk::Walk, @nospecialize(operand::Any), write::Bool, below::Bool
+)::Vector{Event}
+    operand_type(walk, operand) === Random.TaskLocalRNG || return value_events(
+        walk, operand_value(walk, operand), EffectKind.rng_argument, write, below
+    )
+    source = underlying(walk, operand)
+    place =
+        source isa Core.Argument ? Place.At(Root.Parameter(source.n), NO_STEPS) : ELSEWHERE
+    return [Event(place, false, EffectKind.default_rng, Confidence.definite, write)]
+end
+
+"""
+Events of draw by call of random function with `operands` (`effects.md`, Writes, source 3): draw reads and advances
+each RNG operand (`rng_events`), or default RNG without one.
+"""
+function draw_events(walk::Walk, operands::AbstractVector{Any})::Vector{Event}
+    generators = filter(@nospecialize(operand) -> rng_operand(walk, operand), operands)
+    isempty(generators) && return [
+        Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, true),
+        Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, false),
+    ]
+    return Event[
+        event for operand in generators for write in (true, false) for
+        event in rng_events(walk, operand, write, false)
+    ]
 end
 
 """Events of library function without `!` that writes (`effects.md`, Writes, source 3): IO, synchronization, RNG, stateful iteration."""
@@ -1091,20 +1146,7 @@ function exception_events(
             ),
         )
     elseif callee in RNG_FUNCTIONS
-        generators = filter(@nospecialize(operand) -> rng_operand(walk, operand), operands)
-        for operand in generators
-            append!(
-                found,
-                value_events(
-                    walk, operand_value(walk, operand), EffectKind.rng_argument, true, false
-                ),
-            )
-        end
-        isempty(generators) && push!(
-            found,
-            Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, true),
-            Event(ELSEWHERE, false, EffectKind.default_rng, Confidence.definite, false),
-        )
+        append!(found, draw_events(walk, operands))
     elseif callee === iterate
         append!(found, consumed_events(walk, operands[1]))
     elseif callee === isempty && length(operands) == 1

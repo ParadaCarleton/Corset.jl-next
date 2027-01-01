@@ -17,11 +17,12 @@ PR plan for `effects` and `lifecycle` stages and their rules. Design: `effects.m
 | 9 | `bang-convention` | F53, F86 | 5 | #321 (manual fix); done |
 | 10 | Lifecycle facts | `lifecycle` stage | 5 | #324; done |
 | 11 | Lifecycle rules | F32, F33, F34, F39, F40, F41 | 10 | F33, F34, F39, F40 #325; F32 #326; F41 #327; done |
-| 12 | Engine connection | Engine verdicts feed method writes, reads and result aliases; name tier stays where engine gives no verdict | 4, 5 | in progress |
+| 12 | Engine connection | Engine verdicts feed method writes, reads and result aliases; name tier stays where engine gives no verdict | 4, 5 | #388; left at row 13 |
+| 13 | Package calls | Engine and library summary cache leave again; call that reaches package methods only takes their writes and reads; name tier draws read RNG | 5 | this PR |
 
 - One PR per row; split a rule row by rule when it grows large. Status gets PR number at merge.
 - Rule rows merge in any order after row 5. Bug rules go first: F48, F50, F98, F58, F54.
-- Rows 1 to 4 built the whole-program engine (`engine.md`). It left main at row 5; row 12 brings it back: its verdicts give method writes, reads and result aliases.
+- Rows 1 to 4 built the whole-program engine (`engine.md`). It left main at row 5; row 12 brought it back: its verdicts gave method writes, reads and result aliases. Row 13 removes it: package calls give those facts for calls inside package.
 
 ### Every PR
 
@@ -46,6 +47,22 @@ Tests:
 
 - Fixture package `test/names/NameCases`: method per write source, table entry and kind; closure capture.
 - Soundness property on fixtures that follow convention: observed write needs fact.
+
+### 13 Package calls
+
+Engine leaves; facts for calls inside package come from facts of package callees (`effects.md`, Package calls).
+
+- Why: engine ran for hours on large packages and was off by default (#540); it had no port to Julia 1.14. On five packages (Distributions, DataStructures, Distances, StatsFuns, SpecialFunctions) engine and name tier shared 15,729 findings; engine added 18 and name tier 9, nearly all on calls to package methods.
+- Delete what row 5 deleted: engine files, library summary cache and shipped summaries, work limit warning, engine benchmarks and diagnostics, BLAS table generator, engine tests.
+- Facts drop engine fields: draw sites in dependency code (`DrawSite`), callback writes, audited kind.
+- Unit record adds operands of each package call; `package_pass` gives method writes and reads.
+- Lost with engine: draw inside dependency code, closure, task body and splatted call; write through accessor of dependency. `hidden-input` library case goes.
+- Open: `effects` stages stay off by default (`Config.EFFECTS_DEFAULT`); user text still says "effects engine".
+
+Tests:
+
+- `test/names/NameCases/src/package_calls.jl`: chain, operand order, `!` callee that writes other operand, field path, dispatch, recursion, vararg, fresh operand, global, compiler proof, RNG shapes.
+- Soundness property covers package call fixtures.
 
 Done: every fixture gives expected facts; property passes; every-PR bar met.
 Measure on corpus: `effects` stage time against `inference` stage; methods with write fact; `possible` share.

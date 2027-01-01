@@ -22,7 +22,6 @@ using ..Syntax: Syntax
 using ..Package: Package
 using ..Launch: Launch
 using ..Timings: Timing, Sink, timed, print_timing
-using ..Effects.Summaries: BUDGET
 using ..Skill: Skill
 
 const EXIT_PASS = 0
@@ -220,13 +219,6 @@ end
 exit_code(process::Base.Process)::Int =
     process.termsignal == 0 ? process.exitcode : EXIT_INTERNAL
 
-"""Warning when work limit stopped effects analysis in `report`, with count of its `BUDGET` blind spots; else `nothing`."""
-function budget_warning(report::Report)::Union{Nothing,String}
-    budget = count(spot -> spot.cause == BUDGET, report.blind_spots)
-    budget == 0 && return nothing
-    return "corset: warning: effects work limit gave $budget blind $(budget == 1 ? "spot" : "spots"); calls to those methods trust `!` names (`possible`)"
-end
-
 """Warning when config or flags of `settings` set rules of effects engine by name, though engine is off (`unrun_rules`)."""
 function off_warning(settings::Settings)::Union{Nothing,String}
     named = Config.unrun_rules(settings, Rules.REGISTRY)
@@ -234,10 +226,9 @@ function off_warning(settings::Settings)::Union{Nothing,String}
     return "corset: warning: effects engine is off, so $(join(("`$name`" for name in named), ", ")) report nothing; pass `--effects` to run it"
 end
 
-"""Warnings of run that gave `report`, as `corset check` and `Corset.check` print them: `off_warning`, `budget_warning`."""
+"""Warnings of run that gave `report`, as `corset check` and `Corset.check` print them: `off_warning`."""
 warnings(report::Report)::Vector{String} = String[
-    something(warning) for
-    warning in (off_warning(report.settings), budget_warning(report)) if !isnothing(warning)
+    something(warning) for warning in (off_warning(report.settings),) if !isnothing(warning)
 ]
 
 """Effects switch of parsed `options`: `--effects` on, `--no-effects` off, neither leaves config to decide. Both throw."""

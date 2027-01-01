@@ -1,6 +1,8 @@
+# IR of one unit and readers of its values (`effects.md`, Units and IR).
+
 """
 IR of inference `frame` before inlining, source statement index of each IR statement (0: compiler inserted it), and
-whether value of each source statement has use (`engine.md`, IR). Passes run on copies, so frame stays as `inference`
+whether value of each source statement has use (`effects.md`, Units and IR). Passes run on copies, so frame stays as `inference`
 stage left it. Line of each statement carries its index through passes. Compaction keeps statements `kept` marks,
 though compiler effects let it delete them.
 """
@@ -41,18 +43,6 @@ end
 """Source statement index of statement `index` of `ir` (`frame_ir`)."""
 statement_line(ir::CC.IRCode, index::Integer)::Int = Int(ir.stmts[index][:line][1])
 
-"""
-File line of source statement `index` in inference code of `instance` with `debuginfo`: outermost scope, as
-`Inference.spans` reads it. `nothing` when debuginfo gives statement no line.
-"""
-function statement_site(
-    debuginfo::Core.DebugInfo, instance::Core.MethodInstance, index::Integer
-)::Union{Nothing,LineNumberNode}
-    scopes = Base.IRShow.buildLineInfoNode(debuginfo, instance, index)
-    return isempty(scopes) ? nothing :
-           LineNumberNode(Int(first(scopes).line), first(scopes).file)
-end
-
 """Whether value of each of `count` source statements has use in `ir` before compaction: in statement or in new node."""
 function source_used(ir::CC.IRCode, count::Integer)::Vector{Bool}
     used = fill(false, count)
@@ -66,81 +56,6 @@ function source_used(ir::CC.IRCode, count::Integer)::Vector{Bool}
         iszero(line) || (used[line] = true)
     end
     return used
-end
-
-"""
-IR `ir` with argument types of `constants` (position and value) set to constant. Statements stay shared, unless
-constant fixes branch (`branch_flag`, `drop_unreached`).
-"""
-function specialize(
-    ir::CC.IRCode, constants::AbstractVector{<:Pair{<:Integer,Any}}
-)::CC.IRCode
-    isempty(constants) && return ir
-    argtypes = copy(ir.argtypes)
-    foreach(((position, value),) -> argtypes[position] = Core.Const(value), constants)
-    specialized = CC.IRCode(
-        ir.stmts, ir.cfg, ir.debuginfo, argtypes, ir.meta, ir.sptypes, ir.valid_worlds
-    )
-    return CC.IRCode(
-        drop_unreached(specialized),
-        ir.cfg,
-        ir.debuginfo,
-        argtypes,
-        ir.meta,
-        ir.sptypes,
-        ir.valid_worlds,
-    )
-end
-
-"""
-Value that branch condition `condition` of `ir` takes on every run: constant `Bool`, or `===` of two constant operands
-(`getproperty(x, :a)` variant skips `name === :b` branch). `nothing` when condition can take both values.
-"""
-function branch_flag(ir::CC.IRCode, @nospecialize(condition::Any))::Union{Nothing,Bool}
-    found = constant(ir, condition)
-    isnothing(found) || return something(found) isa Bool ? something(found)::Bool : nothing
-    condition isa Core.SSAValue || return nothing
-    statement = ir.stmts[condition.id][:stmt]
-    statement isa Expr || return nothing
-    statement.head === :call && length(statement.args) == 3 || return nothing
-    callee, left, right = (constant(ir, operand) for operand in statement.args)
-    any(isnothing, (callee, left, right)) && return nothing
-    return something(callee) === (===) ? something(left) === something(right) : nothing
-end
-
-"""Statements that move no value: flow skips them, and release balance walks blocks through them."""
-const CONTROL = Union{Core.GotoNode,Core.GotoIfNot,Core.EnterNode,Core.UpsilonNode}
-
-"""Whether `statement` is control statement, or `leave` or `pop_exception`: try region needs each to meet its `enter`."""
-structural(@nospecialize(statement::Any))::Bool =
-    statement isa CONTROL ||
-    (statement isa Expr && statement.head in (:leave, :pop_exception))
-
-"""
-Statements of `ir` where each branch with known condition (`branch_flag`) takes that value. Each statement of block no
-path from entry reaches becomes `nothing`, structural statement excepted (`structural`). No known branch: statements
-of `ir` itself.
-"""
-function drop_unreached(ir::CC.IRCode)::CC.InstructionStream
-    stmts, blocks = ir.stmts, ir.cfg.blocks
-    reached, pending = falses(length(blocks)), [1]
-    while !isempty(pending)
-        block = pop!(pending)
-        reached[block] && continue
-        reached[block] = true
-        index = last(blocks[block].stmts)
-        terminator = stmts[index][:stmt]
-        flag = terminator isa Core.GotoIfNot ? branch_flag(ir, terminator.cond) : nothing
-        isnothing(flag) && (append!(pending, blocks[block].succs); continue)
-        stmts === ir.stmts && (stmts = copy(ir.stmts))
-        stmts[index][:stmt] = Core.GotoIfNot(flag, terminator.dest)
-        push!(pending, flag ? block + 1 : terminator.dest)
-    end
-    stmts === ir.stmts && return stmts
-    for block in findall(!, reached), index in blocks[block].stmts
-        structural(stmts[index][:stmt]) || (stmts[index][:stmt] = nothing)
-    end
-    return stmts
 end
 
 """Types whose values point to no object Corset tracks: type objects, modules, symbols and strings."""
@@ -247,29 +162,3 @@ function call_statement(@nospecialize(statement::Any))::Bool
     statement isa Expr && statement.head === :(=) && (statement = statement.args[2])
     return statement isa Expr && statement.head in (:call, :invoke, :foreigncall)
 end
-
-"""
-Whether each statement of `ir` with `users` (`statement_users`) builds thrown value only (`engine.md`, Effect kinds):
-it has use, and each use is `sinks` statement (throw) or other such statement. Use cycle never counts: least fixpoint.
-"""
-function message_statements(
-    users::AbstractVector{<:AbstractVector{<:Integer}}, sinks::AbstractVector{Bool}
-)::Vector{Bool}
-    Base.require_one_based_indexing(users, sinks)
-    message, changed = fill(false, length(users)), true
-    while changed
-        changed = false
-        for index in reverse(eachindex(message))
-            (message[index] || isempty(users[index])) && continue
-            all(user -> sinks[user] || message[user], users[index]) || continue
-            message[index] = changed = true
-        end
-    end
-    return message
-end
-
-"""Whether `type` is tuple type with definite field count: no `Vararg` parameter."""
-definite_tuple(@nospecialize(type::Any))::Bool =
-    type isa DataType &&
-    type <: Tuple &&
-    (isempty(type.parameters) || !Base.isvarargtype(type.parameters[end]))

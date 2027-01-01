@@ -22,7 +22,7 @@ function case_facts()::@NamedTuple{
         pop!(LOAD_PATH)
     end
     _, _, units, _ = infer_package(loaded.facts, loaded.sources.files, nothing, nothing)
-    run = Effects.effects_facts(loaded.facts, units, nothing, Effects.Summaries.Library())
+    run = Effects.effects_facts(loaded.facts, units, nothing)
     return (;
         cases=first(loaded.facts.modules),
         package=loaded.facts,

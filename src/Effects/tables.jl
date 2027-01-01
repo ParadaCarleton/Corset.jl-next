@@ -221,6 +221,19 @@ const RNG_FUNCTIONS = Base.IdSet{Any}(
     ],
 )
 
+"""Random `!` functions: each fills or reorders its operand with draws from its `AbstractRNG` operand, or default RNG without one."""
+const RNG_FILL_FUNCTIONS = Base.IdSet{Any}(
+    Any[
+        Random.rand!,
+        Random.randn!,
+        Random.randexp!,
+        Random.randperm!,
+        Random.randcycle!,
+        Random.shuffle!,
+        Random.randsubseq!,
+    ],
+)
+
 """Iterator types whose `iterate` removes element: `iterate` on them writes iterator (Base docstrings); `eachline` result by name."""
 const STATEFUL_ITERATORS = Any[Iterators.Stateful, Channel]
 

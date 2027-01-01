@@ -285,7 +285,7 @@ end
 """Stages of effects engine: lifecycle stage reads effects. Run with engine off sets their rules to `allow` (`level_of`)."""
 const EFFECTS_STAGES = (Stage.effects, Stage.lifecycle)
 
-"""Effects engine starts off: it runs for hours on large packages, half in GC. Config `effects` or `--effects` turns it on."""
+"""Effects stages start off, as they did with engine (#540). Config `effects` or `--effects` turns them on."""
 const EFFECTS_DEFAULT = false
 
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""

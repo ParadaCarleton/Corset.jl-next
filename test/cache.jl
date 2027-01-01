@@ -8,7 +8,6 @@ using Corset.Config: Flags
 using Moshi.Data: isa_variant
 using Pkg: Pkg
 using Test: @test, @testset, @test_throws
-using TOML: TOML
 using Random: RandomDevice
 using Serialization: serialize
 
@@ -432,82 +431,6 @@ end))
         end
     end
 
-    @testset "library key" begin
-        julia = string(VERSION)
-        partitions = [
-            Cache.partition_key(version, machine) for (version, machine) in (
-                (julia, Sys.MACHINE),
-                (julia, Sys.MACHINE),
-                ("$julia+other", Sys.MACHINE),
-                (julia, "aarch64-apple-darwin"),
-            )
-        ]
-        @test partitions[1] == partitions[2] && allunique(partitions[2:4])
-        mktempdir(@__DIR__; prefix=".jl_") do scratch
-            depot, developed, environment = joinpath.(
-                scratch, ["depot", "developed", "environment"]
-            )
-            registered = joinpath(depot, "packages", "Registered", "slug")
-            write_files(
-                registered,
-                "Project.toml" => "",
-                "src/Registered.jl" => "module Registered end\n",
-            )
-            write_files(
-                developed,
-                "Project.toml" => "",
-                "src/Developed.jl" => "module Developed end\n",
-                "test/runtests.jl" => "",
-            )
-            ids = Base.PkgId(Base.UUID(rand(RandomDevice(), UInt128)), "Registered"),
-            Base.PkgId(Base.UUID(rand(RandomDevice(), UInt128)), "Developed")
-            contents()::Vector{String} = [
-                Cache.package_content(id, root, [depot]) for
-                (id, root) in zip(ids, (registered, developed))
-            ]
-            original = contents()
-            # Depot slug derives from tree hash, so depot package counts by path; tests of path package never load.
-            write_files(
-                registered, "src/Registered.jl" => "module Registered f() = 1 end\n"
-            )
-            write_files(developed, "test/runtests.jl" => "x = 1\n")
-            @test contents() == original &&
-                first(original) == "Registered $(ids[1].uuid) packages/Registered/slug"
-            # Depot and standard library packages count by relative path, so key matches on other machine.
-            elsewhere = joinpath(scratch, "elsewhere")
-            write_files(
-                joinpath(elsewhere, "packages", "Registered", "slug"), "Project.toml" => ""
-            )
-            @test Cache.package_content(
-                ids[1],
-                joinpath(elsewhere, "packages", "Registered", "slug"),
-                [depot, elsewhere],
-            ) == first(original)
-            dates = Base.PkgId(Base.UUID("ade2ca70-3891-5945-98fb-dc099432e06a"), "Dates")
-            @test Cache.package_content(dates, joinpath(Sys.STDLIB, "Dates"), [depot]) ==
-                "Dates $(dates.uuid) stdlib/Dates"
-            write_files(developed, "src/Developed.jl" => "module Developed f() = 1 end\n")
-            edited = contents()
-            @test edited[1] == original[1] && edited[2] != original[2]
-            write_files(developed, "JuliaProject.toml" => "version = \"1.0.0\"\n")
-            julia_project = Cache.package_content(ids[2], SubString(developed), [depot])
-            @test julia_project == contents()[2]
-            write_files(developed, "JuliaProject.toml" => "version = \"2.0.0\"\n")
-            @test contents()[2] != julia_project
-            # Preferences of package count too.
-            write_files(
-                environment,
-                "Project.toml" => "[deps]\nDeveloped = \"$(ids[2].uuid)\"\n\n[preferences.Developed]\nmode = \"fast\"\n",
-            )
-            push!(LOAD_PATH, environment)
-            try
-                @test endswith(contents()[2], "\nmode = \"fast\"\n")
-            finally
-                pop!(LOAD_PATH)
-            end
-        end
-    end
-
     @testset "portable file" begin
         mktempdir(@__DIR__; prefix=".jl_") do scratch
             builder, user, other = joinpath.(scratch, ["builder", "user", "other"])
@@ -529,203 +452,6 @@ end))
             @test Cache.portable_file(outside, [user]) ==
                 outside ==
                 Cache.local_file(outside, [user])
-        end
-    end
-
-    @testset "owner texts" begin
-        texts(mod::Module)::Cache.OwnerTexts.Type =
-            Cache.owner_texts!(IdDict{Module,Cache.OwnerTexts.Type}(), mod, DEPOT_PATH)
-        # Julia version covers Base, Core and compiler of system image; `Main` has no package root.
-        for mod in (Base, Core, Base.Iterators, Base.Compiler, Base.Compiler.EscapeAnalysis)
-            outcome = texts(mod)
-            @test isa_variant(outcome, Cache.OwnerTexts.Known)
-            @test isempty(outcome.texts)
-        end
-        @test isa_variant(texts(Main), Cache.OwnerTexts.Untracked)
-        memo = Dict{Module,Cache.OwnerTexts.Type}()
-        @test isa_variant(
-            Cache.owner_texts!(memo, Main, DEPOT_PATH), Cache.OwnerTexts.Untracked
-        )
-        @test isa_variant(memo[Main], Cache.OwnerTexts.Untracked)
-        # Partition key holds content of Corset, so it gives texts of its dependencies only.
-        own = texts(Corset).texts
-        @test !any(startswith("Corset "), own) && any(startswith("Moshi "), own)
-        mktempdir(@__DIR__; prefix=".jl_") do scratch
-            uuids = Dict(
-                name => Base.UUID(rand(RandomDevice(), UInt128)) for
-                name in ["Lib", "User", "Host", "Trigger", "Absent", "Fresh"]
-            )
-            project(name::String, sections::String="")::String = "name = \"$name\"\nuuid = \"$(uuids[name])\"\n$sections"
-            roots = Dict(name => joinpath(scratch, name) for name in keys(uuids))
-            write_files(
-                roots["Lib"],
-                "Project.toml" => project("Lib"),
-                "src/Lib.jl" => "module Lib\nf(x) = x\nend\n",
-            )
-            # Dependency that never loads adds no text.
-            deps = "\n[deps]\nLib = \"$(uuids["Lib"])\"\nAbsent = \"$(uuids["Absent"])\"\n"
-            write_files(
-                roots["User"],
-                "JuliaProject.toml" => project("User", deps),
-                "Project.toml" => project("User"),
-                "src/User.jl" => "module User\nusing Lib: Lib\nend\n",
-            )
-            @test Set(
-                Cache.dependency_ids(
-                    SubString(joinpath(roots["User"], "JuliaProject.toml"))
-                ),
-            ) == Set([
-                Base.PkgId(uuids["Lib"], "Lib"), Base.PkgId(uuids["Absent"], "Absent")
-            ])
-            extension = "\n[weakdeps]\nTrigger = \"$(uuids["Trigger"])\"\n\n[extensions]\nHostTriggerExt = \"Trigger\"\n"
-            write_files(
-                roots["Host"],
-                "Project.toml" => project("Host", extension),
-                "src/Host.jl" => "module Host\nf(x) = 1\nend\n",
-            )
-            write_files(
-                roots["Host"],
-                "ext/HostTriggerExt.jl" => "module HostTriggerExt\nusing Host, Trigger\nHost.f(::Trigger.T) = 2\nend\n",
-            )
-            write_files(
-                roots["Trigger"],
-                "Project.toml" => project("Trigger"),
-                "src/Trigger.jl" => "module Trigger\nstruct T end\nend\n",
-            )
-            # Package without precompile cache computes constant from host at each load.
-            write_files(
-                roots["Fresh"],
-                "Project.toml" => project("Fresh"),
-                "src/Fresh.jl" => "__precompile__(false)\nmodule Fresh\nconst WIDE = Sys.CPU_THREADS > 8\nend\n",
-            )
-            names = ["Lib", "User", "Host", "Trigger", "Fresh"]
-            append!(LOAD_PATH, [roots[name] for name in names])
-            loaded = try
-                Dict(name => Base.require(Base.PkgId(uuids[name], name)) for name in names)
-            finally
-                filter!(path -> !startswith(path, scratch), LOAD_PATH)
-            end
-            lib, user = texts(loaded["Lib"]).texts, texts(loaded["User"]).texts
-            @test length(lib) == 1 &&
-                startswith(only(lib), "Lib ") &&
-                sort!([lib; filter(startswith("User "), user)]) == user
-            # Failed dependency read leaves both roots available for retry.
-            retry = IdDict{Module,Cache.OwnerTexts.Type}()
-            write_files(roots["Lib"], "Project.toml" => "[deps\n")
-            @test_throws TOML.ParserError Cache.owner_texts!(
-                retry, loaded["User"], DEPOT_PATH
-            )
-            @test !haskey(retry, loaded["User"])
-            @test !haskey(retry, loaded["Lib"])
-            write_files(roots["Lib"], "Project.toml" => project("Lib"))
-            @test Cache.owner_texts!(retry, loaded["User"], DEPOT_PATH).texts == user
-            # Extension depends on its parent and trigger, and has no own text.
-            hosted = something(Base.get_extension(loaded["Host"], :HostTriggerExt))
-            @test texts(hosted).texts ==
-                sort!([texts(loaded["Host"]).texts; texts(loaded["Trigger"]).texts])
-            # Package without precompile cache has no texts. Julia precompiles no package that depends on it.
-            @test isnothing(Base.pkgorigins[Base.PkgId(uuids["Fresh"], "Fresh")].cachepath)
-            @test isa_variant(texts(loaded["Fresh"]), Cache.OwnerTexts.Untracked)
-            # Root without project file or gone from disk has no texts, nor has package that depends on it.
-            rm(joinpath(roots["Lib"], "Project.toml"))
-            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
-            @test isa_variant(texts(loaded["User"]), Cache.OwnerTexts.Untracked)
-            rm(roots["Lib"]; recursive=true)
-            @test isa_variant(texts(loaded["Lib"]), Cache.OwnerTexts.Untracked)
-        end
-    end
-
-    @testset "library file" begin
-        mktempdir(@__DIR__; prefix=".jl_") do scratch
-            directory, partition = joinpath(scratch, "library"), "partition"
-            stamped(size::Int)::Cache.Stamped =
-                Cache.Stamped("instance", fill(0x01, size), 0.0)
-            keep!(
-                found::Dict{String,Cache.Stamped}, hits::Set{String}, limit::Int
-            )::Nothing = Cache.keep_library!(directory, partition, found, hits, limit)
-            # Run without entries writes nothing.
-            keep!(Dict{String,Cache.Stamped}(), Set{String}(), 100)
-            @test !isdir(directory) && isempty(Cache.read_library(directory, partition))
-            before = time()
-            keep!(Dict("a" => stamped(10)), Set{String}(), 100)
-            first_read = Cache.read_library(directory, partition)
-            @test only(keys(first_read)) == "a" &&
-                first_read["a"].used >= before &&
-                first_read["a"].instance == "instance"
-            # Entries go newest first within byte limit; hit makes entry new.
-            sleep(0.05)
-            keep!(Dict("b" => stamped(10)), Set{String}(), 100)
-            sleep(0.05)
-            keep!(Dict("c" => stamped(10)), Set(["a", "absent"]), 25)
-            @test Set(keys(Cache.read_library(directory, partition))) == Set(["a", "c"])
-            # Key breaks ties of time.
-            keep!(Dict("e" => stamped(10), "d" => stamped(10)), Set{String}(), 15)
-            @test collect(keys(Cache.read_library(directory, partition))) == ["d"]
-            # Run without new entries marks file as used; other partition reads none.
-            file = Cache.entry(directory, partition)
-            mtime_before = mtime(file)
-            sleep(0.05)
-            keep!(Dict{String,Cache.Stamped}(), Set(["d"]), 100)
-            @test mtime(file) > mtime_before &&
-                isempty(Cache.read_library(directory, "other"))
-            # Directory keeps newest library files; staging file of other process stays.
-            staging, io = mktemp(directory)
-            close(io)
-            for position in 1:Cache.LIBRARY_FILES
-                sleep(0.05)
-                Cache.keep_library!(
-                    directory,
-                    "partition $position",
-                    Dict("x" => stamped(1)),
-                    Set{String}(),
-                    100,
-                )
-            end
-            @test !isfile(file) &&
-                isfile(staging) &&
-                all(
-                    position -> isfile(Cache.entry(directory, "partition $position")),
-                    1:Cache.LIBRARY_FILES,
-                )
-        end
-    end
-
-    @testset "shipped library" begin
-        mktempdir(@__DIR__; prefix=".jl_") do scratch
-            artifacts, partition = joinpath(scratch, "Artifacts.toml"), "partition"
-            entries = Dict("a" => Cache.Stamped("instance", UInt8[1, 2], 1.0))
-            @test isempty(Cache.shipped_library(artifacts, partition))
-            pushfirst!(DEPOT_PATH, joinpath(scratch, "depot"))
-            try
-                hash = Pkg.Artifacts.create_artifact(
-                    directory -> Cache.store!(
-                        directory, partition, partition, entries; root=nothing
-                    ),
-                )
-                file = Cache.entry(Pkg.Artifacts.artifact_path(hash), partition)
-                before = mtime(file)
-                Pkg.Artifacts.bind_artifact!(artifacts, Cache.SHIPPED, hash)
-                found = Cache.shipped_library(artifacts, partition)
-                # Read leaves artifact file untouched; other Corset code reads none.
-                @test only(keys(found)) == "a" &&
-                    found["a"].bytes == UInt8[1, 2] &&
-                    mtime(file) == before
-                @test isempty(Cache.shipped_library(artifacts, "other"))
-                other = joinpath(scratch, "Other.toml")
-                Pkg.Artifacts.bind_artifact!(
-                    other,
-                    Cache.SHIPPED,
-                    hash;
-                    platform=Base.BinaryPlatforms.Platform(
-                        Sys.ARCH === :x86_64 ? "aarch64" : "x86_64", "linux"
-                    ),
-                )
-                @test isempty(Cache.shipped_library(other, partition))
-                Pkg.Artifacts.remove_artifact(hash)
-                @test_throws "are not installed" Cache.shipped_library(artifacts, partition)
-            finally
-                popfirst!(DEPOT_PATH)
-            end
         end
     end
 
@@ -960,16 +686,16 @@ end))
                 write(joinpath(directory, name), fill(0x01, 10))
                 sleep(0.05)
             end
-            mkpath(joinpath(directory, "library"))
+            mkpath(joinpath(directory, "nested"))
             write(joinpath(directory, "staging"), fill(0x01, 100))
             # Hit makes entry new: oldest entry goes first.
             touch(joinpath(directory, names[1]))
             Cache.prune!(directory, 25)
             @test sort!(readdir(directory)) ==
-                sort!([names[1], names[3], "library", "staging"])
+                sort!([names[1], names[3], "nested", "staging"])
             # Newest entry stays past limit.
             Cache.prune!(directory, 0)
-            @test sort!(readdir(directory)) == sort!([names[1], "library", "staging"])
+            @test sort!(readdir(directory)) == sort!([names[1], "nested", "staging"])
         end
     end
 
@@ -1180,7 +906,7 @@ end))
             # `--timings` on cold cache times store reads and writes too; hit times lookup only.
             mktempdir(@__DIR__; prefix=".jl_") do cache
                 cold = cached_corset(cache, "check", package, "--timings")
-                # Effects engine is off by default: no library summaries read or written.
+                # Effects stage is off by default.
                 stages = [
                     "cache lookup",
                     "discovery",
@@ -1202,22 +928,18 @@ end))
                 )
                 @test timing_rows(cached_corset(cache, "check", package, "--timings")[3]) ==
                     ["cache lookup"]
-                # `--effects` misses entry of default run: it reads stored and shipped library summaries and writes library
-                # file. Repeat hits own entry.
+                # `--effects` misses entry of default run. Repeat hits own entry.
                 effects_stages = [
                     "cache lookup",
                     "discovery",
                     "cache lookup",
                     "package load",
                     "method store read",
-                    "library read",
-                    "shipped library read",
                     "inference",
                     EFFECTS_ROWS...,
                     "method store update",
                     "lifecycle",
                     "method store write",
-                    "library write",
                     "external",
                     "rules",
                     "cache write",

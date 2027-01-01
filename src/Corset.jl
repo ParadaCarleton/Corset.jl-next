@@ -168,7 +168,7 @@ function package_workload()::Nothing
     # Second run takes method store from first, as rerun of `corset check` does. Effects engine is off by default.
     mktempdir() do cache
         Engine.stage_facts(
-            path, package, files, true, false, false, cache, nothing, nothing, nothing
+            path, package, files, true, false, false, cache, nothing, nothing
         )
         saved = Engine.read_store(path, package, files, cache).saved
         isempty(Inference.stored_keys(saved, Inference.unit_summary!)) &&

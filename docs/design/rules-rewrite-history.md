@@ -1407,3 +1407,17 @@ Corpus run on ssh-dev, main with #333 to #335: 9 definite findings.
 - Store walk that inferred each method instance edge anew never ended: `nest(x) = nest((x,))` limits against own root
   and edges to deeper tuple each time. Walk reads Corset cache only.
 - Open: cached callee still escapes limit, so unit result depends on units inferred before it (thread timing, warm run).
+
+### Engine removal
+
+- Engine fed facts since #388 and was off by default since #540: it ran for hours on large packages.
+- Comparison on Julia 1.13.5, cold, `--confidence possible`, on Distributions, DataStructures, Distances, StatsFuns and SpecialFunctions: 15,729 findings shared; 18 engine only, 9 name tier only. Distributions: `effects` stage 73.5 s with engine against 6.6 s on name tier; peak 7.3 GB against 3.4 GB.
+- Nearly every difference sat on call to method of same package: `getproperty` that fills cache, helper that writes its last argument, path compression in `in_same_set`. Two needed more: splatted `rand(args...)` and one `possible` draw in `lkjcholesky.jl`.
+- Julia 1.14.0-rc1: engine stopped at first `foreignglobal` statement, then in library key text. Port would be rewrite.
+- Decision: remove engine; calls that reach package methods only take facts of those methods (`effects.md`, Package calls).
+- Unit record holds operands of package call, not facts of callees: store entry of caller stays valid when callee changes, and pass over method facts is cheap enough to run each time.
+- First pass looped on recursion over tree: paths doubled per round, collapsed past `PLACE_LIMIT`, then grew again. Accesses that calls gave now stay between rounds, and group with place of any depth stays collapsed.
+- `hidden-input` read engine draw sites. Name tier now gives RNG argument read beside write, default RNG at argument for `TaskLocalRNG` value that argument passed in, and draws of random `!` functions.
+- Keyword body unit arrives typed on its default value: `rng = default_rng()` shows as `TaskLocalRNG` argument, which has no place. Hence default RNG at argument.
+- Engine gave `spread(values, scale, rng::Union{AbstractRNG, Nothing} = nothing) = scale * pick(rng, values)` no draw at all; pass gives `possible` draws on `rng`.
+- Lost: draw inside dependency code, comprehension closure, task body and splatted call; write through accessor of dependency.

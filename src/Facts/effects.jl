@@ -270,29 +270,17 @@ root_global(place::Place.Type)::Union{Nothing,GlobalRef} = @match place begin
 end
 
 """
-Line in dependency that draws default RNG (`span`), and whether call at cause offers RNG argument or keyword (`offered`).
-Offer is unproven: engine does not summarize offered method, so it can still draw default RNG.
-"""
-struct DrawSite
-    span::Span
-    offered::Bool
-end
-
-"""
 Access to caller-visible object (`effects` stage fact): place, whether it covers every place below it too, kind,
-confidence, whether callable argument makes it, cause span in package code, and line in dependency that draws default
-RNG (`site`, `nothing` otherwise). Default RNG access names signatures of package methods every draw of unit goes
-through (`through`, `engine.md`, Effect kinds); empty when some draw goes through none. `possible` access: value can hold
-more than one object, or foreign call. Callable argument access: unit runs callable that caller passes (`map(f, xs)`).
+confidence, and cause span in package code. Default RNG access names signatures of package methods every draw of method
+goes through (`through`, `effects.md`, Package calls); empty when some draw goes through none. `possible` access: value
+can hold more than one object, or foreign call.
 """
 struct Access
     place::Place.Type
     below::Bool
     kind::EffectKind.T
     confidence::Confidence.T
-    callback::Bool
     cause::Span
-    site::Union{Nothing,DrawSite}
     through::Vector{Type}
 end
 

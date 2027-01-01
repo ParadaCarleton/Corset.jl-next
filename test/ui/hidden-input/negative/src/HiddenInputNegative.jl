@@ -80,6 +80,11 @@ swap(rng::AbstractRNG, ::Fair, count::Int) = rand(rng, count)
 swap(rng::AbstractRNG, ::Bent, count::Int) = rand(rng, count) .< 0.9
 swap(count::Int, coin::Coin) = swap(Random.default_rng(), coin, count)
 
+# Limitation: draw through splatted call gives no finding, so splat cases without other draw stay clean without rule.
+# Count of `dims` sets position of default RNG, which caller cannot match to RNG argument: wanted finding.
+stretch(count::Int, rng::AbstractRNG) = rand(rng, count)
+stretch(dims::Int...) = stretch(dims..., Random.default_rng())
+
 # Splat of `Vector` passes any count of values after RNG: caller writes `scatter(rng, values...)`.
 scatter(rng::AbstractRNG, values::Int...) = rand(rng, values)
 scatter(values::Vector{Int}) = scatter(Random.default_rng(), values...)
@@ -118,6 +123,19 @@ tint(rng::AbstractRNG, ::Shade, count::Int, more::Int...) = rand(rng, count, mor
 tint(shade::Shade, dims::Int...) = tint(Random.default_rng(), shade, dims...)
 tint(shade::Shade, dims::Dims) = tint(Random.default_rng(), shade, dims...)
 
+# Draw in argument beside splat of vararg: caller writes `strew(rng, rand(rng, Bool), dims...)`.
+strew(rng::AbstractRNG, flip::Bool, dims::Int...) = flip ? rand(rng, dims...) : zeros(dims...)
+strew(dims::Int...) = strew(Random.default_rng(), rand(Bool), dims...)
+
+# Draw in argument after splat of tuple: caller writes `speckle(rng, dims..., rand(rng, 1:6))`.
+speckle(rng::AbstractRNG, values::Int...) = rand(rng, values)
+speckle(dims::Dims) = speckle(Random.default_rng(), dims..., rand(1:6))
+
+# Draw in argument before splat of constant tuple and of value body computes: caller writes `cast(rng, rand(rng, Bool), 4, 6, size(grid)...)`.
+const FACES = (4, 6)
+cast(rng::AbstractRNG, flip::Bool, values::Int...) = flip ? rand(rng, values) : first(values)
+cast(grid::Matrix{Int}) = cast(Random.default_rng(), rand(Bool), FACES..., size(grid)...)
+
 # Sibling draws through open call on its RNG argument.
 struct Mix
     means::Vector{Float64}
@@ -135,6 +153,15 @@ sample(values::Vector{Float64}, rng::Union{AbstractRNG, Nothing} = nothing; scal
 reordered(values::Vector{Float64}, rng::AbstractRNG = Random.default_rng()) = Random.shuffle(rng, values)
 # Default value that draws runs only when caller passes no RNG: `nudge(x, shift, rng)` replaces draw.
 nudge(x::Float64, shift::Float64 = rand(), rng::Union{AbstractRNG, Nothing} = nothing) = x + shift
+
+# Limitation: draw inside closure, as body of comprehension, gives enclosing method no finding.
+jittered(points::Vector{Float64}) = [jitter(point) for point in points]
+
+# Limitation: draw inside task body gives no finding, so task cases stay clean without rule. Wanted findings: task
+# derives its RNG from caller RNG, reseed after draw comes too late, and `seed!()` takes system entropy.
+spawned() = fetch(Threads.@spawn rand())
+late_seed(seed::Int) = fetch(Threads.@spawn (drawn = rand(); Random.seed!(seed); drawn))
+entropy_seed() = fetch(Threads.@spawn (Random.seed!(); rand()))
 
 # Task body reseeds before each draw on every path: draws follow its own seed.
 seeded_task(seed::Int) = fetch(Threads.@spawn (Random.seed!(seed); rand()))

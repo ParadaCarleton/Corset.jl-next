@@ -14,6 +14,22 @@ const UNSPANNED_CALL = "call without effect lacks exact span"
 """Most methods call statement callee joins: compiler `max_methods`. More gives open callee."""
 const DISPATCH_LIMIT = 3
 
+"""Method lookup up to limit: `Found` matches (empty: call throws), `TooMany` past limit."""
+@data DispatchLookup{T} begin
+    Found(Vector{T})
+    TooMany()
+end
+
+"""Candidates of `lookup`; none past limit. Reader that calls this answers "no" for call with too many methods."""
+function known_candidates(
+    lookup::DispatchLookup.Type{T}
+)::Union{Tuple{},Vector{T}} where {T}
+    return @match lookup begin
+        DispatchLookup.Found(candidates) => candidates
+        DispatchLookup.TooMany() => ()
+    end
+end
+
 """Name tier record and offset edges of one unit."""
 const UnitEffectsResult = @NamedTuple{record::UnitEffects, edges::OffsetEdges.Type}
 
@@ -39,7 +55,7 @@ function unit_effects(
             Access[],
             Place.Type[],
             UnguardedHold[],
-            UnitCalls(),
+            UnitCalls(CallFacts(), PackageCall[]),
             LoopWrite[],
             SelfAlias[],
             StatefulReuse[],
@@ -58,31 +74,25 @@ function unit_effects(
     walk_values!(walk, 2 * length(ir.stmts) + 10)
     users = statement_users(ir)
     writes, reads, aliases, calls, callee_claimed, new_result = Access[],
-    Access[], Set{Place.Type}(), UnitCalls(), false,
+    Access[], Set{Place.Type}(), CallFacts(), false,
     false
+    packages = PackageCall[]
     spans = Span[
         line in eachindex(typed.spans) ? typed.spans[line] : typed.site.span for
         line in lines
     ]
     for index in 1:length(ir.stmts)
         line, span = lines[index], spans[index]
-        events, invoked = statement_events(walk, index)
-        foreach(
-            event -> push!(
-                event.write ? writes : reads,
-                Access(
-                    event.place,
-                    event.below,
-                    event.kind,
-                    event.confidence,
-                    false,
-                    span,
-                    nothing,
-                    Type[],
-                ),
-            ),
-            events,
+        (; trusted, other, closures) = statement_events(walk, index)
+        events = [other; trusted]
+        add(event::Event)::Vector{Access} = push!(
+            event.write ? writes : reads,
+            Access(event.place, event.below, event.kind, event.confidence, span, Type[]),
         )
+        foreach(add, other)
+        # Name-trust accesses of call go last, so package call names them by range.
+        before = (length(writes), length(reads))
+        foreach(add, trusted)
         statement = ir.stmts[index][:stmt]
         if statement isa Core.ReturnNode && isdefined(statement, :val)
             returned = operand_value(walk, statement.val)
@@ -96,13 +106,22 @@ function unit_effects(
             walk,
             index,
             events,
-            invoked,
+            closures,
             span,
             iszero(line) ? !isempty(users[index]) : used[line],
         )
         callee_claimed |=
             statement.head === :call && callee_claims(walk, statement, fact.callee)
         push!(calls, (line, span) => fact)
+        package_call(walk, statement, fact.callee) && push!(
+            packages,
+            PackageCall(
+                length(calls),
+                CallOperand[call_operand(walk, operand) for operand in statement.args],
+                (before[1] + 1):length(writes),
+                (before[2] + 1):length(reads),
+            ),
+        )
     end
     effect_free =
         CC.is_effect_free(typed.frame.ipo_effects) &&
@@ -123,7 +142,7 @@ function unit_effects(
         reads,
         text_order(collect(aliases), repr),
         unguarded,
-        calls,
+        UnitCalls(calls, packages),
         loops,
         self_aliases(walk, spans),
         reuses,
@@ -375,6 +394,18 @@ index_key(unproven::UnprovenIndex)::Tuple{String,Int,Int,Int,String} =
 """Call facts of one method by source statement and span."""
 const Calls = Dict{Tuple{Int,Span},CallFact}
 
+"""Callee of call statement over two units of method: methods of both; open when either is other callee."""
+function merge_callees(first::Callee.Type, second::Callee.Type)::Callee.Type
+    first == second && return first
+    return @match first begin
+        Callee.Methods(left) => @match second begin
+            Callee.Methods(right) => methods_callee([left; right])
+            _ => Callee.Open()
+        end
+        _ => Callee.Open()
+    end
+end
+
 """Fact of call statement over two units of method: unit that may throw, writes, uses result or lacks proof decides."""
 function merge_calls(first::CallFact, second::CallFact)::CallFact
     kinds, definite = sort!(union(first.kinds, second.kinds)),
@@ -400,7 +431,7 @@ function merge_calls(first::CallFact, second::CallFact)::CallFact
 end
 
 """Add call facts `found` of unit to `calls` of its method (`merge_calls`)."""
-function add_calls!(calls::Calls, found::UnitCalls)::Nothing
+function add_calls!(calls::Calls, found::CallFacts)::Nothing
     for (key, fact) in found
         calls[key] = haskey(calls, key) ? merge_calls(calls[key], fact) : fact
     end
@@ -423,8 +454,63 @@ claimed_effects(method::Method)::Vector{Symbol} = (
     ]
 )
 
-"""Facts of all units of one method: holds throws skip, call facts, loop writes, self aliases, stateful reuses, index facts."""
+"""Order key of access to `place` with `below` and `kind`: places sort by text."""
+place_key(
+    place::Place.Type, below::Bool, kind::EffectKind.T
+)::Tuple{String,Bool,EffectKind.T} = (repr(place), below, kind)
+
+"""
+Signatures of `first` and `second`, each once, in text order. Loop: package methods invalidate `unique!` on
+`Vector{Type}` (`test/invalidation.jl`).
+"""
+function joined_through(
+    first::AbstractVector{<:Type}, second::AbstractVector{<:Type}
+)::Vector{Type}
+    joined = Type[signature for signature in first]
+    for signature in second
+        any(known -> known == signature, joined) || push!(joined, signature)
+    end
+    return text_order(joined, repr)
+end
+
+"""
+Worst access per place, coverage and kind over `accesses` of all units: definite beats possible; first cause stays.
+Package methods of draws merge (`Access.through`): unit that draws through none empties them and gives cause and
+confidence, since its draw is the one callers cannot trust.
+"""
+function worst(accesses::AbstractVector{Access})::Vector{Access}
+    found = Dict{Tuple{Place.Type,Bool,EffectKind.T},Access}()
+    for access in accesses
+        key = (access.place, access.below, access.kind)
+        old = get(found, key, nothing)
+        if isnothing(old)
+            found[key] = access
+            continue
+        end
+        mixed = isempty(access.through) != isempty(old.through)
+        source = if mixed
+            (isempty(access.through) ? access : old)
+        elseif access.confidence < old.confidence
+            access
+        else
+            old
+        end
+        through =
+            isempty(old.through) || isempty(access.through) ? Type[] :
+            joined_through(old.through, access.through)
+        confidence = mixed ? source.confidence : min(old.confidence, access.confidence)
+        found[key] = Access(
+            source.place, source.below, source.kind, confidence, source.cause, through
+        )
+    end
+    return text_order(
+        collect(values(found)), access -> place_key(access.place, access.below, access.kind)
+    )
+end
+
+"""Facts of all units of one method: result aliases, holds throws skip, call facts, loop writes, self aliases, stateful reuses, index facts."""
 const Collected = Tuple{
+    Vector{Place.Type},
     Vector{UnguardedHold},
     Calls,
     Vector{LoopWrite},
@@ -434,30 +520,30 @@ const Collected = Tuple{
 }
 
 """
-Facts of methods of `package` from effects `records` of units in inference order and engine `verdicts`, and blind
-spots (`effects.md`, Facts). Writes, reads and result aliases come from engine verdict; other facts merge over units.
-Method in `incomplete`, or that stand-ins cut, is incomplete; no write with cut gives blind spot `CUT`. Method is
-effect-free when compiler proves every unit effect-free. Method with record but no verdict throws.
+Facts of methods of `package` from effects `records` of units in inference order, and blind spots (`effects.md`,
+Facts). Writes and reads come from package pass over units (`package_pass`); other facts merge over units of method,
+each result alias once. Method in `incomplete`, or that stand-ins cut, is incomplete; no write with cut gives blind
+spot `CUT`. Method is effect-free when compiler proves every unit effect-free.
 """
 function method_facts(
     package::PackageFacts,
     incomplete::AbstractSet{Method},
     records::AbstractVector{Pair{Method,Union{Nothing,UnitEffects}}},
-    verdicts::AbstractVector{Summaries.MethodVerdict},
 )::Tuple{EffectsFacts,Vector{BlindSpot}}
-    spots, verdict_of = BlindSpot[],
-    IdDict{Method,Summaries.MethodVerdict}(
-        verdict.site.method => verdict for verdict in verdicts
-    )
+    spots = BlindSpot[]
     found, free, cuts, new_results = IdDict{Method,Collected}(),
     IdDict{Method,Bool}(), IdDict{Method,Span}(),
     IdDict{Method,Bool}()
+    order, units = Method[], IdDict{Method,Vector{UnitEffects}}()
     for (method, record) in records
         isnothing(record) && continue
         append!(spots, record.spots)
         record.verdict || continue
-        unguarded, calls, loops, selves, reuses, indices = get!(
+        haskey(units, method) || push!(order, method)
+        push!(get!(Vector{UnitEffects}, units, method), record)
+        aliases, unguarded, calls, loops, selves, reuses, indices = get!(
             () -> (
+                Place.Type[],
                 UnguardedHold[],
                 Calls(),
                 LoopWrite[],
@@ -468,8 +554,9 @@ function method_facts(
             found,
             method,
         )
+        append!(aliases, record.aliases)
         append!(unguarded, record.unguarded)
-        add_calls!(calls, record.calls)
+        add_calls!(calls, record.calls.facts)
         append!(loops, record.loop_writes)
         append!(selves, record.self_aliases)
         append!(reuses, record.stateful_reuses)
@@ -480,28 +567,22 @@ function method_facts(
             haskey(cuts, method) ||
             (cuts[method] = something(record.cut))
     end
+    reached = package_pass(order, units)
     function site_effects(site::MethodSite)::MethodEffects
-        unguarded, calls, loops, selves, reuses, indices = found[site.method]
-        verdict = get(verdict_of, site.method, nothing)
-        isnothing(verdict) && throw(
-            ArgumentError(
-                "engine gives no verdict for $(site.method), which has name tier record"
-            ),
-        )
-        complete =
-            !(site.method in incomplete) && !haskey(cuts, site.method) && verdict.complete
+        aliases, unguarded, calls, loops, selves, reuses, indices = found[site.method]
+        writes, reads = reached[site.method]
         return MethodEffects(
             site,
-            verdict.writes,
-            verdict.reads,
-            verdict.aliases,
+            writes,
+            reads,
+            text_order(unique(aliases), repr),
             surest(unguarded, hold_key),
             call_order(calls),
             surest(loops, loop_key),
             surest(selves, alias_key),
             surest(reuses, reuse_key),
             merged_indices(indices),
-            complete,
+            !(site.method in incomplete) && !haskey(cuts, site.method),
             free[site.method],
             new_results[site.method],
             name_writes(site.method),
@@ -525,21 +606,16 @@ function method_facts(
 end
 
 """
-Facts and blind spots of one `effects` stage run (`effects_facts`).
-`fresh` and `verdicts` hold name tier records and engine verdicts in typed unit order.
+Facts and blind spots of one `effects` stage run (`effects_facts`). `fresh` holds records in typed unit order.
 Duplicate instances have no new record. `edges` holds offset inference edges for each typed unit.
-`ordered` pairs name tier records of all units with their methods in inference order (`ordered_records`).
-`library` holds new library entries. `hits` holds keys of library entries that hit.
+`ordered` pairs records of all units with their methods in inference order (`ordered_records`).
 """
 struct StageRun
     facts::EffectsFacts
     spots::Vector{BlindSpot}
     fresh::Vector{Union{Nothing,UnitEffects}}
-    verdicts::Vector{Union{Nothing,Summaries.UnitVerdict}}
     edges::Vector{OffsetEdges.Type}
     ordered::Vector{Pair{Method,Union{Nothing,UnitEffects}}}
-    library::Summaries.Library
-    hits::Set{String}
 end
 
 """Name tier records and offset edges in typed unit order."""
@@ -585,15 +661,13 @@ function name_records(
 end
 
 """
-`effects` stage run on `package` from inference `units` (`StageRun`), with `library` cache of engine summaries
-(`engine.md`, Solve and cache). Stored units give their kept records. Crash `journal` records offset inferences and
-native inference of library instances; `nothing` none. Step times go to `timings` unless `nothing`.
+`effects` stage run on `package` from inference `units` (`StageRun`). Stored units give their kept records. Crash
+`journal` records offset inferences; `nothing` none. Step times go to `timings` unless `nothing`.
 """
 function effects_facts(
     package::PackageFacts,
     units::Units,
-    journal::Union{Nothing,Inference.Journal},
-    library::Summaries.Library;
+    journal::Union{Nothing,Inference.Journal};
     timings::Union{Nothing,Sink}=nothing,
 )::StageRun
     world = Base.get_world_counter()
@@ -602,40 +676,16 @@ function effects_facts(
         timings,
         "effects name tier",
     )
-    kept = timed(
+    stored = timed(
         () -> stored_records(units.stored, world, Cache.package_roots(package.modules)),
         timings,
         "effects records",
-    )::Vector{KeptRecord}
-    stored = Union{Nothing,UnitEffects}[
-        isnothing(pair) ? nothing : first(pair) for pair in kept
-    ]
-    verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(
-        package,
-        units,
-        Union{Nothing,Summaries.UnitVerdict}[
-            isnothing(pair) ? nothing : last(pair) for pair in kept
-        ],
-        journal,
-        library;
-        timings,
-    )
+    )::Vector{Union{Nothing,UnitEffects}}
     ordered = ordered_records(units, fresh, stored)
     facts, spots = timed(
-        () -> method_facts(package, units.incomplete, ordered, verdicts),
-        timings,
-        "effects facts",
+        () -> method_facts(package, units.incomplete, ordered), timings, "effects facts"
     )::Tuple{EffectsFacts,Vector{BlindSpot}}
-    return StageRun(
-        facts,
-        unique!([spots; engine_spots]),
-        fresh,
-        fresh_verdicts,
-        edges,
-        ordered,
-        entries,
-        hits,
-    )
+    return StageRun(facts, spots, fresh, edges, ordered)
 end
 
 """Effects record of unit before store keeps it (`store_records!`), with compiler edges of its effects stage."""
@@ -643,7 +693,7 @@ const PendingRecord = @NamedTuple{framed::Cache.Framed.Type, edges::OffsetEdges.
 
 """
 Keep effects record of each unit that inference of store `runtime` made (`Inference.keep_record!`). Typed unit of
-`units` takes its name record and engine verdict from `run`. Unit without code takes `codeless_record`. Record also
+`units` takes its record from `run`. Unit without code takes `codeless_record`. Record also
 reads methods behind compiler edges of its effects stage (`Inference.with_edges!`): unit with unknown edges keeps no
 record, and so does unit whose record spans leave its frame. Generators run under crash journal of store context.
 Units that store served keep their records.
@@ -653,8 +703,8 @@ function store_records!(
 )::Nothing
     context = Inference.store_context(runtime)
     pending = Dict{String,PendingRecord}()
-    for index in eachindex(units.typed, run.fresh, run.verdicts, run.edges)
-        typed, record, verdict = units.typed[index], run.fresh[index], run.verdicts[index]
+    for index in eachindex(units.typed, run.fresh, run.edges)
+        typed, record = units.typed[index], run.fresh[index]
         key = Inference.entry_key(typed.site.method, typed.signature)
         # Unit that repeats method instance of earlier unit has no record of its own.
         isnothing(record) && haskey(pending, key) && continue
@@ -662,15 +712,12 @@ function store_records!(
         isnothing(made) && continue
         framed = record_bytes(
             record,
-            verdict,
             Inference.entry_frame(last(made).source, typed.site),
             Cache.Owned(keys(context.files), context.memo.root),
         )
         pending[key] = (framed=framed, edges=run.edges[index])
     end
-    codeless = (
-        framed=Cache.Framed.Kept(Summaries.codeless_record()), edges=OffsetEdges.Skipped()
-    )
+    codeless = (framed=Cache.Framed.Kept(codeless_record()), edges=OffsetEdges.Skipped())
     for (key, (id, entry)) in context.fresh
         record = get(pending, key, codeless)
         bytes = @match record.framed begin

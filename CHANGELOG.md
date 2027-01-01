@@ -4,7 +4,8 @@
 
 - `file-length` reports a file longer than 1600 lines. The limit was 1000.
 - New comment `# corset: private` on its own line marks the next struct, function or module as private: only package code uses it. A comment above `module` covers everything inside. A `private` comment after code is an opt-out error.
-- New switch for the effects engine: config key `effects = true` or flag `--effects` turns it on, and `--no-effects` turns it off. The engine is off by default for now: it runs for hours on large packages, about half of it in garbage collection. With the engine off, rules of the `effects` and `lifecycle` stages report nothing, and Corset warns when your config sets one of them by name.
+- New switch for the effects engine: config key `effects = true` or flag `--effects` turns it on, and `--no-effects` turns it off. It is off by default for now. With it off, rules of the `effects` and `lifecycle` stages report nothing, and Corset warns when your config sets one of them by name.
+- The whole-program effects engine is removed. `--effects` now reads each method on its own and follows calls to other methods of the same package; for calls into Base and dependencies it goes by the name of the callee (`!`). `hidden-input` no longer sees draws inside dependency code, closures, task bodies and splatted calls, and `bang-convention` no longer sees a write through an accessor of a dependency.
 - `corset baseline` keeps the entries of rules that the run does not check.
 - The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.
 - New flag `--timings`: prints the seconds of each stage to standard error, the load of Corset in the second process included.

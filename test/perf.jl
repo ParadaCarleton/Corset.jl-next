@@ -185,7 +185,6 @@ end
                         package,
                         Corset.Inference.infer_package(package, files, nothing, nothing)[3],
                         nothing,
-                        Corset.Effects.Summaries.Library(),
                     )
                 end
             end
@@ -227,13 +226,8 @@ end
                     return package,
                     Corset.Inference.infer_package(package, files, nothing, nothing)[3]
                 end
-                return () -> Base.invokelatest(
-                    Corset.Effects.effects_facts,
-                    package,
-                    units,
-                    nothing,
-                    Corset.Effects.Summaries.Library(),
-                )
+                return () ->
+                    Base.invokelatest(Corset.Effects.effects_facts, package, units, nothing)
             end
             # Unpack first: count keeps only machine code, and `last` would compile at its first call.
             warm, measured = stages
@@ -306,9 +300,7 @@ end
                     inference, _, units, _ = Corset.Inference.infer_package(
                         package, files, nothing, nothing
                     )
-                    stage = Corset.Effects.effects_facts(
-                        package, units, nothing, Corset.Effects.Summaries.Library()
-                    )
+                    stage = Corset.Effects.effects_facts(package, units, nothing)
                     # `bang-convention` reads scratch fields of `lifecycle` stage.
                     return FactSet(
                         files,
