@@ -1,0 +1,23 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  chains:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          julia --color=no --check-bounds=yes --startup-file=no --project=test "$PWD/.github/chains.jl" "$PWD/test/fixtures/invalidation/Invalidator.jl" > chains.log 2> chains.err || { tail -n 20 chains.err; exit 1; }
+          grep -E '^(CHAINS|TRACE DONE|== )' chains.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chains
+          path: chains.log
