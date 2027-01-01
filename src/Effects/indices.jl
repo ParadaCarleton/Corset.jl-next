@@ -594,7 +594,7 @@ function index_facts(
     domtree, guards, agreements = CC.construct_domtree(walk.ir.cfg.blocks),
     one_based_guards(proof),
     axes_agreements(proof)
-    found, contracts, calls, spots = Tuple{UnprovenIndex,Any,Any}[],
+    found, contracts, calls, spots = Tuple{PlainUnprovenIndex,Any,Any}[],
     IndexContract[], IndexCall[],
     PlainBlindSpot[]
     for index in 1:count
@@ -661,7 +661,7 @@ other, surer one stays, then earlier one. `x[i] += 1` reads and writes one eleme
 """
 function one_per_element(
     found::AbstractVector{<:Tuple{UnprovenIndex,Any,Any}}, file::SyntaxFile
-)::Vector{UnprovenIndex}
+)::Vector{<:UnprovenIndex}
     groups = Dict{ElementGroup{Int},Vector{Int}}()
     for (position, (fact, array, operands)) in pairs(found)
         push!(
@@ -687,7 +687,7 @@ function one_per_element(
                        (inner.confidence, other) < (fact.confidence, position)
             end
     end
-    return UnprovenIndex[first(entry) for (entry, keep) in zip(found, kept) if keep]
+    return PlainUnprovenIndex[first(entry) for (entry, keep) in zip(found, kept) if keep]
 end
 
 """
@@ -946,13 +946,13 @@ function index_call(
     for (position, operand) in enumerate(operands)
         type = operand_type(proof.walk, operand)
         (holds_stand_in(type) && offset_axes!(proof.offsets, type)) || continue
-        array_root = root(proof, operand)
+        array_root, count = root(proof, operand), dimension_count(type)
         guarded(proof, domtree, guards, array_root, index) && continue
         push!(
             arrays,
             ArrayOperand(
                 position,
-                dimension_count(type),
+                isnothing(count) ? none(Int) : some(count),
                 array_root isa Core.Argument ? array_root.n - 1 : 0,
             ),
         )

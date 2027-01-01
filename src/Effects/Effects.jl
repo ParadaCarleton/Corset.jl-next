@@ -4,6 +4,7 @@ gives per-unit records and other method facts.
 """
 module Effects
 
+using ErrorTypes: Option, none, some
 using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
 using ..Facts:
@@ -20,7 +21,9 @@ using ..Facts:
     SelfAlias,
     PlainSelfAlias,
     StatefulReuse,
+    PlainStatefulReuse,
     UnprovenIndex,
+    PlainUnprovenIndex,
     IndexContract,
     IndexSource,
     OperandIndex,

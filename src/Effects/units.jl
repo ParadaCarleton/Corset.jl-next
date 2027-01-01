@@ -45,7 +45,7 @@ function unit_effects(
             UnitCalls(),
             PlainLoopWrite[],
             PlainSelfAlias[],
-            StatefulReuse[],
+            PlainStatefulReuse[],
             IndexFacts(),
             ArrayLife[],
             [BlindSpot(ALWAYS_THROWS, typed.site.span)],
@@ -364,7 +364,7 @@ hold_key(hold::UnguardedHold)::Tuple{String,Int,Int,Int,String} = (
 
 """Index facts of method from facts of its units: surest unproven index per call, each contract and call once."""
 function merged_indices(units::AbstractVector{<:IndexFacts})::IndexFacts
-    unproven, contracts, calls = UnprovenIndex[], IndexContract[], IndexCall[]
+    unproven, contracts, calls = PlainUnprovenIndex[], IndexContract[], IndexCall[]
     for unit in units
         append!(unproven, unit.unproven)
         append!(contracts, unit.contracts)

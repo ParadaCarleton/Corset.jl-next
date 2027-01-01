@@ -8,6 +8,7 @@ also carries what each stored condition proves. Read where scan proves narrower 
 module Narrowing
 
 using ConcreteStructs: @concrete
+using ErrorTypes: Option, none, some
 using ..Facts:
     JS,
     SyntaxFile,
@@ -426,13 +427,13 @@ end
 
 """
 Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
-chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `nothing`.
+chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `none`.
 """
 @concrete struct Guard
     term <: JS.TreeNode{<:JS.AbstractSyntaxData}
     chain <: JS.TreeNode{<:JS.AbstractSyntaxData}
     statement <: JS.TreeNode{<:JS.AbstractSyntaxData}
-    split <: Union{Nothing,AbstractString}
+    split <: Option{<:AbstractString}
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
@@ -469,7 +470,7 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
         statement, exit = parent_of(outer),
         only(children_of(children_of(parent_of(outer))[2]))
     else
-        return Guard(term, chain, chain, nothing)
+        return Guard(term, chain, chain, none(String))
     end
     whole = span(file, statement)
     splits =
@@ -478,13 +479,14 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
         !haskey(file.groups, statement) &&
         !isnothing(owned_lines(file, whole)) &&
         isempty(comments_in(file, whole.first_byte:whole.last_byte))
-    splits || return Guard(term, chain, statement, nothing)
+    splits || return Guard(term, chain, statement, none(String))
     indent = file.text[line_start(file, whole.first_byte):prevind(
         file.text, whole.first_byte
     )]
     exit_text = source(file, exit)
     lines = [guard_text(file, part, exit_text) for part in terms(chain)]
-    return Guard(term, chain, statement, join(lines, "\n" * indent))
+    # Inference gives `join` type `AnnotatedString` too.
+    return Guard(term, chain, statement, some(join(lines, "\n" * indent)::String))
 end
 
 end

@@ -1,5 +1,6 @@
 # Fixtures of `one-based-range` run on offset arrays: code with index proof gives same result; code without throws.
 using Corset: Corset
+using ErrorTypes: some
 using EvilArrays: EvilArray
 using Test: @test, @testset, @test_throws
 
@@ -217,7 +218,10 @@ end
 @testset "one unproven index fact per element and line" begin
     file = parse_file("cases.jl", "xs[i] += 1\nxs[i] += 1\n", Role.package)
     fact(first_byte, last_byte, precision, confidence) = UnprovenIndex(
-        Span("cases.jl", first_byte, last_byte, precision), nothing, "xs", confidence
+        Span("cases.jl", first_byte, last_byte, precision),
+        nothing,
+        some("xs"),
+        confidence,
     )
     read, store = fact(1, 5, Precision.exact, Confidence.definite),
     fact(1, 1, Precision.line, Confidence.definite)

@@ -8,7 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
-using ErrorTypes: Option, is_error, map_or, none, some, unwrap
+using ErrorTypes: Option, is_error, is_ok_and, map_or, none, some, unwrap
 using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive
@@ -33,6 +33,8 @@ export Precision,
 export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry, PlainFix, PlainFinding
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
+# Rules read optional fields of facts (`Option` of ErrorTypes) through these functions.
+export Option, is_error, is_ok_and, map_or, unwrap
 export JS,
     SyntaxFile,
     SyntaxNode,
@@ -572,7 +574,7 @@ mapping cannot narrow; `meeting`: call where it meets input; `exit_span`: statem
 `value`: source text of weak value; `float`: its value when it is float number; `weak_type`: its type, or type it names;
 `variable`: name variable starts with it, else empty. Types print stand-ins as models: `input` type, `found` type at
 exit, `expected` type with weak value converted. `possible` when method branches on type or span cannot narrow.
-`converted`: text that replaces weak value with it converted to input type (`oftype(x, 0.5)`), else `nothing`.
+`converted`: text that replaces weak value with it converted to input type (`oftype(x, 0.5)`), else `none`.
 """
 @concrete struct Disruption
     span::Span
@@ -580,7 +582,7 @@ exit, `expected` type with weak value converted. `possible` when method branches
     exit_span::Span
     kind::Weak.T
     value <: AbstractString
-    float <: Union{Nothing,Real}
+    float <: Option{<:Real}
     weak_type <: AbstractString
     variable <: AbstractString
     input <: AbstractString
@@ -588,8 +590,13 @@ exit, `expected` type with weak value converted. `possible` when method branches
     expected <: AbstractString
     exit::Exit.T
     confidence::Confidence.T
-    converted <: Union{Nothing,AbstractString}
+    converted <: Option{<:AbstractString}
 end
+
+"""`Disruption` with concrete type parameters, for container elements."""
+const PlainDisruption = Disruption{
+    String,Option{Float64},String,String,String,String,String,Option{String}
+}
 
 """
 Call `iterate(s)` or `iterate(s, state)` in source, where inference types `s` as `Iterators.Stateful` (`inference` stage
@@ -617,8 +624,11 @@ term, `nothing` when split is unsafe.
     narrowed <: AbstractString
     found <: AbstractString
     chain <: AbstractString
-    split <: Union{Nothing,AbstractString}
+    split <: Option{<:AbstractString}
 end
+
+"""`NarrowingLoss` with concrete type parameters, for container elements."""
+const PlainNarrowingLoss = NarrowingLoss{String,String,String,String,Option{String}}
 
 """
 Hard-coded `Array` construction that drops caller's array type (`inference` stage fact). `span`: construction call, or
@@ -634,9 +644,12 @@ input array, and `exit` how. `value`: source text of call, empty without node; `
     value <: AbstractString
     array <: AbstractString
     template <: AbstractString
-    rebuilt <: Union{Nothing,AbstractString}
+    rebuilt <: Option{<:AbstractString}
     confidence::Confidence.T
 end
+
+"""`HardArray` with concrete type parameters, for container elements."""
+const PlainHardArray = HardArray{String,String,String,Option{String}}
 
 """
 Type guess for untyped argument or missing result type (`inference` stage fact, `annotation` fix). `cause`: argument
@@ -682,12 +695,12 @@ end
 InferenceFacts()::InferenceFacts = InferenceFacts(
     PlainFailingCall[],
     EndlessCycle[],
-    Disruption[],
-    HardArray[],
-    NarrowingLoss[],
+    PlainDisruption[],
+    PlainHardArray[],
+    PlainNarrowingLoss[],
     PlainAnnotationGuess[],
     PlainStatefulIterate[],
-    ElementValues[],
+    PlainElementValues[],
     DataType[],
 )
 

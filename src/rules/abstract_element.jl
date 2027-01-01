@@ -315,7 +315,7 @@ hide its element type from inference. Empty comprehension then gives `Any[]`, wh
 """
 needs_bound(facts::AbstractVector{<:ElementValues})::Bool =
     any(fact -> fact.chosen, facts) &&
-    any(fact -> fact.escapes || !isnothing(fact.result), facts)
+    any(fact -> fact.escapes || !is_error(fact.result), facts)
 
 """
 Whether assertion of `declared` element type on each value types empty container. Base widens generic struct without
@@ -523,8 +523,8 @@ function annotation_edits(
     built::Bool,
 )::Rewrite.Type
     returned = [
-        (type=type, result=something(fact.result)) for
-        (type, fact) in zip(given, facts) if !isnothing(fact.result)
+        (type=type, result=unwrap(fact.result)) for
+        (type, fact) in zip(given, facts) if !is_error(fact.result)
     ]
     all(passed -> passed.type <: passed.result.type, returned) &&
         return Rewrite.Edits(Edit{String}[])
@@ -854,14 +854,14 @@ function construction_facts(
     by_span::AbstractDict{Span,<:AbstractVector{<:ElementValues}},
     alone::Bool,
 )::AbstractVector{<:ElementValues}
-    on_line = get(by_span, line, ElementValues[])
-    isempty(on_line) && return get(by_span, exact, ElementValues[])
+    on_line = get(by_span, line, Facts.PlainElementValues[])
+    isempty(on_line) && return get(by_span, exact, Facts.PlainElementValues[])
     (
         alone &&
         !isnothing(head) &&
         all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)
-    ) || return ElementValues[]
-    return [get(by_span, exact, ElementValues[]); on_line]
+    ) || return Facts.PlainElementValues[]
+    return [get(by_span, exact, Facts.PlainElementValues[]); on_line]
 end
 
 """Container type name that construction `node` declares in `scope`: `Array` for literal and comprehension, callee head for constructor."""

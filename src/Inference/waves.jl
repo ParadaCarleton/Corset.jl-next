@@ -51,11 +51,19 @@ Inference `output` of wave job with verdicts on its calls that never return (`ca
     endless_edges <: AbstractVector{Any}
 end
 
-"""Output of one wave job (`nothing` when inference gives no code) and seconds job took on its thread."""
+"""`JobOutput` of every wave job."""
+const PlainJobOutput = JobOutput{
+    Output{Vector{Any}},Vector{PlainCallVerdict},Vector{Any},Vector{Any}
+}
+
+"""Output of one wave job (`none` when inference gives no code) and seconds job took on its thread."""
 @concrete struct TimedJob
-    output <: Union{Nothing,JobOutput}
+    output <: Option{<:JobOutput}
     seconds <: Real
 end
+
+"""`TimedJob` with concrete type parameters, for container elements."""
+const PlainTimedJob = TimedJob{Option{PlainJobOutput},Float64}
 
 """
 `infer` of each `(method, signature, key)` in `jobs`, in order, with verdicts on its calls that never return
@@ -67,12 +75,12 @@ function infer_wave!(
     jobs::AbstractVector{<:Tuple{Method,Type,String}},
     helpers::HelperVerdicts,
     files::AbstractDict{String,<:SyntaxFile},
-)::Vector{TimedJob}
+)::Vector{<:TimedJob}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [
         solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs
     ]
-    single = Dict{Int,TimedJob}(
+    single = Dict{Int,PlainTimedJob}(
         position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for
         position in findall(alone)
     )
@@ -81,7 +89,7 @@ function infer_wave!(
             () -> journaled_infer!(journal, helpers, files, jobs[position]..., false)
         ) for position in findall(!, alone)
     )
-    return TimedJob[
+    return PlainTimedJob[
         alone[position] ? single[position] : fetch(shared[position]) for
         position in eachindex(jobs)
     ]
@@ -104,13 +112,17 @@ function journaled_infer!(
     start = time_ns()
     isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
     result = infer(method, signature)
-    verdicts =
-        isnothing(result) ? nothing :
-        JobOutput(
-            result,
-            call_verdicts!(helpers, method, signature, result, files)...,
-            endless_verdict(method, signature, result)...,
+    verdicts = if isnothing(result)
+        none(PlainJobOutput)
+    else
+        some(
+            JobOutput(
+                result,
+                call_verdicts!(helpers, method, signature, result, files)...,
+                endless_verdict(method, signature, result)...,
+            ),
         )
+    end
     isnothing(journal) || record!(journal, finish_record(key))
     return TimedJob(verdicts, (time_ns() - start) / 1.0e9)
 end

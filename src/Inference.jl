@@ -10,6 +10,7 @@ and code it read stay same.
 module Inference
 
 using ConcreteStructs: @concrete
+using ErrorTypes: Option, is_error, none, some, unwrap
 using ..Cache:
     Cache,
     Frame,
@@ -36,6 +37,7 @@ using ..Facts:
     NarrowingLoss,
     StatefulIterate,
     ElementValues,
+    PlainResultAnnotation,
     MethodSite,
     SyntaxFile,
     SyntaxNode,
@@ -690,16 +692,22 @@ function converted_text(
     node::Union{Nothing,JS.AbstractSyntaxNode},
     origin::Widening.Origin,
     conversion::Union{Nothing,Pair{<:AbstractString,<:AbstractString}},
-)::Union{Nothing,String}
-    (isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)) &&
-        return nothing
-    kind_name(parent_of(node)) == "juxtapose" && return nothing
-    all(
-        ancestor ->
-            kind_name(ancestor) != "macrocall" || base_macro(ancestor) in PLAIN_MACROS,
-        ancestors(node),
-    ) || return nothing
-    return first(something(conversion)) * source(file, node) * last(something(conversion))
+)::Option{String}
+    if isnothing(node) || isnothing(conversion) || !(origin.value isa AbstractFloat)
+        return none(String)
+    end
+    plain =
+        kind_name(parent_of(node)) != "juxtapose" && all(
+            ancestor ->
+                kind_name(ancestor) != "macrocall" || base_macro(ancestor) in PLAIN_MACROS,
+            ancestors(node),
+        )
+    if !plain
+        return none(String)
+    end
+    return some(
+        first(something(conversion)) * source(file, node) * last(something(conversion))
+    )
 end
 
 """Container name of `Array` type `array`: `Vector`, `Matrix`, else `Array`. Element type of stand-in would mislead."""
@@ -726,7 +734,7 @@ end
 
 """
 Text that builds array of construction `node` with `similar(template, T, dims)`, so it keeps template's array type:
-`zeros(n)` gives `fill!(similar(xs, Float64, n), 0.0)`, `Vector{T}(undef, n)` gives `similar(xs, T, n)`. `nothing`
+`zeros(n)` gives `fill!(similar(xs, Float64, n), 0.0)`, `Vector{T}(undef, n)` gives `similar(xs, T, n)`. `none`
 when code assigns template name or call has other form: no dimensions, `fill` value other than literal or name, or type
 without parameter syntax. Keyword call lowers to `kwcall`, which is no construction.
 """
@@ -736,12 +744,12 @@ function rebuilt(
     construction::HardArrays.Construction,
     node::Union{Nothing,SyntaxNode},
     template::AbstractString,
-)::Union{Nothing,String}
-    (
-        isnothing(node) ||
+)::Option{String}
+    if isnothing(node) ||
         !Base.isidentifier(template) ||
         Symbol(template) in assigned_names(typed.code)
-    ) && return nothing
+        return none(String)
+    end
     file, callee, parts = typed.site.file, construction.callee, call_arguments(node)
     texts = [source(file, part) for part in parts]
     if callee === zeros || callee === ones
@@ -776,9 +784,11 @@ function rebuilt(
         element = type_parameter(file, callee === similar ? parts[1] : callee_node(node))
         value, dimensions = nothing, texts[2:end]
     end
-    (isnothing(element) || isempty(dimensions)) && return nothing
+    if isnothing(element) || isempty(dimensions)
+        return none(String)
+    end
     built = "similar($template, $element, $(join(dimensions, ", ")))"
-    return isnothing(value) ? built : "fill!($built, $value)"
+    return some(isnothing(value) ? built : "fill!($built, $value)")
 end
 
 """
@@ -792,9 +802,9 @@ function hard_arrays(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:HardArrays.Change},
     branch::Bool,
-)::Vector{HardArray}
+)::Vector{<:HardArray}
     Base.require_one_based_indexing(nodes)
-    found, file = HardArray[], typed.site.file
+    found, file = Facts.PlainHardArray[], typed.site.file
     for change in changes
         construction = change.construction
         node = nodes[construction.index]
@@ -869,9 +879,9 @@ function disruptions(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:Widening.Change},
     branch::Bool,
-)::Vector{Disruption}
+)::Vector{<:Disruption}
     Base.require_one_based_indexing(nodes)
-    found, conversion = Disruption[],
+    found, conversion = Facts.PlainDisruption[],
     isempty(changes) ? nothing : converter(typed, instance)
     for change in changes
         origin, file = change.origin, typed.site.file
@@ -901,7 +911,8 @@ function disruptions(
                 exit,
                 origin.kind,
                 isnothing(node) ? repr(origin.value) : source(file, node),
-                origin.value isa AbstractFloat ? Float64(origin.value)::Float64 : nothing,
+                origin.value isa AbstractFloat ? some(Float64(origin.value)::Float64) :
+                none(Float64),
                 string(
                     origin.kind == Weak.name ? origin.value : typeof(origin.value)
                 )::String,
@@ -926,9 +937,9 @@ function narrowings(
     typed::TypedCode,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     losses::AbstractVector{<:Narrowing.Loss},
-)::Vector{NarrowingLoss}
+)::Vector{<:NarrowingLoss}
     Base.require_one_based_indexing(nodes)
-    found, file = NarrowingLoss[], typed.site.file
+    found, file = Facts.PlainNarrowingLoss[], typed.site.file
     for loss in losses
         node = nodes[loss.test]
         guarded = isnothing(node) ? nothing : Narrowing.guard(file, node)
@@ -1241,11 +1252,13 @@ function infer_package(
     typed, stored, seen, counts, coded = TypedCode[],
     StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
-    failing, gaps, settled, disrupting, narrowing = FailingCall[],
-    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Disruption[],
-    NarrowingLoss[]
-    hard, iterates, elements, observed, declared = HardArray[],
-    StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),
+    failing, gaps, settled, disrupting, narrowing = Facts.PlainFailingCall[],
+    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Facts.PlainDisruption[],
+    Facts.PlainNarrowingLoss[]
+    hard, iterates, elements, observed, declared = Facts.PlainHardArray[],
+    Facts.PlainStatefulIterate[],
+    Facts.PlainElementValues[],
+    IdDict{Method,Vector{Tuple{Type,Type}}}(),
     IdDict{Method,Union{Nothing,Core.CodeInfo}}()
     looping = EndlessUnits()
     generic, built = generic_structs(package), Type[]
@@ -1296,7 +1309,7 @@ function infer_package(
                     record!(journal, start_record(key, method_label(site.method), true))
                 edges = Any[]
                 result = outputs[position].output
-                inferred = if isnothing(result)
+                inferred = if is_error(result)
                     Inferred(
                         Union{},
                         Tuple{Type,Type}[],
@@ -1306,15 +1319,15 @@ function infer_package(
                         Pair{Span,Type}[],
                         false,
                         false,
-                        Disruption[],
-                        HardArray[],
-                        NarrowingLoss[],
-                        StatefulIterate[],
-                        ElementValues[],
+                        Facts.PlainDisruption[],
+                        Facts.PlainHardArray[],
+                        Facts.PlainNarrowingLoss[],
+                        Facts.PlainStatefulIterate[],
+                        Facts.PlainElementValues[],
                         Type[],
                     )
                 else
-                    (; output, verdicts, verdict_edges, endless, endless_edges) = result
+                    (; output, verdicts, verdict_edges, endless, endless_edges) = unwrap(result)
                     (; instance, code, returned, frame) = output
                     append!(edges, output.edges, call_signatures(code, instance))
                     nodes = statement_nodes(code, mappings(code, instance, site), site.file)
