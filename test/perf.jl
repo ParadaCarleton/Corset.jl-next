@@ -338,8 +338,10 @@ end
             ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
+            # `last` compiles for type of `facts`, which is no rule code.
+            second = last(facts)
             before = Base.IdSet{Core.MethodInstance}(specialized(Corset, Base))
-            @test rules(last(facts)) == found
+            @test rules(second) == found
             # Failed test names each method that compiled again.
             @test filter(instance -> !(instance in before), specialized(Corset, Base)) ==
                 Core.MethodInstance[]
