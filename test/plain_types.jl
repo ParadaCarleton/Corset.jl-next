@@ -91,6 +91,9 @@ end
         # Struct stand-in inside container holds bounds: concrete type of struct takes its place.
         @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Leaf{String}) ===
             Ring{Vector{Leaf{String}}}
+        # Tuple length of struct inside container is choice of Corset.
+        @test plain(Ring, Ring{Vector{Fixed{TUPLE_LENGTH,Int}}}, Fixed{3,Int}) ===
+            Ring{Vector{Fixed{3,Int}}}
     end
     @testset "type without value rules out value of other call" begin
         # Optional field: call gives `nothing` or leaf.
@@ -141,7 +144,23 @@ end
                 Narrow{T,Vector{Float64}} where {T<:Real},
             ),
         )
+        # Stand-in admits any storage; bound of struct does not.
+        @test isnothing(
+            plain(
+                Narrow,
+                Narrow{Int,ArrayStandIn{Int,1}},
+                Narrow{T,Vector{Float64}} where {T<:Real},
+            ),
+        )
     end
+end
+
+@testset "container takes plain types for its open parameters" begin
+    (; Leaf) = PlainCases
+    plain_container = Corset.Rules.AbstractElement.plain_container
+    @test plain_container(Dict{String,Leaf}, [Leaf{String}]) === Dict{String,Leaf{String}}
+    # Line can hold facts of other construction: they name other types.
+    @test isnothing(plain_container(Dict{String,Int}, [Leaf{String}]))
 end
 
 """Typed code of `method` on argument `types`."""

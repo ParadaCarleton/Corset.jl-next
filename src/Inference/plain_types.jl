@@ -175,8 +175,9 @@ end
 """
 Values that types code builds (`types`) show at `position` of struct `name`, each once. Type variable shows its bound
 only where no type shows value: `found` lists values, `bounds` values of bounds. None when type that leaves parameter
-open rules out value that others show (`fits_parameter`): optional field gives `Item{Nothing}` and `Item{<:Note}`. Text from interpolation of value with unknown type is `String` or
-`AnnotatedString`; only annotated part gives second one, so `String` stands for both.
+open rules out value that others show (`fits_parameter`): optional field gives `Item{Nothing}` and `Item{<:Note}`.
+Text from interpolation of value with unknown type is `String` or `AnnotatedString`; only annotated part gives second
+one, so `String` stands for both.
 """
 function shown_values!(
     search::PlainSearch, name::Core.TypeName, position::Integer
