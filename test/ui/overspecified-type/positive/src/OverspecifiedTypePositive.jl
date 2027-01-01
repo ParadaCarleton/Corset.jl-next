@@ -344,4 +344,17 @@ labeled_buffer(label::AbstractString, bytes::Vector{UInt8}) = (label, IOBuffer(b
 """Buffer per label through package function that takes `Vector{UInt8}`: both fixes widen together."""
 labeled_buffers(bytes::Vector{UInt8}, labels) = map(label -> labeled_buffer(label, bytes), labels)
 
+"""Streams over bytes and integers; second call can lack method already, first keeps it, so fix keeps `UInt8`."""
+relay_both(bytes::Vector{UInt8}, items::AbstractVector{<:Integer}) = (relay(bytes), relay(items))
+
+"""Stream over bytes or integers; integers lacked method before fix, bytes keep it, so fix keeps both parameters."""
+stream_either(items::Union{Vector{UInt8}, Vector{Int}}) = (IOBuffer(items), true)
+
+"""Size of bytes."""
+opened(bytes::Vector{UInt8}) = length(bytes)
+"""Stream over other vector."""
+opened(bytes::AbstractVector) = IOBuffer(bytes)
+"""Opened bytes; wider argument reaches second method of `opened`, whose body takes byte vectors alone."""
+open_pair(bytes::Vector{UInt8}) = (opened(bytes), true)
+
 end

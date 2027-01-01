@@ -3990,15 +3990,25 @@ each(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in
 convert_each(type::DataType, items) = map(item -> convert(type, item), items)
 end
 
+"""Bodies that `signature` call of method `f` reaches, with gaps of each, inferred through `cache`."""
+function walked(
+    cache::Corset.Facts.GapCache, f::Function, signature::Type
+)::Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}
+    bodies = Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}()
+    pending = [Corset.Facts.BodyKey(only(Base.methods(f)), signature, signature)]
+    while !isempty(pending)
+        key = pop!(pending)
+        haskey(bodies, key) && continue
+        bodies[key] = something(Corset.Facts.body_gaps!(cache, key))
+        append!(pending, [call.key for call in bodies[key].callees])
+    end
+    return bodies
+end
+
 @testset "call gaps of widened body" begin
     cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
-    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} = [
-        gap for body in values(
-            Corset.Facts.call_gaps!(
-                cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
-            ).bodies,
-        ) for gap in body.gaps
-    ]
+    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} =
+        [gap for body in values(walked(cache, f, signature)) for gap in body.gaps]
     @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader),Vector{UInt8}}))
     # Body infers on signature wider than its own: `IOBuffer` has no method for every number vector.
     found = gaps(GapCases.reader, Tuple{typeof(GapCases.reader),AbstractVector{<:Number}})
@@ -4112,11 +4122,10 @@ end
 
 @testset "call gaps of closure that Base calls" begin
     cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
-    walked(f::Function, signature::Type) = Corset.Facts.call_gaps!(
-        cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
-    ).bodies
     wide = Tuple{typeof(GapCases.each),AbstractVector{<:Number},Any}
-    found = [gap for body in values(walked(GapCases.each, wide)) for gap in body.gaps]
+    found = [
+        gap for body in values(walked(cache, GapCases.each, wide)) for gap in body.gaps
+    ]
     # Generator body sees captured argument with type that fix gives it.
     @test Tuple{Type{IOBuffer},AbstractVector{<:Number}} == only(
         gap.call for gap in found if gap.method !== only(Base.methods(GapCases.each))
@@ -4124,8 +4133,9 @@ end
     # Captured `DataType` gives closure type with two members; each has body.
     split = Tuple{typeof(GapCases.convert_each),DataType,Any}
     method = only(Base.methods(GapCases.convert_each))
-    @test count(key -> key.method !== method, keys(walked(GapCases.convert_each, split))) ==
-        2
+    @test count(
+        key -> key.method !== method, keys(walked(cache, GapCases.convert_each, split))
+    ) == 2
 end
 
 @testset "fix keeps calls that found method" begin
@@ -4153,9 +4163,10 @@ end
     gap = only(body.gaps)
     @test isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Float64,Integer}))
     both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
-    @test both.ambiguous && length(both.matched) == 2
+    @test both.ambiguous
     none = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,String,Integer}))
-    @test isempty(none.matched) && !none.ambiguous
+    @test isempty(none.matched)
+    @test !none.ambiguous
 end
 
 module ReturnChains

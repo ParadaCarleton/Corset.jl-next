@@ -551,58 +551,6 @@ function covered!(cache::Facts.GapCache, gap::Facts.CallGap, planned::Planned)::
     return true
 end
 
-"""Call in body: method that holds it, and its statement."""
-const GapKey = @NamedTuple{method::Method, statement::Int}
-
-"""Wide form of `GapKey` for argument annotations."""
-const AbstractGapKey = NamedTuple{(:method, :statement),<:Tuple{Method,Integer}}
-
-"""
-Gaps of method on declared signature (`Facts.call_gaps!`): bodies, gaps of each call by `GapKey`, statement counts.
-"""
-const Baseline = @NamedTuple{
-    bodies::Dict{Facts.BodyKey,Facts.BodyGaps},
-    gaps::Dict{GapKey,Vector{Facts.CallGap}},
-    lengths::IdDict{Method,Int},
-}
-
-"""Wide form of `Baseline` for argument annotations."""
-const AbstractBaseline = NamedTuple{
-    (:bodies, :gaps, :lengths),
-    <:Tuple{
-        AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps},
-        AbstractDict{<:AbstractGapKey,<:AbstractVector{<:Facts.AbstractCallGap}},
-        AbstractDict{Method,<:Integer},
-    },
-}
-
-"""`Baseline` of `method`, inferred through `cache`; `nothing` when Corset cannot infer it."""
-function baseline!(cache::Facts.GapCache, method::Method)::Union{Nothing,Baseline}
-    return @match Facts.call_gaps!(cache, method, method.sig, Facts.NO_BODIES) begin
-        Facts.GapWalk.Walked(bodies) => baseline(bodies)
-        Facts.GapWalk.Unframed() => nothing
-    end
-end
-
-"""`Baseline` from gaps of each declared body."""
-function baseline(bodies::AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps})::Baseline
-    gaps, lengths = Dict{GapKey,Vector{Facts.CallGap}}(), IdDict{Method,Int}()
-    for (key, body) in bodies
-        lengths[key.method] = body.length
-        for gap in body.gaps
-            push!(
-                get!(
-                    Vector{Facts.CallGap},
-                    gaps,
-                    (method=gap.method, statement=gap.statement),
-                ),
-                gap,
-            )
-        end
-    end
-    return (bodies=bodies, gaps=gaps, lengths=lengths)
-end
-
 """
 Whether fix can turn argument types `declared` of call into `wide`: each equal, or wider. Union on one side alone is other
 union split of same call.
@@ -642,20 +590,26 @@ function kept_part(declared::Type, method::Method, wide::Type)::Type
 end
 
 """
-Calls of `gap` that fix must keep (`narrowed_gap`): those that found method in declared body (`before`). Argument can have
-unknown type there (closure that Base calls), so declared call found method for some values alone.
+Calls of `gap` that fix must keep (`narrowed_gap`): those that found method at same statement of `declared` body, which is
+`nothing` when declared call never ran method. Argument can have unknown type there (closure that Base calls), so declared
+call found method for some values alone.
 """
 function lost_calls(
-    cache::Facts.GapCache, before::AbstractBaseline, gap::Facts.AbstractCallGap
+    cache::Facts.GapCache,
+    declared::Union{Nothing,Facts.AbstractBodyGaps},
+    gap::Facts.AbstractCallGap,
 )::Vector{Facts.CallGap}
-    declared = get(
-        before.gaps, (method=gap.method, statement=gap.statement), Facts.CallGap[]
-    )
-    if gap.call <: Union{(old.call for old in declared)...}
+    if isnothing(declared)
+        return Facts.CallGap[gap]
+    end
+    at_call(other::NamedTuple)::Bool = other.statement == gap.statement
+    before = filter(at_call, declared.gaps)
+    if gap.call <: Union{(old.call for old in before)...}
         return Facts.CallGap[]
     end
-    compared = filter(old -> widened_call(old.call, gap.call), declared)
-    if isempty(compared)
+    widened(old::NamedTuple)::Bool = widened_call(old.call, gap.call)
+    compared = filter(widened, before)
+    if isempty(compared) || any(old -> at_call(old) && widened(old), declared.matched)
         return Facts.CallGap[gap]
     end
     narrowed = (
@@ -666,57 +620,109 @@ function lost_calls(
 end
 
 """
+One method body to compare: as `declared` annotations call it, and as `widened` ones do. `declared` is `nothing` when
+declared call never reaches method.
+"""
+const BodyPair = @NamedTuple{declared::Union{Nothing,Facts.BodyKey}, widened::Facts.BodyKey}
+
+"""
+Package callees and closures of `widened` body, each beside what same statement of `declared` body calls (`BodyPair`).
+Callee that declared call reaches with same types needs no check.
+"""
+function callee_pairs(
+    declared::Union{Nothing,Facts.AbstractBodyGaps}, widened::Facts.AbstractBodyGaps
+)::Vector{BodyPair}
+    pairs = BodyPair[]
+    for call in widened.callees
+        before =
+            isnothing(declared) ? Facts.BodyKey[] :
+            Facts.BodyKey[
+                old.key for old in declared.callees if old.statement == call.statement &&
+                    old.key.method === call.key.method &&
+                    old.key.signature <: call.key.signature
+            ]
+        isempty(before) && push!(pairs, (declared=nothing, widened=call.key))
+        append!(
+            pairs,
+            BodyPair[(declared=key, widened=call.key) for key in before if key != call.key],
+        )
+    end
+    return pairs
+end
+
+"""
 Check whether `edits` preserve covered calls in `method` and in its reachable package callees.
-Use `baselines` to memoize original bodies. Record methods widened by `planned` that cover new calls in `credits`.
-Return `nothing` for failed inference, changed generated statements, or `invoke`. Inference cannot check the selector against widened arguments.
+Compare each body with same body under declared annotations. Record methods widened by `planned` that cover new calls in
+`credits`. Return `nothing` for failed inference, changed generated statements, or `invoke`. Inference cannot check the
+selector against widened arguments.
 """
 function calls_kept!(
     cache::Facts.GapCache,
-    baselines::IdDict{Method,Union{Nothing,Baseline}},
     method::Method,
     edits::AbstractVector{<:ArgumentEdit},
     planned::Planned,
     credits::AbstractSet{Method},
 )::Union{Nothing,Bool}
-    isempty(edits) && return true
-    before = get!(() -> baseline!(cache, method), baselines, method)
-    isnothing(before) && return nothing
-    walk = Facts.call_gaps!(cache, method, edited(method.sig, edits), before.bodies)
-    return @match walk begin
-        Facts.GapWalk.Walked(after) => gaps_covered!(cache, before, after, planned, credits)
-        Facts.GapWalk.Unframed() => nothing
+    if isempty(edits)
+        return true
     end
+    signature = edited(method.sig, edits)
+    # Widened body runs on signature fix plans.
+    pending, seen = BodyPair[(
+        declared=Facts.BodyKey(method, method.sig),
+        widened=Facts.BodyKey(method, signature, signature),
+    )],
+    Set{BodyPair}()
+    while !isempty(pending)
+        pair = pop!(pending)
+        pair in seen && continue
+        push!(seen, pair)
+        widened = Facts.body_gaps!(cache, pair.widened)
+        declared =
+            isnothing(pair.declared) ? nothing :
+            Facts.body_gaps!(cache, something(pair.declared))
+        if isnothing(widened) || isnothing(declared) != isnothing(pair.declared)
+            return nothing
+        end
+        kept = body_kept!(cache, declared, widened, planned, credits)
+        if kept !== true
+            return kept
+        end
+        append!(pending, callee_pairs(declared, widened))
+    end
+    return true
 end
 
 """
-Check whether methods that `planned` widens cover each new gap of bodies `after` fix (see `calls_kept!`).
+Check whether methods that `planned` widens cover each new gap of `widened` body (see `calls_kept!`).
 Record these methods in `credits`. Return `nothing` for changed generated statements or `invoke`.
 """
-function gaps_covered!(
+function body_kept!(
     cache::Facts.GapCache,
-    before::Baseline,
-    after::AbstractDict{Facts.BodyKey,<:Facts.AbstractBodyGaps},
+    declared::Union{Nothing,Facts.AbstractBodyGaps},
+    widened::Facts.AbstractBodyGaps,
     planned::Planned,
     credits::AbstractSet{Method},
 )::Union{Nothing,Bool}
-    for (key, body) in after
-        (body.invokes || get(before.lengths, key.method, body.length) != body.length) &&
-            return nothing
-        for gap in body.gaps, lost in lost_calls(cache, before, gap)
-            if !covered!(cache, lost, planned)
-                return false
-            end
-            foreach(
-                callee ->
-                    isempty(get(planned.edits, callee, NO_EDITS)) || push!(credits, callee),
-                lost.matched,
-            )
+    if widened.invokes || (!isnothing(declared) && declared.length != widened.length)
+        return nothing
+    end
+    for gap in widened.gaps, lost in lost_calls(cache, declared, gap)
+        if !covered!(cache, lost, planned)
+            return false
         end
-        # Package callee that lookup covers can return wider value once fixes apply (`widened_extra!`).
-        for call in body.callees
-            (call.full && !call.returned) || continue
-            extra = widened_extra!(cache, call.key, planned, Set{Facts.BodyKey}()).type
-            (!isnothing(extra) && extra <: call.result) || return false
+        foreach(
+            callee ->
+                isempty(get(planned.edits, callee, NO_EDITS)) || push!(credits, callee),
+            lost.matched,
+        )
+    end
+    # Package callee that lookup covers can return wider value once fixes apply (`widened_extra!`).
+    for call in widened.callees
+        (call.full && !call.returned) || continue
+        extra = widened_extra!(cache, call.key, planned, Set{Facts.BodyKey}()).type
+        if isnothing(extra) || !(extra <: call.result)
+            return false
         end
     end
     return true
@@ -768,9 +774,7 @@ function choose_widenings!(
         annotation => haskey(frozen, annotation) ? length(tried) + 1 : 1 for
         (annotation, tried) in options
     )
-    unverified, baselines, previous = Base.IdSet{SyntaxNode}(),
-    IdDict{Method,Union{Nothing,Baseline}}(),
-    IdDict{SyntaxNode,Int}()
+    unverified, previous = Base.IdSet{SyntaxNode}(), IdDict{SyntaxNode,Int}()
     credits = IdDict{Method,Base.IdSet{Method}}()
     # Each pass moves some annotation to later option, or ends: options run out. Last pass leaves credits of choice.
     # Each pass binds own `before`: closures of pass capture it unboxed.
@@ -787,7 +791,6 @@ function choose_widenings!(
         for method in order
             kept = calls_kept!(
                 cache,
-                baselines,
                 method,
                 planned.edits[method],
                 planned,
@@ -803,7 +806,6 @@ function choose_widenings!(
             guilty = Slot[
                 slot for slot in live if calls_kept!(
                     cache,
-                    baselines,
                     method,
                     planned_edits([slot], options, before),
                     planned,
