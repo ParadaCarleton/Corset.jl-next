@@ -505,6 +505,7 @@ end
         returned::Type=declared,
         chosen::Bool=false,
         built::Bool=false,
+        written::Bool=true,
     )::Union{Nothing,Vector{String}}
         file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
         annotation = Corset.Facts.result_annotation(
@@ -522,7 +523,11 @@ end
         )
         edits = rule.annotation_edits(
             rule.Scope(
-                Base, Set([:T]), Corset.Facts.optional(Corset.Facts.SyntaxNode, annotation)
+                Base,
+                Set([:T]),
+                Corset.Facts.optional(
+                    Corset.Facts.SyntaxNode, written ? annotation : nothing
+                ),
             ),
             file,
             [fact],
@@ -576,6 +581,8 @@ end
     @test opened("Vector{Real}", lists, Vector{Int}; chosen=true) == ["Vector{<:Real}"]
     # Return that chosen argument types skip.
     @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Any, chosen=true))
+    # Definition whose source shows no annotation gives no text to edit.
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; written=false))
     # Local type parameter, unknown name, and other value that needs conversion keep annotation.
     @test isnothing(opened("Vector{T}", lists, Vector{Int}))
     @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))

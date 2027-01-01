@@ -177,7 +177,7 @@ symbol_and_length(x::AbstractVector) = (cglobal((:strlen, "libc"), Cint), length
 """Inference facts, blind spots and typed code of `InferenceCases` fixture package, loaded with case directory on load path."""
 function case_facts()::Tuple{
     Module,
-    Vector{SyntaxFile},
+    Vector{Corset.Facts.PlainSyntaxFile},
     PackageFacts,
     InferenceFacts,
     Vector{BlindSpot{String}},
