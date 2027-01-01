@@ -39,7 +39,9 @@ Base.codeunit(letters::Letters$batch, index::Int) = codeunit(letters.text, index
 Base.isvalid(letters::Letters$batch, index::Int) = isvalid(letters.text, index)
 Base.iterate(letters::Letters$batch, index::Int = 1) = iterate(letters.text, index)
 abstract type Mark$batch end
-struct Dot$batch <: Mark$batch end
+struct Dot$batch <: Mark$batch
+    filled::Bool
+end
 struct Sign$batch
     mark::Union{Nothing, Dot$batch}
 end
