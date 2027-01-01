@@ -6,6 +6,12 @@ using Corset.Narrowing: Narrowing, Flow, losses, meet, Outcome, Proven, same
 module NarrowingCases
 guarded(x) = ((x isa Expr && x.head === :call) || return nothing; x.args)
 split_guard(x) = (x isa Expr || return nothing; x.head === :call || return nothing; x.args)
+function block_guard(x)
+    if !(x isa Expr) || !(x.head === :call)
+        return nothing
+    end
+    return x.args
+end
 function looped(items::Vector{Any})
     total = 0
     for item in items
@@ -76,6 +82,8 @@ end
     end
     @testset "narrowing inference keeps" begin
         @test isempty(scanned(cases.split_guard, Any))
+        # Form that fix writes.
+        @test isempty(scanned(cases.block_guard, Any))
         @test isempty(scanned(cases.guarded, Expr))
         # Handler runs after assignment in `try` body, so test before `try` proves nothing there.
         @test isempty(scanned(cases.retried, Any, Any))

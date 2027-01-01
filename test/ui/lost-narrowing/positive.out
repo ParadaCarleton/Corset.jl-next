@@ -7,7 +7,7 @@ warning[lost-narrowing]: `&&` chain drops narrowing of `x` to `Expr`
   |            ------ reads `x` as `Any`
   |
   = why: lowering stores chain value before guard branches, so code after guard reads `x` as `Any` and dispatches at run time
-  = fix: split guard, one guard per term   [safe]
+  = fix: write guard as `if` block that branches on each term   [safe]
   = docs: corset explain lost-narrowing
   = note: warn from performance group, library preset
   = note: opt out with `# corset: allow lost-narrowing -- <reason>`
@@ -22,7 +22,7 @@ warning[lost-narrowing]: `&&` chain drops narrowing of `x` to `Expr`
    |                   ------ reads `x` as `Any`
    |
    = why: lowering stores chain value before guard branches, so code after guard reads `x` as `Any` and dispatches at run time
-   = fix: split guard, one guard per term   [safe]
+   = fix: write guard as `if` block that branches on each term   [safe]
    = docs: corset explain lost-narrowing
 
 warning[lost-narrowing]: `&&` chain drops narrowing of `x` to `Expr`
@@ -34,7 +34,7 @@ warning[lost-narrowing]: `&&` chain drops narrowing of `x` to `Expr`
    |            ------ reads `x` as `Any`
    |
    = why: lowering stores chain value before guard branches, so code after guard reads `x` as `Any` and dispatches at run time
-   = fix: split guard, one guard per term   [safe]
+   = fix: write guard as `if` block that branches on each term   [safe]
    = docs: corset explain lost-narrowing
 
 warning[lost-narrowing]: `&&` chain drops narrowing of `entries` to `Vector{Float64}`
@@ -46,7 +46,7 @@ warning[lost-narrowing]: `&&` chain drops narrowing of `entries` to `Vector{Floa
    |            ---------- reads `entries` as `Union{Nothing, Vector{Float64}}`
    |
    = why: lowering stores chain value before guard branches, so code after guard reads `entries` as `Union{Nothing, Vector{Float64}}` and dispatches at run time
-   = fix: split guard, one guard per term   [safe]
+   = fix: write guard as `if` block that branches on each term   [safe]
    = docs: corset explain lost-narrowing
 
 warning[lost-narrowing]: `&&` chain drops narrowing of `item` to `Expr`
@@ -58,7 +58,7 @@ warning[lost-narrowing]: `&&` chain drops narrowing of `item` to `Expr`
    |                      ---- reads `item` as `Any`
    |
    = why: lowering stores chain value before guard branches, so code after guard reads `item` as `Any` and dispatches at run time
-   = fix: split guard, one guard per term   [safe]
+   = fix: write guard as `if` block that branches on each term   [safe]
    = docs: corset explain lost-narrowing
 
 warning[lost-narrowing]: `&&` chain drops narrowing of `x` to `Expr`

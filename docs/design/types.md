@@ -79,7 +79,7 @@ Corset never reads or runs package tests. Signatures come from annotations: stan
 - Loss: read where scan proves narrower type than inference gives at start of block. Inference keeps variable types per block, so check needs no second inference.
 - Exception handler proves nothing: it can run after any statement of `try` body.
 - Report loss when test maps to term of `&&` or `||` chain; other losses give no finding. One finding per test; first read is cause span.
-- Fix: one guard per term, `safe`. Guard must be own statement with unused value, exit must leave block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and no comment may sit inside. Else `manual`.
+- Fix: `if` block with `||` chain of negated terms, `safe`: `if !(x isa Expr) || !(x.head === :call)`. Guard must be own statement with unused value, exit must leave block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and no comment may sit inside. Else `manual`.
 
 ### Annotations
 

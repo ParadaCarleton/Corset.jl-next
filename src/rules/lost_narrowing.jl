@@ -21,8 +21,9 @@ end
 ## Alternative
 ```julia
 function head_args(x)
-    x isa Expr || return nothing
-    x.head === :call || return nothing
+    if !(x isa Expr) || !(x.head === :call)
+        return nothing
+    end
     return x.args
 end
 ```
@@ -30,9 +31,9 @@ end
 ## Limitations
 Rule sees methods inference reaches, and reports where typed code proves loss: test is not constant, and read after
 guard has wider type. Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing; condition stored
-in variable (`ok = a || b`) loses it. Fix splits guard, one guard per term, when guard is own statement, its value goes
-unused, its exit leaves block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and no comment sits inside;
-else fix is `manual`.
+in variable (`ok = a || b`) loses it. Fix writes guard as `if` block with `||` chain of negated terms, when guard is own
+statement, its value goes unused, its exit leaves block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and
+no comment sits inside; else fix is `manual`.
 """
 module LostNarrowing
 
@@ -50,7 +51,9 @@ function findings(facts::FactSet)::Vector{Finding}
                 "move type test of `$(lost.variable)` to guard of its own, before chain"
             ) :
             Fix(
-                "split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe
+                "write guard as `if` block that branches on each term",
+                [Edit(lost.guard, lost.split)],
+                Tier.safe,
             )
         return Finding(
             NAME,

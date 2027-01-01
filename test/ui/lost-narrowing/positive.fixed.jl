@@ -3,36 +3,39 @@
 module LostNarrowingPositive
 
 function head_args(x::Any)
-    x isa Expr || return nothing
-    x.head === :call || return nothing
+    if !(x isa Expr) || !(x.head === :call)
+        return nothing
+    end
     return x.args
 end
 
 function block_length(x::Any)
-    x isa Expr || return 0
-    x.head === :block || return 0
+    if !(x isa Expr) || !(x.head === :block)
+        return 0
+    end
     return length(x.args)
 end
 
 function counted_args(x::Any, limit::Int)
-    limit > 0 || return nothing
-    x isa Expr || return nothing
-    length(x.args) <= limit || return nothing
+    if !(limit > 0) || !(x isa Expr) || !(length(x.args) <= limit)
+        return nothing
+    end
     return x.args
 end
 
 function second_entry(entries::Union{Nothing, Vector{Float64}})
-    isnothing(entries) && return 0.0
-    length(entries) > 1 || return 0.0
+    if isnothing(entries) || !(length(entries) > 1)
+        return 0.0
+    end
     return entries[2]
 end
 
 function call_heads(items::Vector{Any})
     heads = Symbol[]
     for item in items
-        item isa Expr || continue
-        item.head === :call || continue
-        isempty(item.args) && continue
+        if !(item isa Expr) || !(item.head === :call) || isempty(item.args)
+            continue
+        end
         push!(heads, item.head)
     end
     return heads

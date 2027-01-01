@@ -13,15 +13,15 @@ using ..Facts:
     kind_name,
     children_of,
     parent_of,
-    source,
     span,
     discarded,
-    owned_lines,
-    comments_in,
-    line_start,
     negation,
     exits,
-    terms
+    Branch,
+    none_text,
+    body_text,
+    if_text,
+    statement_indent
 using ..Widening: resolved, statement_call, code_argextype
 using Moshi.Data: @data
 using Moshi.Match: @match
@@ -409,7 +409,8 @@ end
 
 """
 Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
-chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `nothing`.
+chain value (chain itself when no guard form matches), and `split` is guard text as `if` block that branches on each term,
+or `nothing`.
 """
 struct Guard
     term::SyntaxNode
@@ -418,16 +419,10 @@ struct Guard
     split::Union{Nothing,String}
 end
 
-"""Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
-guard_text(file::SyntaxFile, term::SyntaxNode, exit::String)::String =
-    negation(term) ? "$(source(file, children_of(term)[2])) && $exit" :
-    "$(source(file, term)) || $exit"
-
 """
 Guard around type test `node` (`Guard`); `nothing` when node is outside chain. Guard forms: `(a && b) || exit` and
-`if !(a && b) exit end`; lowering branches on `||` chain directly, so it keeps narrowing. Split needs guard as own
-statement whose value goes unused, with `exit` that leaves block and no comment inside. Term binds tighter than `||`
-unless grouping parentheses wrap it, and `source` keeps those.
+`if !(a && b) exit end`. Lowering branches on `||` chain directly, so split `if !a || !b` keeps narrowing. Split needs
+guard as own statement whose value goes unused, with `exit` that leaves block and no comment inside.
 """
 function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
     term = node
@@ -454,20 +449,15 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
     else
         return Guard(term, chain, chain, nothing)
     end
-    whole = span(file, statement)
-    splits =
-        discarded(statement) &&
-        exits(exit) &&
-        !haskey(file.groups, statement) &&
-        !isnothing(owned_lines(file, whole)) &&
-        isempty(comments_in(file, whole.first_byte:whole.last_byte))
-    splits || return Guard(term, chain, statement, nothing)
-    indent = file.text[line_start(file, whole.first_byte):prevind(
-        file.text, whole.first_byte
-    )]
-    exit_text = source(file, exit)
-    lines = [guard_text(file, part, exit_text) for part in terms(chain)]
-    return Guard(term, chain, statement, join(lines, "\n" * indent))
+    indent = statement_indent(file, statement)
+    if isnothing(indent) ||
+        !discarded(statement) ||
+        !exits(exit) ||
+        haskey(file.groups, statement)
+        return Guard(term, chain, statement, nothing)
+    end
+    branch = none_text(file, [chain]) => body_text(file, exit, indent * "    ")
+    return Guard(term, chain, statement, if_text(Branch[branch], indent))
 end
 
 end
