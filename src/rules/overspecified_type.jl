@@ -900,10 +900,19 @@ Fix of overspecified annotation in `file`: widened text, required imports and wi
     }
 end
 
-"""Callee annotation and report carried in a grouped fix."""
-const CarriedFix = NamedTuple{
-    (:annotation, :report),<:Tuple{JS.TreeNode{JS.SyntaxData},Report}
+"""`Report` with concrete type parameters, for container elements."""
+const PlainReport = Report{
+    Facts.PlainSyntaxFile,
+    String,
+    Vector{Module},
+    Vector{Facts.WideAlias},
+    String,
+    Vector{SyntaxNode},
+    Vector{@NamedTuple{method::Method,edit::Union{Nothing,PlainArgumentEdit}}},
 }
+
+"""Callee annotation and report carried in a grouped fix."""
+const CarriedFix = @NamedTuple{annotation::SyntaxNode, report::PlainReport}
 
 """Wide form of `CarriedFix` for argument annotations."""
 const AbstractCarriedFix = NamedTuple{
@@ -1308,7 +1317,7 @@ function fix_reports(
         ),
         Base.IdSet{Method}(),
     )
-    reports, order, others = IdDict{SyntaxNode,Report}(),
+    reports, order, others = IdDict{SyntaxNode,PlainReport}(),
     SyntaxNode[],
     Base.IdSet{SyntaxNode}()
     for item in plan.pending

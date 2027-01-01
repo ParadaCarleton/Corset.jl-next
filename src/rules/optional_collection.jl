@@ -170,8 +170,8 @@ function optional_finding(
 end
 
 """Annotation node and context for resolving its names."""
-const AnnotationSite = NamedTuple{
-    (:mod, :file, :node),<:Tuple{Module,SyntaxFile,JS.TreeNode{JS.SyntaxData}}
+const AnnotationSite = @NamedTuple{
+    mod::Module, file::Facts.PlainSyntaxFile, node::SyntaxNode
 }
 
 """Field and method annotation sites of package code."""

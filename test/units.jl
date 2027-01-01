@@ -4156,7 +4156,7 @@ end
     file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
     caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
     wider = "AbstractVector{<:Number}"
-    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.ArgumentEdit}}[]
+    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.PlainArgumentEdit}}[]
     report = rule.Report(
         file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
     )
