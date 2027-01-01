@@ -8,7 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
-using ErrorTypes: Option, none, some
+using ErrorTypes: Option, is_error, is_ok_and, map_or, none, some, unwrap
 using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive
@@ -33,6 +33,8 @@ export Precision,
 export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry, PlainFix, PlainFinding
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
+# Rules read optional fields of facts (`Option` of ErrorTypes) through these functions.
+export Option, is_error, is_ok_and, map_or, unwrap
 export JS,
     SyntaxFile,
     SyntaxNode,
@@ -55,6 +57,8 @@ export JS,
     Disruption,
     HardArray,
     ElementValues,
+    ResultAnnotation,
+    PlainResultAnnotation,
     Contents,
     NarrowingLoss,
     AnnotationGuess,
@@ -86,6 +90,7 @@ export JS,
     Dimensions,
     FieldKey,
     OpenLoad,
+    FieldSource,
     type_key,
     MethodArrays,
     LifecycleFacts,
@@ -145,6 +150,7 @@ export definition_name,
     callee_node,
     call_arguments,
     argument_annotations,
+    result_annotation,
     resolve_type,
     struct_fields,
     include_calls,
@@ -160,6 +166,10 @@ export FieldIssue,
     struct_growth,
     written_fields,
     struct_fixes,
+    PlainNames,
+    plain_names,
+    plain_name!,
+    plain_use,
     opened_grown,
     concrete_structs,
     written_type,
@@ -244,11 +254,17 @@ end
     text <: AbstractString
 end
 
+"""`Label` with concrete type parameters, for container elements."""
+const PlainLabel = Label{String}
+
 """Replace bytes of `span` with `replacement`."""
 @concrete struct Edit
     span::Span
     replacement <: AbstractString
 end
+
+"""`Edit` with concrete type parameters, for container elements."""
+const PlainEdit = Edit{String}
 
 """
 Edits that keep package code working once fix applies, as one unit: holder struct, or argument annotation.
@@ -315,6 +331,9 @@ const PlainFinding = Finding{
     span::Span
 end
 
+"""`BlindSpot` with concrete type parameters, for container elements."""
+const PlainBlindSpot = BlindSpot{String}
+
 """
 Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{PlainFinding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.
@@ -355,6 +374,9 @@ RuleEntry(
     name <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     kind::BindingKind.T
 end
+
+"""`BindingSite` with concrete type parameters, for container elements."""
+const PlainBindingSite = BindingSite{SyntaxNode}
 
 # Opt-out comments as parse reads them: `SyntaxFile` field type.
 include("Facts/opt_outs.jl")
@@ -405,6 +427,21 @@ Index skips quoted code outside interpolation and macro arguments with `{}` (`Sy
     }
 end
 
+"""`SyntaxFile` with concrete type parameters, for container elements."""
+const PlainSyntaxFile = SyntaxFile{
+    String,
+    String,
+    Vector{Int64},
+    SyntaxNode,
+    Dict{Kind,Vector{SyntaxNode}},
+    Dict{Kind,Vector{SyntaxNode}},
+    Vector{UnitRange{Int64}},
+    IdDict{SyntaxNode,UnitRange{Int64}},
+    Vector{PlainLabel},
+    Vector{PlainBindingSite},
+    Vector{Union{CommentProblem,PlainOptOut}},
+}
+
 """
 Root nodes Argus pattern can match. `Every` admits all nodes. `Kinds` admits every node of `unfiltered` kind.
 For other kinds, `heads` lists allowed root names. Root name is last written name of callee, macro, indexed value, or field.
@@ -450,10 +487,18 @@ function parse_pattern(text::AbstractString)::IndexedPattern
 end
 
 """Project ban from config: Argus pattern, or name regex that must match whole name; text as written, and reason."""
-@concrete struct Ban
-    text <: AbstractString
-    target <: Union{AbstractPattern,IndexedPattern}
-    reason <: AbstractString
+struct Ban{T<:AbstractString,P<:Union{AbstractPattern,IndexedPattern},R<:AbstractString}
+    text::T
+    target::P
+    reason::R
+end
+
+"""`Ban` for container elements: one list holds patterns and name regexes."""
+const PlainBan = Ban{String,Union{Regex,IndexedPattern},String}
+
+"""`value` of type `T` as optional field of fact: `none` for `nothing`."""
+function optional(type::Type{T}, value::Union{Nothing,T})::Option{T} where {T}
+    return isnothing(value) ? none(type) : some(value)
 end
 
 include("Facts/order.jl")
@@ -516,6 +561,9 @@ lets call return; `possible`: it finds one. Fact holds plain data, so method sto
     confidence::Confidence.T
 end
 
+"""`FailingCall` with concrete type parameters, for container elements."""
+const PlainFailingCall = FailingCall{String}
+
 """
 Package methods that never return and never throw (`inference` stage fact): loop without exit, or cycle of package calls
 without base case. `span` and `name`: name of first method of cycle; `calls`: package calls that close cycle, labeled.
@@ -529,13 +577,16 @@ signature does.
     confidence::Confidence.T
 end
 
+"""`EndlessCycle` with concrete type parameters, for container elements."""
+const PlainEndlessCycle = EndlessCycle{String,Vector{Label{String}}}
+
 """
 Weak value that changes input type (`inference` stage fact). `span`: weak value, or statement that holds it when
 mapping cannot narrow; `meeting`: call where it meets input; `exit_span`: statement where type changes, and `exit` how.
 `value`: source text of weak value; `float`: its value when it is float number; `weak_type`: its type, or type it names;
 `variable`: name variable starts with it, else empty. Types print stand-ins as models: `input` type, `found` type at
 exit, `expected` type with weak value converted. `possible` when method branches on type or span cannot narrow.
-`converted`: text that replaces weak value with it converted to input type (`oftype(x, 0.5)`), else `nothing`.
+`converted`: text that replaces weak value with it converted to input type (`oftype(x, 0.5)`), else `none`.
 """
 @concrete struct Disruption
     span::Span
@@ -543,7 +594,7 @@ exit, `expected` type with weak value converted. `possible` when method branches
     exit_span::Span
     kind::Weak.T
     value <: AbstractString
-    float <: Union{Nothing,Real}
+    float <: Option{<:Real}
     weak_type <: AbstractString
     variable <: AbstractString
     input <: AbstractString
@@ -551,8 +602,13 @@ exit, `expected` type with weak value converted. `possible` when method branches
     expected <: AbstractString
     exit::Exit.T
     confidence::Confidence.T
-    converted <: Union{Nothing,AbstractString}
+    converted <: Option{<:AbstractString}
 end
+
+"""`Disruption` with concrete type parameters, for container elements."""
+const PlainDisruption = Disruption{
+    String,Option{Float64},String,String,String,String,String,Option{String}
+}
 
 """
 Call `iterate(s)` or `iterate(s, state)` in source, where inference types `s` as `Iterators.Stateful` (`inference` stage
@@ -562,6 +618,9 @@ fact). `span`: call; `iterator`: text of `s`.
     span::Span
     iterator <: AbstractString
 end
+
+"""`StatefulIterate` with concrete type parameters, for container elements."""
+const PlainStatefulIterate = StatefulIterate{String}
 
 """
 Type test whose narrowing `&&` or `||` chain drops (`inference` stage fact). `test`: type test term; `guard`: statement
@@ -577,8 +636,11 @@ term, `nothing` when split is unsafe.
     narrowed <: AbstractString
     found <: AbstractString
     chain <: AbstractString
-    split <: Union{Nothing,AbstractString}
+    split <: Option{<:AbstractString}
 end
+
+"""`NarrowingLoss` with concrete type parameters, for container elements."""
+const PlainNarrowingLoss = NarrowingLoss{String,String,String,String,Option{String}}
 
 """
 Hard-coded `Array` construction that drops caller's array type (`inference` stage fact). `span`: construction call, or
@@ -594,9 +656,12 @@ input array, and `exit` how. `value`: source text of call, empty without node; `
     value <: AbstractString
     array <: AbstractString
     template <: AbstractString
-    rebuilt <: Union{Nothing,AbstractString}
+    rebuilt <: Option{<:AbstractString}
     confidence::Confidence.T
 end
+
+"""`HardArray` with concrete type parameters, for container elements."""
+const PlainHardArray = HardArray{String,String,String,Option{String}}
 
 """
 Type guess for untyped argument or missing result type (`inference` stage fact, `annotation` fix). `cause`: argument
@@ -612,6 +677,9 @@ method with untyped argument (callers outside package can pass other types); els
     tier::Tier.T
 end
 
+"""`AnnotationGuess` with concrete type parameters, for container elements."""
+const PlainAnnotationGuess = AnnotationGuess{PlainEdit,String,Vector{String}}
+
 include("Facts/elements.jl")
 
 """
@@ -621,6 +689,7 @@ include("Facts/elements.jl")
 Report weak values, hard-coded arrays, and `Iterators.Stateful` calls by span.
 Keep lost narrowing by type test and annotation guesses by cause.
 `element_values` holds facts about each construction with unsettled element type, one per unit.
+`plain_types` holds concrete type of each generic package struct that package code builds as one type.
 """
 @concrete struct InferenceFacts
     failing <: AbstractVector{<:FailingCall}
@@ -631,18 +700,20 @@ Keep lost narrowing by type test and annotation guesses by cause.
     guesses <: AbstractVector{<:AnnotationGuess}
     stateful_iterates <: AbstractVector{<:StatefulIterate}
     element_values <: AbstractVector{<:ElementValues}
+    plain_types <: AbstractVector{<:DataType}
 end
 
 """Inference facts of run without `inference` stage: no inferred method."""
 InferenceFacts()::InferenceFacts = InferenceFacts(
-    FailingCall[],
-    EndlessCycle[],
-    Disruption[],
-    HardArray[],
-    NarrowingLoss[],
-    AnnotationGuess[],
-    StatefulIterate[],
-    ElementValues[],
+    PlainFailingCall[],
+    PlainEndlessCycle[],
+    PlainDisruption[],
+    PlainHardArray[],
+    PlainNarrowingLoss[],
+    PlainAnnotationGuess[],
+    PlainStatefulIterate[],
+    PlainElementValues[],
+    DataType[],
 )
 
 include("Facts/effects.jl")
@@ -659,6 +730,9 @@ or name chain (`Precompilation.PkgPrecompileError`), its span, and whether impor
     imported::Bool
 end
 
+"""`InternalAccess` with concrete type parameters, for container elements."""
+const PlainInternalAccess = InternalAccess{String}
+
 """
 Names one bare `using` brings into package module (`external` stage fact): exporter module, span of its name in
 `using` statement, every used name it brings, and first use of each name in analyzed files.
@@ -670,6 +744,9 @@ Names one bare `using` brings into package module (`external` stage fact): expor
     uses <: AbstractVector{Tuple{Symbol,Span}}
 end
 
+"""`BareUsing` with concrete type parameters, for container elements."""
+const PlainBareUsing = BareUsing{Vector{Symbol},Vector{Tuple{Symbol,Span}}}
+
 """
 Explicit import statement of package module (`external` stage fact): `using X: a`, `import X: a` or `import X`. Holds
 span of whole statement, names it binds, and every global use of them in its module, in source order.
@@ -679,6 +756,9 @@ span of whole statement, names it binds, and every global use of them in its mod
     names <: AbstractVector{Symbol}
     uses <: AbstractVector{Tuple{Symbol,Span}}
 end
+
+"""`ExplicitImport` with concrete type parameters, for container elements."""
+const PlainExplicitImport = ExplicitImport{Vector{Symbol},Vector{Tuple{Symbol,Span}}}
 
 """
 External tool output on loaded package (`external` stage facts): pairs of package method sites `Test.detect_ambiguities`
@@ -696,11 +776,11 @@ end
 
 """External facts of run without `external` stage: no findings of any tool."""
 ExternalFacts()::ExternalFacts = ExternalFacts(
-    Tuple{MethodSite,MethodSite}[],
-    MethodSite[],
-    InternalAccess[],
-    BareUsing[],
-    ExplicitImport[],
+    Tuple{PlainMethodSite,PlainMethodSite}[],
+    PlainMethodSite[],
+    PlainInternalAccess[],
+    PlainBareUsing[],
+    PlainExplicitImport[],
     BlindSpot{String}[],
 )
 
@@ -797,6 +877,9 @@ kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
     node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     bindings <: AbstractDict{Symbol,<:Argus.Binding}
 end
+
+"""`Match` with concrete type parameters, for container elements."""
+const PlainMatch = Match{SyntaxNode,BindingSet}
 
 """Forms (inner nodes) of `file` whose kind is named `name` (`"="`, `"catch"`), in source order."""
 forms(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} =
@@ -955,6 +1038,16 @@ const NO_CHILDREN = ReadOnlyVector(SyntaxNode[])
 """Children of `node`, read-only and without copy; empty for leaf."""
 children_of(node::SyntaxNode)::ReadOnlyVector{SyntaxNode,Vector{SyntaxNode}} =
     JS.is_leaf(node) ? NO_CHILDREN : ReadOnlyVector(JS.children(node))
+
+"""Result annotation node of method definition `definition`: `T` of `f(x)::T`, under `where`; `nothing` when absent."""
+function result_annotation(definition::SyntaxNode)::Union{Nothing,SyntaxNode}
+    head = children_of(definition)[1]
+    while kind_name(head) == "where" && length(children_of(head)) == 2
+        head = children_of(head)[1]
+    end
+    return kind_name(head) == "::" && length(children_of(head)) == 2 ?
+           children_of(head)[2] : nothing
+end
 
 """
 Name node of definition `node` (function, macro, struct, module): strips `where`, result type, arguments, type parameters,
@@ -1268,6 +1361,7 @@ include("Facts/weak.jl")
 include("Facts/annotations.jl")
 include("Facts/includes.jl")
 include("Facts/fields.jl")
+include("Facts/plain_names.jl")
 include("Facts/growth.jl")
 include("Facts/comments.jl")
 include("Statements.jl")

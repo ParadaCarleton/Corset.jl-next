@@ -10,6 +10,9 @@ Access Corset cannot judge (`engine.md`, Facts): place, whether it covers places
     spot <: BlindSpot
 end
 
+"""`BlindAccess` with concrete type parameters, for container elements."""
+const PlainBlindAccess = BlindAccess{BlindSpot{String}}
+
 """
 Call statement as engine resolves it (`engine.md`, Facts): span, callee, kinds of writes call makes at any certainty,
 holds it leaves included. Compiler effects give `throws` (may throw) and `terminates`. `used`: code reads result.
@@ -167,7 +170,7 @@ default RNG, since draw still touches `Task` state; `possible` when several argu
 """
 function chosen_rng(
     accesses::AbstractVector{<:Access}, positions::AbstractVector{<:Integer}
-)::Vector{Access}
+)::Vector{PlainAccess}
     isempty(positions) && return accesses
     moved(access::Access, position::Integer)::Access = Access(
         Place.At(Root.Parameter(position), NO_STEPS),
@@ -242,10 +245,10 @@ function unit_verdict!(run::Run, typed::TypedCode, root::AbstractVariant)::UnitV
     # Unit that always throws on stand-ins shows no behavior of declared signature.
     typed.result === Union{} && return UnitVerdict(
         false,
-        Access[],
-        Access[],
-        BlindAccess[],
-        BlindAccess[],
+        PlainAccess[],
+        PlainAccess[],
+        PlainBlindAccess[],
+        PlainBlindAccess[],
         Place.Type[],
         UnguardedHold[],
         UnitCalls(),

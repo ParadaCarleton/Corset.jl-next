@@ -42,3 +42,20 @@ function compiled_specializations(modules::Module...)::Vector{Core.MethodInstanc
     end
     return found
 end
+
+"""Specializations of methods that `modules` and their submodules define, with and without machine code."""
+function specialized(modules::Module...)::Vector{Core.MethodInstance}
+    found = Core.MethodInstance[]
+    Base.visit(Core.methodtable) do method
+        if any(mod -> inside(method.module, mod), modules)
+            append!(
+                found,
+                (
+                    instance for instance in Base.specializations(method) if
+                    instance isa Core.MethodInstance
+                ),
+            )
+        end
+    end
+    return found
+end

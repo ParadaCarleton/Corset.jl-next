@@ -8,6 +8,7 @@ const FILES = [
     "standins.jl",
     "signatures.jl",
     "inference.jl",
+    "plain_types.jl",
     "widening.jl",
     "hard_arrays.jl",
     "guesses.jl",

@@ -95,8 +95,8 @@ end
 """Call nodes of `files` with their file, by path and byte range."""
 function calls(
     files::AbstractVector{<:SyntaxFile}
-)::Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}
-    found = Dict{Tuple{String,Int,Int},Tuple{SyntaxFile,SyntaxNode}}()
+)::Dict{Tuple{String,Int,Int},Tuple{Facts.PlainSyntaxFile,SyntaxNode}}
+    found = Dict{Tuple{String,Int,Int},Tuple{Facts.PlainSyntaxFile,SyntaxNode}}()
     for file in files, node in forms(file, "call")
         bounds = span(file, node)
         found[(file.path, bounds.first_byte, bounds.last_byte)] = (file, node)

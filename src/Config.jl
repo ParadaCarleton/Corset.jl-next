@@ -11,7 +11,7 @@ using Configurations:
     Configurations, @option, from_dict, FieldTypeConversionError, OptionField
 using EnumX: @enumx
 using TOML: TOML
-using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, Stage
+using ..Facts: Facts, Group, Confidence, Tier, RuleEntry, Ban, PlainBan, Stage
 
 """Lint level, as in Clippy: `deny` findings fail run; `allow` findings are not reported."""
 @enumx Level allow warn deny
@@ -154,7 +154,7 @@ rules that read syntax report findings, and fixes of later stages stay out. `eff
 end
 
 """`Settings` that `settings` resolves."""
-const PlainSettings = Settings{Dict{String,LevelSetting{String}},Vector{Ban}}
+const PlainSettings = Settings{Dict{String,LevelSetting{String}},Vector{PlainBan}}
 
 """Groups each kind enables, and highest fix tier it applies. No kind enables `restriction`: its rules are opt-in."""
 const PRESETS = Dict(
@@ -249,13 +249,14 @@ config_error(text::AbstractString, detail::AbstractString)::ConfigError =
     ConfigError(Base.inferencebarrier(string)(text, detail)::String)
 
 """Ban from `entry`: exactly one of `pattern` and `name`, and reason with text. Bad entry is config error."""
-function ban(entry::BanTable)::Ban
+function ban(entry::BanTable)::PlainBan
     xor(isnothing(entry.pattern), isnothing(entry.name)) ||
         throw(ConfigError("banned entry needs exactly one of `pattern` and `name`"))
     isempty(strip(entry.reason)) && throw(ConfigError("banned entry needs reason"))
-    isnothing(entry.name) || return Ban(entry.name, name_regex(entry.name), entry.reason)
+    isnothing(entry.name) ||
+        return PlainBan(entry.name, name_regex(entry.name), entry.reason)
     try
-        return Ban(entry.pattern, Facts.parse_pattern(entry.pattern), entry.reason)
+        return PlainBan(entry.pattern, Facts.parse_pattern(entry.pattern), entry.reason)
     catch error
         error isa ArgumentError || rethrow()
         throw(config_error("banned pattern $(repr(entry.pattern)): ", error.msg))
@@ -275,7 +276,7 @@ function name_regex(text::AbstractString)::Regex
 end
 
 """Bans of `table`."""
-bans(table::Table)::Vector{Ban} = map(ban, table.banned)
+bans(table::Table)::Vector{PlainBan} = map(ban, table.banned)
 
 """Value of enum `T` named `name`; error names config `key` and valid choices."""
 function parse_enum(::Type{T}, name::AbstractString, key::AbstractString)::T where {T<:Enum}

@@ -12,6 +12,19 @@ using ConcreteStructs: @concrete
     label
 end
 
+"""Plan with optional fields: struct keeps one type with and without values, and constructor names type of missing value."""
+@concrete struct Plan{B <: Real, N <: AbstractVector{<:AbstractString}}
+    steps <: Integer
+    budget::Union{Nothing, B}
+    notes::Union{Nothing, N}
+end
+
+function Plan(steps, budget, notes)
+    B = isnothing(budget) ? Float64 : typeof(budget)
+    N = isnothing(notes) ? Vector{String} : typeof(notes)
+    return Plan{B, N}(steps, budget, notes)
+end
+
 """Mutable struct with field of own parameter: parameter stays whole field type, so macro takes it."""
 @concrete mutable struct Counter{T}
     start::T

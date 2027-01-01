@@ -12,6 +12,9 @@ process model).
     alone::Bool
 end
 
+"""`Record` with concrete type parameters, for container elements."""
+const PlainRecord = Record{String,String}
+
 """Start record of store `key`; `alone` when no other inference runs beside it."""
 start_record(key::AbstractString, label::AbstractString, alone::Bool)::Record =
     Record(key, label, false, alone)
@@ -29,11 +32,11 @@ log_file(directory::AbstractString)::String = joinpath(directory, "crash.log")
 Records of journal file `path`, oldest first, and byte length of whole records. Kill during write can tear last record
 (length, then bytes, `record!`); reading drops it, as start of inference that never began.
 """
-function whole_records(path::AbstractString)::Tuple{Vector{Record},Int}
-    isfile(path) || return Record[], 0
+function whole_records(path::AbstractString)::Tuple{Vector{PlainRecord},Int}
+    isfile(path) || return PlainRecord[], 0
     size = filesize(path)
     return open(path) do io
-        found, ending = Record[], 0
+        found, ending = PlainRecord[], 0
         while size - position(io) >= sizeof(Int)
             width = read(io, Int)
             size - position(io) >= width || break
@@ -48,7 +51,7 @@ function whole_records(path::AbstractString)::Tuple{Vector{Record},Int}
 end
 
 """Records of journal `directory`, oldest first; empty before first run writes any (`whole_records`)."""
-records(directory::AbstractString)::Vector{Record} =
+records(directory::AbstractString)::Vector{PlainRecord} =
     first(whole_records(journal_file(directory)))
 
 """

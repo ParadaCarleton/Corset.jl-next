@@ -66,8 +66,8 @@ function IndexedPattern(pattern::Pattern)::IndexedPattern
 end
 
 """Every match of `indexed` in `file`, in source order. Tries only nodes whose kind and `root_head` pattern root can take."""
-function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{Match}
-    found = Match[]
+function matches(file::SyntaxFile, indexed::IndexedPattern)::Vector{<:Match}
+    found = PlainMatch[]
     @match indexed.roots begin
         Roots.Every() => begin
             for index in (file.forms, file.leaves), nodes in values(index), node in nodes

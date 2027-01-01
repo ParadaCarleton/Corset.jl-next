@@ -64,7 +64,7 @@ const CONCATENATIONS = (:vcat, :hcat)
 """Only reduction read of `array` when its other uses read shape only; `nothing` else."""
 function single_reduction(array::ArrayLife)::Union{Nothing,ArrayEvent}
     array.kind in (AllocationKind.broadcast, AllocationKind.collected) || return nothing
-    reads = ArrayEvent[]
+    reads = Facts.PlainArrayEvent[]
     for event in array.events
         event.kind == ArrayEventKind.shape && continue
         event.kind == ArrayEventKind.read || return nothing

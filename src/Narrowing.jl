@@ -8,6 +8,7 @@ also carries what each stored condition proves. Read where scan proves narrower 
 module Narrowing
 
 using ConcreteStructs: @concrete
+using ErrorTypes: Option, none, some
 using ..Facts:
     JS,
     SyntaxFile,
@@ -36,7 +37,7 @@ empty table: reached block holds slot of function itself at least.
 """
 @concrete struct Flow
     graph::CC.CFG
-    tables <: AbstractVector{<:AbstractVector{CC.VarState}}
+    tables <: AbstractVector{<:Vector{CC.VarState}}
 end
 
 """
@@ -50,6 +51,9 @@ Read of variable `slot` at statement `read` that inference types `found`, though
     narrowed::Type
     found::Type
 end
+
+"""`Loss` with concrete type parameters, for container elements."""
+const PlainLoss = Loss{Int64,Int64,Int64}
 
 """Type control flow proves and statement of its type test."""
 const Proof = @NamedTuple{type::Type, test::Int}
@@ -217,8 +221,8 @@ means test never gives that result here: lowering reads `x === nothing` again on
 function type_test(
     code::Core.CodeInfo,
     call::Expr,
-    parameters::AbstractVector{CC.VarState},
-    table::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
+    table::Vector{CC.VarState},
     assigned::AbstractDict{<:Integer,<:Type},
 )::Union{Nothing,@NamedTuple{slot::Int,type::Type,holds::Bool}}
     Base.require_one_based_indexing(table)
@@ -255,8 +259,8 @@ function outcomes(
     condition::Any,
     index::Integer,
     state::State,
-    parameters::AbstractVector{CC.VarState},
-    table::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
+    table::Vector{CC.VarState},
     assigned::AbstractDict{<:Integer,<:Type},
 )::BranchOutcomes
     current = Outcome.Proves(state.proven)
@@ -316,7 +320,7 @@ function transfer!(
     losses::AbstractVector{<:Loss},
     code::Core.CodeInfo,
     flow::Flow,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     block::Integer,
     state::State,
 )::Vector{Pair{Int,State}}
@@ -390,8 +394,8 @@ Reads of typed `code` that lose narrowing type test proves, first read per test.
 more to collect reads.
 """
 function losses(
-    code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}
-)::Vector{Loss}
+    code::Core.CodeInfo, flow::Flow, parameters::Vector{CC.VarState}
+)::Vector{<:Loss}
     blocks = flow.graph.blocks
     (
         length(flow.tables) == length(blocks) &&
@@ -399,7 +403,7 @@ function losses(
     ) || error("control flow graph does not cover typed code")
     states = Union{Nothing,State}[nothing for _ in flow.graph.blocks]
     states[1] = (proven=Proven(), stored=StoredConditions())
-    pending, ignored = [1], Loss[]
+    pending, ignored = [1], PlainLoss[]
     while !isempty(pending)
         block = popfirst!(pending)
         isempty(flow.tables[block]) && continue
@@ -412,7 +416,7 @@ function losses(
             next in pending || push!(pending, next)
         end
     end
-    found = Loss[]
+    found = PlainLoss[]
     for (block, state) in enumerate(states)
         isnothing(state) ||
             isempty(flow.tables[block]) ||
@@ -423,13 +427,13 @@ end
 
 """
 Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
-chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `nothing`.
+chain value (chain itself when no guard form matches), and `split` is guard text with one guard per term, or `none`.
 """
 @concrete struct Guard
     term <: JS.TreeNode{<:JS.AbstractSyntaxData}
     chain <: JS.TreeNode{<:JS.AbstractSyntaxData}
     statement <: JS.TreeNode{<:JS.AbstractSyntaxData}
-    split <: Union{Nothing,AbstractString}
+    split <: Option{<:AbstractString}
 end
 
 """Guard of one chain `term` with `exit` text: `x isa T || exit`; negation drops, `!isnothing(x)` gives `isnothing(x) && exit`."""
@@ -466,7 +470,7 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
         statement, exit = parent_of(outer),
         only(children_of(children_of(parent_of(outer))[2]))
     else
-        return Guard(term, chain, chain, nothing)
+        return Guard(term, chain, chain, none(String))
     end
     whole = span(file, statement)
     splits =
@@ -475,13 +479,14 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
         !haskey(file.groups, statement) &&
         !isnothing(owned_lines(file, whole)) &&
         isempty(comments_in(file, whole.first_byte:whole.last_byte))
-    splits || return Guard(term, chain, statement, nothing)
+    splits || return Guard(term, chain, statement, none(String))
     indent = file.text[line_start(file, whole.first_byte):prevind(
         file.text, whole.first_byte
     )]
     exit_text = source(file, exit)
     lines = [guard_text(file, part, exit_text) for part in terms(chain)]
-    return Guard(term, chain, statement, join(lines, "\n" * indent))
+    # Inference gives `join` type `AnnotatedString` too.
+    return Guard(term, chain, statement, some(join(lines, "\n" * indent)::String))
 end
 
 end

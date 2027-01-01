@@ -11,20 +11,20 @@ const Resource = Tuple{Union{Place.Type,Int},EffectKind.T}
 const AbstractResource = Tuple{Union{Integer,Place.Type},EffectKind.T}
 
 """
-Hold count of resource on one path: `count`, `nothing` when unknown; upper bound `most` (`count` when exact, `nothing`
-when unbounded); IR statement of acquire that started hold.
+Hold count of resource on one path: `count`, `none` when unknown; upper bound `most` (`count` when exact, `none` when
+unbounded); IR statement of acquire that started hold.
 """
 @concrete struct Hold
-    count <: Union{Nothing,Integer}
-    most <: Union{Nothing,Integer}
+    count <: Option{<:Integer}
+    most <: Option{<:Integer}
     acquire <: Integer
 end
 
-"""Hold counts by resource on one path; absent resource holds exact 0."""
-const Counts = Dict{Tuple{Union{Int64,Place.Type},EffectKind.T},<:Hold}
+"""`Hold` with concrete type parameters, for container elements."""
+const PlainHold = Hold{Option{Int},Option{Int},Int}
 
-(::Type{Counts})(arguments::Any...; keywords...)::Counts =
-    (Dict{Tuple{Union{Int64,Place.Type},EffectKind.T},Hold})(arguments...; keywords...)
+"""Hold counts by resource on one path; absent resource holds exact 0."""
+const Counts = Dict{Tuple{Union{Int,Place.Type},EffectKind.T},PlainHold}
 
 """Change of call to hold of `resource`: `step` of count, or `nothing` when count becomes unknown."""
 @concrete struct HoldChange
@@ -56,6 +56,9 @@ facts are `possible`.
     dropped <: AbstractSet{Any}
     blurred::Bool
 end
+
+"""`Path` with concrete type parameters, for container elements."""
+const PlainPath = Path{Counts,Dict{Any,Bool},Set{Any}}
 
 """Copy of `path` that edits leave `path` unchanged."""
 copy_path(path::Path)::Path =
@@ -163,6 +166,9 @@ takes it: code elsewhere can reach value after them, so package call they can ru
     escapes <: AbstractSet{<:Integer}
 end
 
+"""`ValueReach` with concrete type parameters, for container elements."""
+const PlainValueReach = ValueReach{Set{Any},BitSet}
+
 """Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
 @data RootUsers begin
     Unbuilt()
@@ -177,7 +183,8 @@ mutable struct Reaches{W<:Walk,V<:AbstractDict{<:Integer,<:ValueReach}}
 end
 
 """Reaches of `walk` before any value asks."""
-Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int,ValueReach}())
+Reaches(walk::Walk)::Reaches =
+    Reaches(walk, RootUsers.Unbuilt(), Dict{Int,PlainValueReach}())
 
 """Reach of resource value `identity` of walk of `reaches`; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, identity::Integer)::ValueReach
@@ -399,7 +406,7 @@ function forget!(
     resource::AbstractResource,
 )::Nothing
     hold = get(counts, resource, nothing)
-    isnothing(hold) || (counts[resource] = Hold(nothing, hold.most, hold.acquire))
+    isnothing(hold) || (counts[resource] = Hold(none(Int), hold.most, hold.acquire))
     return nothing
 end
 
@@ -422,15 +429,18 @@ function apply_change!(
         )
         return nothing
     end
-    old = something(old, Hold(0, 0, index))
-    count = isnothing(old.count) || isnothing(step) ? nothing : old.count + something(step)
-    most =
-        isnothing(old.most) || isnothing(step) ? nothing :
-        max(something(old.most) + something(step), 0)
-    if count == 0 || most == 0
+    free = some(0)
+    old = something(old, Hold(free, free, index))
+    count, most = if isnothing(step)
+        none(Int), none(Int)
+    else
+        map_or(held -> some(held + step), old.count, none(Int)),
+        map_or(bound -> some(max(bound + step, 0)), old.most, none(Int))
+    end
+    if count == free || most == free
         delete!(counts, resource)
     else
-        counts[resource] = Hold(count, most, old.count == 0 ? index : old.acquire)
+        counts[resource] = Hold(count, most, old.count == free ? index : old.acquire)
     end
     return nothing
 end
@@ -449,16 +459,16 @@ function join_counts(
         acquire = minimum(hold.acquire for hold in (left, right) if !isnothing(hold))
         count =
             !isnothing(left) && !isnothing(right) && left.count == right.count ?
-            left.count : nothing
-        bounds = Union{Nothing,Int}[
-            isnothing(hold) ? 0 : hold.most for hold in (left, right)
+            left.count : none(Int)
+        bounds = Option{Int}[
+            isnothing(hold) ? some(0) : hold.most for hold in (left, right)
         ]
-        most = any(isnothing, bounds) ? nothing : maximum(something, bounds)
+        most = any(is_error, bounds) ? none(Int) : some(maximum(unwrap, bounds))
         grown = any(
-            hold -> !isnothing(hold) && isnothing(hold.count) && hold.most != most,
+            hold -> !isnothing(hold) && is_error(hold.count) && hold.most != most,
             (left, right),
         )
-        found[resource] = Hold(count, grown ? nothing : most, acquire)
+        found[resource] = Hold(count, grown ? none(Int) : most, acquire)
     end
     return found
 end
@@ -617,7 +627,7 @@ per resource, `definite` first, stays.
 function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{UnguardedHold}
     ir = walk.ir
     blocks, handlers = ir.cfg.blocks, CC.compute_trycatch(ir)
-    entries, trusted, reach = [Path[] for _ in blocks], Dict{Int,Bool}(), Reaches(walk)
+    entries, trusted, reach = [PlainPath[] for _ in blocks], Dict{Int,Bool}(), Reaches(walk)
     push!(entries[1], Path(Counts(), Dict{Any,Bool}(), Set{Any}(), false))
     pending, found = BitSet(1), Dict{Resource,Tuple{Confidence.T,Int,Int}}()
     while !isempty(pending)
@@ -647,7 +657,7 @@ function unguarded_holds(walk::Walk, spans::AbstractVector{Span})::Vector{Unguar
                             for (resource, hold) in state
                                 resource == target && continue
                                 sure =
-                                    !isnothing(hold.count) &&
+                                    !is_error(hold.count) &&
                                     !path.blurred &&
                                     !(untracked && last(resource) == last(target))
                                 fact = (

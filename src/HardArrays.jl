@@ -40,12 +40,18 @@ type fix takes; `array` is type construction builds.
     array::Type
 end
 
+"""`Construction` with concrete type parameters, for container elements."""
+const PlainConstruction = Construction{Int64,Int64}
+
 """Effect of leaving `construction` unconverted while others convert: type differs at statement `at`, as `exit` says."""
 @concrete struct Change
     construction <: Construction
     exit::Exit.T
     at <: Integer
 end
+
+"""`Change` with concrete type parameters, for container elements."""
+const PlainChange = Change{PlainConstruction,Int}
 
 """
 Whether `type` holds array stand-in, parameters, variable bounds and union members included: lazy broadcast of
@@ -66,9 +72,7 @@ function templates(instance::Core.MethodInstance)::Vector{Int}
 end
 
 """Whether `call` of typed `code` builds hard-coded `Array`: constructor in `FILLS`, `similar(Vector{T}, n)` or `Vector{T}(undef, n)`."""
-function constructs(
-    code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState}
-)::Bool
+function constructs(code::Core.CodeInfo, call::Expr, parameters::Vector{CC.VarState})::Bool
     callee = code_argextype(call.args[1], code, parameters)
     callee isa Core.Const || return false
     callee.val in FILLS && return true
@@ -103,11 +107,9 @@ end
 
 """Hard-coded constructions of typed `code` with `slots` as templates."""
 function constructions(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    slots::AbstractVector{<:Integer},
-)::Vector{Construction}
-    found = Construction[]
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, slots::AbstractVector{<:Integer}
+)::Vector{<:Construction}
+    found = PlainConstruction[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue
@@ -151,7 +153,7 @@ function meeting(
     left::Core.CodeInfo,
     baseline::Core.CodeInfo,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Union{Nothing,Int}
     for (index, statement) in enumerate(left.code)
         call = statement_call(statement)
@@ -179,14 +181,14 @@ tests type (`Widening.type_branch`). Construction whose conversion makes stateme
 """
 function changes!(
     edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo
-)::Tuple{Vector{Change},Bool}
+)::Tuple{Vector{PlainChange},Bool}
     parameters, slots = CC.sptypes_from_meth_instance(instance), templates(instance)
-    isempty(slots) && return Change[], false
+    isempty(slots) && return PlainChange[], false
     found = constructions(code, parameters, slots)
-    isempty(found) && return Change[], false
+    isempty(found) && return PlainChange[], false
     baseline = converted!(edges, instance, swaps(instance, found))
     if isnothing(baseline) || breaks(baseline, code)
-        kept = Construction[]
+        kept = PlainConstruction[]
         for construction in found
             alone = converted!(edges, instance, swaps(instance, [construction]))
             isnothing(alone) || breaks(alone, code) || push!(kept, construction)
@@ -194,11 +196,13 @@ function changes!(
         found = kept
         baseline =
             isempty(found) ? nothing : converted!(edges, instance, swaps(instance, found))
-        (isnothing(baseline) || breaks(baseline, code)) && return Change[], false
+        (isnothing(baseline) || breaks(baseline, code)) && return PlainChange[], false
     end
-    arguments, changed = Int(instance.def.nargs), Change[]
+    arguments, changed = Int(instance.def.nargs), PlainChange[]
     for construction in found
-        rest = Construction[other for other in found if other.index != construction.index]
+        rest = PlainConstruction[
+            other for other in found if other.index != construction.index
+        ]
         left = isempty(rest) ? code : converted!(edges, instance, swaps(instance, rest))
         isnothing(left) && continue
         exit = exit_statement(left, baseline, parameters, arguments)

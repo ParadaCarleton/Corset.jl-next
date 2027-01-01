@@ -13,7 +13,8 @@ using ..Facts:
     Precision,
     Confidence,
     BindingKind,
-    BindingSite
+    BindingSite,
+    PlainBindingSite
 using ..Facts:
     manual_fix,
     trimmed,
@@ -94,8 +95,8 @@ const NAMED = ("function", "macro", "struct", "abstract", "primitive", "module")
 """Names code in `forms` binds: parameters, assignment targets, loop variables, then definition names and struct fields."""
 function binding_sites(
     forms::AbstractDict{Kind,<:AbstractVector{<:JS.AbstractSyntaxNode}}
-)::Vector{BindingSite}
-    sites = BindingSite[]
+)::Vector{<:BindingSite}
+    sites = PlainBindingSite[]
     nodes(kind::AbstractString)::Vector{SyntaxNode} =
         get(forms, JS.Kind(kind), SyntaxNode[])
     site!(node::SyntaxNode, kind::BindingKind.T)::Nothing = (
