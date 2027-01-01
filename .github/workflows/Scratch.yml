@@ -1,0 +1,27 @@
+# Throwaway run on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  plain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JULIA_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: printf "[Corset]\nprecompile_workload = false\n" > LocalPreferences.toml
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          mkdir -p out
+          julia --color=no --project=. .github/plain.jl > out/plain.log 2>&1
+          tail -n 3 out/plain.log | cut -c1-300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plain
+          path: out/
