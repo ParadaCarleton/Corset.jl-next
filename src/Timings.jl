@@ -68,8 +68,12 @@ type per stream (terminal, file, pipe) would compile whole analysis again on fir
 stage_sink(io::IO, times::Bool)::Sink =
     Sink(IOContext{IO}(io, Base.ImmutableDict{Symbol,Any}()), times)
 
-"""Whether `sink` writes to `stream` itself, below context that `stage_sink` adds."""
-writes_to(sink::Sink, stream::IO)::Bool = first(Base.unwrapcontext(sink.io)) === stream
+"""Stream below every `IOContext` around `stream`."""
+underlying(stream::IO)::IO = stream
+underlying(context::IOContext)::IO = underlying(context.io)
+
+"""Whether `sink` writes to same stream as `stream`; either can carry `IOContext`, as `stderr` of test worker does."""
+writes_to(sink::Sink, stream::IO)::Bool = underlying(sink.io) === underlying(stream)
 
 """Width of stage name column: longest stage name, `method store update`, and one space."""
 const STAGE_WIDTH = 20

@@ -30,7 +30,7 @@ end
 
 """Type of `node` when no local shadows its leftmost name."""
 function unshadowed_type(
-    mod::Module, file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{String}
+    mod::Module, file::SyntaxFile, node::SyntaxNode, locals::AbstractSet{<:AbstractString}
 )::Union{Nothing,Type}
     root = node
     while kind_name(root) == "."
@@ -46,7 +46,7 @@ function spells_type(
     file::SyntaxFile,
     node::SyntaxNode,
     @nospecialize(type::Any),
-    locals::AbstractSet{String},
+    locals::AbstractSet{<:AbstractString},
 )::Bool
     kind_name(node) in Facts.LITERAL_LEAVES && return node.val === type
     isnothing(type) && return false
@@ -90,7 +90,7 @@ function spells_construction(
     file::SyntaxFile,
     node::SyntaxNode,
     @nospecialize(declared::Type),
-    locals::AbstractSet{String},
+    locals::AbstractSet{<:AbstractString},
 )::Bool
     kind_name(node) == "call" &&
         return spells_type(mod, file, callee_node(node), declared, locals)
@@ -109,7 +109,7 @@ function names_container(
     file::SyntaxFile,
     node::SyntaxNode,
     @nospecialize(declared::Type),
-    locals::AbstractSet{String},
+    locals::AbstractSet{<:AbstractString},
 )::Bool
     name = Base.unwrap_unionall(declared).name
     if kind_name(node) == "call"
@@ -128,7 +128,7 @@ end
 Whether code below `node` can run out of source order.
 Keyword arguments can run before positional arguments. Assignment evaluates its value before its target.
 """
-function runs_early(node::SyntaxNode, definition::SyntaxNode)::Bool
+function runs_early(node::JS.AbstractSyntaxNode, definition::JS.AbstractSyntaxNode)::Bool
     child, around = node, parent_of(node)
     while !isnothing(around) && child !== definition
         kind = kind_name(around)
@@ -147,7 +147,7 @@ end
 """`nodes` by first byte of statement that holds each: last of sorted `statements` at or before it."""
 function nodes_by_statement(
     file::SyntaxFile,
-    nodes::AbstractVector{SyntaxNode},
+    nodes::AbstractVector{<:JS.AbstractSyntaxNode},
     statements::AbstractVector{<:Integer},
 )::Dict{Int,Vector{SyntaxNode}}
     found = Dict{Int,Vector{SyntaxNode}}()
@@ -163,7 +163,7 @@ end
 """First bytes of sorted `statements` that overlap macro call of `macros`."""
 function macro_statements(
     file::SyntaxFile,
-    macros::AbstractVector{SyntaxNode},
+    macros::AbstractVector{<:JS.AbstractSyntaxNode},
     statements::AbstractVector{<:Integer},
 )::Set{Int}
     found = Set{Int}()
@@ -189,9 +189,21 @@ Macro can emit construction that source does not show. Statement that overlaps m
 """
 function construction_nodes(
     site::MethodSite,
-    built::AbstractVector{Elements.Built},
+    built::AbstractVector{
+        <:NamedTuple{
+            (:index, :declared, :contents, :written, :converted, :escapes),
+            <:Tuple{
+                Integer,
+                Type,
+                Facts.Contents.Type,
+                AbstractVector{<:Type},
+                AbstractVector{<:Type},
+                Bool,
+            },
+        },
+    },
     spans::AbstractVector{Span},
-    locals::AbstractSet{String},
+    locals::AbstractSet{<:AbstractString},
 )::@NamedTuple{nodes::Dict{Int,SyntaxNode}, unsure::Set{Int}}
     Base.require_one_based_indexing(spans)
     found = (nodes=Dict{Int,SyntaxNode}(), unsure=Set{Int}())
@@ -276,7 +288,19 @@ Keep exact construction spans and line spans on lines with one construction. Ski
 statement indexes in `unsure`. `chosen`: unit signature is narrower than method signature.
 """
 function placed_elements(
-    built::AbstractVector{Elements.Built},
+    built::AbstractVector{
+        <:NamedTuple{
+            (:index, :declared, :contents, :written, :converted, :escapes),
+            <:Tuple{
+                Integer,
+                Type,
+                Facts.Contents.Type,
+                AbstractVector{<:Type},
+                AbstractVector{<:Type},
+                Bool,
+            },
+        },
+    },
     site::MethodSite,
     spans::AbstractVector{Span},
     unsure::AbstractSet{<:Integer},

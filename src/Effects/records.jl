@@ -5,6 +5,9 @@ using Moshi.Data: isa_variant
 """Call facts of one unit, each keyed by source statement and span, in statement order."""
 const UnitCalls = Vector{<:Pair{Tuple{Int64,Span},<:CallFact}}
 
+"""Wide form of `UnitCalls` for argument annotations."""
+const AbstractUnitCalls = AbstractVector{<:Pair{<:Tuple{Integer,Span},<:CallFact}}
+
 (::Type{UnitCalls})(arguments::Any...; keywords...)::UnitCalls =
     (Vector{Pair{Tuple{Int64,Span},CallFact}})(arguments...; keywords...)
 
@@ -33,7 +36,7 @@ blind spot. Method store entry of unit keeps record (`record_bytes`), so stored 
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitEffects, calls::UnitCalls)::UnitEffects = UnitEffects(
+with_calls(record::UnitEffects, calls::AbstractUnitCalls)::UnitEffects = UnitEffects(
     (
         name === :calls ? calls : getfield(record, name) for
         name in fieldnames(UnitEffects)
@@ -117,7 +120,9 @@ Kept record of each `stored` unit (`unit_record!`), in order. Decoding runs on a
 thread. Each chunk has own `MethodLookup` of `world` and `roots`, so tasks share no lookup.
 """
 function stored_records(
-    stored::AbstractVector{<:Inference.StoredUnit}, world::Integer, roots::Cache.Roots
+    stored::AbstractVector{<:Inference.StoredUnit},
+    world::Integer,
+    roots::AbstractDict{Base.PkgId,Module},
 )::Vector{KeptRecord}
     size = max(1, cld(length(stored), Threads.nthreads(:default)))
     tasks = [

@@ -65,7 +65,7 @@ function implicit_finding(file::SyntaxFile, imported::BareUsing)::Finding
 end
 
 """Findings for each bare `using` in analyzed files of loaded package."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     files = Dict(file.path => file for file in facts.files)
     return [

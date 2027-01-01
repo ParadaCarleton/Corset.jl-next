@@ -46,8 +46,8 @@ function parent_module(node::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode}
 end
 
 """Findings for modules whose direct parent module has same name."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, inner in forms(file, "module")
         outer, name = parent_module(inner), module_name(inner)
         isnothing(outer) && continue

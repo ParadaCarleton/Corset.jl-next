@@ -623,25 +623,25 @@ function concrete_edits(
     site::StructSite,
     bounds::AbstractVector{<:Union{Nothing,AbstractString}},
     plain::AbstractVector{Bool},
-)::Vector{Edit}
+)::Vector{Edit{String}}
     holder = parent_of(site.node)
-    (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit[]
+    (isnothing(holder) || kind_name(holder) != "macrocall") || return Edit{String}[]
     body_fields = children_of(children_of(site.node)[end])
     # Macro leaves `@atomic` declaration as is, so its new bound would not parse.
-    any(atomic_field, body_fields) && return Edit[]
+    any(atomic_field, body_fields) && return Edit{String}[]
     body = Base.unwrap_unionall(site.type)
     whole = span(site.file, site.node)
-    edits = Edit[]
+    edits = Edit{String}[]
     owner = binding_owner(body.name.module, Symbol("@concrete"))
     if !isnothing(owner) &&
         (nameof(owner) !== :ConcreteStructs || Base.PkgId(owner).uuid != CONCRETE_STRUCTS)
-        return Edit[]
+        return Edit{String}[]
     end
     if isnothing(owner) || !earlier_concrete_import(site.file, whole.first_byte)
         imported = module_top_insertion(
             site.file, whole.first_byte, "using ConcreteStructs: @concrete"
         )
-        isnothing(imported) && return Edit[]
+        isnothing(imported) && return Edit{String}[]
         # An opt-out on the import's anchor can cover code outside the struct.
         anchor = imported.span.first_byte
         any(
@@ -650,7 +650,7 @@ function concrete_edits(
                 anchor in read.scope &&
                 !isdisjoint(read.rules, FIELD_RULES),
             site.file.opt_outs,
-        ) && return Edit[]
+        ) && return Edit{String}[]
         push!(edits, imported)
     end
     push!(
@@ -733,7 +733,7 @@ function struct_fix(
     isnothing(reason) || return manual_fix("$text, $reason")
     macro_edits =
         concrete && !isempty(declarations) ? concrete_edits(chosen, site, bounds, plain) :
-        Edit[]
+        Edit{String}[]
     if !isempty(macro_edits)
         fields = join(
             (
@@ -752,7 +752,7 @@ function struct_fix(
     kind_name(header) == "<:" && (header = children_of(header)[1])
     whole = span(site.file, header)
     list = join(declarations, ", ")
-    edits = Edit[]
+    edits = Edit{String}[]
     # Parametric header gains parameters before `}`; plain name gains whole list.
     isempty(declarations) || push!(
         edits,
@@ -852,17 +852,6 @@ const WideAlias = NamedTuple{
     (:name, :wider, :type, :expression, :edits, :loaded),
     <:Tuple{Symbol,Symbol,Any,Any,Vector{<:Edit},Vector{Int64}},
 }
-
-(::Type{WideAlias})(arguments::Any...; keywords...)::WideAlias = (@NamedTuple{
-    name::Symbol,
-    wider::Symbol,
-    type,
-    expression,
-    edits::Vector{Edit},
-    loaded::Vector{Int64},
-})(
-    arguments...; keywords...
-)
 
 """
 Place of code in package load order: path of file that no plain include loads (`root`), then start byte of each
@@ -1332,7 +1321,7 @@ function wide_alias!(
     )
     isnothing(insertion) && return nothing
     edits = unique!(
-        Edit[insertion; [edit for alias in named.aliases for edit in alias.edits]]
+        Edit{String}[insertion; [edit for alias in named.aliases for edit in alias.edits]]
     )
     expression = inlined_aliases(Meta.parse(named.text; raise=false), named.aliases)
     found = (

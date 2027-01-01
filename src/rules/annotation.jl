@@ -84,11 +84,11 @@ function annotation_fix(
 end
 
 """Findings for named methods with untyped arguments or no result type; fix uses inference guesses when run has them."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     guesses = Dict{Span,AnnotationGuess}(
         guess.cause => guess for guess in facts.inference.guesses
     )
-    found = Finding[]
+    found = PlainFinding[]
     for file in facts.files, definition in forms(file, "function")
         parts = signature(definition)
         (isnothing(parts) || is_local(definition)) && continue

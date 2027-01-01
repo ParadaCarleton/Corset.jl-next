@@ -126,8 +126,8 @@ function baked_target(read::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode}
 end
 
 """Findings for run-time state read into global at module top level of package file, where precompile stores it."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         file.role == Role.package || continue
         for read in READS, match in matches(file, read.pattern)

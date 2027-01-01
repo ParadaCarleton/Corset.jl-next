@@ -33,8 +33,8 @@ using ...Facts
 const NAME = Symbol("guard-result")
 
 """Findings for guards whose value is result of named function."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, operator in ("&&", "||"), node in forms(file, operator)
         exit_guard(node) && !later_term(node) || continue
         owner = returning_function(node)

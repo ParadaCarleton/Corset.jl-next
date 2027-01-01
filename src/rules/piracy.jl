@@ -50,7 +50,7 @@ function callee_texts(method::Method)::Tuple{String,String}
 end
 
 """Findings for each package method Aqua.jl calls type piracy."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     return map(external.piracies) do site
         callee, owner = callee_texts(site.method)
@@ -60,7 +60,7 @@ function findings(facts::FactSet)::Vector{Finding}
             Confidence.definite,
             "`$(call_text(Symbol(callee), site.method.sig))` extends `$owner` on types package does not own",
             Label(name_span(site), "type piracy"),
-            Label[],
+            Label{String}[],
             "method changes calls in every package that loads this one",
             manual_fix(
                 "wrap argument in own type, or move method to package that owns `$owner` or argument type",

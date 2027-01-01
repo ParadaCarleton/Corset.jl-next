@@ -858,7 +858,7 @@ end
             end
             stage(
                 package::Facts.PackageFacts,
-                files::Vector{Facts.SyntaxFile},
+                files::AbstractVector{<:Facts.SyntaxFile},
                 saved::Vector{UInt8},
                 root::String=original,
             ) = invokelatest(
@@ -868,8 +868,9 @@ end
                 StoreRequest(saved, true, realpath(root)),
                 nothing,
             )
-            uncached(package::Facts.PackageFacts, files::Vector{Facts.SyntaxFile}) =
-                invokelatest(infer_package, package, files, nothing, nothing)
+            uncached(
+                package::Facts.PackageFacts, files::AbstractVector{<:Facts.SyntaxFile}
+            ) = invokelatest(infer_package, package, files, nothing, nothing)
             package, files = reloaded(original, "", "2", "2")
             _, _, units, runtime = stage(package, files, UInt8[])
             run = invokelatest(
@@ -952,7 +953,7 @@ end
     end
 
     @testset "engine stage" begin
-        none = (nothing, BlindSpot[], nothing, BlindSpot[], nothing)
+        none = (nothing, BlindSpot{String}[], nothing, BlindSpot{String}[], nothing)
         # Run without package or effects stage reads no shipped library, so missing artifact cannot fail it.
         unread()::Dict{String,Cache.Stamped} = error("shipped library read")
         @test Corset.Engine.stage_facts(

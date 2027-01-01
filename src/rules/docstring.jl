@@ -65,8 +65,8 @@ function as_docstring(
 end
 
 """Findings for definitions under comment block where docstring attaches, and modules without docstring."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         for definition in [forms(file, "function"); forms(file, "struct")]
             (documented(definition) || !takes_docstring(file, definition)) && continue

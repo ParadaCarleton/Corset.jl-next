@@ -74,7 +74,7 @@ function untyped_finding(type::Type, site::MethodSite)::Finding
         Confidence.definite,
         "`iterate` on `$name` without `eltype`; `collect` builds `Vector{Any}`",
         Label(name_span(site), "element type defaults to `Any`"),
-        Label[],
+        Label{String}[],
         "`IteratorEltype` is `HasEltype`, so `collect` trusts `eltype`; Base default `eltype` is `Any`",
         manual_fix(
             "define `Base.eltype(::Type{<:$name})`, or `Base.IteratorEltype(::Type{<:$name}) = Base.EltypeUnknown()`",
@@ -83,10 +83,10 @@ function untyped_finding(type::Type, site::MethodSite)::Finding
 end
 
 """Findings for package structs with `iterate` method whose `IteratorEltype` is `HasEltype` and `eltype` is Base default."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     modules = Set(package.modules)
-    iterators = Dict{Core.TypeName,Tuple{Type,MethodSite}}()
+    iterators = Dict{Core.TypeName,Tuple{Type,eltype(package.methods)}}()
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = iterated(site.method, modules)

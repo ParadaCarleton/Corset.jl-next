@@ -110,8 +110,8 @@ task_finding(file::SyntaxFile, node::SyntaxNode, name::AbstractString)::Finding 
 )
 
 """Findings for `@async`, sticky task construction, and `@threads :static`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         file.role == Role.package || continue
         sites = unpins(file)

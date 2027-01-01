@@ -34,7 +34,7 @@ using ...Facts
 const NAME = Symbol("stateful-iterate")
 
 """Findings for each `iterate` call on `Iterators.Stateful`."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
     return [
         Finding(
@@ -43,7 +43,7 @@ function findings(facts::FactSet)::Vector{Finding}
             Confidence.definite,
             "`iterate` on `Iterators.Stateful` hides write to `$(call.iterator)`",
             Label(call.span, "removes element from `$(call.iterator)`"),
-            Label[],
+            Label{String}[],
             "name without `!` reads as query, but each call consumes element",
             manual_fix(
                 "use `popfirst!($(call.iterator))`: it returns element without state, and throws `EOFError` where `iterate` returns `nothing`; check `isempty($(call.iterator))` first",

@@ -42,7 +42,7 @@ end
 struct Diagnostic finding::Finding; level::Level; source::String end   # source: where level was set
 struct RuleEntry
     name::Symbol; group::Group; footguns::Vector{Int}; stage::Stage
-    run::Function                                            # (facts::Facts) -> Vector{Finding}
+    run::Function                                            # (facts::Facts) -> Vector{PlainFinding}
 end
 ```
 
@@ -134,7 +134,7 @@ Files, as Cargo picks targets:
 - Missing module or extension file is config error.
 
 Exit codes: `0` no `deny` finding; `1` `deny` finding; `2` config or usage error; `101` internal error (Cargo convention).
-Relaunched `fix` that edits loaded package exits `3`: loaded methods keep old code. Relaunching process then runs `check` in fresh process. User never sees `3`.
+Relaunched `fix` that edits loaded package exits `3`: loaded methods keep old code. Relaunching process then runs `fix` again in fresh process, as `cargo fix` does. Fix of one rule can expose finding of another. Round that applies no edit reports. When fourth round edits files, relaunching process warns and runs `check`. User never sees `3`.
 
 ### Rule contract
 

@@ -131,8 +131,8 @@ function nan_fix(file::SyntaxFile, link::Link)::Fix
 end
 
 """Findings for comparisons with NaN constant, one per node."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, link in nan_links(file)
         kind, negated = KINDS[plain(link.operator)], plain(link.operator) in NEGATED
         text =

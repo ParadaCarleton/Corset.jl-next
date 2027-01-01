@@ -7,7 +7,9 @@ using Corset.Facts:
     Label,
     Edit,
     Fix,
+    PlainFix,
     Finding,
+    PlainFinding,
     Precision,
     Tier,
     Confidence,
@@ -17,8 +19,9 @@ using Corset.Facts:
     @pattern,
     BlindSpot
 using Corset.Config: Config, ConfigError, Flags, Kind, Level, Settings
-using Corset.Engine: Diagnostic, Report
+using Corset.Engine: Diagnostic, PlainDiagnostic, Report
 using Corset.Rules: REGISTRY, entry
+using ErrorTypes: is_error, none, unwrap
 using EvilArrays: EvilArray
 using Logging: Logging, with_logger
 using Moshi.Data: isa_variant
@@ -27,9 +30,118 @@ using Test: @test, @testset, @test_throws, LogRecord, TestLogger
 
 include("helpers.jl")
 
+"""Structs for growth tests: `Leaf` stands for struct that struct fix gives type parameters."""
+module GrowthCases
+"""Struct that grows."""
+struct Leaf
+    name::String
+end
+
+struct Escaped
+    var"sample value"::String
+end
+
+mutable struct ConstField
+    const flag::Bool
+    name::String
+end
+
+mutable struct AtomicField
+    @atomic name::String
+end
+
+"""Struct whose fields hold type values, with constructor of its own."""
+mutable struct Tagged
+    kind::DataType
+    other::Union{Nothing,DataType}
+    Tagged(kind) = new(kind, nothing)
+end
+
+"""Struct with field that takes parameter beside field that holds type value."""
+struct Labeled
+    label::String
+    kind::DataType
+end
+
+"""Mutable struct with constant label and writable users."""
+mutable struct Lazy
+    const label::String
+    users::Union{Nothing,Vector{Int}}
+end
+
+mutable struct Link
+    label::String
+    next::Union{Nothing,Link}
+end
+
+"""Wrapper with no `convert` between its parameterizations."""
+struct Wrapper{T}
+    value::T
+end
+
+"""Crate of one item, for exported alias alone."""
+struct Crate{T}
+    item::T
+end
+export LeafCrate
+"""Exported alias: Julia prints `Crate{Leaf}` by its name."""
+const LeafCrate = Crate{Leaf}
+
+"""Seed whose aliases name other old types but open to one type: they block its growth."""
+struct Seed
+    name::String
+end
+const Rows = Vector{Vector{Seed}}
+const LooseRows = Vector{Vector{<:Seed}}
+
+"""Bud with alias of one type in two modules: place of shared method for old type stays unknown."""
+struct Bud
+    name::String
+end
+const Buds = Vector{Bud}
+module Nursery
+    using ..GrowthCases: Bud
+    const Buds = Vector{Bud}
+end
+
+"""Sprout in pot: aliases open alike only once `Pot` grows with `Sprout`."""
+struct Sprout
+    name::String
+end
+struct Pot
+    sprout::Sprout
+end
+const Bed = Tuple{Vector{Sprout},Vector{Vector{Pot}}}
+const LooseBed = Tuple{Vector{Sprout},Vector{Vector{<:Pot}}}
+
+module ConcreteStructs
+    macro concrete(definition)
+        return esc(definition)
+    end
+
+    struct Shadowed
+        name::String
+    end
+end
+end
+
+"""External facts that hold explicit `imports` only."""
+imports_only(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.ExternalFacts =
+    Facts.ExternalFacts(
+        Tuple{Facts.MethodSite,Facts.MethodSite}[],
+        Facts.MethodSite[],
+        Facts.InternalAccess[],
+        Facts.BareUsing[],
+        imports,
+        Facts.BlindSpot{String}[],
+    )
+
 """Finding in file `name` with primary span `bytes`, causes `causes` and fix `fix`."""
 function sample_finding(
-    bytes::UnitRange{Int}; precision=Precision.exact, causes=Label[], fix=nothing
+    bytes::UnitRange{Int};
+    precision=Precision.exact,
+    causes=Label{String}[],
+    fix=none(PlainFix),
 )::Finding
     return Finding(
         :sample,
@@ -41,6 +153,51 @@ function sample_finding(
         "reason",
         fix,
     )
+end
+
+"""Field writes of package that writes no field after construction."""
+const NO_WRITES = (selectors=Set{Facts.FieldName}(), computed=false)
+
+"""Field writes of package that writes fields `selectors` by literal selector alone."""
+literal_writes(selectors::AbstractVector{<:Facts.FieldName})::Facts.FieldWrites =
+    (selectors=Set{Facts.FieldName}(selectors), computed=false)
+
+@testset "findings with and without fix share one concrete type" begin
+    fixed = sample_finding(
+        1:1; fix=Fix("t", [Edit(Span("f.jl", 1, 1, Precision.exact), "A")], Tier.safe)
+    )
+    waiting = sample_finding(1:1)
+    @test isconcretetype(PlainFinding)
+    # Inference reads type of analysis that disk cache gives back, so printing code compiles for one type.
+    @test isconcretetype(Corset.Engine.PlainAnalysis)
+    @test isconcretetype(Corset.Engine.PlainReport)
+    @test eltype([fixed, waiting]) == typeof(fixed) == typeof(waiting) == PlainFinding
+    @test is_error(waiting.fix) && unwrap(fixed.fix).tier == Tier.safe
+    # Reader of optional fix knows its result type.
+    @test Base.promote_op(Corset.Fixes.applies, typeof(waiting.fix), Tier.T) == Bool
+    @test !Corset.Fixes.applies(waiting.fix, Tier.breaking)
+    @test Corset.Fixes.applies(fixed.fix, Tier.safe)
+end
+
+@testset "fix round limit reports edited files" begin
+    mktemp() do path, err
+        cli = Corset.CLI
+        args = ["fix", "src", "--tier", "breaking"]
+        stages = String[]
+        code = cli.relaunch_fix(args, err) do round_args, stage
+            push!(stages, stage)
+            if first(round_args) == "fix"
+                @test round_args == args
+                return cli.EXIT_RECHECK
+            end
+            @test round_args == ["check", "src"]
+            @test read(path, String) ==
+                "corset: reached fix limit of $(cli.FIX_ROUNDS) rounds; checking edited files\n"
+            return cli.EXIT_FAIL
+        end
+        @test code == cli.EXIT_FAIL
+        @test stages == [fill("analysis process", cli.FIX_ROUNDS); "check process"]
+    end
 end
 
 @testset "fixes" begin
@@ -56,10 +213,18 @@ end
     @test Corset.CLI.recheck_arguments(["fix", "src", "--tier", "safe", "-A", "x"]) ==
         ["check", "src", "-A", "x"]
     @test Corset.CLI.recheck_arguments(["fix", "--tier=likely", "src"]) == ["check", "src"]
+    @test Corset.CLI.recheck_arguments([
+        "fix", "--tier", "safe", "--tier=likely", "--tier", "breaking", "src"
+    ]) == ["check", "src"]
+    @test Corset.CLI.recheck_arguments(["fix", "--tier", "safe", "--", "--tier=source"]) ==
+        ["check", "--", "--tier=source"]
+    @test Corset.CLI.recheck_arguments([
+        "fix", "--tie", "safe", "--tie=likely", "--timings", "src"
+    ]) == ["check", "--timings", "src"]
     findings = [
         sample_finding(1:1; fix=Fix("t", [edit(1, 1, "A")], Tier.safe)),
         sample_finding(5:7; fix=Fix("t", [edit(5, 7, "xyz")], Tier.breaking)),
-        sample_finding(2:2; fix=Fix("t", Edit[], Tier.manual)),
+        sample_finding(2:2; fix=Fix("t", Edit{String}[], Tier.manual)),
         sample_finding(3:3),
     ]
     @test length(Corset.Fixes.applicable_edits(findings, Tier.safe)) == 1
@@ -80,6 +245,817 @@ end
     @test Corset.Fixes.applicable_edits(
         [sample_finding(1:1; fix=moved(1)), sample_finding(3:3; fix=moved(3))], Tier.safe
     ) == [moved(1).edits; edit(3, 3, "")]
+    # Fix that carries edit of other fix applies beside it; equal replacement applies once.
+    own, carried = Fix("t", [edit(1, 3, "x")], Tier.likely),
+    Fix("t", [edit(5, 7, "y"), edit(1, 3, "x")], Tier.likely)
+    @test Corset.Fixes.applicable_edits(
+        [sample_finding(1:3; fix=own), sample_finding(5:7; fix=carried)], Tier.likely
+    ) == [edit(1, 3, "x"), edit(5, 7, "y")]
+    # Other replacement of same bytes still skips fix whole.
+    rival = Fix("t", [edit(5, 7, "y"), edit(1, 3, "z")], Tier.likely)
+    @test Corset.Fixes.applicable_edits(
+        [sample_finding(1:3; fix=own), sample_finding(5:7; fix=rival)], Tier.likely
+    ) == [edit(1, 3, "x")]
+    # Equal insertion twice in one fix applies once.
+    twice = Fix(
+        "t",
+        [edit(1, 0, "using A\n"), edit(5, 7, "y"), edit(1, 0, "using A\n")],
+        Tier.likely,
+    )
+    @test Corset.Fixes.applicable_edits([sample_finding(5:7; fix=twice)], Tier.likely) ==
+        [edit(1, 0, "using A\n"), edit(5, 7, "y")]
+end
+
+@testset "repairs join chosen fix" begin
+    edit(first, last, replacement) =
+        Edit(Span("f.jl", first, last, Precision.exact), replacement)
+    unit(edits::Edit...; rules::Vector{Symbol}=Symbol[]) =
+        (edits=Edit{String}[edits...], rules=rules)
+    grows = Fix(
+        "t",
+        [edit(2, 3, "XY")],
+        Tier.breaking,
+        [unit(edit(10, 9, "<:")), unit(edit(20, 19, "<:"), edit(30, 29, "<:"))],
+    )
+    # Unit that no chosen edit overlaps joins main edits of its fix.
+    @test Corset.Fixes.applicable_edits([sample_finding(1:1; fix=grows)], Tier.breaking) ==
+        [edit(2, 3, "XY"), edit(10, 9, "<:"), edit(20, 19, "<:"), edit(30, 29, "<:")]
+    # Other fix rewrites code of unit: unit drops whole, later in finding order too; other unit still joins.
+    rival = Fix("t", [edit(25, 32, "AbstractVector{<:Span}")], Tier.likely)
+    @test Corset.Fixes.applicable_edits(
+        [sample_finding(1:1; fix=grows), sample_finding(25:25; fix=rival)], Tier.breaking
+    ) == [edit(2, 3, "XY"), edit(10, 9, "<:"), edit(25, 32, "AbstractVector{<:Span}")]
+    # Unit equal to edit of other fix joins: equal edits apply once.
+    carried = Fix("t", [edit(10, 9, "<:")], Tier.likely)
+    @test Corset.Fixes.applicable_edits(
+        [sample_finding(5:5; fix=carried), sample_finding(1:1; fix=grows)], Tier.breaking
+    ) == [edit(10, 9, "<:"), edit(2, 3, "XY"), edit(20, 19, "<:"), edit(30, 29, "<:")]
+    # Fix that run skips, by overlap or by tier, carries no unit.
+    blocker = Fix("t", [edit(1, 2, "x")], Tier.safe)
+    @test Corset.Fixes.applicable_edits(
+        [sample_finding(1:1; fix=blocker), sample_finding(1:1; fix=grows)], Tier.breaking
+    ) == [edit(1, 2, "x")]
+    @test isempty(
+        Corset.Fixes.applicable_edits([sample_finding(1:1; fix=grows)], Tier.likely)
+    )
+    # Repaired finding shows units among its edits and carries no repair left.
+    shown = unwrap(
+        only(Corset.Fixes.repaired([sample_finding(1:1; fix=grows)], Tier.breaking)).fix
+    )
+    @test isempty(shown.repairs) && length(shown.edits) == 4
+    # Opt-out of rule of unit drops unit: waived holder keeps declared types, and its constructor converts.
+    kept = unit(edit(40, 39, "<:"); rules=[:field])
+    held = Fix(
+        "t", [edit(1, 0, "@concrete ")], Tier.breaking, [kept, unit(edit(50, 49, "<:"))]
+    )
+    optouts(rule::Symbol) =
+        Corset.OptOuts.opt_out_index(Dict("f.jl" => [Facts.OptOut([rule], 35:36, 38:45)]))
+    @test unwrap(
+        Corset.OptOuts.guarded(sample_finding(1:1; fix=held), optouts(:field)).fix
+    ).repairs == [unit(edit(50, 49, "<:"))]
+    @test unwrap(
+        Corset.OptOuts.guarded(sample_finding(1:1; fix=held), optouts(:other)).fix
+    ).repairs == held.repairs
+    # Both field findings carry one struct fix. Either field rule can waive code in its main edits.
+    shared = Fix("rewrite fields", [edit(2, 3, "T"), edit(40, 39, "::U")], Tier.breaking)
+    finding = sample_finding(1:1; fix=shared)
+    concrete = Finding(
+        Symbol("concrete-field"),
+        finding.kind,
+        finding.confidence,
+        finding.message,
+        finding.primary,
+        finding.causes,
+        finding.why,
+        shared,
+    )
+    waived = Corset.OptOuts.guarded(concrete, optouts(Symbol("vague-field")))
+    @test isempty(Corset.Fixes.applicable_edits([waived], Tier.breaking))
+end
+
+@testset "grown structs open invariant parameters" begin
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    opened(type) = Facts.opened_grown(type, grown)
+    @test opened(GrowthCases.Leaf) === GrowthCases.Leaf
+    @test opened(Vector{GrowthCases.Leaf}) == Vector{<:GrowthCases.Leaf}
+    @test opened(Vector{Vector{GrowthCases.Leaf}}) == Vector{<:Vector{<:GrowthCases.Leaf}}
+    @test opened(Dict{String,GrowthCases.Leaf}) == Dict{String,<:GrowthCases.Leaf}
+    # Covariant members stay in place, and `Type` holds type value.
+    @test opened(Tuple{GrowthCases.Leaf,Vector{GrowthCases.Leaf}}) ==
+        Tuple{GrowthCases.Leaf,Vector{<:GrowthCases.Leaf}}
+    @test opened(Union{Nothing,Vector{GrowthCases.Leaf}}) ==
+        Union{Nothing,Vector{<:GrowthCases.Leaf}}
+    @test opened(Type{Vector{GrowthCases.Leaf}}) === Type{Vector{GrowthCases.Leaf}}
+    @test opened(AbstractVector{<:Pair{GrowthCases.Leaf,Int}}) ==
+        AbstractVector{<:Pair{<:GrowthCases.Leaf,Int}}
+    # Opened parameter nests inside old variable; text keeps `{<:Bound}` form only in parameter order.
+    @test opened(Pair{GrowthCases.Leaf,<:Integer}) == Pair{<:GrowthCases.Leaf,<:Integer}
+    @test !occursin("where", string(opened(Pair{GrowthCases.Leaf,<:Integer})))
+    @test opened(Vector{Int}) === Vector{Int}
+    @test isempty(Facts.grown_names!(Core.TypeName[], Vararg, grown))
+    # Field that names grown struct gets issue; `Type{Leaf}` field holds type value and passes.
+    @test Facts.isa_variant(
+        something(Facts.grown_problem(GrowthCases.Leaf, true, grown)),
+        Facts.FieldProblem.Concrete,
+    )
+    @test Facts.isa_variant(
+        something(Facts.grown_problem(Union{Nothing,GrowthCases.Leaf}, true, grown)),
+        Facts.FieldProblem.Concrete,
+    )
+    @test isnothing(Facts.grown_problem(Type{GrowthCases.Leaf}, true, grown))
+    @test isnothing(Facts.grown_problem(TypeVar(:Field), false, grown))
+    @test Facts.isa_variant(
+        something(Facts.grown_problem(Any, false, grown)), Facts.FieldProblem.Vague
+    )
+    @test isnothing(
+        Facts.grown_problem(GrowthCases.Leaf, true, Base.IdSet{Core.TypeName}())
+    )
+end
+
+@testset "concrete fix preserves escaped field name" begin
+    text = "module GrowthCases\nstruct Escaped\n    var\"sample value\"::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Escaped, file, only(Facts.forms(file, "struct")))
+    grown = Base.IdSet{Core.TypeName}()
+    issues = Facts.field_issues([site], grown)
+    fix = Facts.struct_fix(issues, site, true, grown, NO_WRITES)
+    @test any(
+        edit -> edit.replacement == "var\"sample value\" <: AbstractString", fix.edits
+    )
+end
+
+@testset "bounded field syntax belongs to concrete structs" begin
+    text = """
+    struct Checked
+        Int <: Number
+        count::Int
+    end
+    @concrete struct Bounded
+        count <: Integer
+    end
+    ConcreteStructs.@concrete Base.@kwdef struct Qualified
+        count <: Integer = 0
+    end
+    """
+    file = Corset.Syntax.parse_file("fields.jl", text, Role.package)
+    for definition in Facts.forms(file, "struct")
+        @test Facts.identifier_name.(Facts.struct_fields(definition)) == ["count"]
+    end
+    @test length(Facts.forms(file, "struct")) == 3
+end
+
+@testset "growth repairs open Vararg element containers" begin
+    text = "f(groups::Vararg{Vector{Leaf}}) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "function"))
+    argument = only(something(Facts.signature(definition)).arguments)
+    edits, names = Edit{String}[], Core.TypeName[]
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    Facts.opening_edits!(
+        edits,
+        names,
+        GrowthCases,
+        file,
+        only(Facts.argument_annotations(argument)),
+        Dict{Symbol,TypeVar}(),
+        grown,
+    )
+    @test Corset.Fixes.apply_edits(text, edits) ==
+        replace(text, "Vector{Leaf}" => "Vector{<:Leaf}")
+end
+
+@testset "growth repairs open containers inside inline where clauses" begin
+    text = "f(groups::Vector{Tuple{Leaf, T}} where T) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "function"))
+    argument = only(something(Facts.signature(definition)).arguments)
+    edits, names = Edit{String}[], Core.TypeName[]
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    Facts.opening_edits!(
+        edits,
+        names,
+        GrowthCases,
+        file,
+        only(Facts.argument_annotations(argument)),
+        Dict{Symbol,TypeVar}(),
+        grown,
+    )
+    @test Corset.Fixes.apply_edits(text, edits) ==
+        replace(text, "Vector{Tuple" => "Vector{<:Tuple")
+end
+
+@testset "growth repairs open bounds of where clause" begin
+    text = "f(groups::Vector{T} where {T<:Vector{Leaf}}) = length(groups)\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    argument = only(
+        something(Facts.signature(only(Facts.forms(file, "function")))).arguments
+    )
+    edits, names = Edit{String}[], Core.TypeName[]
+    Facts.opening_edits!(
+        edits,
+        names,
+        GrowthCases,
+        file,
+        only(Facts.argument_annotations(argument)),
+        Dict{Symbol,TypeVar}(),
+        Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name]),
+    )
+    @test occursin("T<:Vector{<:Leaf}", Corset.Fixes.apply_edits(text, edits))
+end
+
+@testset "growth repairs open type of grown struct in trait method" begin
+    # `eltype(typeof(leaf))` passes `Leaf{T}` once `Leaf` grows: `Type{Leaf}` matches only `UnionAll`.
+    open_text(text::AbstractString)::String = begin
+        file = Corset.Syntax.parse_file("f.jl", String(text), Role.package)
+        edits, names = Edit{String}[], Core.TypeName[]
+        grown = Base.IdSet{Core.TypeName}([
+            GrowthCases.Leaf.name, Base.unwrap_unionall(GrowthCases.Wrapper).name
+        ])
+        for argument in
+            something(Facts.signature(only(Facts.forms(file, "function")))).arguments
+
+            Facts.opening_edits!(
+                edits,
+                names,
+                GrowthCases,
+                file,
+                only(Facts.argument_annotations(argument)),
+                Dict{Symbol,TypeVar}(),
+                grown,
+            )
+        end
+        Corset.Fixes.apply_edits(file.text, edits)
+    end
+    @test open_text("Base.eltype(::Type{Leaf}) = Int\n") ==
+        "Base.eltype(::Type{<:Leaf}) = Int\n"
+    @test open_text("Base.eltype(::Type{Wrapper{Int}}) = Int\n") ==
+        "Base.eltype(::Type{<:Wrapper{Int}}) = Int\n"
+    @test open_text("Base.eltype(::Type{Wrapper}) = Any\n") ==
+        "Base.eltype(::Type{Wrapper}) = Any\n"
+    @test open_text(SubString("Base.eltype(::Type{<:Leaf}) = Int\n")) ==
+        "Base.eltype(::Type{<:Leaf}) = Int\n"
+    # Type of other struct, and `Val`, hold one value.
+    @test open_text("f(::Type{Int}, ::Val{Leaf}) = 0\n") ==
+        "f(::Type{Int}, ::Val{Leaf}) = 0\n"
+end
+
+@testset "alias builder names no argument after type name" begin
+    @test Facts.builder_text(:Leaves, "Vector{Leaf}", "Type", "Any") ==
+        "(::Type{Leaves})(arguments::Any...; keywords...)::Leaves = (Vector{Leaf})(arguments...; keywords...)"
+    # Argument named as alias or as name of old type would shadow it in return annotation or body.
+    @test Facts.builder_text(:arguments, "Vector{keywords}", "Core.Type", "Core.Any") ==
+        "(::Core.Type{arguments})(arguments2::Core.Any...; keywords2...)::arguments = (Vector{keywords})(arguments2...; keywords2...)"
+end
+
+@testset "alias builder only for alias that code uses as value" begin
+    text = "const Runs = Vector{Run}\nconst Used = Vector{Run}\nf(r::Runs, s::Vector{Runs}, t::Boxes.Runs)::Runs = Runs[]\nusing .Boxes: Runs\nmake() = Used()\nkeep = Boxes.Used\n"
+    file = Corset.Syntax.parse_file("aliases.jl", text, Role.package)
+    @test Facts.value_names([file], Set([:Runs, :Used])) == Set([:Used])
+    @test isempty(Facts.value_names([file], Set([:Runs])))
+end
+
+module ExportedGrowth
+export ExportedLeaves
+
+struct Leaf
+    name::String
+end
+const ExportedLeaves = Vector{Leaf}
+end
+
+@testset "renamed import keeps builder for source alias" begin
+    text = "using .Boxes: ImportedLeaves as LocalLeaves\nmake() = LocalLeaves()\n"
+    file = Corset.Syntax.parse_file("imports.jl", text, Role.package)
+    @test Facts.value_names([file], Set([:ImportedLeaves])) == Set([:ImportedLeaves])
+end
+
+@testset "public alias keeps constructor for outside callers" begin
+    file = Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)
+    package = Corset.Package.package_facts([ExportedGrowth], [file])
+    repaired = Facts.alias_units(package, [file], package.growth.grown)
+    @test any(
+        edit -> occursin("::Type{ExportedLeaves}", edit.replacement),
+        only(repaired.units).edits,
+    )
+end
+
+const CROWDED_TEXT = """
+module CrowdedGrowth
+export CrowdedLeaves
+struct Leaf
+    name::String
+end
+const CrowdedLeaves = Vector{Leaf}; const LIMIT = 3
+end
+"""
+const CROWDED = Base.include_string(@__MODULE__, CROWDED_TEXT, "/p/crowded.jl")
+
+@testset "public alias that shares its line leaves growth manual" begin
+    file = Corset.Syntax.parse_file("/p/crowded.jl", CROWDED_TEXT, Role.package)
+    package = Corset.Package.package_facts([CROWDED], [file])
+    reason = "then add method that builds old type of alias `CrowdedLeaves` by hand"
+    repaired = Facts.alias_units(package, [file], package.growth.grown)
+    @test isempty(repaired.units)
+    @test repaired.blocked[CROWDED.Leaf.name] == reason
+    facts = Facts.FactSet(
+        [file], String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing
+    )
+    fix = unwrap(only(Corset.Rules.ConcreteField.findings(facts)).fix)
+    @test fix.tier == Tier.manual && endswith(fix.text, reason)
+end
+
+@testset "result annotation under where clause converts, dictionary converts its values" begin
+    signature = Corset.Syntax.parse_file(
+        "h.jl", "(h(x::T)::Vector{Leaf}) where {T} = x\n", Role.package
+    )
+    @test count(Facts.converting_annotation, Facts.forms(signature, "::")) == 1
+    file = Corset.Syntax.parse_file(
+        "g.jl", "g(x) = (table::Dict{String, Leaf} = x; table)\n", Role.package
+    )
+    @test Facts.converts_grown(
+        GrowthCases,
+        file,
+        Facts.children_of(only(Facts.forms(file, "::")))[2],
+        Dict{Symbol,TypeVar}(),
+        Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name]),
+        Tuple{},
+        Base.get_world_counter(),
+    )
+end
+
+@testset "growth repair opens body annotations that cannot convert" begin
+    text = """
+    function f(x)::Vector{Leaf}
+        y::Vector{Leaf} = x
+        (left::Vector{Leaf}, tail) = (Any[], x)
+        local z::Wrapper{Leaf}
+        nested_tuple::Tuple{Wrapper{Leaf}} = (Wrapper(x),)
+        nested_array::Vector{Wrapper{Leaf}} = [Wrapper(x)]
+        abstract_array::AbstractVector{Wrapper{Leaf}} = [Wrapper(x)]
+        named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}} = (leaf = Wrapper(x),)
+        g(w::Vector{Leaf} = w) = w
+        return (x::Vector{Leaf}, ((v::Vector{Leaf}) -> v))
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    converting = Dict(
+        Facts.source(file, node) => Facts.converting_annotation(node) for
+        node in Facts.forms(file, "::")
+    )
+    @test converting == Dict(
+        "f(x)::Vector{Leaf}" => true,
+        "y::Vector{Leaf}" => true,
+        "left::Vector{Leaf}" => true,
+        "z::Wrapper{Leaf}" => true,
+        "nested_tuple::Tuple{Wrapper{Leaf}}" => true,
+        "nested_array::Vector{Wrapper{Leaf}}" => true,
+        "abstract_array::AbstractVector{Wrapper{Leaf}}" => true,
+        "named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}}" => true,
+        "w::Vector{Leaf}" => false,
+        "x::Vector{Leaf}" => false,
+        "v::Vector{Leaf}" => false,
+    )
+    grown = Base.IdSet{Core.TypeName}([GrowthCases.Leaf.name])
+    type_node(text) = Facts.children_of(
+        only(filter(node -> Facts.source(file, node) == text, Facts.forms(file, "::")))
+    )[2]
+    # `Vector` converts grown vector into old type, so name stays; `Wrapper` has no such method, so it opens.
+    variables, world = Dict{Symbol,TypeVar}(), Base.get_world_counter()
+    @test Facts.converts_grown(
+        GrowthCases, file, type_node("y::Vector{Leaf}"), variables, grown, Tuple{}, world
+    )
+    @test !Facts.converts_grown(
+        GrowthCases, file, type_node("z::Wrapper{Leaf}"), variables, grown, Tuple{}, world
+    )
+    @test !Facts.converts_grown(
+        GrowthCases,
+        file,
+        type_node("nested_tuple::Tuple{Wrapper{Leaf}}"),
+        variables,
+        grown,
+        Tuple{},
+        world,
+    )
+    @test !Facts.converts_grown(
+        GrowthCases,
+        file,
+        type_node("nested_array::Vector{Wrapper{Leaf}}"),
+        variables,
+        grown,
+        Tuple{},
+        world,
+    )
+    @test !Facts.converts_grown(
+        GrowthCases,
+        file,
+        type_node("abstract_array::AbstractVector{Wrapper{Leaf}}"),
+        variables,
+        grown,
+        Tuple{},
+        world,
+    )
+    @test !Facts.converts_grown(
+        GrowthCases,
+        file,
+        type_node("named::NamedTuple{(:leaf,), Tuple{Wrapper{Leaf}}}"),
+        variables,
+        grown,
+        Tuple{},
+        world,
+    )
+    generic = Corset.Syntax.parse_file(
+        "f.jl",
+        "wrap(leaf, item::Ref{T})::Wrapper{Tuple{Leaf, T}} where T = Wrapper((leaf, item[]))",
+        Role.package,
+    )
+    returned = only(
+        node for
+        node in Facts.forms(generic, "::") if length(Facts.children_of(node)) == 2 &&
+            Facts.kind_name(first(Facts.children_of(node))) == "call"
+    )
+    declared = Tuple{Any,Ref{T}} where {T}
+    variables = Facts.signature_variables(declared)
+    @test !Facts.converts_grown(
+        GrowthCases,
+        generic,
+        last(Facts.children_of(returned)),
+        variables,
+        grown,
+        declared,
+        world,
+    )
+end
+
+@testset "growth repair respects macro and quotation boundaries" begin
+    text = """
+    function sample(value)
+        @exact value::Vector{Leaf}
+        return quote
+            raw::Vector{Leaf}
+            \$(value::Vector{Leaf})
+        end
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    visited = String[]
+    Facts.visit_annotations(only(Facts.forms(file, "function")), 0) do node
+        push!(visited, Facts.source(file, node))
+    end
+    @test visited == ["(value::Vector{Leaf})"]
+end
+
+@testset "growth repair protects locally bound annotation types" begin
+    text = """
+    function checked(Leaf, values)
+        local Container = Vector
+        return (values::Vector{Leaf}, values::Container{GlobalLeaf}, values::Other.Leaf)
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    definition = only(Facts.forms(file, "function"))
+    bindings = Facts.annotation_locals(file)[definition]
+    protected = String[]
+    Facts.visit_annotations(definition, 0) do node
+        annotation = last(Facts.children_of(node))
+        Facts.reads_annotation_local(file, annotation, bindings) &&
+            push!(protected, Facts.source(file, annotation))
+    end
+    @test protected == ["Vector{Leaf}", "Container{GlobalLeaf}"]
+end
+
+@testset "growth repair protects static parameters of nested definitions" begin
+    text = """
+    function outer(argument)
+        inner(value::Wrapper{Leaf}, ::Type{Leaf}) where {Leaf} = value
+        return inner(argument, Real)
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    outer, inner = Facts.forms(file, "function")
+    locals = Facts.annotation_locals(file)
+    @test :Leaf in locals[outer]
+    @test :Leaf ∉ locals[inner]
+end
+
+@testset "concrete fix checks macro package identity" begin
+    text = "module ConcreteStructs\nstruct Shadowed\n    name::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(
+        GrowthCases.ConcreteStructs.Shadowed, file, only(Facts.forms(file, "struct"))
+    )
+    grown = Base.IdSet{Core.TypeName}()
+    fix = Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, NO_WRITES)
+    @test any(edit -> startswith(edit.replacement, "Shadowed{"), fix.edits)
+    @test all(edit -> !occursin("@concrete", edit.replacement), fix.edits)
+end
+
+@testset "concrete import must execute before the struct" begin
+    for case in (
+        (before="using ConcreteStructs: @concrete\n", after="", earlier=true),
+        (before="", after="using ConcreteStructs: @concrete\n", earlier=false),
+        (
+            before="if false\nusing ConcreteStructs: @concrete\nend\n",
+            after="",
+            earlier=false,
+        ),
+    )
+        text = "module Package\n$(case.before)struct Model\n    field::String\nend\n$(case.after)end\n"
+        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+        start = Facts.span(file, only(Facts.forms(file, "struct"))).first_byte
+        @test Facts.earlier_concrete_import(file, start) == case.earlier
+    end
+end
+
+"""
+Struct fix of sole struct of `type` in module `GrowthCases` with body `fields`, and file text. Code writes fields
+after construction as `written` lists.
+"""
+function growth_fix(
+    type::Type, fields::AbstractString; written::Facts.FieldWrites=NO_WRITES
+)::@NamedTuple{fix::Facts.Fix, text::String}
+    grown = Base.IdSet{Core.TypeName}()
+    text = "module GrowthCases\n$(ismutabletype(type) ? "mutable " : "")struct $(nameof(type))\n$fields\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(type, file, only(Facts.forms(file, "struct")))
+    return (
+        fix=Facts.struct_fix(Facts.field_issues([site], grown), site, true, grown, written),
+        text=text,
+    )
+end
+
+@testset "struct fix of written mutable field is manual" begin
+    text = """
+    function update!(x, y, name)
+        x.users = Int[]
+        x.count += 1
+        x.left, y.right = 1, 2
+        (x.middle, y.inner), x.outer = (1, 2), 3
+        @atomic x.ticks = 1
+        @atomicreplace x.slot nothing => Int[]
+        @atomic :monotonic x.total + 1
+        @atomic x.other + 1
+        @atomic x.highest max 3
+        seen = @atomic x.seen
+        setproperty!(x, :label, "a")
+        setproperty!(x, :var"other field", 1)
+        Core.setfield!(x, 2, Int[])
+        read = x.read
+        return read
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    found = Facts.written_fields([file])
+    @test found.selectors == Set([
+        :users,
+        :count,
+        :left,
+        :right,
+        :middle,
+        :inner,
+        :outer,
+        :ticks,
+        :slot,
+        :total,
+        :other,
+        :highest,
+        :label,
+        Symbol("other field"),
+        2,
+    ])
+    @test !found.computed
+    # Run-time value picks field of write call: it can write any field.
+    for call in ("setfield!(x, name, 1)", "setproperty!(x, QuoteNode(:users), 1)")
+        computed = Facts.written_fields([
+            Corset.Syntax.parse_file("g.jl", "update!(x, name) = $call\n", Role.package)
+        ])
+        @test isempty(computed.selectors)
+        @test computed.computed
+    end
+    fields = "    const label::String\n    users::Union{Nothing, Vector{Int}}"
+    # Parameter of `users` would take `Nothing` from `Lazy("a", nothing)`, so later write of vector fails.
+    written = growth_fix(GrowthCases.Lazy, fields; written=literal_writes([:users])).fix
+    @test written.tier == Tier.manual
+    @test isempty(written.edits)
+    @test occursin("later writes of `users` must fit type of first value", written.text)
+    @test growth_fix(GrowthCases.Lazy, fields; written=literal_writes([2])).fix.tier ==
+        Tier.manual
+    @test growth_fix(
+        GrowthCases.Lazy, fields; written=(selectors=Set{Facts.FieldName}(), computed=true)
+    ).fix.tier == Tier.manual
+    # `const` field takes no write after construction.
+    @test growth_fix(GrowthCases.Lazy, fields; written=literal_writes([:label])).fix.tier ==
+        Tier.breaking
+    @test growth_fix(
+        GrowthCases.Leaf,
+        "    name::String";
+        written=(selectors=Set{Facts.FieldName}(), computed=true),
+    ).fix.tier == Tier.breaking
+end
+
+@testset "field that holds type value gets no type parameter" begin
+    # Neither inner constructor nor later write needs parameter, so fix stays automatic.
+    held = "    kind::DataType\n    other::Union{Nothing,DataType}\n    Tagged(kind) = new(kind, nothing)"
+    fix = growth_fix(GrowthCases.Tagged, held; written=literal_writes([:kind])).fix
+    @test fix.tier == Tier.breaking
+    @test fix.text == "declare `kind::Type`, `other::Union{Nothing, Type}` in `Tagged`"
+    @test [edit.replacement for edit in fix.edits] == ["Type", "Union{Nothing, Type}"]
+    text = "module GrowthCases\nstruct Labeled\n    label::String\n    kind::DataType\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Labeled, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], NO_WRITES, Module[])
+    @test GrowthCases.Labeled.name in growth.grown
+    mixed(concrete) =
+        Facts.struct_fix(growth.issues, site, concrete, growth.grown, growth.written)
+    @test occursin("declare `label::L`, `kind::Type`", mixed(false).text)
+    @test occursin("declare `label <: AbstractString`, `kind::Type`", mixed(true).text)
+    @test "kind::Type" in [edit.replacement for edit in mixed(true).edits]
+    # Struct without new parameter keeps its concrete type, so nothing that names it needs repair.
+    plain = "module GrowthCases\nmutable struct Tagged\n    kind::DataType\nend\nend\n"
+    plain_file = Corset.Syntax.parse_file("g.jl", plain, Role.package)
+    plain_site = Facts.StructSite(
+        GrowthCases.Tagged, plain_file, only(Facts.forms(plain_file, "struct"))
+    )
+    @test isempty(Facts.struct_growth([plain_site], NO_WRITES, Module[]).grown)
+end
+
+@testset "growth of written self-reference stays manual" begin
+    text = """
+    mutable struct Link
+        label::String
+        next::Union{Nothing, Link}
+    end
+    connect!(link, next) = (link.next = next)
+    """
+    file = Corset.Syntax.parse_file("link.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Link, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], Facts.written_fields([file]), Module[])
+    @test isempty(growth.grown)
+    @test only(growth.issues).field === :label
+    fix = Facts.struct_fix(growth.issues, site, false, growth.grown, growth.written)
+    @test fix.tier == Tier.manual && isempty(fix.edits)
+end
+
+"""Exported alias `Open` defined after `Closed`: Julia prints `Crate{<:Leaf}` as `Open`."""
+module LateAlias
+struct Leaf
+    name::String
+end
+struct Crate{T}
+    item::T
+end
+const Closed = Crate{Leaf}
+export Open
+const Open = Crate{<:Leaf}
+"""Alias of `Crate` in other module under same name."""
+module Inner
+    import ..Crate as OuterCrate
+    import ..Leaf
+    const Crate = OuterCrate{Leaf}
+end
+end
+
+@testset "alias repair prints package aliases in full" begin
+    aliases = Facts.package_alias_names([GrowthCases])
+    @test :LeafCrate in aliases
+    @test :Rows in aliases
+    @test !(:Leaf in aliases)
+    @test !(:Crate in aliases)
+    @test Facts.unaliased_text(Vector{GrowthCases.Leaf}, GrowthCases, aliases) ==
+        "Vector{Leaf}"
+    @test Facts.unaliased_text(
+        GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, Set{Symbol}()
+    ) == "LeafCrate"
+    # Opened alias would stand for opened type, so text names old type in full.
+    @test Facts.unaliased_text(GrowthCases.Crate{GrowthCases.Leaf}, GrowthCases, aliases) ==
+        "Crate{Leaf}"
+    nested = Some{GrowthCases.Crate{GrowthCases.Leaf}}
+    @test Facts.reads_alias(Meta.parse("Some{GrowthCases.LeafCrate}"), aliases)
+    @test !Facts.reads_alias(Meta.parse("Val{:LeafCrate}"), aliases)
+    @test Facts.unaliased_text(nested, @__MODULE__, aliases) ==
+        Facts.enclosed_text(nested, @__MODULE__; aliases=false)
+    # Opened `Closed` printed as `Open` would read `Open` before its definition loads.
+    @test Facts.enclosed_text(LateAlias.Crate{<:LateAlias.Leaf}, LateAlias) == "Open"
+    @test Facts.unaliased_text(
+        LateAlias.Crate{<:LateAlias.Leaf}, LateAlias, Facts.package_alias_names([LateAlias])
+    ) == "Crate{<:Leaf}"
+    @test :Crate in Facts.package_alias_names([LateAlias.Inner])
+end
+
+@testset "aliases that need two methods of one signature block growth" begin
+    seed, bud, leaf = (
+        Base.unwrap_unionall(type).name for
+        type in (GrowthCases.Seed, GrowthCases.Bud, GrowthCases.Leaf)
+    )
+    modules = [GrowthCases, GrowthCases.Nursery]
+    blocked = Facts.alias_conflicts(modules, Base.IdSet{Core.TypeName}([seed, bud, leaf]))
+    @test occursin(
+        "aliases `LooseRows`, `Rows` by hand: they name other old types but open to one type",
+        blocked[seed],
+    )
+    @test occursin("they lie in several modules", blocked[bud])
+    @test !haskey(blocked, leaf)
+    text = "module GrowthCases\nstruct Seed\n    name::String\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Seed, file, only(Facts.forms(file, "struct")))
+    growth = Facts.struct_growth([site], NO_WRITES, modules)
+    @test isempty(growth.grown)
+    @test haskey(growth.blocked, seed)
+    @test only(growth.issues).field === :name
+end
+
+@testset "struct that holder brings into alias conflict stays blocked" begin
+    # Round 1 grows `Sprout`; round 2 adds `Pot`, so aliases open alike and block both; blocks stay, so growth ends.
+    text = "module GrowthCases\nstruct Sprout\n    name::String\nend\nstruct Pot\n    sprout::Sprout\nend\nend\n"
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    sites = [
+        Facts.StructSite(type, file, node) for (type, node) in
+        zip((GrowthCases.Sprout, GrowthCases.Pot), Facts.forms(file, "struct"))
+    ]
+    growth = Facts.struct_growth(sites, NO_WRITES, [GrowthCases])
+    @test isempty(growth.grown)
+    @test issetequal(
+        keys(growth.blocked),
+        [Base.unwrap_unionall(type).name for type in (GrowthCases.Sprout, GrowthCases.Pot)],
+    )
+end
+
+@testset "opt-out of field rule keeps struct and its holders out of growth" begin
+    sprout, pot = (
+        Base.unwrap_unionall(type).name for type in (GrowthCases.Sprout, GrowthCases.Pot)
+    )
+    function grown_with(comment::AbstractString, trailing::AbstractString)::Facts.Growth
+        text = "module GrowthCases\n$(comment)struct Sprout\n    name::String$trailing\nend\nstruct Pot\n    sprout::Sprout\nend\nend\n"
+        file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+        sites = [
+            Facts.StructSite(type, file, node) for (type, node) in
+            zip((GrowthCases.Sprout, GrowthCases.Pot), Facts.forms(file, "struct"))
+        ]
+        return Facts.struct_growth(sites, NO_WRITES, Module[])
+    end
+    @test issetequal(grown_with("", "").grown, [sprout, pot])
+    for (comment, trailing) in (
+        (SubString("# corset: allow concrete-field -- kept\n", 1), ""),
+        ("", "  # corset: allow vague-field -- kept"),
+    )
+        growth = grown_with(comment, trailing)
+        @test isempty(growth.grown)
+        @test growth.blocked[sprout] == "opt-out covers code fix edits, so apply it by hand"
+        # `Sprout` keeps its type, so `Pot` field that names it passes.
+        @test [issue.field for issue in growth.issues] == [:name]
+    end
+    @test issetequal(
+        grown_with("# corset: allow one-letter -- other rule\n", "").grown, [sprout, pot]
+    )
+end
+
+@testset "opt-out at import anchor leaves explicit struct fix applicable" begin
+    text = """
+    module GrowthCases
+    struct Kept; item::String; end # corset: allow concrete-field -- keep field type
+    struct Leaf
+        name::String
+    end
+    end
+    """
+    file = Corset.Syntax.parse_file("f.jl", text, Role.package)
+    site = Facts.StructSite(GrowthCases.Leaf, file, last(Facts.forms(file, "struct")))
+    grown = Facts.struct_growth([site], NO_WRITES, Module[])
+    @test GrowthCases.Leaf.name in grown.grown
+    planned = Facts.struct_fix(grown.issues, site, true, grown.grown, grown.written)
+    @test any(edit -> startswith(edit.replacement, "Leaf{"), planned.edits)
+    finding = Finding(
+        Symbol("concrete-field"),
+        :field,
+        Confidence.definite,
+        "headline",
+        Label(Facts.span(file, only(grown.issues).node), "field"),
+        Label{String}[],
+        "reason",
+        planned,
+    )
+    scopes = Corset.OptOuts.opt_out_index(
+        Dict(file.path => Facts.OptOut[only(file.opt_outs)])
+    )
+    @test unwrap(Corset.OptOuts.guarded(finding, scopes).fix).tier == Tier.breaking
+end
+
+@testset "concrete fix keeps const fields and leaves atomic declarations" begin
+    # Macro takes `const` field; it leaves `@atomic` declaration as is, so atomic struct gets explicit parameters.
+    @test any(
+        edit -> edit.replacement == "@concrete ",
+        growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String").fix.edits,
+    )
+    atomic = growth_fix(GrowthCases.AtomicField, SubString("    @atomic name::String")).fix
+    @test any(edit -> startswith(edit.replacement, "AtomicField{"), atomic.edits)
+    @test all(edit -> !occursin("@concrete", edit.replacement), atomic.edits)
+end
+
+@testset "struct fix adds no converting constructor" begin
+    # Caller passes declared type: fix keeps no call that relied on conversion, such as `Any[]` for `Vector{Leaf}`.
+    fixed = growth_fix(GrowthCases.ConstField, "    const flag::Bool\n    name::String")
+    @test fixed.fix.tier == Tier.breaking
+    @test !occursin("Base.convert", Corset.Fixes.apply_edits(fixed.text, fixed.fix.edits))
+    @test !occursin("constructor", fixed.fix.text)
 end
 
 @testset "explicit import with use outside analyzed files gives no fact" begin
@@ -96,6 +1072,517 @@ end
     dates(files) = filter(imported -> imported.names == [:Dates], imports(files))
     @test length(dates([parsed(main), parsed(joinpath(root, "clock.jl"))])) == 1
     @test isempty(dates([parsed(main)]))
+end
+
+@testset "import follow-up keeps names introduced by another edit" begin
+    engine = Corset.Engine
+    code = "using .Boxes: IntBox\nf(x::IntBox) = x\ng(x::Any) = x\n"
+    file = Corset.Syntax.parse_file("f.jl", code, Role.package)
+    using_span = Facts.span(file, only(Facts.forms(file, "using")))
+    function last_span(name::String)::Span
+        bytes = something(findlast(name, code))
+        return Span(file.path, first(bytes), last(bytes), Precision.exact)
+    end
+    use = last_span("IntBox")
+    imported = Facts.ExplicitImport(using_span, [:IntBox], [(:IntBox, use)])
+    drop = Diagnostic(
+        sample_finding(
+            use.first_byte:use.last_byte; fix=Fix("widen", [Edit(use, "Number")], Tier.safe)
+        ),
+        Level.deny,
+        "test",
+    )
+    add_at = last_span("Any")
+    add = Diagnostic(
+        sample_finding(
+            add_at.first_byte:add_at.last_byte;
+            fix=Fix("use alias", [Edit(add_at, "IntBox")], Tier.safe),
+        ),
+        Level.deny,
+        "test",
+    )
+    files, sole = Dict(file.path => file), Set{Corset.Rules.UnusedImport.PackageLoad}()
+    load = Corset.Syntax.parse_file("import.jl", "using Solo\n", Role.package)
+    @test Corset.Rules.UnusedImport.sole_loaders([load]) ==
+        Set([(role=Role.package, package="Solo")])
+    settings = Config.settings(
+        nothing,
+        Flags(;
+            kind=Kind.library, tier=Tier.likely, levels=["unused-import" => Level.deny]
+        ),
+        REGISTRY,
+    )
+    no_edits = (scoped=Edit{String}[], uncertain=Edit{String}[])
+    uncertain = (scoped=Edit{String}[], uncertain=unwrap(add.finding.fix).edits)
+    @test !isnothing(
+        engine.import_follow_up(
+            imported, file, files, [drop], [1], no_edits, sole, settings
+        ),
+    )
+    @test isnothing(
+        engine.import_follow_up(
+            imported, file, files, [drop, add], [1, 2], uncertain, sole, settings
+        ),
+    )
+    partial = Corset.Syntax.parse_file(
+        "partial.jl", "using .Boxes: IntBox, RealBox\n", Role.package
+    )
+    partial_statement = Facts.span(partial, only(Facts.forms(partial, "using")))
+    partial_import = Facts.ExplicitImport(
+        partial_statement, [:IntBox, :RealBox], Tuple{Symbol,Span}[]
+    )
+    unused = Corset.Rules.UnusedImport.unused_finding(partial, partial_import, sole)
+    revived = engine.revived(
+        Diagnostic(something(unused), Level.deny, "test"),
+        partial_import,
+        partial,
+        uncertain,
+        sole,
+    )
+    @test only(unwrap(revived.finding.fix).edits).replacement == "using .Boxes: IntBox"
+    safe = Config.settings(
+        nothing,
+        Flags(; kind=Kind.library, tier=Tier.safe, levels=["unused-import" => Level.deny]),
+        REGISTRY,
+    )
+    @test isnothing(
+        engine.import_follow_up(imported, file, files, [drop], [1], no_edits, sole, safe)
+    )
+    rival = Diagnostic(
+        sample_finding(
+            use.first_byte:use.last_byte;
+            fix=Fix("different widening", [Edit(use, "Integer")], Tier.safe),
+        ),
+        Level.deny,
+        "test",
+    )
+    follow = (
+        contributors=[1, 2],
+        statement=using_span,
+        rule=Symbol("unused-import"),
+        fix=Fix("remove import", [Edit(using_span, "")], Tier.likely),
+        reason="name becomes unused",
+        deleted=Corset.Rules.UnusedImport.PackageLoad[],
+    )
+    @test engine.followed(drop, [follow], [drop, rival]) === drop
+    waived_code = "using .Boxes:\n    IntBox # corset: allow unused-import -- keep alias\nf(x::IntBox) = x\n"
+    waived = Corset.Syntax.parse_file("f.jl", waived_code, Role.package)
+    waived_statement = Facts.span(waived, only(Facts.forms(waived, "using")))
+    waived_use = something(findlast("IntBox", waived_code))
+    waived_span = Span(waived.path, first(waived_use), last(waived_use), Precision.exact)
+    waived_import = Facts.ExplicitImport(
+        waived_statement, [:IntBox], [(:IntBox, waived_span)]
+    )
+    external = imports_only([waived_import])
+    facts = Facts.FactSet(
+        [waived],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        external,
+    )
+    contributor = Diagnostic(
+        sample_finding(
+            waived_use; fix=Fix("widen", [Edit(waived_span, "Number")], Tier.safe)
+        ),
+        Level.deny,
+        "test",
+    )
+    @test only(engine.import_follow_ups(facts, [contributor], settings)) === contributor
+    # Fix of other rule inside import statement stays as it is.
+    inside = Diagnostic(
+        sample_finding(
+            1:5;
+            fix=Fix(
+                "rewrite",
+                [Edit(Span(waived.path, 1, 5, Precision.exact), "using")],
+                Tier.safe,
+            ),
+        ),
+        Level.deny,
+        "test",
+    )
+    @test only(engine.import_follow_ups(facts, [inside], settings)) === inside
+    # Fix drops use in file of import: other file alone uses name, so import moves there.
+    near = Corset.Syntax.parse_file(
+        "near.jl", "using .Boxes: IntBox\nf(x::IntBox) = x\n", Role.package
+    )
+    far = Corset.Syntax.parse_file("far.jl", "g(x::IntBox) = x\n", Role.package)
+    function box_use(file::Facts.SyntaxFile)::Span
+        bytes = something(findlast("IntBox", file.text))
+        return Span(file.path, first(bytes), last(bytes), Precision.exact)
+    end
+    shared = Facts.ExplicitImport(
+        Facts.span(near, only(Facts.forms(near, "using"))),
+        [:IntBox],
+        [(:IntBox, box_use(near)), (:IntBox, box_use(far))],
+    )
+    leaving = Diagnostic(
+        sample_finding(1:1; fix=Fix("widen", [Edit(box_use(near), "Number")], Tier.safe)),
+        Level.deny,
+        "test",
+    )
+    moving = Config.settings(
+        nothing,
+        Flags(;
+            kind=Kind.library, tier=Tier.likely, levels=["misplaced-import" => Level.deny]
+        ),
+        REGISTRY,
+    )
+    moved = engine.import_follow_up(
+        shared,
+        near,
+        Dict(file.path => file for file in (near, far)),
+        [leaving],
+        [1],
+        no_edits,
+        sole,
+        moving,
+    )
+    @test moved.rule == Symbol("misplaced-import") && isempty(moved.deleted)
+    @test moved.reason == "fix leaves `IntBox` used only in `far.jl`"
+    # Fix in same module starts to use macro whose import moves to other file: move waits for next round.
+    parent = Corset.Syntax.parse_file(
+        "parent.jl", "using Marks: @mark\nstruct Plain end\n", Role.package
+    )
+    child = Corset.Syntax.parse_file("child.jl", "@mark struct Marked end\n", Role.package)
+    macro_use = Span(child.path, 1, 5, Precision.exact)
+    macro_import = Facts.ExplicitImport(
+        Facts.span(parent, only(Facts.forms(parent, "using"))),
+        [Symbol("@mark")],
+        [(Symbol("@mark"), macro_use)],
+    )
+    macro_facts = Facts.FactSet(
+        [parent, child],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        imports_only([macro_import]),
+    )
+    misplaced = Diagnostic(
+        only(Corset.Rules.MisplacedImport.findings(macro_facts)), Level.warn, "test"
+    )
+    function marking(replacement::String)::Diagnostic
+        start = first(something(findfirst("struct", parent.text)))
+        before = Span(parent.path, start, start - 1, Precision.exact)
+        return Diagnostic(
+            sample_finding(
+                start:start; fix=Fix("mark", [Edit(before, replacement)], Tier.safe)
+            ),
+            Level.warn,
+            "test",
+        )
+    end
+    waits, _ = engine.import_follow_ups(
+        macro_facts, [misplaced, marking("@mark ")], settings
+    )
+    @test is_error(waits.finding.fix)
+    moves, _ = engine.import_follow_ups(
+        macro_facts, [misplaced, marking("mutable ")], settings
+    )
+    @test moves === misplaced && !isempty(unwrap(moves.finding.fix).edits)
+    commented = Corset.Syntax.parse_file(
+        "f.jl", "using .Boxes: IntBox # café\n", Role.package
+    )
+    commented_span = Facts.span(commented, only(Facts.forms(commented, "using")))
+    target_code = "g(x::IntBox) = x\n"
+    target = Corset.Syntax.parse_file("g.jl", target_code, Role.package)
+    target_use = something(findfirst("IntBox", target_code))
+    opening = Span(target.path, first(target_use), last(target_use), Precision.exact)
+    move = Corset.Rules.MisplacedImport.move_fix(commented, commented_span, target, opening)
+    @test move.tier == Tier.likely && occursin(
+        "# café\n",
+        only(edit.replacement for edit in move.edits if edit.span.file == target.path),
+    )
+    # Bare name that fix writes in other module binds there: import of `Inner` still goes.
+    nested_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nend\nmodule Other\ng(x::Any) = x\nend\n"
+    nested = Corset.Syntax.parse_file("f.jl", nested_code, Role.package)
+    nested_statement = Facts.span(nested, only(Facts.forms(nested, "using")))
+    nested_bytes, any_bytes = something(findlast("IntBox", nested_code)),
+    something(findlast("Any", nested_code))
+    nested_use, any_span = (
+        Span(nested.path, first(bytes), last(bytes), Precision.exact) for
+        bytes in (nested_bytes, any_bytes)
+    )
+    nested_import = Facts.ExplicitImport(
+        nested_statement, [:IntBox], [(:IntBox, nested_use)]
+    )
+    widen = Diagnostic(
+        sample_finding(
+            nested_bytes; fix=Fix("widen", [Edit(nested_use, "Number")], Tier.safe)
+        ),
+        Level.deny,
+        "test",
+    )
+    elsewhere = Diagnostic(
+        sample_finding(
+            any_bytes; fix=Fix("use alias", [Edit(any_span, "IntBox")], Tier.safe)
+        ),
+        Level.deny,
+        "test",
+    )
+    nested_facts = Facts.FactSet(
+        [nested],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        imports_only([nested_import]),
+    )
+    @test occursin(
+        "leaves `IntBox` unused",
+        unwrap(
+            first(engine.import_follow_ups(nested_facts, [widen, elsewhere], settings)).finding.fix,
+        ).text,
+    )
+    # Files that include each other run in no known module and have no load order.
+    cycle = [
+        Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in
+        (("/p/one.jl", "include(\"two.jl\")\n"), ("/p/two.jl", "include(\"one.jl\")\n"))
+    ]
+    looped, call = Facts.wide_aliases(cycle), only(Facts.forms(cycle[1], "call"))
+    @test isnothing(Facts.module_scope(looped.includes, Module[], cycle[1], 1))
+    @test isempty(Facts.load_key(looped, Main, cycle[1], call, false))
+    @test isnothing(Facts.package_key(looped, cycle[1], call))
+    # Included file runs in module around its include call.
+    parts = [
+        Corset.Syntax.parse_file(path, code, Role.package) for (path, code) in (
+            ("/p/main.jl", "module Main2\ninclude(\"part.jl\")\nend\n"),
+            ("/p/part.jl", "f() = 1\n"),
+        )
+    ]
+    includes = Facts.include_sites(parts)
+    included = only(Facts.forms(parts[2], "function"))
+    @test Facts.package_key(Facts.wide_aliases(parts), parts[2], included) ==
+        (root="/p/main.jl", key=[1 + length("module Main2\n"), 1])
+    standard = Base.include_string(@__MODULE__, "module Main2\nend\n", "/p/main.jl")
+    @test Facts.module_scope(includes, [standard], parts[2], 1) ==
+        (path="/p/main.jl", first_byte=1)
+    @test isnothing(
+        Facts.module_scope(includes, [standard], parts[1], length(parts[1].text))
+    )
+    custom = Base.include_string(
+        @__MODULE__,
+        "baremodule CustomScopeInclude\ninclude(path) = path\nend\n",
+        "/p/custom.jl",
+    )
+    custom_file = Corset.Syntax.parse_file(
+        "/p/custom.jl",
+        "baremodule CustomScopeInclude\ninclude(path) = path\ninclude(\"part.jl\")\nend\n",
+        Role.package,
+    )
+    @test isnothing(
+        Facts.module_scope(
+            Facts.include_sites([custom_file, parts[2]]), [custom], parts[2], 1
+        ),
+    )
+    local_include = Corset.Syntax.parse_file(
+        "/p/main.jl",
+        "module Main2\nlet include = identity\ninclude(\"part.jl\")\nend\nend\n",
+        Role.package,
+    )
+    @test isnothing(
+        Facts.module_scope(
+            Facts.include_sites([local_include, parts[2]]), [standard], parts[2], 1
+        ),
+    )
+    other_load = Corset.Syntax.parse_file(
+        "/p/other.jl", "Base.include(Other, \"part.jl\")\n", Role.package
+    )
+    @test isnothing(
+        Facts.module_scope(
+            Facts.include_sites([parts; other_load]), [standard], parts[2], 1
+        ),
+    )
+    # An unindexed include may still run the other file in the import's module.
+    qualified_code = "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nBase.include(@__MODULE__, \"part.jl\")\nend\n"
+    qualified = Corset.Syntax.parse_file("f.jl", qualified_code, Role.package)
+    part = Corset.Syntax.parse_file("part.jl", "g(x::Any) = x\n", Role.package)
+    part_bytes = something(findfirst("Any", part.text))
+    part_span = Span(part.path, first(part_bytes), last(part_bytes), Precision.exact)
+    qualified_facts = Facts.FactSet(
+        [qualified, part],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nested_facts.external,
+    )
+    added = Diagnostic(
+        sample_finding(
+            part_bytes; fix=Fix("use alias", [Edit(part_span, "IntBox")], Tier.safe)
+        ),
+        Level.deny,
+        "test",
+    )
+    @test first(engine.import_follow_ups(qualified_facts, [widen, added], settings)) ===
+        widen
+    # Text inserted before a module header runs outside that module.
+    boundary = Corset.Syntax.parse_file(
+        "f.jl",
+        "module Inner\nusing ..Boxes: IntBox\nf(x::IntBox) = x\nmodule Child\nend\nend\n",
+        Role.package,
+    )
+    child = last(Facts.forms(boundary, "module"))
+    child_span = Facts.span(boundary, child)
+    @test Facts.enclosing_module(boundary, child_span.first_byte) === child
+    insertion = Span(
+        boundary.path, child_span.first_byte, child_span.first_byte - 1, Precision.exact
+    )
+    boundary_facts = Facts.FactSet(
+        [boundary],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nested_facts.external,
+    )
+    for edited in (insertion, child_span)
+        added = Diagnostic(
+            sample_finding(
+                edited.first_byte:edited.first_byte;
+                fix=Fix("use alias", [Edit(edited, "const saved = IntBox\n")], Tier.safe),
+            ),
+            Level.deny,
+            "test",
+        )
+        @test first(engine.import_follow_ups(boundary_facts, [widen, added], settings)) ===
+            widen
+    end
+    # Insertion runs in module around byte before it: inside `Other`, name binds there; just after `end`, place is unknown.
+    other_at = first(something(findfirst("g(x::Any)", nested_code)))
+    inner_end = Facts.span(nested, first(Facts.forms(nested, "module"))).last_byte
+    for (at, removed) in ((other_at, true), (inner_end + 1, false))
+        inserted = Diagnostic(
+            sample_finding(
+                at:at;
+                fix=Fix(
+                    "define",
+                    [
+                        Edit(
+                            Span(nested.path, at, at - 1, Precision.exact),
+                            "const saved = IntBox\n",
+                        ),
+                    ],
+                    Tier.safe,
+                ),
+            ),
+            Level.deny,
+            "test",
+        )
+        result = first(engine.import_follow_ups(nested_facts, [widen, inserted], settings))
+        @test (result !== widen) == removed
+    end
+    # Evaluation in another module can make an edit use its imports.
+    evaluated_code = replace(
+        nested_code, "g(x::Any)" => "using ..Inner: Inner\n@eval Inner g(x::Any)"
+    )
+    evaluated = Corset.Syntax.parse_file("f.jl", evaluated_code, Role.package)
+    evaluated_bytes = something(findlast("Any", evaluated_code))
+    evaluated_span = Span(
+        evaluated.path, first(evaluated_bytes), last(evaluated_bytes), Precision.exact
+    )
+    evaluated_facts = Facts.FactSet(
+        [evaluated],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nested_facts.external,
+    )
+    added = Diagnostic(
+        sample_finding(
+            evaluated_bytes;
+            fix=Fix("use alias", [Edit(evaluated_span, "IntBox")], Tier.safe),
+        ),
+        Level.deny,
+        "test",
+    )
+    @test first(engine.import_follow_ups(evaluated_facts, [widen, added], settings)) ===
+        widen
+    # Fixes may delete one of two loaders of `Solo`, never both: package keeps loading.
+    loaders = [
+        Corset.Syntax.parse_file(name, code, Role.package) for (name, code) in (
+            ("one.jl", "using Solo: a\nf(x::a) = x\n"),
+            ("two.jl", "using Solo: b\ng(x::b) = x\n"),
+        )
+    ]
+    function loader_case(
+        file::Facts.SyntaxFile, name::String
+    )::Tuple{Facts.ExplicitImport,Diagnostic}
+        statement = Facts.span(file, only(Facts.forms(file, "using")))
+        bytes = something(findlast(name, file.text))
+        use = Span(file.path, first(bytes), last(bytes), Precision.exact)
+        return Facts.ExplicitImport(statement, [Symbol(name)], [(Symbol(name), use)]),
+        Diagnostic(
+            sample_finding(bytes; fix=Fix("widen", [Edit(use, "Number")], Tier.safe)),
+            Level.deny,
+            "test",
+        )
+    end
+    cases = [loader_case(loaders[1], "a"), loader_case(loaders[2], "b")]
+    loading(imports::AbstractVector{<:Facts.ExplicitImport})::Facts.FactSet = Facts.FactSet(
+        loaders,
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        imports_only(imports),
+    )
+    contributors = last.(cases)
+    @test engine.import_follow_ups(loading(first.(cases)), contributors, settings) ==
+        contributors
+    @test only(
+        engine.import_follow_ups(loading(first.(cases)), contributors[1:1], settings)
+    ) !== contributors[1]
+    # Rule deletes other loader itself: follow-up would delete last one, so it waits.
+    idle = Facts.ExplicitImport(cases[2][1].statement, [:b], Tuple{Symbol,Span}[])
+    removal = Diagnostic(
+        something(
+            Corset.Rules.UnusedImport.unused_finding(
+                loaders[2], idle, Set{Corset.Rules.UnusedImport.PackageLoad}()
+            ),
+        ),
+        Level.deny,
+        "test",
+    )
+    @test first(
+        engine.import_follow_ups(
+            loading([cases[1][1], idle]), [contributors[1], removal], settings
+        ),
+    ) === contributors[1]
+    # Rule itself keeps both unused loaders for person to decide.
+    unused = [
+        Facts.ExplicitImport(imported.statement, imported.names, Tuple{Symbol,Span}[]) for
+        imported in first.(cases)
+    ]
+    @test all(
+        finding -> unwrap(finding.fix).tier == Tier.manual,
+        Corset.Rules.UnusedImport.findings(loading(unused)),
+    )
 end
 
 @testset "bare using outside analyzed files gives no statement" begin
@@ -217,7 +1704,16 @@ end
         io -> Corset.Render.render(
             io,
             Diagnostic(finding, Level.warn, "test"),
-            Report([], settings, ".", texts, 0, 0, [], []),
+            Report(
+                PlainDiagnostic[],
+                settings,
+                ".",
+                texts,
+                0,
+                0,
+                Corset.Baseline.PlainKey[],
+                BlindSpot{String}[],
+            ),
             false,
         ),
     )
@@ -265,7 +1761,16 @@ end
         shown(sample_finding(2:2), Dict("f.jl" => tabbed)),
     )
     # Report holds line starts, so position costs no scan of its file; JSON output once scanned file twice per label.
-    long = Report([], settings, ".", Dict("long.jl" => "x = 1\n"^1000), 0, 0, [], [])
+    long = Report(
+        PlainDiagnostic[],
+        settings,
+        ".",
+        Dict("long.jl" => "x = 1\n"^1000),
+        0,
+        0,
+        Corset.Baseline.PlainKey[],
+        BlindSpot{String}[],
+    )
     @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
     Corset.Render.line_column(long, "long.jl", 3001)
     @test Corset.Render.line_column(long, "long.jl", 3001) == (501, 1) &&
@@ -277,7 +1782,7 @@ end
         Corset.Baseline.Key("rule", "f.jl", "f", snippet) for snippet in ("a", "b")
     )
     @test Corset.Baseline.cover(Dict(key => 1), EvilArray([key, other])) ==
-        ([true, false], Corset.Baseline.Key[])
+        ([true, false], Corset.Baseline.PlainKey[])
     @test Corset.Rules.Docstring.as_docstring("# note\n", EvilArray([1:6]), "") ==
         "\"\"\"note\"\"\""
     @test_throws ArgumentError Corset.Render.line_text("a\nb", EvilArray([1, 3]), 1)
@@ -628,6 +2133,18 @@ end
         @test report.settings.kind == Kind.application
         @test Corset.Engine.failed(report)
         @test_throws ArgumentError Corset.Rules.entry(:no_such_check)
+    end
+end
+
+@testset "file lists hold one concrete type" begin
+    @test isconcretetype(Base.promote_op(Corset.Discovery.load, String))
+    # Entry closure, sole file and plain directory each build list of their own.
+    root = dirname(@__DIR__)
+    for path in (root, joinpath(root, "src", "Corset.jl"), joinpath(root, "benchmark"))
+        files = Corset.Discovery.discover(path; environment=nothing).files
+        @test !isempty(files)
+        @test isconcretetype(eltype(files))
+        @test isconcretetype(valtype(Corset.External.ImportFiles(files).files))
     end
 end
 
@@ -1552,17 +3069,18 @@ level(settings::Settings, name::String)::Level.T =
         # Missing key means defaults; key holding other value than table is error.
         project_file = joinpath(directory, "Project.toml")
         write(project_file, "name = \"P\"\n")
-        @test Config.read_table(project_file, ("preferences", "Corset")) == Config.Table()
+        @test Config.read_table(project_file, ("preferences", "Corset")) ==
+            Config.WrittenTable()
         # Field of wrong TOML type is config error: text field, level, ban text.
-        for text in (
-            "kind = 1\n",
-            "levels = 1\n",
-            "levels = { readability = 1 }\n",
-            "banned = [{ name = 1, reason = \"r\" }]\n",
-            "precompile_workload = 1\n",
+        for (text, message) in (
+            "kind = 1\n" => "`kind` holds Int64, needs String",
+            "levels = 1\n" => "`levels` holds Int64, needs Dict{String, String}",
+            "levels = { readability = 1 }\n" => "`levels` holds Int64, needs String",
+            "banned = [{ name = 1, reason = \"r\" }]\n" => "`name` holds Int64, needs String",
+            "precompile_workload = 1\n" => "`precompile_workload` holds Int64, needs Bool",
         )
             write(joinpath(directory, "LocalPreferences.toml"), "[Corset]\n" * text)
-            @test_throws "FieldTypeConversionError" Config.read_table(
+            @test_throws message Config.read_table(
                 joinpath(directory, "LocalPreferences.toml"), ("Corset",)
             )
         end
@@ -1577,6 +3095,7 @@ end
 
 @testset "levels and report" begin
     report = Corset.Engine.check(joinpath(CONFIG, "library"))
+    @test typeof(report) === Corset.Engine.PlainReport
     @test [
         (diagnostic.finding.rule, diagnostic.level) for diagnostic in report.diagnostics
     ] == [
@@ -1595,9 +3114,9 @@ end
         Confidence.possible,
         "m",
         Label(Span("f.jl", 1, 1, Precision.exact), "l"),
-        Label[],
+        Label{String}[],
         "w",
-        nothing,
+        none(PlainFix),
     )
     definite_only = Config.settings(nothing, Flags(), REGISTRY)
     @test isempty(Corset.Engine.diagnostics([possible], definite_only))
@@ -1608,13 +3127,22 @@ end
         Dict{String,String}(),
         0,
         0,
-        [],
-        [],
+        Corset.Baseline.PlainKey[],
+        BlindSpot{String}[],
     )
     @test !Corset.Engine.failed(warned)
     strict = Config.settings(nothing, Flags(; deny_warnings=true), REGISTRY)
     @test Corset.Engine.failed(
-        Report(warned.diagnostics, strict, @__DIR__, Dict{String,String}(), 0, 0, [], [])
+        Report(
+            warned.diagnostics,
+            strict,
+            @__DIR__,
+            Dict{String,String}(),
+            0,
+            0,
+            Corset.Baseline.PlainKey[],
+            BlindSpot{String}[],
+        ),
     )
 end
 
@@ -1624,13 +3152,13 @@ end
         BlindSpot(cause, Span(path, 2line - 1, 2line - 1, Precision.line))
     spots = [spot(5, "macro"); [spot(line, "include") for line in 1:5]]
     report = Report(
-        [],
+        PlainDiagnostic[],
         Config.settings(nothing, Flags(), REGISTRY),
         @__DIR__,
         Dict(path => "a\nb\nc\nd\ne\n"),
         1,
         0,
-        [],
+        Corset.Baseline.PlainKey[],
         spots,
     )
     @test sprint(Corset.Render.render_coverage, report) == """
@@ -1644,13 +3172,13 @@ end
     # Work limit blind spots add warning: calls to those methods trust names.
     @test isnothing(Corset.CLI.budget_warning(report))
     budget = Report(
-        [],
+        PlainDiagnostic[],
         report.settings,
         @__DIR__,
         report.sources,
         1,
         0,
-        [],
+        Corset.Baseline.PlainKey[],
         [spot(1, "effects budget"), spot(2, "effects budget"), spot(3, "macro")],
     )
     @test Corset.CLI.budget_warning(budget) ==
@@ -1659,13 +3187,13 @@ end
         something(
             Corset.CLI.budget_warning(
                 Report(
-                    [],
+                    PlainDiagnostic[],
                     report.settings,
                     @__DIR__,
                     report.sources,
                     1,
                     0,
-                    [],
+                    Corset.Baseline.PlainKey[],
                     [spot(1, "effects budget")],
                 ),
             ),
@@ -1675,6 +3203,24 @@ end
 end
 
 @testset "opt-outs" begin
+    unicode = Corset.Syntax.parse_file(
+        "unicode.jl", "x = 1 # corset: allow one-letter -- café", Role.package
+    )
+    comment = Facts.opt_out_text(unicode.text, only(unicode.comments))
+    @test comment isa SubString && endswith(comment, "café")
+    directive = only(unicode.opt_outs)::Facts.OptOut
+    bytes = directive.comment
+    narrow_bytes = [Int32(first(bytes)):Int32(last(bytes))]
+    from_view = only(
+        Facts.opt_out_reads(
+            SubString(unicode.text, 1), narrow_bytes, unicode.forms, unicode.leaves
+        ),
+    )::Facts.OptOut
+    @test from_view.rules == directive.rules &&
+        from_view.comment == directive.comment &&
+        from_view.scope == directive.scope
+    nodes = Facts.indexed_nodes(unicode.forms, unicode.leaves)
+    @test !(nodes isa AbstractVector) && collect(nodes) == Facts.all_nodes(unicode)
     report = Corset.Engine.check(joinpath(@__DIR__, "optout", "cases.jl"))
     lines = Dict(path => Corset.Facts.line_starts(text) for (path, text) in report.sources)
     located = [
@@ -1698,14 +3244,13 @@ end
         (optout, :legacy, 16),
         (optout, :legacy, 17),
         (optout, :legacy, 18),
-        (optout, :late_private, 19),
     ]
     # Fix of old `# lint:` comment keeps its scope: line, file, or block.
     legacy = [
-        something(diagnostic.finding.fix).text for
+        unwrap(diagnostic.finding.fix).text for
         diagnostic in report.diagnostics if diagnostic.finding.kind == :legacy
     ]
-    @test legacy == [Corset.OptOuts.LEGACY_FIX[form] for form in ("line", "file", "begin")]
+    @test legacy == [Facts.LEGACY_OPT_OUT_FIX[form] for form in ("line", "file", "begin")]
     @test all(diagnostic.level == Level.deny for diagnostic in report.diagnostics)
     @test occursin(
         "= note: deny from opt-out check, always on",
@@ -1718,9 +3263,28 @@ end
         [file], String[], Facts.Ban[], nothing, nothing, nothing, nothing, nothing, nothing
     )
     kept, problems = Corset.OptOuts.apply(
-        bare, Finding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")])
+        bare, PlainFinding[], Set([Symbol("one-letter")]), Set([Symbol("one-letter")])
     )
     @test isempty(kept) && [problem.kind for problem in problems] == [:unused]
+    misplaced = Corset.Syntax.parse_file(
+        "late.jl",
+        "x = 1\n# corset: allow-file one-letter, unknown -- reason\n",
+        Role.package,
+    )
+    bare_late = Facts.FactSet(
+        [misplaced],
+        String[],
+        Facts.Ban[],
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+    )
+    known = Set([Symbol("one-letter")])
+    @test only(last(Corset.OptOuts.apply(bare_late, PlainFinding[], known, known))).kind ===
+        :unknown_rule
     # Opt-out of rule whose stage did not run suppresses nothing, but is not unused: run did not check it.
     hidden = Corset.Syntax.parse_file(
         "hidden.jl",
@@ -1769,10 +3333,82 @@ f() = 1
     @test isempty(
         last(
             Corset.OptOuts.apply(
-                unbuilt, Finding[], Set([Symbol("hidden-input")]), Set{Symbol}()
+                unbuilt, PlainFinding[], Set([Symbol("hidden-input")]), Set{Symbol}()
             ),
         ),
     )
+    # Fix that edits code opt-out of its rule covers turns manual; fix of own code stays.
+    guard = Corset.Syntax.parse_file(
+        "guard.jl",
+        "f(x::Int) = x # corset: allow sample -- kept\ng(y::Int) = f(y)\n",
+        Role.package,
+    )
+    at(bytes::AbstractUnitRange{<:Integer}) =
+        Span("guard.jl", first(bytes), last(bytes), Precision.exact)
+    function widened(
+        bytes::AbstractUnitRange{<:Integer}, edits::AbstractVector{<:Edit}
+    )::Finding
+        fix = Fix("widen", convert(Vector{Edit{String}}, edits), Tier.likely)
+        return Finding(
+            :sample,
+            :kind,
+            Confidence.definite,
+            "headline",
+            Label(at(bytes), "primary"),
+            Label{String}[],
+            "reason",
+            fix,
+        )
+    end
+    callee, caller = 6:8, Int32(51):Int32(53)
+    findings = [
+        widened(callee, [Edit(at(callee), "Integer")]),
+        widened(caller, [Edit(at(caller), "Integer"), Edit(at(callee), "Integer")]),
+        widened(caller, [Edit(at(caller), "Integer")]),
+    ]
+    guarded, guard_problems = Corset.OptOuts.apply(
+        Facts.FactSet(
+            [guard],
+            String[],
+            Facts.Ban[],
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+        ),
+        findings,
+        Set([:sample]),
+        Set([:sample]),
+    )
+    @test [unwrap(finding.fix).tier for finding in guarded] == [Tier.manual, Tier.likely]
+    @test isempty(guard_problems)
+    # Replacement can cross into opted-out code from an earlier line.
+    scope = Corset.OptOuts.opt_out_index(
+        Dict("guard.jl" => [Facts.OptOut([:sample], 1:1, callee)])
+    )
+    crossing_edits = [Edit(at((first(callee) - 1):first(callee)), "Integer")]
+    crossing = widened(caller, view(crossing_edits, :))
+    @test unwrap(Corset.OptOuts.guarded(crossing, scope).fix).tier == Tier.manual
+    # First comment wins even if its scope starts later. Empty and repeated scopes add no intervals.
+    nested = Corset.OptOuts.opt_out_index(
+        Dict(
+            "n.jl" => [
+                Facts.OptOut([:sample], 1:1, 10:20),
+                Facts.OptOut([:sample], 2:2, 5:40),
+                Facts.OptOut([:sample], 3:3, 4:3),
+                Facts.OptOut([:sample], 4:4, 10:20),
+            ],
+        ),
+    )
+    @test only(keys(nested)) == (file="n.jl", rule=:sample)
+    @test length(only(values(nested))) == 2
+    @test Corset.OptOuts.first_covering(nested, SubString("n.jl", 1), :sample, 12:12) === 1
+    @test Corset.OptOuts.first_covering(nested, "n.jl", :sample, 30:30) === 2
+    @test isnothing(Corset.OptOuts.first_covering(nested, "n.jl", :sample, 12:11))
+    @test isnothing(Corset.OptOuts.first_covering(nested, "n.jl", :sample, 41:50))
+    @test isnothing(Corset.OptOuts.first_covering(nested, "n.jl", :other, 12:12))
 end
 
 @testset "baseline" begin
@@ -1966,14 +3602,13 @@ end
             ]),
         ),
     )
-    @test sort!([String(nameof(value)) for value in owned if value in found]) == [
+    probed_names(tested::AbstractSet)::Vector{String} =
+        sort!([String(nameof(value)) for value in owned if value in tested])
+    @test probed_names(found.values) == [
         "probed_alias",
-        "probed_bare",
         "probed_direct",
         "probed_guarded",
-        "probed_interrupt",
         "probed_local",
-        "probed_method_error",
         "probed_object",
         "probed_parametric",
         "probed_qualified",
@@ -1981,6 +3616,13 @@ end
         "probed_splat",
         "probed_wrapped",
     ]
+    # Guarded call names its callee: rule checks with inference whether call can lack method.
+    @test probed_names(Base.IdSet{Any}(call.callee for call in found.calls)) ==
+        ["probed_bare", "probed_interrupt", "probed_method_error"]
+    bare = only(call for call in found.calls if call.callee === ProbedCases.probed_bare)
+    @test bare.caller === only(methods(ProbedCases.bare))
+    @test bare.statement in
+        Corset.Package.guarded_statements(Base.uncompressed_ast(bare.caller).code)
     # Lowering pops exception before return; optimized IR can return from handler directly.
     @test Corset.Package.swallows(Any[Core.EnterNode(2), Core.ReturnNode(0)], 1, 2)
     @test !Corset.Package.swallows(Any[Core.EnterNode(2), Core.ReturnNode()], 1, 2)
@@ -1992,6 +3634,10 @@ struct Entry
 end
 struct Wrapped{V}
     items::V
+end
+# Functor that holds array: `!` call can write it.
+struct Scale
+    factors::Vector{Float64}
 end
 struct Boxed{T}
     values::Set{Int}
@@ -2045,11 +3691,52 @@ paired_counts(counts::Vararg{Int,2}) = counts
 malformed(values::Set{Int}) = Vector{Int,Int}(values)
 self_assigned(values::Set{Int}) = (local callback; callback=callback; callback(values))
 self_applied(values::Set{Int}) = (local T; T=Vector{T}; T(values))
-# Other expressions need nothing: copy, parameter-typed field, resize.
+# Other expressions need nothing: copy, parameter-typed field.
 built(values::Set{Int}) = Entry(Set(values))
 wrapped(items::Vector{Int}) = Wrapped(items)
 shaped(items::Vector{Int}) = Shape(items)
+# `!` call writes its first argument: directly, by `x[k] = v`, through package `!` callee; second argument stays.
 pushed(items::Vector{Int}) = (push!(items, 1); nothing)
+assigned(table::Dict{Symbol,Int}) = (table[:a]=1; table)
+pushed_through(items::Vector{Int}) = pushed(items)
+appended(items::Vector{Int}, more::Vector{Int}) = append!(items, more)
+# `map!` writes destination after function; functor before it can be destination too, so both count.
+painted(dest::Vector{Float64}) = map!(_ -> 0.5, dest, 1:1)
+function scaled(scale::Scale, dest::Vector{Float64}, source::Vector{Float64})
+    map!(scale, dest, source)
+end
+# Property reads: direct, through package callee, through closure capture, by `getfield`.
+read_value(entry::Entry) = entry.value
+read_untyped(entry) = entry.value
+read_through(entry::Entry) = read_untyped(entry)
+# Callee read counts: widened caller would pass values that callee rejects.
+read_guarded(entry::Entry) = read_value(entry)
+read_captured(entry::Entry, keys::Vector{Int}) = map(key -> entry.value, keys)
+# Closure field has type of captured argument: `String` reaches no `Figure` method, in nested closure too.
+abstract type Figure end
+Base.isempty(figure::Figure) = figure.side == 0
+empty_figure(figure::Figure, keys::Vector{Int}) = filter(key -> isempty(figure), keys)
+empty_name(name::String, keys::Vector{Int}) = filter(key -> isempty(name), keys)
+function empty_nested(name::String, rows::Vector{Vector{Int}})
+    map(row -> filter(key -> isempty(name), row), rows)
+end
+read_field(entry::Entry) = getfield(entry, :value)
+# Field read by position names that field; computed name names every field.
+read_position(entry::Entry) = getfield(entry, 1)
+read_computed(entry::Entry, name::Symbol) = getfield(entry, name)
+# No field 2, tuple position, abstract type: no field to name.
+read_missing(entry::Entry) = getfield(entry, 2)
+read_tuple(pair::Tuple{Int,Int}) = getfield(pair, 1)
+read_abstract(shape::Shape, name::Symbol) = getfield(shape, name)
+# Package `getproperty` gives every property; `getfield` still needs stored field.
+abstract type Virtual end
+Base.getproperty(::Virtual, ::Symbol) = 0
+struct Solid <: Virtual
+    size::Int
+end
+# `Union` has several field lists: position stays position; computed name reads fields of each member.
+read_union_position(item::Union{Entry,Solid}) = getfield(item, 1)
+read_union_computed(item::Union{Entry,Solid}, name::Symbol) = getfield(item, name)
 end
 
 @testset "argument uses" begin
@@ -2111,9 +3798,49 @@ end
         isnothing(use(UseCases.by_argument, 2)) &&
         isnothing(use(UseCases.converted, 2))
     @test all(
-        f -> isnothing(use(f, 1)),
-        [UseCases.built, UseCases.wrapped, UseCases.shaped, UseCases.pushed],
+        f -> isnothing(use(f, 1)), [UseCases.built, UseCases.wrapped, UseCases.shaped]
     )
+    written(found::Union{Nothing,Facts.ArgumentUse})::Bool =
+        !isnothing(found) && found.written
+    @test all(
+        f -> written(use(f, 1)),
+        [UseCases.pushed, UseCases.assigned, UseCases.pushed_through, UseCases.appended],
+    )
+    @test isempty(stored(use(UseCases.pushed, 1)))
+    @test isnothing(use(UseCases.appended, 2))
+    @test written(use(UseCases.painted, 1))
+    @test written(use(UseCases.scaled, 1))
+    @test written(use(UseCases.scaled, 2))
+    @test isnothing(use(UseCases.scaled, 3))
+    @test !written(use(UseCases.read_value, 1))
+    property_names(found::Union{Nothing,Facts.ArgumentUse}) =
+        isnothing(found) ? nothing : found.properties
+    field_names(found::Union{Nothing,Facts.ArgumentUse}) =
+        isnothing(found) ? nothing : found.fields
+    @test all(
+        f -> property_names(use(f, 1)) == [:value] && isempty(field_names(use(f, 1))),
+        [
+            UseCases.read_value,
+            UseCases.read_through,
+            UseCases.read_guarded,
+            UseCases.read_captured,
+        ],
+    )
+    @test all(
+        f -> field_names(use(f, 1)) == [:value] && isempty(property_names(use(f, 1))),
+        [UseCases.read_field, UseCases.read_position, UseCases.read_computed],
+    )
+    @test all(
+        f -> isnothing(use(f, 1)),
+        [UseCases.read_missing, UseCases.read_tuple, UseCases.read_abstract],
+    )
+    @test field_names(use(UseCases.read_union_position, 1)) == [1]
+    # `Union` orders members its own way.
+    @test Set(field_names(use(UseCases.read_union_computed, 1))) == Set([:value, :size])
+    @test property_names(use(UseCases.empty_figure, 1)) == [:side]
+    @test isnothing(use(UseCases.empty_name, 1)) && isnothing(use(UseCases.empty_nested, 1))
+    @test isempty(property_names(use(UseCases.stored, 1)))
+    @test isnothing(use(UseCases.read_captured, 2))
     # Package facts read closure bodies, which have no method site.
     facts = Corset.Package.package_facts(
         [UseCases],
@@ -2135,6 +3862,14 @@ module VarargCases
 paired_counts(counts::Vararg{Int,2}) = counts
 end
 
+@testset "lowered operands accept a typed code vector" begin
+    slot = Core.SlotNumber(2)
+    source = GlobalRef(Base, :sin)
+    code = [Expr(:(=), slot, source)]
+    @test Facts.assigned_once(code, slot) === source
+    @test Facts.lowered_value(code, slot) === sin
+end
+
 @testset "fixed-count Vararg through inference" begin
     files = [Corset.Syntax.parse_file(@__FILE__, read(@__FILE__, String), Role.package)]
     facts = Corset.Package.package_facts([VarargCases], files)
@@ -2146,80 +3881,777 @@ end
     @test isempty(spots)
 end
 
-@testset "private marker covers next statement" begin
-    text = """
-    # corset: private
-    struct A end
-    # corset: private
-    # Note between marker and code.
-    \"\"\"Documented.\"\"\"
-    Base.@kwdef struct B
-        x::Int = 1
-    end
-    struct C end
-    # corset: private
-    module Inner
-    struct D end
-    end
-    module Outer
-    # corset: private
-    struct E end
-    struct F end
-    end
-    struct G end  # corset: private
-    struct H end
-    #= note =# # corset: private
-    struct I end
-    # corset: private
-    struct J end; struct K end
-    # corset: private
-    # corset: private
-    struct L end
-    """
-    file = Corset.Syntax.parse_file("private.jl", text, Role.package)
-    marked = Facts.private_starts(file)
-    private = [
-        Facts.source(file, Facts.definition_name(node)) =>
-            Facts.marked_private(file, node, marked) for node in Facts.forms(file, "struct")
-    ]
-    # Marker covers struct, `@kwdef` and docstring around it, or whole module; trailing marker covers nothing.
-    @test private[1:8] == [
-        "A" => true,
-        "B" => true,
-        "C" => false,
-        "D" => true,
-        "E" => true,
-        "F" => false,
-        "G" => false,
-        "H" => false,
-    ]
-    # Block comment before marker counts as blank, as opt-out check reads it; `;` chain marks first statement only.
-    @test private[9:11] == ["I" => true, "J" => true, "K" => false]
-    # Second marker before same statement reuses first scan.
-    @test private[12:end] == ["L" => true]
-    @test length(marked) == 7
+module ValueParameter
+# Value parameter `NaN` differs from itself under `==`.
+struct Tagged{K}
+    flag::Bool
+end
 end
 
-include(joinpath(@__DIR__, "private", "PrivateSites.jl"))
+@testset "widened type keeps value parameter" begin
+    @test Corset.Facts.widened_type(ValueParameter.Tagged{NaN}) ===
+        ValueParameter.Tagged{NaN}
+end
 
-@testset "private module covers files it includes" begin
-    paths = [
-        joinpath(@__DIR__, "private", name) for
-        name in ("PrivateSites.jl", "internal_part.jl", "open_part.jl")
-    ]
-    files = [
-        Corset.Syntax.parse_file(path, read(path, String), Role.package) for path in paths
-    ]
-    package = Corset.Package.package_facts(Corset.Package.module_tree(PrivateSites), files)
-    private = Dict(nameof(site.type) => site.private for site in package.structs)
-    @test private == Dict(:Hidden => true, :Shown => false, :Semi => true, :After => false)
-    # `Generated` comes from `@eval` with `$name`: no form matches, so it stays public.
-    marked = Dict(file.path => Facts.private_starts(file) for file in files)
-    hidden = Corset.Package.private_modules(
-        Corset.Package.module_tree(PrivateSites), files, marked
+module BoundedParameter
+# Parameter bound narrower than widened type: `AbstractSet{<:AbstractString}` holds no `Owned` parameter.
+struct Owned{S<:AbstractSet{String}}
+    files::S
+end
+struct Linked{T,V<:AbstractVector{T}}
+    first::T
+    rest::V
+end
+end
+
+@testset "widened type stays inside declared bounds" begin
+    (; Owned, Linked) = BoundedParameter
+    @test Corset.Facts.widened_type(Owned) === Owned &&
+        Corset.Facts.widened_type(Owned{Set{String}}) == Owned
+    @test Corset.Facts.widened_type(Vector{Owned{Set{String}}}; keep_name=true) ==
+        Vector{<:Owned}
+    # Bound that names other parameter keeps link between them.
+    @test Corset.Facts.widened_type(Linked{Int,Vector{Int}}) ==
+        (Linked{T,<:AbstractVector{T}} where {T<:Integer})
+end
+
+@testset "widened type keeps parameter with type variable at covariant place" begin
+    T = TypeVar(:T)
+    @test Corset.Facts.widened_type(AbstractVector{Union{Nothing,T}}) ==
+        AbstractVector{Union{Nothing,T}}
+    @test Corset.Facts.widened_type(Vector{Union{Float64,T}}) ==
+        AbstractVector{Union{Float64,T}}
+    @test Corset.Facts.widened_type(Vector{Tuple{T,Float64}}) ==
+        AbstractVector{Tuple{T,Float64}}
+    # Invariant type pins variable, so its parameter still widens.
+    @test Corset.Facts.widened_type(Vector{Vector{T}}) ==
+        AbstractVector{<:AbstractVector{T}}
+    # Own variable of `UnionAll` is not free.
+    @test !Corset.Facts.covariant_variable(Tuple{S,Int} where {S})
+    locally_bound = UnionAll(T, Tuple{T,T})
+    @test !Corset.Facts.covariant_variable(Tuple{locally_bound})
+    @test Corset.Facts.covariant_variable(Tuple{locally_bound,T})
+    @test !Corset.Facts.covariant_variable(Vararg)
+    @test Corset.Facts.widened_type(Vararg) === Vararg
+    @test Corset.Facts.abstract_parameter(Tuple{Vararg})
+    @test !Corset.Facts.abstract_parameter(Union{Nothing,T}) &&
+        Corset.Facts.abstract_parameter(Union{Nothing,Int})
+    # Element of `UnionAll` type: opened parameter finds no method, exact one does.
+    element = Union{Nothing,Some}
+    @test !(Vector{element}<:(AbstractVector{<:Union{Nothing,X}} where {X}))
+    @test Vector{element} <:
+        UnionAll(T, Corset.Facts.widened_type(AbstractVector{Union{Nothing,T}}))
+end
+
+@testset "widened type keeps type names" begin
+    wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_name=true)
+    @test wide(Vector{Float64}) == Vector{<:Real} &&
+        wide(Union{Nothing,Vector{Int}}) == Union{Nothing,Vector{<:Integer}}
+    @test wide(Vector{<:Integer}) == Vector{<:Integer} && wide(Float64) === Float64
+end
+
+@testset "widened type keeps parameters of written container" begin
+    wide(type::Type)::Any = Corset.Facts.widened_type(type; keep_parameters=true)
+    @test wide(Vector{Float64}) == AbstractVector{Float64} &&
+        wide(Dict{Symbol,Vector{Int}}) == AbstractDict{Symbol,Vector{Int}}
+    @test wide(Union{Nothing,Vector{UInt8}}) == Union{Nothing,AbstractVector{UInt8}} &&
+        wide(Float64) === Real
+end
+
+@testset "number widens to family that keeps its operations" begin
+    wide(type::Type)::Any = Corset.Facts.widened_type(type)
+    # Integer indexes and counts; `Real` orders and holds autodiff numbers.
+    @test wide(Int) === Integer &&
+        wide(UInt8) === Integer &&
+        wide(Float32) === Real &&
+        wide(Rational{Int}) === Real
+    @test wide(ComplexF64) === Number &&
+        wide(String) === AbstractString &&
+        wide(Union{Int32,Float64}) == Real
+    @test Corset.Facts.widening_family(Vector) == AbstractVector
+end
+
+module GapCases
+reader(bytes::Vector{UInt8}) = readline(IOBuffer(bytes))
+buffered(bytes) = IOBuffer(bytes)
+wrapped(bytes::Vector{UInt8}) = buffered(bytes)
+splatted(parts::Tuple{Vector{UInt8}}) = IOBuffer(parts...)
+forward(count::Int) = invoke(identity, Tuple{Int}, count)
+paired(a::Integer, b::Number) = a
+paired(a::Number, b::Integer) = b
+pair_float(x::Float64, y::Integer) = paired(x, y)
+@enum Fruit apple pear
+function parsed(::Type{T}, name::String)::T where {T<:Enum}
+    return instances(T)[findfirst(value -> string(value) == name, instances(T))]
+end
+arity(xs::Vararg{Int,N}) where {N} = N == 0 ? 0 : "nonempty"
+tagged(::Val{Tag}, name::String) where {Tag} = (Tag, name)
+each(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+convert_each(type::DataType, items) = map(item -> convert(type, item), items)
+end
+
+"""Bodies that `signature` call of method `f` reaches, with gaps of each, inferred through `cache`."""
+function walked(
+    cache::Corset.Facts.GapCache, f::Function, signature::Type
+)::Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}
+    bodies = Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}()
+    pending = [Corset.Facts.BodyKey(only(Base.methods(f)), signature, signature)]
+    while !isempty(pending)
+        key = pop!(pending)
+        haskey(bodies, key) && continue
+        bodies[key] = something(Corset.Facts.body_gaps!(cache, key))
+        append!(pending, [call.key for call in bodies[key].callees])
+    end
+    return bodies
+end
+
+@testset "call gaps of widened body" begin
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} =
+        [gap for body in values(walked(cache, f, signature)) for gap in body.gaps]
+    @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader),Vector{UInt8}}))
+    # Body infers on signature wider than its own: `IOBuffer` has no method for every number vector.
+    found = gaps(GapCases.reader, Tuple{typeof(GapCases.reader),AbstractVector{<:Number}})
+    @test only(found).call == Tuple{Type{IOBuffer},AbstractVector{<:Number}}
+    @test only(found).method === only(Base.methods(GapCases.reader))
+    @test isempty(
+        gaps(GapCases.reader, Tuple{typeof(GapCases.reader),AbstractVector{UInt8}})
     )
-    @test hidden == Base.IdSet{Module}([PrivateSites.Internal])
-    @test isdefined(PrivateSites, :Generated)
+    # Gap in package callee body counts, at callee method.
+    @test only(
+        gaps(GapCases.wrapped, Tuple{typeof(GapCases.wrapped),AbstractVector{<:Number}})
+    ).method === only(Base.methods(GapCases.buffered))
+    # `reader` passes `IOBuffer` value to `readline`; `buffered` returns it alone.
+    @test !only(found).returned
+    @test only(
+        gaps(GapCases.wrapped, Tuple{typeof(GapCases.wrapped),AbstractVector{<:Number}})
+    ).returned
+    # Call of untyped package callee: lookup covers it, and `wrapped` returns its value alone.
+    wrapped_body = something(
+        Corset.Facts.body_gaps!(
+            cache,
+            Corset.Facts.BodyKey(
+                only(Base.methods(GapCases.wrapped)),
+                Tuple{typeof(GapCases.wrapped),AbstractVector{<:Number}},
+            ),
+        ),
+    )
+    @test only(wrapped_body.callees).full
+    @test only(wrapped_body.callees).returned
+    @test Corset.Facts.returned_values(
+        Any[Expr(:call, :f), Core.ReturnNode(Core.SSAValue(1))]
+    ) == [true, false]
+    @test Corset.Facts.returned_values(
+        Any[
+            Expr(:call, :f),
+            Expr(:call, :g, Core.SSAValue(1)),
+            Core.ReturnNode(Core.SSAValue(1)),
+        ],
+    ) == [false, false, false]
+    # Return of argument uses no statement.
+    @test Corset.Facts.returned_values(
+        Any[Expr(:call, :f), Core.ReturnNode(Core.SlotNumber(2))]
+    ) == [false, false]
+    # `invoke` selects method by type it names, which inference does not check against widened argument.
+    forward = Corset.Facts.body_gaps!(
+        cache,
+        Corset.Facts.BodyKey(
+            only(Base.methods(GapCases.forward)), Tuple{typeof(GapCases.forward),Number}
+        ),
+    )
+    @test something(forward).invokes
+    @test !something(
+        Corset.Facts.body_gaps!(
+            cache,
+            Corset.Facts.BodyKey(
+                only(Base.methods(GapCases.reader)),
+                Tuple{typeof(GapCases.reader),Vector{UInt8}},
+            ),
+        ),
+    ).invokes
+    # Splat call unwraps to its method lookup.
+    @test isempty(
+        gaps(GapCases.splatted, Tuple{typeof(GapCases.splatted),Tuple{Vector{UInt8}}})
+    )
+    @test only(
+        gaps(
+            GapCases.splatted,
+            Tuple{typeof(GapCases.splatted),Tuple{AbstractVector{<:Number}}},
+        ),
+    ).call == Tuple{Type{IOBuffer},AbstractVector{<:Number}}
+    # Lookup covers call, yet both methods are equally specific for two integers.
+    @test isempty(
+        gaps(GapCases.pair_float, Tuple{typeof(GapCases.pair_float),Float64,Integer})
+    )
+    @test only(gaps(GapCases.pair_float, Tuple{typeof(GapCases.pair_float),Number,Integer})).ambiguous
+    @test !only(found).ambiguous
+    # Type argument binds static parameter `T` in widened body too, as call binds it.
+    parse_method, widened_parse = only(Base.methods(GapCases.parsed)),
+    Tuple{typeof(GapCases.parsed),Type{T},AbstractString} where {T<:Enum}
+    parsed = Corset.Facts.BodyKey(
+        parse_method,
+        Tuple{typeof(GapCases.parsed),Type{GapCases.Fruit},AbstractString},
+        widened_parse,
+    )
+    @test something(Corset.Facts.body_gaps!(cache, parsed)).result === GapCases.Fruit
+    # Signature that leaves `T` free infers on method signature: result covers every `T`.
+    free = Corset.Facts.BodyKey(
+        parse_method,
+        Tuple{typeof(GapCases.parsed),Type{<:Enum},AbstractString},
+        widened_parse,
+    )
+    @test Enum <: something(Corset.Facts.body_gaps!(cache, free)).result
+    # Widened `Vararg{Int, N}` keeps `N`: splat of unknown length meets old signature at `N = 0` only, so `N` stays free.
+    arity_method = only(Base.methods(GapCases.arity))
+    splat = Corset.Facts.BodyKey(
+        arity_method,
+        Tuple{typeof(GapCases.arity),Vararg{Float64}},
+        Tuple{typeof(GapCases.arity),Vararg{Number,N}} where {N},
+    )
+    @test something(Corset.Facts.body_gaps!(cache, splat)).result == Union{Int,String}
+    # Value parameter (`Tag = missing`) binds by identity: `==` on `missing` gives no Bool.
+    tag_method = only(Base.methods(GapCases.tagged))
+    tag = Corset.Facts.BodyKey(
+        tag_method,
+        Tuple{typeof(GapCases.tagged),Val{missing},AbstractString},
+        Tuple{typeof(GapCases.tagged),Val{Tag},AbstractString} where {Tag},
+    )
+    @test something(Corset.Facts.body_gaps!(cache, tag)).result ===
+        Tuple{Missing,AbstractString}
+end
+
+@testset "call gaps of closure that Base calls" begin
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    wide = Tuple{typeof(GapCases.each),AbstractVector{<:Number},Any}
+    found = [
+        gap for body in values(walked(cache, GapCases.each, wide)) for gap in body.gaps
+    ]
+    # Generator body sees captured argument with type that fix gives it.
+    @test Tuple{Type{IOBuffer},AbstractVector{<:Number}} == only(
+        gap.call for gap in found if gap.method !== only(Base.methods(GapCases.each))
+    )
+    # Captured `DataType` gives closure type with two members; each has body.
+    split = Tuple{typeof(GapCases.convert_each),DataType,Any}
+    method = only(Base.methods(GapCases.convert_each))
+    @test count(
+        key -> key.method !== method, keys(walked(cache, GapCases.convert_each, split))
+    ) == 2
+end
+
+@testset "fix keeps calls that found method" begin
+    rule = Corset.Rules.OverspecifiedType
+    f = typeof(GapCases.paired)
+    @test rule.widened_call(Tuple{f,Any,Int}, Tuple{f,Any,Integer})
+    # Other union split of same call, and call with other argument count.
+    @test !rule.widened_call(Tuple{f,String,Int}, Tuple{f,Int,Integer})
+    @test !rule.widened_call(Tuple{f,Any,String}, Tuple{f,Any,Union{Integer,String}})
+    @test !rule.widened_call(Tuple{f,Any}, Tuple{f,Any,Integer})
+    pair_float = only(Base.methods(GapCases.pair_float))
+    g = typeof(GapCases.pair_float)
+    wide = Tuple{g,Any,Number}
+    @test rule.kept_part(Tuple{g,Any,Int}, pair_float, wide) == Tuple{g,Float64,Number}
+    # Method of other function takes no part; call with unknown argument count has no part to compare.
+    @test rule.kept_part(Tuple{f,Any,Int}, pair_float, wide) == wide
+    @test rule.kept_part(Tuple{g,Vararg{Any}}, pair_float, Tuple{g,Vararg{Any}}) ==
+        Tuple{g,Vararg{Any}}
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    body = something(
+        Corset.Facts.body_gaps!(
+            cache, Corset.Facts.BodyKey(pair_float, Tuple{g,Number,Integer})
+        ),
+    )
+    gap = only(body.gaps)
+    @test isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Float64,Integer}))
+    # Both methods take two integers, and neither is more specific: call has no method there.
+    @test !isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
+    both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Number,Integer}))
+    @test both.ambiguous
+    none = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,String,Integer}))
+    @test isempty(none.matched)
+    @test !none.ambiguous
+end
+
+module ReturnChains
+source(bytes::Vector{UInt8}) = bytes
+relay(bytes) = source(bytes)
+chained(bytes) = relay(bytes)
+ping(bytes, count) = count <= 0 ? source(bytes) : pong(bytes, count - 1)
+pong(bytes, count) = ping(bytes, count)
+end
+
+@testset "return chain walk memoizes bodies outside cycles" begin
+    rule = Corset.Rules.OverspecifiedType
+    cache, wide = Corset.Facts.GapCache(Base.get_world_counter(), [ReturnChains]),
+    AbstractVector{<:Number}
+    edits = IdDict{Method,Vector{rule.ArgumentEdit}}(
+        only(Base.methods(ReturnChains.source)) => [rule.ArgumentEdit(1:1, wide)]
+    )
+    planned = rule.Planned((edits, Dict{Corset.Facts.BodyKey,Any}()))
+    key(f::Function, types::Type...) =
+        Corset.Facts.BodyKey(only(Base.methods(f)), Tuple{typeof(f),types...})
+    walk(f::Function, types::Type...) =
+        rule.widened_extra!(cache, key(f, types...), planned, Set{Corset.Facts.BodyKey}())
+    # `chained` returns `relay` value alone, which returns value of widened `source` alone.
+    @test walk(ReturnChains.chained, wide) == (type=wide, whole=true)
+    @test planned.extras[key(ReturnChains.relay, wide)] == wide
+    # Each cycle body meets other one: neither answer goes to memo, and walk from either finds `source` type.
+    @test walk(ReturnChains.ping, wide, Int).type == wide
+    @test !haskey(planned.extras, key(ReturnChains.pong, wide, Int))
+    @test walk(ReturnChains.pong, wide, Int).type == wide
+end
+
+module GrowingTypes
+nest(x, count) = count == 0 ? x : nest((x,), count - 1)
+depth(x, count) = count == 0 ? 0 : depth((x,), count - 1) + 1
+spread(x, count) = count == 0 ? 0 : sum(y -> spread((x, y), count - 1), 1:2)
+nested(x::Int, count) = (nest(x, count), 1)
+deep(x::Int, count) = (depth(x, count), 1)
+spreading(x::Int, count) = (spread(x, count), 1)
+@generated failing(x::Int, count) = error("generator gives no code")
+end
+
+@testset "walk over calls ends when argument type grows with each call" begin
+    rule = Corset.Rules.OverspecifiedType
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GrowingTypes])
+    function kept(f::Function)::Union{Nothing,Bool}
+        method = only(Base.methods(f))
+        edits = [rule.ArgumentEdit(1:1, Integer)]
+        planned = rule.Planned((
+            IdDict{Method,Vector{rule.ArgumentEdit}}(method => edits),
+            Dict{Corset.Facts.BodyKey,Any}(),
+        ))
+        return rule.calls_kept!(cache, method, edits, planned, Base.IdSet{Method}())
+    end
+    # Type that `nest` returns has no end, so caller that uses it cannot widen.
+    @test kept(GrowingTypes.nested) === false
+    # Recursive call, direct or in closure that Base calls: Corset cannot check each body, so fix is manual.
+    @test isnothing(kept(GrowingTypes.deep))
+    @test isnothing(kept(GrowingTypes.spreading))
+    # Generator that throws gives inference no body to compare.
+    @test isnothing(kept(GrowingTypes.failing))
+end
+
+@testset "widened type opens abstract parameters" begin
+    @test Corset.Facts.widened_type(Vector{Real}) == AbstractVector{<:Real} &&
+        Corset.Facts.widened_type(Vector{Real}; keep_name=true) == Vector{<:Real}
+    # `Any` holds mixed values on purpose; `Tuple` is covariant.
+    @test Corset.Facts.widened_type(Vector{Any}) == AbstractVector{Any} &&
+        Corset.Facts.widened_type(Tuple{Real}) == Tuple{Real}
+    @test Corset.Facts.opened_parameters(AbstractVector{Real}) == AbstractVector{<:Real} &&
+        Corset.Facts.opened_parameters(Type{Real}) == Type{Real}
+    # Type without abstract parameter stays, also type without parameters.
+    @test Corset.Facts.opened_parameters(String) === String &&
+        Corset.Facts.opened_parameters(Vector{Int}) === Vector{Int}
+end
+
+@testset "grouped widening keeps replacements and one shared import" begin
+    rule = Corset.Rules.OverspecifiedType
+    text = "caller(xs::Vector{Int}) = callee(xs)\ncallee(xs::Vector{Int}) = xs\n"
+    file = Corset.Syntax.parse_file("grouped.jl", text, Role.package)
+    caller, callee = (last(Facts.children_of(form)) for form in Facts.forms(file, "::"))
+    wider = "AbstractVector{<:Number}"
+    sites = @NamedTuple{method::Method, edit::Union{Nothing,rule.ArgumentEdit}}[]
+    report = rule.Report(
+        file, wider, [Base], Facts.WideAlias[], wider, Facts.SyntaxNode[], false, sites
+    )
+    carried = rule.CarriedFix[(annotation=callee, report=report)]
+    fixed = unwrap(rule.overspecified_finding(report, caller, nothing, carried).fix)
+    @test [edit.replacement for edit in fixed.edits] == [wider, "using Base: Base\n", wider]
+    @test Corset.Fixes.apply_edits(text, fixed.edits) ==
+        "using Base: Base\ncaller(xs::$wider) = callee(xs)\ncallee(xs::$wider) = xs\n"
+end
+
+@testset "type text names types through bindings module sees" begin
+    text(type::Type, mod::Module)::String = Corset.Facts.type_text(type, mod)
+    rule = Corset.Rules.OverspecifiedType
+    # Alias of imported module (`JuliaSyntax as JS`), Moshi type through `Type` binding, EnumX type, constant module alias.
+    tree = Corset.Facts.JS.TreeNode{<:Corset.Facts.JS.AbstractSyntaxData}
+    # Facts binds module under own name and as `JS`: own name wins.
+    @test text(Vector{tree}, Corset.Facts) ==
+        "Vector{JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}"
+    # Rule module names syntax types through `JS` that Facts exports: rule files import Facts only.
+    @test text(tree, rule) == "JS.TreeNode{<:JS.AbstractSyntaxData}"
+    @test text(Vector{Corset.Facts.Place.Type}, rule) == "Vector{Place.Type}"
+    @test text(Confidence.T, rule) == "Confidence.T"
+    @test text(Core.Compiler.AbstractInterpreter, Corset.Interpreters) ==
+        "CC.AbstractInterpreter"
+    # Module that sees no binding on path to type keeps text Julia prints.
+    @test text(Corset.Facts.Place.Type, Corset.Interpreters) ==
+        sprint(show, Corset.Facts.Place.Type; context=:module => Corset.Interpreters)
+end
+
+"""Package aliases for `wide_alias!`: module `AliasCases` that file `aliases.jl` holds."""
+const ALIAS_TEXT = """
+module AliasCases
+const Tally = Dict{Symbol, Int}
+const Tallies = Vector{Tally}
+const Taken = Vector{Int}
+const AbstractTaken = 1
+total(counts::Tally, groups::Vector{Tally}) = 0
+module Boxes
+struct Box{T}
+    item::T
+end
+const IntBox = Box{Int}
+const RealBox = Box{<:Real}
+end
+using .Boxes: Boxes, IntBox
+unbox(box::IntBox) = 0
+end
+"""
+
+Base.include_string(@__MODULE__, ALIAS_TEXT, "aliases.jl")
+
+"""Package whose sibling alias `NumberBox` comes from `@eval` after code that could name it."""
+const LATE_TEXT = """
+module LateBoxes
+module Boxes
+struct Box{T}
+    item::T
+end
+const IntBox = Box{Int}
+end
+module Unboxing
+using ..Boxes: Boxes, IntBox
+unbox(box::IntBox) = 0
+end
+@eval Boxes const NumberBox = Box{<:Number}
+end
+"""
+
+Base.include_string(@__MODULE__, LATE_TEXT, "late.jl")
+
+"""Module that binds own `include`: bare call there need not run file in module."""
+baremodule OwnInclude
+include(path) = path
+end
+
+@testset "type naming names package aliases" begin
+    alias_file(path::String, text::String)::Facts.SyntaxFile =
+        Corset.Syntax.parse_file(path, text, Role.package)
+    wide_in(
+        files::AbstractVector{<:Facts.SyntaxFile}
+    )::Union{Nothing,Corset.Facts.WideAlias} =
+        Corset.Facts.wide_alias!(Corset.Facts.wide_aliases(files), AliasCases, :Tally)
+    file, none = alias_file("aliases.jl", ALIAS_TEXT), Dict{Symbol,TypeVar}()
+    memo = Corset.Facts.wide_aliases([file])
+    wide(name::Symbol)::Union{Nothing,Corset.Facts.WideAlias} =
+        Corset.Facts.wide_alias!(memo, AliasCases, name)
+    tally = something(wide(:Tally))
+    @test tally.wider === :AbstractTally
+    @test tally.type == AbstractDict{Symbol,<:Integer}
+    # Definition goes on new lines after alias: blank line, docstring, `const`, blank line before next code.
+    @test only(tally.edits).replacement ==
+        "\n\n\"\"\"Wide form of `Tally` for argument annotations.\"\"\"\nconst AbstractTally = AbstractDict{Symbol, <:Integer}\n"
+    # `Tallies` definition names `Tally`, so its wide alias names `AbstractTally` and carries its definition too.
+    tallies = something(wide(:Tallies))
+    @test occursin(
+        "const AbstractTallies = AbstractVector{<:AbstractTally}",
+        first(tallies.edits).replacement,
+    )
+    @test length(tallies.edits) == 2
+    # Name `AbstractTaken` is taken.
+    @test isnothing(wide(:Taken))
+    # Block comment after alias would swallow definition; Unicode line comment does not.
+    @test isnothing(
+        wide_in([
+            alias_file(
+                "aliases.jl",
+                "module AliasCases\nconst Tally = Dict{Symbol, Int} #= note\n=#\nend\n",
+            ),
+        ]),
+    )
+    @test !isnothing(
+        wide_in([
+            alias_file(
+                "aliases.jl",
+                "module AliasCases\nconst Tally = Dict{Symbol, Int} # café\nend\n",
+            ),
+        ]),
+    )
+    # Alias in other file runs in module of bare `include`; `includet`, `Base.include`, mapping argument and other module do not.
+    inner = alias_file("inner.jl", "const Tally = Dict{Symbol, Int}\n")
+    outers = (
+        "include(\"inner.jl\")" => true,
+        "include(identity, \"inner.jl\")" => false,
+        "includet(\"inner.jl\")" => false,
+        "Base.include(\"inner.jl\")" => false,
+        "module Neighbor\ninclude(\"inner.jl\")\nend" => false,
+    )
+    for (outer, found) in outers
+        @test !isnothing(
+            wide_in([alias_file("aliases.jl", "module AliasCases\n$outer\nend\n"), inner])
+        ) == found
+    end
+    # `baremodule` can bind own `include`; Julia binds one into each other module.
+    @test Corset.Facts.includes_into(AliasCases) && !Corset.Facts.includes_into(OwnInclude)
+    # The generated binding can select a package overload of its callable type.
+    @eval (loader::Base.IncludeInto)(path::String) = (loader.m, path)
+    redirected = Base._which(Tuple{Base.IncludeInto,String}).method
+    try
+        @test !Base.invokelatest(Corset.Facts.includes_into, AliasCases)
+    finally
+        Base.delete_method(redirected)
+    end
+    # File without include runs outside package; `module` form of other name makes other module.
+    @test isnothing(wide_in([inner]))
+    @test isnothing(
+        wide_in([
+            alias_file(
+                "aliases.jl", "module Neighbor\nconst Tally = Dict{Symbol, Int}\nend\n"
+            ),
+        ]),
+    )
+    # Definition that `if` can skip gives no wide alias, nor does include that `if` can skip.
+    @test isnothing(
+        wide_in([
+            alias_file(
+                "aliases.jl",
+                "module AliasCases\nif false\nconst Tally = Dict{Symbol, Int}\nend\nend\n",
+            ),
+        ]),
+    )
+    @test isnothing(
+        wide_in([
+            alias_file(
+                "aliases.jl",
+                "module AliasCases\nif flag\ninclude(\"inner.jl\")\nend\nend\n",
+            ),
+            inner,
+        ]),
+    )
+    # Code that loads before alias definition keeps alias name alone.
+    ordered = alias_file(
+        "aliases.jl",
+        "module AliasCases\nf(x::Tally) = 0\nconst Tally = Dict{Symbol, Int}\ng(x::Tally) = 0\nend\n",
+    )
+    ordered_memo = Corset.Facts.wide_aliases([ordered])
+    uses = [Corset.Facts.children_of(form)[2] for form in Corset.Facts.forms(ordered, "::")]
+    @test [
+        length(Corset.Facts.alias_names!(ordered_memo, AliasCases, ordered, use)) for
+        use in uses
+    ] == [1, 2]
+    groups = Corset.Facts.children_of(Corset.Facts.forms(file, "::")[2])[2]
+    names = Corset.Facts.alias_names!(memo, AliasCases, file, groups)
+    function named(type::Type, planned::Bool)::String
+        available = planned ? names : filter(alias -> isnothing(alias.wide), names)
+        return Corset.Facts.aliased_naming(
+            Corset.Facts.type_naming(type, AliasCases, Corset.Facts.NO_IMPORTS),
+            type,
+            AliasCases,
+            available,
+            none,
+        ).text
+    end
+    # Widened element takes wide alias; kept element keeps alias name.
+    @test named(AbstractVector{<:AbstractDict{Symbol,<:Integer}}, true) ==
+        "AbstractVector{<:AbstractTally}"
+    @test named(AbstractVector{Dict{Symbol,Int}}, true) == "AbstractVector{Tally}"
+    @test named(AbstractVector{<:AbstractDict{Symbol,<:Integer}}, false) ==
+        "AbstractVector{<:AbstractDict{Symbol, <:Integer}}"
+    # Method type variable of same name shadows wide alias.
+    shadowed = Dict(:AbstractTally => TypeVar(:AbstractTally))
+    wider = AbstractVector{<:AbstractDict{Symbol,<:Integer}}
+    original = Corset.Facts.type_naming(wider, AliasCases, Corset.Facts.NO_IMPORTS)
+    @test Corset.Facts.aliased_naming(original, wider, AliasCases, names, shadowed).text ==
+        original.text
+    # Alias of other module takes alias that module defines for wider type of same family.
+    boxed = Corset.Facts.alias_names!(
+        memo,
+        AliasCases,
+        file,
+        Corset.Facts.children_of(Corset.Facts.forms(file, "::")[end])[2],
+    )
+    @test [alias.text for alias in boxed] == ["IntBox", "Boxes.RealBox"]
+    real = AliasCases.Boxes.Box{<:Real}
+    @test Corset.Facts.aliased_naming(
+        Corset.Facts.type_naming(real, AliasCases, Corset.Facts.NO_IMPORTS),
+        real,
+        AliasCases,
+        boxed,
+        none,
+    ).text == "Boxes.RealBox"
+    # Sibling alias of package needs definition that loads before code; `@eval` gives none.
+    late = alias_file("late.jl", LATE_TEXT)
+    unboxed = Corset.Facts.children_of(
+        only(
+            filter(
+                form -> occursin("IntBox", Corset.Facts.source(late, form)),
+                Corset.Facts.forms(late, "::"),
+            ),
+        ),
+    )[2]
+    @test [
+        alias.text for alias in Corset.Facts.alias_names!(
+            Corset.Facts.wide_aliases([late]), LateBoxes.Unboxing, late, unboxed
+        )
+    ] == ["IntBox"]
+end
+
+module ShadowedAny
+const Any = Int
+end
+
+module SyntaxOnly
+using Corset.Facts: SyntaxNode
+end
+
+module TakenRoot
+# Name of root module holds other value: fix cannot import it.
+const JuliaSyntax = 1
+end
+
+@testset "type naming imports root module" begin
+    syntax, none = Corset.Facts.JS, Dict{Symbol,TypeVar}()
+    tree = syntax.TreeNode{<:syntax.AbstractSyntaxData}
+    loadable = Set([Base.PkgId(syntax)])
+    # Module that binds `SyntaxNode` alone names `JuliaSyntax` after fix imports it.
+    @test Corset.Facts.type_naming(tree, SyntaxOnly, loadable) ==
+        (text="JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}", imports=[syntax])
+    @test Corset.Facts.enclosed_naming(tree, SyntaxOnly, loadable).imports == [syntax]
+    @test isempty(Corset.Facts.type_naming(tree, TakenRoot, loadable).imports)
+    # Package that does not load `JuliaSyntax` gets no import.
+    @test isempty(Corset.Facts.type_naming(tree, SyntaxOnly, Set{Base.PkgId}()).imports)
+    # Package binds direct dependencies; its extension also binds triggers and package itself.
+    dependency, trigger = Base.PkgId(Base.UUID(2), "Dependency"),
+    Base.PkgId(Base.UUID(3), "Trigger")
+    project = Facts.ProjectFacts(
+        "Host",
+        Base.UUID(1),
+        "",
+        "",
+        [dependency],
+        [Facts.Extension("HostExtension", "", [trigger])],
+        Facts.TestDeps.none,
+        Base.PkgId[],
+        Facts.TestLoads.Unresolved(),
+    )
+    @test Corset.Facts.loadable_packages(project, Module(:Host)) == Set([dependency])
+    @test Corset.Facts.loadable_packages(project, Module(:HostExtension)) ==
+        Set([dependency, trigger, Base.PkgId(Base.UUID(1), "Host")])
+    @test isempty(Corset.Facts.loadable_packages(nothing, Module(:Host)))
+    resolved = Corset.Facts.imported_names(
+        Meta.parse("JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}"),
+        Dict(:JuliaSyntax => syntax),
+    )
+    @test something(Corset.Facts.annotation_value(Corset.Discovery, resolved, none)) == tree
+    # Names of `NamedTuple` parse as tuple of symbols; unknown element leaves value unknown.
+    @test Corset.Facts.annotation_value(Main, :((:a, :b)), none) == Some{Any}((:a, :b))
+    # Base `@NamedTuple` reads; field without type is `Any`; repeated name and `begin` form stay unknown.
+    @test Corset.Facts.annotation_value(Main, :(@NamedTuple{a::Int, b}), none) ==
+        Some{Any}(NamedTuple{(:a, :b),Tuple{Int,Any}})
+    @test isnothing(
+        Corset.Facts.annotation_value(Main, :(@NamedTuple{a::Int, a::Int}), none)
+    )
+    @test Corset.Facts.annotation_value(
+        Main, Meta.parse("@NamedTuple begin a::Int end"), none
+    ) == Some{Any}(NamedTuple{(:a,),Tuple{Int}})
+    @test Corset.Facts.annotation_value(Main, :(Base.@NamedTuple{a::Int}), none) ==
+        Some{Any}(NamedTuple{(:a,),Tuple{Int}})
+    # Field without type reads `Any` of module, as macro does.
+    @test Corset.Facts.annotation_value(ShadowedAny, :(@NamedTuple{a}), none) ==
+        Some{Any}(NamedTuple{(:a,),Tuple{Int}})
+    @test isnothing(Corset.Facts.annotation_value(Main, :((:a, no_such_name)), none))
+    # Julia rejects second parameter of `Vector`.
+    @test isnothing(Corset.Facts.annotation_value(Main, :(Vector{Int,2}), none))
+end
+
+@testset "module top insertion goes above Corset comments" begin
+    function inserted(text::String)::Union{Nothing,String}
+        file = Corset.Syntax.parse_file("insertion.jl", text, Role.package)
+        edit = Corset.Facts.module_top_insertion(file, 1, "using A: A")
+        return isnothing(edit) ? nothing : Corset.Fixes.apply_edits(file.text, [edit])
+    end
+    file_wide = "# corset: allow-file one-letter -- short names\n"
+    @test inserted(file_wide * "# corset: allow vague-field -- test\nstruct S end\n") ==
+        file_wide * "using A: A\n# corset: allow vague-field -- test\nstruct S end\n"
+    # `allow-file` after other Corset comment leaves no line for import.
+    @test isnothing(
+        inserted("# corset: allow vague-field -- test\n" * file_wide * "struct S end\n")
+    )
+    # Block comment that ends on opt-out line holds line start.
+    @test isnothing(
+        inserted("#= Note\n=# # corset: allow vague-field -- test\nstruct S end\n")
+    )
+    @test inserted("# Header.\nf() = 1\n") == "# Header.\nusing A: A\nf() = 1\n"
+end
+
+@testset "keyword sorter and field reads of widened arguments" begin
+    rule, world = Corset.Rules.OverspecifiedType, Base.get_world_counter()
+    @test isnothing(rule.keyword_sorter(only(Base.methods(GapCases.forward)), world))
+    reads(fields::AbstractVector{<:Facts.FieldName}) =
+        (properties=Symbol[], fields=Facts.FieldName[fields...], written=false)
+    @test rule.reads_kept(Union{}, UseCases.Solid, reads([:size]), world)
+    @test !rule.reads_kept(UseCases.Solid, UseCases.Virtual, reads([:size]), world)
+    # Inference alone reads these bodies elsewhere.
+    @test Facts.property_read((size=1,), Val(:size)) ==
+        Facts.field_read((size=1,), Val(1)) ==
+        1
+end
+
+@testset "property kept" begin
+    kept(declared::Type, wide::Type, name::Symbol)::Bool = Corset.Facts.property_kept(
+        Corset.Facts.property_read, declared, wide, name, Base.get_world_counter()
+    )
+    field_kept(declared::Type, wide::Type, name::Facts.FieldName)::Bool =
+        Corset.Facts.property_kept(
+            Corset.Facts.field_read, declared, wide, name, Base.get_world_counter()
+        )
+    @test kept(UseCases.Solid, UseCases.Virtual, :size) &&
+        !field_kept(UseCases.Solid, UseCases.Virtual, :size) &&
+        field_kept(Union{}, UseCases.Solid, :size)
+    # Position needs field there; abstract member can lack it.
+    @test field_kept(Union{}, Union{UseCases.Entry,UseCases.Solid}, 1) &&
+        !field_kept(UseCases.Solid, UseCases.Virtual, 1)
+    @test kept(Union{}, UseCases.Entry, :value) && !kept(Union{}, UseCases.Entry, :other)
+    @test kept(Union{}, DataType, :name) && !kept(DataType, Type, :name)
+    # Member inside declared type passes: code reads its values already.
+    @test kept(Union{Nothing,DataType}, Union{Nothing,DataType}, :name) &&
+        !kept(DataType, Union{Nothing,DataType}, :name)
+end
+
+@testset "widened type prints as one type" begin
+    text(type::Type)::String =
+        Corset.Facts.enclosed_text(Corset.Facts.widened_type(type), @__MODULE__)
+    # Widening nests new variables inside old ones; reorder prints each as `<:Bound`.
+    @test text(Dict{String,<:Tuple{Int,Vector{UInt8}}}) ==
+        "AbstractDict{<:AbstractString, <:Tuple{Integer, AbstractVector{<:Integer}}}"
+    @test text(Pair{String}) == "Pair{<:AbstractString}"
+    # `where` inside braces needs no parentheses.
+    @test text(Dict{Float64,Ref{U} where {U<:Integer}}) ==
+        "AbstractDict{<:Real, <:Ref{U} where U<:Integer}"
+    # `where` text gets parentheses: `Union` body and bound that names other variable keep variable order.
+    @test text(Union{Vector{T},Set{T}} where {T}) ==
+        "(Union{AbstractSet{T}, AbstractVector{T}} where T)"
+    @test text((Tuple{T,Vector{S}} where {S<:Vector{T}}) where {T}) ==
+        "(Tuple{T, AbstractVector{S}} where {T, S<:AbstractVector{T}})"
+end
+
+module MixedFields
+# Concrete and untyped field: `concrete-field` and `vague-field` both report struct.
+struct Mixed
+    rate::Float64
+    callback
+end
+end
+
+@testset "field rules fix struct in one pass" begin
+    text = read(@__FILE__, String)
+    files = [Corset.Syntax.parse_file(@__FILE__, text, Role.package)]
+    package = Corset.Package.package_facts([MixedFields], files)
+    facts = Facts.FactSet(
+        files, String[], Facts.Ban[], nothing, package, nothing, nothing, nothing, nothing
+    )
+    found = [
+        Corset.Rules.ConcreteField.findings(facts);
+        Corset.Rules.VagueField.findings(facts)
+    ]
+    @test length(found) == 2
+    # Both findings carry one fix, so second rule's edits never wait for another `corset fix` run.
+    fixed = Corset.Fixes.apply_edits(
+        text, Corset.Fixes.applicable_edits(found, Tier.breaking)
+    )
+    @test occursin("struct Mixed{R <: Real, C}\n    rate::R\n    callback::C\nend", fixed)
 end
 
 module WorldCases

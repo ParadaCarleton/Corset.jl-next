@@ -310,7 +310,7 @@ function lifecycle_facts(
         )
     end
     analyzed = Base.IdSet{Method}(first(record) for record in records)
-    unproven = MethodSite[
+    unproven = eltype(package.methods)[
         site for site in package.methods if site.method in unverified ||
             Base.hasgenerator(site.method) ||
             !(site.method in analyzed)
@@ -318,7 +318,7 @@ function lifecycle_facts(
     return LifecycleFacts(
         methods,
         scratch_fields(methods, unproven, package.structs),
-        BlindSpot[
+        BlindSpot{String}[
             BlindSpot(GENERATED_ARRAY, site.span) for
             site in package.methods if site.method in generated
         ],

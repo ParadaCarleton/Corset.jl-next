@@ -41,8 +41,8 @@ const NAME = Symbol("field-prefix")
 const MIN_PREFIX_FIELDS = 3
 
 """Findings for groups of at least `MIN_PREFIX_FIELDS` fields sharing `prefix_` stem."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, definition in forms(file, "struct")
         groups = Dict{String,Vector{Any}}()
         for node in struct_fields(definition)

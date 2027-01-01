@@ -68,7 +68,7 @@ function endless_finding(cycle::EndlessCycle)::Finding
 end
 
 """Findings for each call inference stage proves never returns, and for each cycle of methods that never end."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
     calls = map(inference.failing) do failing
         definite = failing.confidence == Confidence.definite

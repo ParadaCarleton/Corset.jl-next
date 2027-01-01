@@ -2,14 +2,14 @@
 """Package whose functions annotate narrower types than their code needs."""
 module OverspecifiedTypePositive
 
-export scale, area, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
+export scale, encode, total, middle, weighted, present, rows, absolute, Point, power, code, rounded, forwarded, halve, third, quarter, doubled
 public counted, sizes, members, mean
 
 """Scaled copy of values."""
 scale(values::Vector{Float64}, factor::Float64) = values .* factor
 
-"""Area of circle."""
-area(radius::AbstractFloat) = pi * radius^2
+"""Bytes, characters, text and C integers widen too; `Bool` flag passes."""
+encode(flag::Bool, byte::UInt8, letter::Char, text::String, code::Cint) = (flag, byte, letter, text, code)
 
 """Sum of counts."""
 total(counts::Dict{String, Int}) = sum(values(counts))
@@ -25,6 +25,14 @@ present(value::Union{Nothing, Float64}) = value !== nothing
 
 """Row count of grid."""
 rows(grid::Matrix{<:Real}) = size(grid, 1)
+
+"""Largest of values; fix opens abstract parameter too, so `invariant-parameter` has nothing left to fix."""
+largest(values::Vector{Real}) = maximum(values)
+
+"""Vector of exactly `Real` through alias: `invariant-parameter` reads no alias, so this rule reports it."""
+const ExactReals = AbstractVector{Real}
+"""First of values."""
+first_real(values::ExactReals) = first(values)
 
 """Sum of absolute values."""
 absolute(values::Base.Vector{Float64}) = sum(abs, values)
@@ -53,9 +61,9 @@ power(base::Integer, exponent) = base^exponent
 code(value::Int8) = 1
 code(value::Int) = 2
 
-"""Rounded value; widened methods nest, `Integer` inside `Real`, so dispatch keeps both."""
+"""Rounded value; widened `Float64` method nests `Integer` method, so dispatch keeps both."""
 rounded(value::Float64) = round(Int, value)
-rounded(value::Int) = value
+rounded(value::Integer) = value
 
 """Length of values; private helper takes only `Vector{Float64}`, so public function does too."""
 forwarded(values) = forwarded_length(values)
@@ -112,7 +120,7 @@ doubled(x) = applicable(doubler, x) ? doubler(x) : 0
 """Count as float; result annotation converts number by value, so `Real` caller fits."""
 as_float(count::Float64)::Float64 = count
 
-"""Appends one; resized argument widens container and element type."""
+"""Appends one; resized argument widens container, element type stays."""
 appended(items::Vector{Float64}) = push!(items, 1.0)
 
 """Appends one through bounded element type: argument type is `UnionAll`, widened as whole."""
@@ -126,9 +134,9 @@ function padded(rows::Vector{Vector{Float64}})
     return rows
 end
 
-"""Tags float vector after append; widened method nests integer method."""
+"""Tags float vector after append; widened method keeps element type, so it stays apart from integer method."""
 tagged(items::Vector{Float64}) = (push!(items, 1.0); :float)
-tagged(items::AbstractVector{Int}) = :integer
+tagged(items::AbstractVector{<:Integer}) = :integer
 
 """Registers name; inserted dictionary widens."""
 register(table::Dict{Symbol, Any}, name::Symbol) = (table[name] = nothing; table)
@@ -139,19 +147,26 @@ collect_into(items::Vector{Any}, values) = foreach(value -> push!(items, value),
 """Forwards resized vector to package function."""
 forward_into(items::Vector{Any}) = collect_into(items, (1, 2))
 
-"""Float vector under alias name; fix keeps alias, which overlaps abstract method, so fixes are manual."""
+"""Float vector under alias name; both methods widen to same signature, so fixes are manual."""
 const FloatValues = Vector{Float64}
 aliased(values::FloatValues, factor::Float64) = factor
 aliased(values::AbstractVector{Float64}, factor::Int) = factor
 
-"""Shapes values; fixed signature keeps dotted names, literals, `where` and method variables."""
+"""Shapes values; fixed signature keeps literals, `where` and method variables."""
 shaped(cell::Base.RefValue{Float64}, mode::Tuple{Val{:fast}, Array{Float64, 2}}, pair::Tuple{Float64, T}, table::Dict{Float64, Ref{U} where {U <: Integer}}) where {T} = pair
 
-"""Picks first; call inside annotation leaves fixed signature unknown, so both fixes are manual."""
+"""Picks first; both methods widen to `Tuple{Number, Val{2}}`, so fixes are manual."""
 picked(pair::Tuple{Float64, Val{sum((1, 1))}}) = pair[1]
 picked(pair::Tuple{Int, Val{2}}) = pair[1]
 
-"""Module without `AbstractVector`: widened annotation names no binding there, so fix is manual."""
+"""Zeroes bytes, gives empty integers."""
+pick(bytes::Vector{UInt8}) = (fill!(bytes, 0x00); Int[])
+"""Empty bytes; with both fixes, first method would take view from this one, so fixes are manual."""
+pick(bytes::SubArray{UInt8, 1}) = UInt8[]
+"""Stream over bytes that `pick` gives for view."""
+read_view() = IOBuffer(pick(view(UInt8[1], :)))
+
+"""Module without `Base` binding: fix cannot name `Base.AbstractVector`, so it is manual."""
 baremodule Bare
 import Base: Vector, Int, first
 """First item."""
@@ -159,11 +174,11 @@ head(items::Vector{Int}) = first(items)
 end
 
 TagType = Int
-"""Tags pair; `TagType` can change after definition, so fixed signature is unknown and both fixes are manual."""
+"""Tags pair; signature holds `Int`, which `TagType` names at definition; `Tuple` head rules out `Vararg`."""
 tupled(pair::Tuple{TagType, Float64}) = :tagged
 tupled(pair::Tuple{Signed, Int}) = :signed
 
-"""Scales count; `Float64` fix makes `scaled(1, "x", 1)` ambiguous, with or without `Int` fix, so both are manual."""
+"""Scales count; `factor` fix makes `scaled(1, "x", 1)` ambiguous, so fixes are manual."""
 scaled(count::Int, label::String, factor::Float64) = count
 scaled(count::Signed, label::String, factor::Int) = count
 
@@ -175,27 +190,171 @@ stepped(count::Signed, step::UInt8, factor::Signed) = count
 sixth(a::Int, b::Int, c::Int, d::Int, e::Int, f::Int) = a
 sixth(a::Float64, b::Float64, c::Float64, d::Float64, e::Float64, f::Float64) = a
 
-"""Module whose `Real` names no type: fixed bound is unknown, so fix is manual."""
-module NoReal
-const Real = 1
+"""Module whose `Number` names no type: fix names `Core.Number`."""
+module NoNumber
+const Number = 1
 """First item."""
-first_real(items::Vector{Float64}) = first(items)
-end
-
-"""Module whose `Integer` names no type: fixed annotation would break definition, so fixes are manual."""
-module NoInteger
-const Integer = 1
-"""Same count."""
-same(count::Int) = count
+first_number(items::Vector{Float64}) = first(items)
 """Keyword count."""
 counted(; count::Int = 1) = count
 end
 
-"""Module whose `AbstractVector` names no type: Julia rejects fixed annotation, so fix is manual."""
+"""Module whose `AbstractVector` names no type: fix names `Base.AbstractVector`."""
 module NoVector
 const AbstractVector = 1
 """First item."""
 first_item(items::Vector{Float64}) = first(items)
 end
+
+"""First item; `where` inside annotation widens too."""
+first_of(items::Union{Vector{T}, Set{T}} where {T}) = first(items)
+
+"""Module that binds `Date` alone: fix names `Dates.AbstractTime` and adds `using Dates: Dates`."""
+module Dated
+using Dates: Date
+"""Day itself."""
+day_of(day::Date) = day
+end
+
+"""Dates whose first statement has opt-out: import goes above opt-out, so opt-out still covers that statement."""
+module Marked
+# corset: allow overspecified-type -- fixture keeps day count narrow
+"""Day count as given."""
+count_of(day::Int) = day
+using Dates: Date
+"""Empty holder for day."""
+holder_of(day::Date) = 0
+end
+
+"""Sum of named pair; widened `NamedTuple` keeps fields `a` and `b` that body reads."""
+pair_sum(pair::@NamedTuple{a::Int, b::Int}) = pair.a + pair.b
+
+"""Mark with labeled subtype; `Mark` lacks field `value` that body reads, so fix keeps `Labeled` and widens parameter."""
+abstract type Mark end
+"""Labeled value."""
+struct Labeled{T} <: Mark
+    value::T
+end
+"""Value of label."""
+label_value(labeled::Labeled{Float64}) = labeled.value
+
+"""Table of string-keyed pairs; widened `Pair{String}` prints as `Pair{<:AbstractString}`, so splat stays valid."""
+tabled(pairs::Pair{String}...) = Dict(pairs)
+
+"""Pair of floats as fixed-count vararg; fix widens element type and keeps count."""
+paired(xs::Vararg{Float64, 2}) = xs
+
+OneFloat = Vararg{Float64, 1}
+"""Packs one float into tuple; `OneFloat` is not constant and holds `Vararg`, so fix is manual."""
+packed(xs::OneFloat) = xs
+
+"""Line of bytes; `IOBuffer` takes byte vectors alone, so fix keeps element type `UInt8`."""
+read_line(bytes::Vector{UInt8}) = readline(IOBuffer(bytes))
+
+"""Buffer of bytes through untyped helper, whose `IOBuffer` call takes byte vectors alone."""
+buffered(bytes::Vector{UInt8}) = buffer_of(bytes)
+buffer_of(bytes) = IOBuffer(bytes)
+
+"""Greeting through package function that takes `String`: both fixes widen together."""
+greeted(name::String) = greeting(name)
+greeting(name::String) = "hello " * name
+
+"""Framed bytes; keyword body holds `IOBuffer` call, so fix keeps `UInt8`."""
+framed(bytes::Vector{UInt8}; width::Int = 1) = (IOBuffer(bytes), width)
+
+"""Buffer of keyword bytes; keyword body passes them to `IOBuffer`, so fix keeps `UInt8`."""
+keyed_buffer(; bytes::Vector{UInt8} = UInt8[]) = IOBuffer(bytes)
+
+"""Bytes as given; widened method returns wider type, so caller `open_bytes` passes."""
+pass_bytes(bytes::Vector{UInt8}) = bytes
+"""Stream over bytes; `IOBuffer` would take wider result of widened `pass_bytes` alone."""
+open_bytes(bytes::Vector{UInt8}) = IOBuffer(pass_bytes(bytes))
+"""Bytes through untyped package function, which returns result of `pass_bytes` alone."""
+relay_bytes(bytes) = pass_bytes(bytes)
+"""Stream over relayed bytes; wider result of widened `pass_bytes` reaches `IOBuffer` through `relay_bytes`."""
+open_relayed(bytes::Vector{UInt8}) = IOBuffer(relay_bytes(bytes))
+
+"""Count down to one; recursive call returns its value alone."""
+tally(count::Integer) = count <= 0 ? 1 : tally(count - 1)
+"""Bytes with tally; recursive `tally` returns no wider type once fixes apply, so fix widens bytes."""
+tallied(bytes::Vector{UInt8}, count::Integer) = (bytes, tally(count))
+
+"""Stream over bytes."""
+relay(bytes) = IOBuffer(bytes)
+"""Stream over bytes or over empty integers; second call lacks method, first keeps it, so fix keeps `UInt8`."""
+ingest(bytes::Vector{UInt8}, ok::Bool) = ok ? relay(bytes) : relay(Int[])
+
+"""Count as given; `takes_count` tests it with `applicable`, so fix is manual."""
+probed_count(count::Int) = count
+"""Count through `probed_count`, whose manual fix applies no edit: annotation passes."""
+count_through(count::Int) = probed_count(count)
+"""Whether `probed_count` takes `x`."""
+takes_count(x) = applicable(probed_count, x)
+
+"""Count through `identity` method for `Int`; `invoke` does not check widened argument, so fix is manual."""
+forward(count::Int) = invoke(identity, Tuple{Int}, count)
+
+"""Fill with one half; `map!` writes destination, so fix keeps `Float64`."""
+paint(dest::Vector{Float64}) = map!(_ -> 0.5, dest, 1:1)
+
+"""Integer, then number."""
+joined(a::Integer, b::Number) = a
+"""Number, then integer."""
+joined(a::Number, b::Integer) = b
+"""`Number` lets two integers reach both `joined` methods, which Julia finds ambiguous: annotation passes."""
+join_float(x::Float64, y::Integer) = joined(x, y)
+
+"""Length of text."""
+text_length(text::String) = length(text)
+"""Length of text, zero on failure; guarded call finds method for each `String`, so both fixes apply."""
+length_or_zero(text::String) = try
+    text_length(text)
+catch
+    0
+end
+
+"""Counts by name."""
+const Tally = Dict{Symbol, Int}
+"""Sum of counts; fix names widened `Tally` through alias `AbstractTally`, which it defines after `Tally`."""
+total(counts::Tally) = sum(values(counts))
+"""Sum of each tally; widened element takes wide alias too."""
+grand_total(groups::Vector{Tally}) = sum(total, groups)
+"""Adds empty tally; `push!` writes vector, so fix keeps element, and text keeps alias name `Tally`."""
+add_tally!(groups::Vector{Tally}) = push!(groups, Tally())
+
+"""Size of text; guarded call in `size_or_zero` can lack method, so fix is manual."""
+text_size(text::String) = sizeof(text)
+"""Size of value, zero on failure."""
+size_or_zero(value) = try
+    text_size(value)
+catch
+    0
+end
+
+"""Buffer per label; generator body calls `IOBuffer`, which takes byte vectors alone, so fix keeps `UInt8`."""
+buffers(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+
+"""Label beside count."""
+labeled_count(label::AbstractString, count::Integer) = (label, count)
+"""Count per label; labels have unknown type, yet each text that found method still finds one, so fix widens."""
+labeled_counts(count::Int, labels) = map(label -> labeled_count(label, count), labels)
+
+"""Label beside buffer."""
+labeled_buffer(label::AbstractString, bytes::Vector{UInt8}) = (label, IOBuffer(bytes))
+"""Buffer per label through package function that takes `Vector{UInt8}`: both fixes widen together."""
+labeled_buffers(bytes::Vector{UInt8}, labels) = map(label -> labeled_buffer(label, bytes), labels)
+
+"""Streams over bytes and integers; second call can lack method already, first keeps it, so fix keeps `UInt8`."""
+relay_both(bytes::Vector{UInt8}, items::AbstractVector{<:Integer}) = (relay(bytes), relay(items))
+
+"""Stream over bytes or integers; integers lacked method before fix, bytes keep it, so fix keeps both parameters."""
+stream_either(items::Union{Vector{UInt8}, Vector{Int}}) = (IOBuffer(items), true)
+
+"""Size of bytes."""
+opened(bytes::Vector{UInt8}) = length(bytes)
+"""Stream over other vector."""
+opened(bytes::AbstractVector) = IOBuffer(bytes)
+"""Opened bytes; wider argument reaches second method of `opened`, whose body takes byte vectors alone."""
+open_pair(bytes::Vector{UInt8}) = (opened(bytes), true)
 
 end

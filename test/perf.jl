@@ -334,6 +334,32 @@ end
             @test specializations(Corset, Base) == before
         end
     end
+    @testset "growth orders a chain of type variables once" begin
+        grown = Base.IdSet{Core.TypeName}([Base.unwrap_unionall(Ref).name])
+        function signature(count::Integer)::Type
+            variables = [TypeVar(gensym(:Item)) for _ in 1:count]
+            fields = Any[Some{variable} for variable in variables]
+            return foldr(
+                UnionAll, variables; init=Tuple{Pair{Ref{Int},<:Integer},fields...}
+            )
+        end
+        small, large = signature(16), signature(64)
+        open_signature(@nospecialize(signature::Type))::Type =
+            Corset.Facts.opened_grown(signature, grown)
+        @test small <: open_signature(small)
+        @test large <: open_signature(large)
+        # Four times the binders. Rebuilding all suffixes allocates at least quadratically.
+        @test (@allocated open_signature(large)) <= 12 * (@allocated open_signature(small))
+    end
+    @testset "alias use scan does not allocate per unrelated identifier" begin
+        source = "unrelated_identifier_with_no_alias_binding()\n"
+        small = [Corset.Syntax.parse_file("small.jl", source, Role.package)]
+        large = [Corset.Syntax.parse_file("large.jl", repeat(source, 1024), Role.package)]
+        names = Set([:Alias])
+        scan(files) = Corset.Facts.value_names(files, names)
+        @test isempty(scan(small)) && isempty(scan(large))
+        @test (@allocated scan(large)) <= (@allocated scan(small)) + 1024
+    end
     @testset "cost linear in function size" begin
         # Every UI and opt-out case inside one function, 16 and 128 copies: linear cost grows 8×, quadratic 64×.
         # Both sizes exceed processor cache: smaller trees fit in it, and cache step looks like superlinear time.

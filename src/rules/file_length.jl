@@ -36,8 +36,8 @@ function line_start(text::AbstractString, line::Integer)::Union{Nothing,Int}
 end
 
 """Findings for files longer than `MAX_LINES` lines, placed at first line past limit."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         start = line_start(file.text, MAX_LINES + 1)
         isnothing(start) && continue
@@ -53,7 +53,7 @@ function findings(facts::FactSet)::Vector{Finding}
                     Span(file.path, start, start, Precision.line),
                     "line $(MAX_LINES + 1): past limit of $MAX_LINES",
                 ),
-                Label[],
+                Label{String}[],
                 "long files mix topics; readers lose track of what lives where",
                 manual_fix("split file by topic and `include` parts"),
             ),

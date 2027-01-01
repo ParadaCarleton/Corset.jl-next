@@ -188,12 +188,16 @@ function package_workload()::Nothing
             Base.PkgId[],
             Facts.TestLoads.Unresolved(),
         )
-        sources = Discovery.Sources(files, Facts.BlindSpot[], [path], project)
+        sources = Discovery.Sources(files, Facts.BlindSpot{String}[], [path], project)
         settings = Config.settings(
             nothing, Config.Flags(; kind=Config.Kind.library), Rules.REGISTRY
         )
         loaded = Package.Loaded(
-            sources, package, Facts.Finding[], Facts.BlindSpot[], Package.Copy[]
+            sources,
+            package,
+            Facts.PlainFinding[],
+            Facts.BlindSpot{String}[],
+            Package.Copy[],
         )
         facts, _ = Engine.analyze_loaded(
             path,

@@ -45,10 +45,10 @@ rootless_types(public::AbstractSet{Any})::Set{Core.TypeName} = Set{Core.TypeName
 )
 
 """Findings for definitions of public package structs with supertype `Any`."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     rootless = rootless_types(package.public)
-    found = Finding[]
+    found = PlainFinding[]
     for site in package.structs
         Base.unwrap_unionall(site.type).name in rootless || continue
         name = definition_name(site.node)

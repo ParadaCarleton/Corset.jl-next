@@ -105,7 +105,7 @@ Signature type that `bytes` serialize, package modules from `roots`; `nothing` w
 signature, or changes parameters or fields of its type, makes read throw or lose its place in bytes.
 """
 function stored_signature(
-    bytes::AbstractVector{UInt8}, roots::Cache.Roots
+    bytes::AbstractVector{UInt8}, roots::AbstractDict{Base.PkgId,Module}
 )::Union{Nothing,Type}
     return try
         deserialized(Type, IOBuffer(bytes), nothing, roots)
@@ -120,7 +120,10 @@ Digest of code that generator of package method `id` gives for serialized `signa
 generator crashed earlier run.
 """
 function generated_code_now!(
-    context::StoreContext, key::String, id::AbstractString, signature::AbstractVector{UInt8}
+    context::StoreContext,
+    key::AbstractString,
+    id::AbstractString,
+    signature::AbstractVector{UInt8},
 )::String
     method = get(context.index, id, nothing)
     isnothing(method) && return ""
@@ -143,7 +146,11 @@ function method_text_now!(context::StoreContext, id::AbstractString)::String
     isnothing(method) && return ""
     file = context.files[string(method.file)]
     file_lines = context.lines[file.path]
-    site = get!(() -> Package.method_site(method, file, file_lines), context.sites, method)
+    site = get!(
+        () -> Package.method_site(valtype(context.sites), method, file, file_lines),
+        context.sites,
+        method,
+    )
     lines = region(site)
     return isnothing(lines) ? "" : text_digest(file.text, lines)
 end
@@ -234,9 +241,9 @@ Store reads package methods of `method_index` only.
 function store_context(
     package::PackageFacts,
     files::Dict{String,<:SyntaxFile},
-    hashes::Dict{String,String},
-    lines::Dict{String,<:Package.Lines},
-    sites::Dict{Method,<:MethodSite},
+    hashes::AbstractDict{<:AbstractString,<:AbstractString},
+    lines::AbstractDict{<:AbstractString,<:Package.Lines},
+    sites::AbstractDict{Method,<:MethodSite},
     journal::Union{Nothing,Journal},
     root::String,
     tally::Bool,

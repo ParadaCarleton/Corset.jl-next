@@ -67,9 +67,9 @@ spelled_callee(file::SyntaxFile, node::SyntaxNode)::String =
 Findings for each call statement of package method that has no effect and whose value Julia drops. Call span must
 be exact: only discarded call statement that spells IR callee reference gets one (`discarded_nodes`), alias included.
 """
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
-    found, sources = Finding[], statements(facts.files)
+    found, sources = PlainFinding[], statements(facts.files)
     for method in effects.methods, call in method.calls
         no_effect(call) && call.span.precision == Precision.exact || continue
         site = get(
@@ -86,7 +86,7 @@ function findings(facts::FactSet)::Vector{Finding}
                 sure ? Confidence.definite : Confidence.possible,
                 "call to `$name` has no effect",
                 Label(call.span, "result dropped; call writes nothing and cannot throw"),
-                Label[],
+                Label{String}[],
                 "call does nothing but compute value, and code drops value; assignment is probably missing",
                 manual_fix("assign result, or delete call"),
             ),

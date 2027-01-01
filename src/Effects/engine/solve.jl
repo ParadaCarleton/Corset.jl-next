@@ -57,7 +57,7 @@ has no key), throw helper callees each node's closure read, and instances store 
 end
 
 """Closure key state before any walk, with `rejected` instances."""
-Closure(rejected::Base.IdSet{Core.MethodInstance})::Closure =
+Closure(rejected::AbstractSet{Core.MethodInstance})::Closure =
     Closure(IdDict{Any,Union{Nothing,String}}(), IdDict{Any,Vector{Any}}(), rejected)
 
 """

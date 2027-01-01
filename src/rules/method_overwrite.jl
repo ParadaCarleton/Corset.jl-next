@@ -30,7 +30,7 @@ using ...Facts
 const NAME = Symbol("method-overwrite")
 
 """Findings for each method definition that replaced earlier definition with same signature, at later definition."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     return map(package.overwrites) do (earlier, later)
         signature = call_text(later.method.name, later.method.sig)

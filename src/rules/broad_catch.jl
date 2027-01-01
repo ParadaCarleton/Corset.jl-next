@@ -49,8 +49,8 @@ function narrows(block::SyntaxNode, variable::Union{Nothing,String})::Bool
 end
 
 """Findings for catch clauses that swallow every error, `InterruptException` included."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, clause in forms(file, "catch")
         parts = children_of(clause)
         narrows(parts[end], identifier_name(parts[1])) && continue

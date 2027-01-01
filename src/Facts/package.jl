@@ -4,11 +4,14 @@ using ConcreteStructs: @concrete
 """
 Method package code defines, in analyzed `file`. `node` is its definition node, when exactly one definition of that
 name starts on method line; `nothing` otherwise (`@eval` loops, macro output), and `span` then has line precision.
+Parameters are explicit, so builder can give sites with and without node one type (`Package.method_site`).
 """
-@concrete struct MethodSite
+struct MethodSite{
+    F<:SyntaxFile,N<:Union{Nothing,JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}
+}
     method::Method
-    file <: SyntaxFile
-    node <: Union{Nothing,JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}}
+    file::F
+    node::N
     span::Span
 end
 

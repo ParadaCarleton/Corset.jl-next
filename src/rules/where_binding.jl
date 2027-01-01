@@ -36,8 +36,8 @@ function defines_method(node::JS.AbstractSyntaxNode)::Bool
 end
 
 """Findings for short-form definitions whose `where` clause attaches to result annotation."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, match in matches(file, PATTERN)
         annotated = children_of(match.node)
         clause = annotated[2]

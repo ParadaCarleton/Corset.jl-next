@@ -124,9 +124,9 @@ end
 """Method `sites` of function with type `created`."""
 function function_sites(
     sites::AbstractVector{<:MethodSite}, created::Type
-)::Vector{MethodSite}
+)::Vector{<:MethodSite}
     # Loop: closure over type value passed to `filter` compiles once per value.
-    found = MethodSite[]
+    found = empty(sites)
     for site in sites
         tuple_parameters(site.method.sig)[1] === created && push!(found, site)
     end
@@ -134,10 +134,10 @@ function function_sites(
 end
 
 """Findings for functions package modules create under exported Base names; one per function, at its first method."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     modules = Set(package.modules)
-    found = Finding[]
+    found = PlainFinding[]
     for mod in package.modules, name in names(mod; all=true)
         shadows(mod, name) || continue
         sites = function_sites(package.methods, typeof(getglobal(mod, name)))

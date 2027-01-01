@@ -571,9 +571,9 @@ function reported_below(
 end
 
 """Findings for each package method that reads default RNG or package state, one per input; certain read first."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects, package = facts.effects, facts.package
-    modules, found = package.modules, Finding[]
+    modules, found = package.modules, PlainFinding[]
     written = writers(effects, modules)
     reads = [
         hidden_reads(method, written, effects, modules, package.world) for

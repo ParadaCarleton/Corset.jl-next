@@ -180,7 +180,7 @@ function case_facts()::Tuple{
     Vector{SyntaxFile},
     PackageFacts,
     InferenceFacts,
-    Vector{BlindSpot},
+    Vector{BlindSpot{String}},
     Vector{TypedCode},
 }
     sources = Corset.Discovery.discover(CASE; environment=nothing)
@@ -401,6 +401,23 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     converted=Type[],
     escapes=false,
 )
+
+@testset "method sites with and without definition node share one concrete type" begin
+    @test Set(isnothing(site.node) for site in PACKAGE.methods) == Set((false, true))
+    for sites in (PACKAGE.methods, PACKAGE.keyword_bodies)
+        @test !isempty(sites)
+        @test isconcretetype(eltype(sites))
+    end
+    # Empty list keeps type of its files, abstract file type included: inference gives `Any` there.
+    unread = Corset.Package.method_sites(Method[], Corset.Facts.SyntaxFile[])
+    @test eltype(unread) == Corset.Package.site_type(Corset.Facts.SyntaxFile)
+    @test isempty(Corset.Package.keyword_body_sites(unread))
+    # `case_facts` widens its file list; `identity.` gives back list of concrete type, as in real run.
+    none = Corset.Package.method_sites(Method[], identity.(FILES))
+    @test typeof(none) == typeof(PACKAGE.methods)
+    @test typeof(Corset.Package.overwrites(none)) ==
+        Vector{NTuple{2,eltype(PACKAGE.methods)}}
+end
 
 @testset "statement that overlaps macro call places no construction" begin
     built = [empty_construction(1), empty_construction(2)]
@@ -998,19 +1015,21 @@ end
             stored_keys(saved_store!(something(again[4])), unit_summary!) == kept &&
             !any(stored, again[3].typed)
         # Run after edit builds package facts from edited files; method sites read their text.
-        run_on(files::Vector{SyntaxFile}, store::Vector{UInt8}) = infer_package(
+        run_on(files::AbstractVector{<:SyntaxFile}, store::Vector{UInt8}) = infer_package(
             Corset.Package.package_facts(PACKAGE.modules, files),
             files,
             StoreRequest(store, false, realpath(CASE); tally=true),
             nothing,
         )
-        run_without_store(files::Vector{SyntaxFile}) = infer_package(
+        run_without_store(files::AbstractVector{<:SyntaxFile}) = infer_package(
             Corset.Package.package_facts(PACKAGE.modules, files),
             files,
             nothing,
             nothing,
         )
-        refreshed(files::Vector{SyntaxFile}, store::Vector{UInt8})::Vector{String} =
+        refreshed(
+            files::AbstractVector{<:SyntaxFile}, store::Vector{UInt8}
+        )::Vector{String} =
             named(code for code in run_on(files, store)[3].typed if stored(code))
         # Edit outside method lines keeps summaries; edit in its lines invalidates that method alone.
         # Edit changes text only: loaded methods keep their code, so callers stay stored (`stale` changes code input).
@@ -1177,6 +1196,16 @@ end
             generated_code_now!(context, "gone", "gone", signature) ==
             file_digest_now(context, "/gone.jl") ==
             ""
+        # Method without site gets one, and its lines give same digest.
+        sited = minimum(
+            id for (id, method) in context.index if
+            haskey(context.sites, method) && !startswith(string(method.name), '#')
+        )
+        sited_method, sited_text = context.index[sited], method_text_now!(context, sited)
+        delete!(context.sites, sited_method)
+        @test !isempty(sited_text)
+        @test method_text_now!(context, sited) == sited_text
+        @test haskey(context.sites, sited_method)
         # Signature this world cannot rebuild reads empty input: deleted type, name bound to function, bytes cut short.
         id, ghost = minimum(keys(context.index)),
         Corset.Cache.serialized(Tuple{Haunted.Ghost})
@@ -1276,18 +1305,18 @@ end
         # Result span past method lines in same file takes file scope; span in other analyzed file stores nothing.
         spanned(span::Corset.Facts.Span) = Inferred(
             Any,
-            [],
-            [],
-            [],
+            Tuple{Type,Type}[],
+            Type[],
+            Pair{Int,Union{BlindSpot,FailingCall}}[],
             nothing,
             [span => Tuple{}],
             false,
             false,
-            [],
-            [],
-            [],
-            [],
-            [],
+            Corset.Facts.Disruption[],
+            Corset.Facts.HardArray[],
+            Corset.Facts.NarrowingLoss[],
+            Corset.Facts.StatefulIterate[],
+            Corset.Facts.ElementValues[],
         )
         site = first(
             site for site in PACKAGE.methods if
@@ -1490,7 +1519,7 @@ end
                     Corset.Facts.StatefulIterate[],
                     Corset.Facts.ElementValues[],
                 ),
-                Corset.Facts.BlindSpot[],
+                Corset.Facts.BlindSpot{String}[],
                 Corset.Inference.Units(
                     TypedCode[], Set{Method}(), Corset.Inference.StoredUnit[]
                 ),
@@ -1534,7 +1563,7 @@ end
                 noted() = (
                     println(stderr, "corset: note");
                     Corset.Engine.journaled(
-                        probe, directory, Corset.Timings.Sink(stderr, false)
+                        probe, directory, Corset.Timings.stage_sink(stderr, false)
                     )
                 )
                 seen = redirect_stderr(noted, io)
@@ -2001,7 +2030,13 @@ end
         outputs = [something(infer(only(methods(f)), Tuple{typeof(f),Bool})) for f in kinds]
         @test [typeof(output.returned) for output in outputs] == [DataType, UnionAll, Union, Core.TypeofBottom]
         @test allequal(typeof, outputs)
-        @test isconcretetype(Corset.Inference.JobOutput)
+        with, without = (
+            Corset.Inference.JobOutput(
+                first(outputs), Corset.Inference.CallVerdict[], Any[], endless, Any[]
+            ) for endless in (Confidence.possible, nothing)
+        )
+        @test typeof(with) === typeof(without)
+        @test isconcretetype(typeof(with))
     end
     @testset "nested library tuple" begin
         # `argextype` asserted on nested library tuple of `cglobal` (FFTW corpus run).

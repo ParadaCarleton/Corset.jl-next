@@ -641,10 +641,12 @@ end))
             stamped(size::Int)::Cache.Stamped =
                 Cache.Stamped("instance", fill(0x01, size), 0.0)
             keep!(
-                found::Dict{String,Cache.Stamped}, hits::Set{String}, limit::Int
+                found::AbstractDict{String,<:Cache.Stamped},
+                hits::AbstractSet{String},
+                limit::Integer,
             )::Nothing = Cache.keep_library!(directory, partition, found, hits, limit)
             # Run without entries writes nothing.
-            keep!(Dict{String,Cache.Stamped}(), Set{String}(), 100)
+            keep!(Dict{String,Cache.Stamped}(), Set{String}(), UInt8(100))
             @test !isdir(directory) && isempty(Cache.read_library(directory, partition))
             before = time()
             keep!(Dict("a" => stamped(10)), Set{String}(), 100)
@@ -656,7 +658,7 @@ end))
             sleep(0.05)
             keep!(Dict("b" => stamped(10)), Set{String}(), 100)
             sleep(0.05)
-            keep!(Dict("c" => stamped(10)), Set(["a", "absent"]), 25)
+            keep!(Dict("c" => stamped(10)), Base.IdSet{String}(["a", "absent"]), 25)
             @test Set(keys(Cache.read_library(directory, partition))) == Set(["a", "c"])
             # Key breaks ties of time.
             keep!(Dict("e" => stamped(10), "d" => stamped(10)), Set{String}(), 15)
@@ -693,7 +695,9 @@ end))
     @testset "shipped library" begin
         mktempdir(@__DIR__; prefix=".jl_") do scratch
             artifacts, partition = joinpath(scratch, "Artifacts.toml"), "partition"
-            entries = Dict("a" => Cache.Stamped("instance", UInt8[1, 2], 1.0))
+            entries = Dict{String,Cache.Stamped}(
+                "a" => Cache.Stamped("instance", UInt8[1, 2], 1.0)
+            )
             @test isempty(Cache.shipped_library(artifacts, partition))
             pushfirst!(DEPOT_PATH, joinpath(scratch, "depot"))
             try
@@ -1005,7 +1009,14 @@ end))
                 cache,
                 key,
                 key,
-                Corset.Engine.Analysis(checked, stored.files, [], [], [], []);
+                Corset.Engine.Analysis(
+                    checked,
+                    stored.files,
+                    Corset.Engine.PlainDiagnostic[],
+                    Corset.Baseline.PlainKey[],
+                    Corset.Engine.PlainDiagnostic[],
+                    Corset.Facts.BlindSpot{String}[],
+                );
                 root=checked,
             )
             @test isempty(Corset.Engine.check(directory; cache).diagnostics)

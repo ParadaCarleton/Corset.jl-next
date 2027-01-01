@@ -126,8 +126,8 @@ function drop_fix(file::SyntaxFile, node::SyntaxNode)::Fix
 end
 
 """Findings for detached docstrings and literal statements whose value Julia drops."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, block in [forms(file, "block"); forms(file, "toplevel")]
         statements = children_of(block)
         for (index, statement) in enumerate(statements)

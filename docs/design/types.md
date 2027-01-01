@@ -109,11 +109,12 @@ One policy for inferred locals, results and struct fields; argument annotations 
 - Base `@enum` is neither: nobody extends it, and no check finds unhandled case. `unchecked-enum` reports it.
 - Ordered enum becomes order chain: `@data Tier begin Safe() < Likely() < Manual() end` defines `isless` by chain position.
 - Order chain names every variant, holds singletons only, uses one operator (`<` smallest first, `>` largest first). Ordered type is immutable.
+- Optional field of generic struct: `Option` of ErrorTypes.jl. It names type of missing part, so struct keeps one type.
 - Corset code uses Moshi `@data` for sum types with data. EnumX enums move to Moshi with `unchecked-enum`.
 
 ### Suggested abstract type
 
-Always suggest `Real` for floats. `overspecified-type` uses one helper: `float_to_real(typejoin(members))`. Struct field fix is type parameter (`x::T`) only. Argument fix stays `likely` only when widened method and each other method of function are disjoint or nested; otherwise it is manual. Fix is manual for function package code tests for methods (`applicable`, `hasmethod`, `which`, `methods`, `catch` of `MethodError`): widening changes what that code does. Fix that widens `Array` family annotation is manual when body indexes argument by position without guard: fixed code would get `one-based-range` finding. Property test: applying any fix never creates new finding. Build general mechanism only if test keeps finding conflicts.
+Fix widens each concrete type to topmost abstract supertype below `Any`, except numbers: integer to `Integer`, other real number to `Real` (`Float64` to `Real`). `Number` would let float reach index and count; `Real` holds autodiff numbers. `overspecified-type` and struct field rules share helper `widened_type`. Struct field fix is type parameter (`x::T`) only. Argument fix stays `likely` only when widened method and each other method of function are disjoint or strictly nested. Inner method must take no call that went to outer method; otherwise fix is manual. Fix is manual when package code tests function for methods: `applicable`, `hasmethod`, `which`, `methods`, `catch` of `MethodError`. Guarded call counts only when inference of its caller finds no method, or two, for some argument types. Fix text keeps alias name where aliased type stays. Package alias `X` that widens becomes `AbstractX`, which fix defines after `X`. Widening changes what that code does. Fix that widens `Array` family annotation is manual when body indexes argument by position without guard: fixed code would get `one-based-range` finding. Property test: applying any fix never creates new finding. Build general mechanism only if test keeps finding conflicts.
 
 ### Annotation transition
 

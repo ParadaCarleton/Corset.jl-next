@@ -31,7 +31,7 @@ const PATTERN = IndexedPattern(
 )
 
 """Findings for empty containers with `Any` element type."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

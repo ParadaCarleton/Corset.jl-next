@@ -74,8 +74,8 @@ function state_finding(
 end
 
 """Findings for writes to `ENV`, `withenv`, and `cd`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files
         file.role == Role.package || continue
         for node in [forms(file, "="); forms(file, "op=")]

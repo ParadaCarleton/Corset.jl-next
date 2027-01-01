@@ -8,6 +8,7 @@ module Facts
 
 using Argus: Argus, @pattern, Pattern, BindingSet, syntax_match
 using EnumX: @enumx
+using ErrorTypes: Option, none, some
 using ConcreteStructs: @concrete
 using Moshi.Data: @data, isa_variant
 using Moshi.Derive: @derive
@@ -29,7 +30,7 @@ export Precision,
     Weak,
     Exit,
     EffectKind
-export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry
+export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry, PlainFix, PlainFinding
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
 export JS,
@@ -253,10 +254,7 @@ end
 Edits that keep package code working once fix applies, as one unit: holder struct, or argument annotation.
 Opt-out of one of `rules` that covers unit code drops unit.
 """
-const Repair = NamedTuple{(:edits, :rules),<:Tuple{Vector{<:Edit},Vector{Symbol}}}
-
-(::Type{Repair})(arguments::Any...; keywords...)::Repair =
-    (@NamedTuple{edits::Vector{Edit}, rules::Vector{Symbol}})(arguments...; keywords...)
+const Repair = @NamedTuple{edits::Vector{Edit{String}}, rules::Vector{Symbol}}
 
 """
 Fix shown under finding. `manual` fix carries no edits. `repairs` join `edits` before output: each unit whose edits
@@ -273,10 +271,16 @@ overlap no other chosen edit (`Fixes.repaired`).
     }
 end
 
-Fix(text::String, edits::Vector{<:Edit}, tier::Tier.T)::Fix =
+Fix(text::AbstractString, edits::AbstractVector{<:Edit}, tier::Tier.T)::Fix =
     Fix(text, edits, tier, Repair[])
 
-"""One problem at one place. `message` is headline; `why` explains harm."""
+"""`Fix` with `String` texts: element type of lists, and type of missing fix (`none(PlainFix)`)."""
+const PlainFix = Fix{String,Vector{Edit{String}},Vector{Repair}}
+
+"""
+One problem at one place. `message` is headline; `why` explains harm. `fix` is `none` when other fixes of run must
+apply first. `Option` keeps one type for findings with and without fix.
+"""
 @concrete struct Finding
     rule::Symbol
     kind::Symbol
@@ -285,8 +289,25 @@ Fix(text::String, edits::Vector{<:Edit}, tier::Tier.T)::Fix =
     primary <: Label
     causes <: AbstractVector{<:Label}
     why <: AbstractString
-    fix <: Union{Nothing,Fix}
+    fix <: Option{<:Fix}
 end
+
+"""Finding with `fix`."""
+Finding(
+    rule::Symbol,
+    kind::Symbol,
+    confidence::Confidence.T,
+    message::AbstractString,
+    primary::Label,
+    causes::AbstractVector{<:Label},
+    why::AbstractString,
+    fix::Fix,
+)::Finding = Finding(rule, kind, confidence, message, primary, causes, why, some(fix))
+
+"""`Finding` with `String` texts: element type of lists."""
+const PlainFinding = Finding{
+    String,Label{String},Vector{Label{String}},String,Option{PlainFix}
+}
 
 """Site Corset skipped though compiler resolves it; coverage line counts it by `cause`."""
 @concrete struct BlindSpot
@@ -295,7 +316,7 @@ end
 end
 
 """
-Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{Finding}`. Findings need facts of
+Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{PlainFinding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.
 """
 struct RuleEntry{F<:AbstractVector{<:Integer}}
@@ -680,7 +701,7 @@ ExternalFacts()::ExternalFacts = ExternalFacts(
     InternalAccess[],
     BareUsing[],
     ExplicitImport[],
-    BlindSpot[],
+    BlindSpot{String}[],
 )
 
 include("Facts/fact_set.jl")
@@ -843,7 +864,8 @@ Assignment pasted as call argument reads as keyword: `f((x = 1))` means `f(; x =
 """
 function source(file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::String
     bytes = get(() -> trimmed_bytes(file.text, node), file.groups, node)
-    return file.text[first(bytes):thisind(file.text, last(bytes))]
+    # Assertion: package that adds `convert` to `String` invalidates implicit conversion at return.
+    return String(file.text[first(bytes):thisind(file.text, last(bytes))])::String
 end
 
 """Span of name of macro call `node` as written; `MacroName` leaf starts after its `@`, string macro name (`raw`) has none."""
@@ -979,8 +1001,12 @@ call_arguments(node::SyntaxNode)::Vector{SyntaxNode} =
 """Type annotation nodes of argument `node` of signature call, through default value, splat and keyword group."""
 function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
     kind = kind_name(node)
-    kind == "parameters" &&
-        return reduce(vcat, map(argument_annotations, children_of(node)); init=SyntaxNode[])
+    if kind == "parameters"
+        # Typed list: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+        return SyntaxNode[
+            found for child in children_of(node) for found in argument_annotations(child)
+        ]
+    end
     kind in ("=", "kw", "...") && return argument_annotations(children_of(node)[1])
     return kind == "::" ? [children_of(node)[end]] : SyntaxNode[]
 end
@@ -1146,11 +1172,11 @@ function finding(
     node::SyntaxNode;
     kind::Symbol,
     confidence::Confidence.T,
-    message::String,
+    message::AbstractString,
     label::String,
-    why::String,
-    fix::Union{Fix,Nothing},
-    causes::AbstractVector{<:Label}=Label[],
+    why::AbstractString,
+    fix::Fix,
+    causes::AbstractVector{<:Label}=Label{String}[],
 )::Finding
     return Finding(
         rule, kind, confidence, message, Label(span(file, node), label), causes, why, fix
@@ -1158,8 +1184,9 @@ function finding(
 end
 
 """Fix replacing `node` of `file` with `replacement`."""
-replace_fix(file::SyntaxFile, node::SyntaxNode, replacement::String, tier::Tier.T)::Fix =
-    Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
+replace_fix(
+    file::SyntaxFile, node::SyntaxNode, replacement::AbstractString, tier::Tier.T
+)::Fix = Fix("replace with `$replacement`", [Edit(span(file, node), replacement)], tier)
 
 """First byte of line of `file` that holds `byte`."""
 line_start(file::SyntaxFile, byte::Integer)::Int =
@@ -1235,7 +1262,7 @@ line_deletion(file::SyntaxFile, lines::AbstractVector{<:Integer})::Edit = Edit(
 )
 
 """Fix with no edits; shown, never applied."""
-manual_fix(text::String)::Fix = Fix(text, Edit[], Tier.manual)
+manual_fix(text::AbstractString)::Fix = Fix(text, Edit{String}[], Tier.manual)
 
 include("Facts/weak.jl")
 include("Facts/annotations.jl")

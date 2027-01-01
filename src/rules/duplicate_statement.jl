@@ -29,8 +29,8 @@ using ...Facts
 const NAME = Symbol("duplicate-statement")
 
 """Findings for statement equal to statement right before it; repeated calls may be intended, so `possible`."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, block in [forms(file, "block"); forms(file, "toplevel")]
         statements = children_of(block)
         for (previous, statement) in zip(statements, Iterators.drop(statements, 1))

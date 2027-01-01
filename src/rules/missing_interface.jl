@@ -139,8 +139,8 @@ function iteration_gaps(
 end
 
 """First argument types of package `Base.iterate` methods, with their sites; structs of those types are iterators."""
-function iterated_types(package::PackageFacts)::Vector{Tuple{Type,MethodSite}}
-    found = Tuple{Type,MethodSite}[]
+function iterated_types(package::PackageFacts)::Vector{<:Tuple{Type,MethodSite}}
+    found = Tuple{Type,eltype(package.methods)}[]
     for site in package.methods
         tuple_parameters(site.method.sig)[1] === typeof(Base.iterate) || continue
         type = argument_type(site.method, 1)
@@ -161,8 +161,8 @@ function gap_finding(
     interface::AbstractString,
     gaps::AbstractVector{<:AbstractString},
     causes::AbstractVector{<:Label},
-    why::String,
-    fix::String,
+    why::AbstractString,
+    fix::AbstractString,
 )::Finding
     name = definition_name(site.node)
     return Finding(
@@ -178,10 +178,10 @@ function gap_finding(
 end
 
 """Findings for package structs that miss methods of `AbstractArray`, `AbstractString` or iteration interface."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     iterators = iterated_types(package)
-    found = Finding[]
+    found = PlainFinding[]
     for site in package.structs
         type, name = site.type, String(nameof(Base.unwrap_unionall(site.type)))
         if type <: AbstractArray

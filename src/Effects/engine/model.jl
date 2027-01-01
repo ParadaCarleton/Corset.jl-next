@@ -144,8 +144,8 @@ const AbstractTargets = AbstractDict{Origin.Type,<:Doubt}
 Effect on one place: doubt, IR statement where it starts in instance that summary describes, and blind spot cause when
 doubt is `blind` (empty otherwise).
 """
-@concrete struct Effect
-    doubt::Doubt
+@concrete struct Effect{D<:Doubt}
+    doubt::D
     cause <: Integer
     reason <: AbstractString
 end
@@ -386,7 +386,8 @@ const UNSETTLED = "unsettled call cycle"
 const ALIAS = "alias"
 
 """Union of `old` and `new` nodes; less doubt wins (`least`)."""
-union_nodes(old::Nodes, new::AbstractNodes)::Nodes = mergewith(least, old, new)
+union_nodes(old::Dict{Node.Type,<:Doubt}, new::AbstractNodes)::Nodes =
+    mergewith(least, old, new)
 
 """Union of `old` and `new` stores by holder."""
 function (
@@ -482,7 +483,7 @@ name modules that other environments lack.
 end
 
 """Library cache of `entries`."""
-Library(entries::AbstractDict{String,<:Cache.Stamped})::Library =
+Library(entries::AbstractDict{<:AbstractString,<:Cache.Stamped})::Library =
     Library(entries, Set{String}(stamped.instance for stamped in values(entries)))
 
 """Library cache without entries."""
@@ -505,7 +506,7 @@ Summary of instance with `count` parameters engine cannot analyze, for blind spo
 every parameter and global state (`Elsewhere`), result anywhere. Without `Elsewhere`, caller of `f()` would lose blind spot.
 It may draw and need not reseed.
 """
-function open_summary(count::Integer, cause::String)::Summary
+function open_summary(count::Integer, cause::AbstractString)::Summary
     places = [Place.At(Root.Parameter(position), NO_STEPS) for position in 1:count]
     effects = Accesses(
         (place, true, EffectKind.memory) => Effect(BLIND_DOUBT, 0, cause) for

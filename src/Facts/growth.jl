@@ -199,7 +199,9 @@ function struct_growth(
     grown, blocked = Base.IdSet{Core.TypeName}(), opted_out(structs)
     # Each round adds struct or blocks one; block starts growth again from fewer structs, so rounds stop by struct count
     # squared.
-    for _ in 0:((length(structs) + 1) ^ 2)
+    for round in Iterators.countfrom(0)
+        round <= (length(structs) + 1)^2 ||
+            error("struct growth of $(length(structs)) structs reached no fixed point")
         issues = field_issues(structs, grown)
         joined = Base.IdSet{Core.TypeName}()
         for chosen in values(issue_groups(issues))
@@ -223,7 +225,6 @@ function struct_growth(
             return (grown=grown, issues=issues, written=written, blocked=blocked)
         grown = joined
     end
-    error("struct growth of $(length(structs)) structs reached no fixed point")
 end
 
 """Names `where` clauses bind in method signature `signature`, outermost first."""
@@ -481,8 +482,8 @@ Each unit holds `<:` insertions and grown names they cover.
 """
 function annotation_units(
     package::PackageFacts, grown::Base.IdSet{Core.TypeName}
-)::Vector{@NamedTuple{edits::Vector{Edit},names::Vector{Core.TypeName}}}
-    units = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[]
+)::Vector{@NamedTuple{edits::Vector{Edit{String}},names::Vector{Core.TypeName}}}
+    units = @NamedTuple{edits::Vector{Edit{String}}, names::Vector{Core.TypeName}}[]
     seen = Base.IdSet{SyntaxNode}()
     function add!(
         mod::Module,
@@ -492,7 +493,7 @@ function annotation_units(
     )::Nothing
         node in seen && return nothing
         push!(seen, node)
-        edits, names = Edit[], Core.TypeName[]
+        edits, names = Edit{String}[], Core.TypeName[]
         opening_edits!(edits, names, mod, file, node, variables, grown)
         isempty(edits) || push!(units, (edits=edits, names=names))
         return nothing
@@ -743,10 +744,12 @@ function alias_units(
     files::AbstractVector{<:SyntaxFile},
     grown::AbstractSet{Core.TypeName},
 )::@NamedTuple{
-    units::Vector{@NamedTuple{edits::Vector{Edit},names::Vector{Core.TypeName}}},
+    units::Vector{@NamedTuple{edits::Vector{Edit{String}},names::Vector{Core.TypeName}}},
     blocked::IdDict{Core.TypeName,String},
 }
-    units, blocked = @NamedTuple{edits::Vector{Edit}, names::Vector{Core.TypeName}}[],
+    units, blocked = @NamedTuple{
+        edits::Vector{Edit{String}}, names::Vector{Core.TypeName}
+    }[],
     IdDict{Core.TypeName,String}()
     candidates = alias_candidates(package.modules, grown)
     isempty(candidates) && return (units=units, blocked=blocked)
@@ -831,10 +834,10 @@ affected structs and annotations (`annotation_units`).
 """
 function struct_fixes(
     package::PackageFacts, files::AbstractVector{<:SyntaxFile}, concrete::Bool
-)::IdDict{SyntaxNode,Fix}
+)::IdDict{SyntaxNode,PlainFix}
     grown = package.growth.grown
     groups = issue_groups(package.growth.issues)
-    own = IdDict{SyntaxNode,Fix}(
+    own = IdDict{SyntaxNode,PlainFix}(
         node =>
             struct_fix(chosen, first(chosen).site, concrete, grown, package.growth.written)
         for (node, chosen) in groups
@@ -873,7 +876,7 @@ function struct_fixes(
     for (index, unit) in enumerate(annotations), name in unit.names
         push!(get!(Vector{Int}, users, name), index)
     end
-    fixes = IdDict{SyntaxNode,Fix}()
+    fixes = IdDict{SyntaxNode,PlainFix}()
     for node in order
         fix = own[node]
         if isempty(fix.edits)

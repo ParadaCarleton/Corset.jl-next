@@ -31,9 +31,9 @@ using ...Facts
 const NAME = Symbol("intermediate-widening")
 
 """Findings for each weak value that widens intermediate only."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
-    found = Finding[]
+    found = PlainFinding[]
     for disruption in inference.disruptions
         disruption.exit == Exit.intermediate || continue
         exit_text = "computes `$(disruption.found)` instead of `$(disruption.expected)`"

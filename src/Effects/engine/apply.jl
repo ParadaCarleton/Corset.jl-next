@@ -19,8 +19,8 @@ Call site at statement `index` of callee with `summary`: its fresh nodes merge i
 merge is exact. One fresh node merges exactly; several need check (`merges_exactly`).
 """
 function CallSite(
-    arguments::AbstractVector{Targets},
-    derived::AbstractVector{Sources},
+    arguments::AbstractVector{<:AbstractDict{Origin.Type,<:Doubt}},
+    derived::AbstractVector{<:Integer},
     index::Integer,
     summary::Summary,
 )::CallSite
@@ -152,7 +152,7 @@ function parameter_derived(
 end
 
 """Union of targets of callee `nodes` at `site`, each raised to its node doubt (`caller_doubt!`)."""
-function map_nodes!(flow::Flow, nodes::Nodes, site::CallSite)::Targets
+function map_nodes!(flow::Flow, nodes::Dict{Node.Type,<:Doubt}, site::CallSite)::Targets
     found = Targets()
     for (node, doubt) in nodes
         mapped = map_node!(flow, node, site)

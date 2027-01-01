@@ -208,7 +208,10 @@ end
 
 """Fix for method of `callee`: rename for package function, manual change of method for function of other module."""
 function rename_fix(
-    callee::Function, modules::AbstractVector{Module}, own::String, other::String
+    callee::Function,
+    modules::AbstractVector{Module},
+    own::AbstractString,
+    other::AbstractString,
 )::Fix
     return manual_fix(parentmodule(callee) in modules ? own : other)
 end
@@ -259,9 +262,11 @@ function spurious_finding(
 end
 
 """Findings of package methods that break `!` convention, in method order."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects, package, lifecycle = facts.effects, facts.package, facts.lifecycle
-    modules, found, scratch = package.modules, Finding[], Set{FieldKey}(lifecycle.scratch)
+    modules, found, scratch = package.modules,
+    PlainFinding[],
+    Set{FieldKey}(lifecycle.scratch)
     returned = returned_globals(effects)
     for method in effects.methods
         callee = method_function(method.site.method)

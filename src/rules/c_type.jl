@@ -59,8 +59,8 @@ function in_c_context(node::JS.AbstractSyntaxNode)::Bool
 end
 
 """Findings for C type aliases used outside C interface code."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, node in leaves(file, "Identifier")
         name = identifier_name(node)
         haskey(C_TYPES, name) && !in_c_context(node) || continue

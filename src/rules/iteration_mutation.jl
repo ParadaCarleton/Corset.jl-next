@@ -39,7 +39,7 @@ using ...Facts
 const NAME = Symbol("iteration-mutation")
 
 """Findings for each write to collection inside loop that iterates it."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     effects = facts.effects
     return [
         Finding(

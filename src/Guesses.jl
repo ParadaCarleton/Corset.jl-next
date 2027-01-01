@@ -234,13 +234,14 @@ function annotation_guesses(
     observed::AbstractDict{Method,<:AbstractVector{<:Tuple{Type,Type}}},
     incomplete::AbstractSet{Method},
 )::Vector{AnnotationGuess}
-    definitions, order = IdDict{SyntaxNode,Vector{MethodSite}}(), SyntaxNode[]
+    Sites = Vector{eltype(package.methods)}
+    definitions, order = IdDict{SyntaxNode,Sites}(), SyntaxNode[]
     for site in package.methods
         # Local narrows `Nothing` away: `get!` with `Nothing` key compiles `convert`, which later packages invalidate.
         node = site.node
         isnothing(node) && continue
         haskey(definitions, node) || push!(order, node)
-        push!(get!(Vector{MethodSite}, definitions, node), site)
+        push!(get!(Sites, definitions, node), site)
     end
     found, known = AnnotationGuess[], EvidenceTexts()
     for node in order

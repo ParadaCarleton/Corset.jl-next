@@ -85,10 +85,10 @@ function misplaced_finding(
 end
 
 """Findings for each explicit import whose names only one other file of its module uses."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     files = Dict(file.path => file for file in facts.files)
-    return Finding[
+    return PlainFinding[
         found for found in
         (misplaced_finding(files, imported) for imported in external.explicit_imports) if
         !isnothing(found)

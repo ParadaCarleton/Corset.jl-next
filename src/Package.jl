@@ -28,6 +28,7 @@ using ..Facts:
     SyntaxFile,
     SyntaxNode,
     Finding,
+    PlainFinding,
     Label,
     Span,
     Precision,
@@ -211,19 +212,28 @@ function fits(node::SyntaxNode, method::Method)::Bool
 end
 
 """
-Site of `method` in `file`: exact when one definition of its source name and fitting arity (`fits`) starts on method
-line, line precision otherwise.
+Type of every site in files of type `F`, with and without definition node. Lists name it: inference gives `Any` for
+empty list when file type is abstract.
 """
-function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
+function site_type(::Type{F})::Type{<:MethodSite} where {F<:SyntaxFile}
+    return MethodSite{F,Union{Nothing,SyntaxNode}}
+end
+
+"""
+Site of type `S` (`site_type`) for `method` in `file`: exact when one definition of its source name and fitting arity
+(`fits`) starts on method line, line precision otherwise.
+"""
+function method_site(
+    ::Type{S}, method::Method, file::SyntaxFile, lines::Lines
+)::S where {S<:MethodSite}
     candidates = filter(
         node -> defined_name(file, node) == source_name(method) && fits(node, method),
         get(lines.definitions, method.line, SyntaxNode[]),
     )
-    length(candidates) == 1 && return MethodSite(
-        method, file, only(candidates), Facts.span(file, only(candidates))
-    )
+    length(candidates) == 1 &&
+        return S(method, file, only(candidates), Facts.span(file, only(candidates)))
     start = file.starts[method.line]
-    return MethodSite(method, file, nothing, Span(file.path, start, start, Precision.line))
+    return S(method, file, nothing, Span(file.path, start, start, Precision.line))
 end
 
 """
@@ -265,10 +275,10 @@ function keyword_body(method::Method)::Union{Nothing,Method}
 end
 
 """Sites of keyword bodies of method `sites`: each body at site of its wrapper, since both come from one definition."""
-keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{MethodSite} = unique!(
+keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{<:MethodSite} = unique!(
     site -> site.method,
-    [
-        MethodSite(body, site.file, site.node, site.span) for site in sites for
+    eltype(sites)[
+        eltype(sites)(body, site.file, site.node, site.span) for site in sites for
         body in (keyword_body(site.method),) if !isnothing(body)
     ],
 )
@@ -286,17 +296,18 @@ end
 """Sites of `methods` (`module_methods`) in `files`, sorted by file and position; generated methods left out."""
 function method_sites(
     methods::AbstractVector{Method}, files::AbstractVector{<:SyntaxFile}
-)::Vector{MethodSite}
+)::Vector{<:MethodSite}
     by_path = Dict(file.path => file for file in files)
     lines = Dict(file.path => Lines(file) for file in files)
-    sites = MethodSite[]
-    for method in methods
-        generated(method) && continue
+    written = filter(methods) do method
         file = get(by_path, string(method.file), nothing)
-        isnothing(file) ||
-            method.line > length(file.starts) ||
-            push!(sites, method_site(method, file, lines[file.path]))
+        return !generated(method) && !isnothing(file) && method.line <= length(file.starts)
     end
+    Site = site_type(eltype(files))
+    sites = Site[
+        method_site(Site, method, by_path[string(method.file)], lines[string(method.file)])
+        for method in written
+    ]
     # Printed signature orders methods of one definition.
     return tie_order(
         sites,
@@ -385,9 +396,9 @@ Julia keeps replaced method in method table with `dispatch_status` 0 and numbers
 """
 function overwrites(
     sites::AbstractVector{<:MethodSite}
-)::Vector{Tuple{MethodSite,MethodSite}}
+)::Vector{<:Tuple{MethodSite,MethodSite}}
     ordered = sort(sites; by=site -> site.method.primary_world)
-    found = Tuple{MethodSite,MethodSite}[]
+    found = NTuple{2,eltype(sites)}[]
     for (index, earlier) in enumerate(ordered)
         earlier.method.dispatch_status == 0 || continue
         later = findnext(site -> site.method.sig == earlier.method.sig, ordered, index + 1)
@@ -463,14 +474,14 @@ function load_error(
     starts = isnothing(file) ? [1] : file.starts
     path, start =
         isnothing(file) ? (entry, 1) : (file.path, starts[clamp(line, 1, length(starts))])
-    message = first(split(sprint(showerror, unwrapped(error)), '\n'))
+    message = String(first(split(sprint(showerror, unwrapped(error)), '\n')))
     return Finding(
         LOAD_ERROR,
         :load_error,
         Confidence.definite,
         "$subject does not load",
         Label(Span(path, start, start, Precision.line), message),
-        Label[],
+        Label{String}[],
         "Julia cannot load $subject; $missed",
         Facts.manual_fix("fix error at marked line"),
     )
@@ -551,8 +562,8 @@ function load_extensions(
     project::ProjectFacts,
     files::AbstractVector{<:SyntaxFile},
     spots::AbstractVector{<:Union{Nothing,BlindSpot}},
-)::Tuple{Vector{Finding},Vector{BlindSpot}}
-    errors, blind_spots = Finding[], BlindSpot[]
+)::Tuple{Vector{PlainFinding},Vector{BlindSpot{String}}}
+    errors, blind_spots = PlainFinding[], BlindSpot{String}[]
     for (extension, spot) in zip(project.extensions, spots)
         (; name, file) = extension
         isnothing(spot) || (push!(blind_spots, something(spot)); continue)
@@ -580,10 +591,10 @@ end
 Blind spots for packages this process loaded at other version than target Manifest of `project` pins; each at its entry.
 Relaunch moves version only when Corset needs other one; rules then read code target does not run.
 """
-function moved_versions(project::ProjectFacts)::Vector{BlindSpot}
+function moved_versions(project::ProjectFacts)::Vector{BlindSpot{String}}
     manifest = Base.project_file_manifest_path(joinpath(project.root, "Project.toml"))
-    isnothing(manifest) && return BlindSpot[]
-    text, spots = read(manifest, String), BlindSpot[]
+    isnothing(manifest) && return BlindSpot{String}[]
+    text, spots = read(manifest, String), BlindSpot{String}[]
     for (name, entries) in get(parse_toml(manifest), "deps", Dict{String,Any}())
         headers = findall("[[deps.$name]]", text)
         for (index, entry) in enumerate(entries)
@@ -647,7 +658,7 @@ function load(sources::Sources)::Loaded
             Copy[],
         )
     end
-    spots = Union{Nothing,BlindSpot}[
+    spots = Union{Nothing,BlindSpot{String}}[
         trigger_spot(extension) for extension in project.extensions
     ]
     before &&
@@ -664,8 +675,8 @@ end
 function module_loaded(
     mod::Module,
     sources::Sources,
-    errors::Vector{<:Finding},
-    blind_spots::Vector{<:BlindSpot},
+    errors::AbstractVector{<:Finding},
+    blind_spots::AbstractVector{<:BlindSpot},
 )::Loaded
     project = sources.project::ProjectFacts
     return loaded(

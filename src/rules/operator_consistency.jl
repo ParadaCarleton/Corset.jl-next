@@ -65,8 +65,12 @@ const CONTRACT = (==, isequal, hash, isless)
 """Package method sites on `CONTRACT` functions for one type, by function name."""
 const Sites = Dict{Symbol,<:Vector{<:MethodSite}}
 
-(::Type{Sites})(arguments::Any...; keywords...)::Sites =
-    (Dict{Symbol,Vector{MethodSite}})(arguments...; keywords...)
+"""Methods in `sites` on function named `name`; empty list of same type when there are none."""
+function named_sites(
+    sites::AbstractDict{Symbol,V}, name::Symbol
+)::V where {V<:AbstractVector{<:MethodSite}}
+    get(V, sites, name)
+end
 
 """Base fallbacks in `world`: `x == y` as `x === y`, `isequal(x, y)` as `x == y`, `hash(x, h)` from `objectid`."""
 fallbacks(world::Integer)::NTuple{3,Method} = (
@@ -119,7 +123,7 @@ function equality(
     for compare in (isequal, ==)
         own = covering(compare, (type, type), skipped, world)
         isnothing(own) || return own
-        candidates = get(sites, nameof(compare), MethodSite[])
+        candidates = named_sites(sites, nameof(compare))
         index = findfirst(
             site -> names_type(site.method, 1, name) && names_type(site.method, 2, name),
             candidates,
@@ -266,7 +270,7 @@ function derived_finding(site::MethodSite, derived::NamedTuple)::Finding
         Confidence.definite,
         "method on `$operator`, which Base derives from `$(derived.source)`",
         Label(name_span(site), "can disagree with `$(derived.source)`"),
-        Label[],
+        Label{String}[],
         "Base defines `a $operator b` as `$(derived.definition)`; own method can drift from it",
         manual_fix("delete method; define `$(derived.source)` only"),
     )
@@ -305,7 +309,7 @@ function float_finding(type::Type, site::MethodSite, confidence::Confidence.T)::
         confidence,
         "`==` defined for `$name` without `isequal`; compared fields hold floats",
         Label(name_span(site), "`isequal` falls back to this `==`"),
-        Label[],
+        Label{String}[],
         "`0.0 == -0.0` holds, but their hashes differ; `isequal` must tell them apart, as it does for `Float64`",
         manual_fix(
             "define `Base.isequal(a::$name, b::$name)` that applies `isequal` to fields `==` compares",
@@ -339,7 +343,7 @@ function identity_finding(type::Type, site::MethodSite)::Finding
         Confidence.possible,
         "`hash` defined for `$name` without `==`",
         Label(name_span(site), "`isequal` still compares by `===`"),
-        Label[],
+        Label{String}[],
         "`Dict` and `Set` compare `$name` keys by identity; values with equal fields stay separate keys",
         manual_fix(
             "define `==` over fields `hash` reads; delete `hash` when identity is intended"
@@ -356,7 +360,7 @@ function seed_finding(type::Type, site::MethodSite)::Finding
         Confidence.definite,
         "1-argument `hash` method for `$name`",
         Label(name_span(site), "replaces Base seed"),
-        Label[],
+        Label{String}[],
         "Base `hash(x)` calls `hash(x, HASH_SEED)`; this method uses other seed, so `isequal` values of other types can hash differently",
         manual_fix("define 2-argument form only; delete default of `h`"),
     )
@@ -392,12 +396,12 @@ function contract_findings(
     all_sites::AbstractVector{<:MethodSite},
     skipped::NTuple{3,Method},
     world::UInt,
-)::Vector{Finding}
-    found = Finding[]
-    for site in get(sites, :hash, MethodSite[])
+)::Vector{PlainFinding}
+    found = PlainFinding[]
+    for site in named_sites(sites, :hash)
         site.method.nargs == 2 && push!(found, seed_finding(type, site))
     end
-    equals = [get(sites, :(==), MethodSite[]); get(sites, :isequal, MethodSite[])]
+    equals = [named_sites(sites, :(==)); named_sites(sites, :isequal)]
     compared = equality(type, sites, skipped, world)
     compared_site = isnothing(compared) ? nothing : site_of(compared, all_sites)
     equal = isnothing(compared_site) ? FieldReads.Unknown() : read_fields(compared, type)
@@ -440,7 +444,7 @@ function contract_findings(
         FieldReads.Known(fields) => fields
         FieldReads.Unknown() => return found
     end
-    for site in get(sites, :isless, MethodSite[])
+    for site in named_sites(sites, :isless)
         Facts.@match read_fields(site.method, type) begin
             FieldReads.Known(fields) =>
                 fields == compared_fields || push!(
@@ -453,12 +457,13 @@ function contract_findings(
 end
 
 """Findings for package methods on derived operators, and for package types whose equality, `hash` and `isless` disagree."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     modules = Set(package.modules)
     skipped = fallbacks(package.world)
-    found = Finding[]
-    types = Dict{Core.TypeName,Tuple{Type,Sites}}()
+    found = PlainFinding[]
+    SiteList = Vector{eltype(package.methods)}
+    types = Dict{Core.TypeName,Tuple{Type,Dict{Symbol,SiteList}}}()
     for site in package.methods
         type = function_type(site.method)
         derived = findfirst(entry -> type === typeof(entry.operator), DERIVED)
@@ -467,8 +472,10 @@ function findings(facts::FactSet)::Vector{Finding}
         isnothing(contract) && continue
         compared = compared_type(site.method, modules)
         isnothing(compared) && continue
-        entry = get!(types, Base.unwrap_unionall(compared).name, (compared, Sites()))
-        push!(get!(last(entry), nameof(CONTRACT[contract]), MethodSite[]), site)
+        entry = get!(
+            types, Base.unwrap_unionall(compared).name, (compared, Dict{Symbol,SiteList}())
+        )
+        push!(get!(SiteList, last(entry), nameof(CONTRACT[contract])), site)
     end
     for (type, sites) in values(types)
         append!(

@@ -41,7 +41,7 @@ using ...Facts
 const NAME = Symbol("lost-narrowing")
 
 """Findings for each type test whose narrowing guard chain drops."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
     return map(inference.narrowings) do lost
         fix =

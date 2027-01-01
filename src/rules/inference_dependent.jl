@@ -37,7 +37,7 @@ const PATTERN = IndexedPattern(
 )
 
 """Findings for calls that expose inference results as values."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

@@ -40,8 +40,8 @@ function parenthesized(file::SyntaxFile, node::SyntaxNode)::Bool
 end
 
 """Findings for division or power whose right operand is unparenthesized juxtaposed product."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, match in matches(file, PATTERN)
         right = binding(match, :right)
         kind_name(right) == "juxtapose" && !parenthesized(file, right) || continue

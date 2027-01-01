@@ -585,18 +585,28 @@ end
 Uses of one container that scan follows (`writes!`). `held` records values and variables that hold container.
 `open` records statements that use them and wait for scan; `done` holds statements scan saw. `kept` records temporary reads before declared conversion.
 """
-@kwdef mutable struct Trace{E<:AbstractVector{Any},P<:AbstractVector{CC.VarState}}
+@kwdef mutable struct Trace{
+    E<:AbstractVector{Any},
+    P<:AbstractVector{CC.VarState},
+    U<:UseIndex,
+    H<:AbstractSet{<:Union{Core.SSAValue,Core.SlotNumber}},
+    O<:AbstractSet{<:Integer},
+    D<:AbstractSet{<:Integer},
+    K<:AbstractSet{Core.SSAValue},
+    W<:AbstractVector{<:Type},
+    C<:AbstractVector{<:Type},
+}
     const edges::E
     const code::Core.CodeInfo
     const parameters::P
-    const uses::UseIndex
+    const uses::U
     const narrowed::Union{Nothing,Type}
-    const held::Set{Union{Core.SSAValue,Core.SlotNumber}}
-    const open::BitSet
-    const done::BitSet
-    const kept::Set{Core.SSAValue} = Set{Core.SSAValue}()
-    const written::Vector{Type} = Type[]
-    const converted::Vector{Type} = Type[]
+    const held::H
+    const open::O
+    const done::D
+    const kept::K = Set{Core.SSAValue}()
+    const written::W = Type[]
+    const converted::C = Type[]
     escapes::Bool = false
     overloaded::Bool = false
     annotated::Bool = false

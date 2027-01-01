@@ -6,6 +6,8 @@
 - New comment `# corset: private` on its own line marks the next struct, function or module as private: only package code uses it. A comment above `module` covers everything inside. A `private` comment after code is an opt-out error.
 - New switch for the effects engine: config key `effects = true` or flag `--effects` turns it on, and `--no-effects` turns it off. The engine is off by default for now: it runs for hours on large packages, about half of it in garbage collection. With the engine off, rules of the `effects` and `lifecycle` stages report nothing, and Corset warns when your config sets one of them by name.
 - `corset baseline` keeps the entries of rules that the run does not check.
+- New rule `concrete-field`: a struct field has a concrete type, such as `Float64`, `String` or `Vector{Float64}`. The struct then converts or rejects every other type there. The `breaking` fix adds a type parameter for each field that `concrete-field` or `vague-field` reports. A struct under a `# corset: private` comment passes, because only package code builds it.
+- New rule `vague-field`: a struct field has an abstract type or no type, so each read of it has an unknown type. A field of type `Type` passes, because it holds a type value. The `breaking` fix adds a type parameter for each field that `concrete-field` or `vague-field` reports.
 - The analysis process caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`), unless you set the cap. This lowers peak memory on large packages.
 - New flag `--timings`: prints the seconds of each stage to standard error, the load of Corset in the second process included.
 - New group `restriction`: rules against idiomatic forms, off in every project kind. Turn each rule on by its level.
@@ -27,7 +29,7 @@
 - New rule `closed-struct`: a public struct has no abstract supertype, so users cannot add a sibling type.
 - New rule `iterator-traits`: a type with `iterate` and no `eltype` makes `collect` build `Vector{Any}`.
 - New rule `missing-interface`: a struct misses a method that the `AbstractArray`, `AbstractString` or iteration interface requires.
-- New rule `overspecified-type`: an argument of a public function names `Float64`, `Int`, `AbstractFloat` or a concrete container such as `Vector`. The fix writes the abstract type, as in `AbstractVector{<:Real}`.
+- New rule `overspecified-type`: an argument annotation holds a concrete type, such as `Float64`, `String` or `Vector{Float64}`. `Bool` and enums pass. The fix writes the widest abstract type of the same shape, as in `AbstractVector{<:Number}`.
 - New rule `method-ambiguity`: two package methods match the same call, and neither is more specific. `Test.detect_ambiguities` finds the pairs. The message names a call that matches both.
 - `method-overwrite` messages show the `where` type variables of the signature.
 - Corset keeps a disk cache of analyses in the Julia depot. A rerun with no change reads the cache and loads no package. `--no-cache` turns the cache off.

@@ -26,6 +26,9 @@ end
 """Call summaries of one unit, each keyed by source statement and span, in statement order (`add_calls!`)."""
 const UnitCalls = Vector{<:Pair{Tuple{Int64,Span},<:CallSummary}}
 
+"""Wide form of `UnitCalls` for argument annotations."""
+const AbstractUnitCalls = AbstractVector{<:Pair{<:Tuple{Integer,Span},<:CallSummary}}
+
 (::Type{UnitCalls})(arguments::Any...; keywords...)::UnitCalls =
     (Vector{Pair{Tuple{Int64,Span},CallSummary}})(arguments...; keywords...)
 
@@ -284,7 +287,7 @@ function unit_verdict!(run::Run, typed::TypedCode, root::AbstractVariant)::UnitV
 end
 
 """`record` with call facts `calls`."""
-with_calls(record::UnitVerdict, calls::UnitCalls)::UnitVerdict = UnitVerdict(
+with_calls(record::UnitVerdict, calls::AbstractUnitCalls)::UnitVerdict = UnitVerdict(
     (
         name === :calls ? calls : getfield(record, name) for
         name in fieldnames(UnitVerdict)
@@ -314,7 +317,7 @@ once per signature type.
 end
 
 """Empty `MethodLookup` of `world` that reads package modules from `roots` (`Cache.Roots`)."""
-MethodLookup(world::Integer, roots::Cache.Roots)::MethodLookup =
+MethodLookup(world::Integer, roots::AbstractDict{Base.PkgId,Module})::MethodLookup =
     MethodLookup(world, roots, IdDict{Type,Method}())
 
 """Callee that `stored_callee` keeps as `stored`, methods found by `lookup`."""

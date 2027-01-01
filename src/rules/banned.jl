@@ -40,7 +40,7 @@ function matched(file::SyntaxFile, ban::Ban)::Vector{SyntaxNode}
 end
 
 """Findings for code that matches project bans."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

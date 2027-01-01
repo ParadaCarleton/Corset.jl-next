@@ -46,7 +46,7 @@ function threaded(node::JS.AbstractSyntaxNode)::Bool
 end
 
 """Findings for indexing by current thread ID: `definite` inside threaded macro, else `possible`."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     return [
         finding(
             NAME,

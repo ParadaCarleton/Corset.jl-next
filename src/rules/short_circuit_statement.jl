@@ -60,8 +60,8 @@ function rewrite_fix(file::SyntaxFile, node::SyntaxNode)::Fix
 end
 
 """Findings for `&&` and `||` chains whose value goes unused."""
-function findings(facts::FactSet)::Vector{Finding}
-    found = Finding[]
+function findings(facts::FactSet)::Vector{PlainFinding}
+    found = PlainFinding[]
     for file in facts.files, operator in ("&&", "||"), node in forms(file, operator)
         discarded(node) && !later_term(node) || continue
         push!(

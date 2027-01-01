@@ -53,7 +53,9 @@ Whether `node` names type: curly type, `where` parameter of enclosing method, ty
 type whose name is not in `bound`.
 """
 function type_name(
-    node::SyntaxNode, defined::AbstractSet{String}, bound::AbstractSet{String}
+    node::SyntaxNode,
+    defined::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Bool
     kind_name(node) == "curly" && return true
     name = identifier_name(node)
@@ -75,8 +77,8 @@ for other value.
 function element_text(
     file::SyntaxFile,
     node::SyntaxNode,
-    defined::AbstractSet{String},
-    bound::AbstractSet{String},
+    defined::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Union{Nothing,String}
     kind, children = kind_name(node), children_of(node)
     kind == "vect" && isempty(children) && return "Any"
@@ -132,8 +134,8 @@ const RANGES = ("UnitRange", "StepRange")
 """Annotation of parameter `node` of method around `loop`, when method never rebinds it; else `nothing`."""
 function stable_annotation(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
-    loop::SyntaxNode,
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
+    loop::JS.AbstractSyntaxNode,
     node::SyntaxNode,
 )::Union{Nothing,SyntaxNode}
     name = identifier_name(node)
@@ -148,7 +150,7 @@ function stable_annotation(
 end
 
 """Whether `annotation` names `BITS` type without parameters (`trusted_name`): `MutableInteger{Int}` is not."""
-bits_type(annotation::SyntaxNode, bound::AbstractSet{String})::Bool =
+bits_type(annotation::SyntaxNode, bound::AbstractSet{<:AbstractString})::Bool =
     kind_name(annotation) != "curly" && Fills.trusted_name(annotation, bound) in Fills.BITS
 
 """
@@ -156,7 +158,7 @@ Whether `node` is number or character literal of bits type, or parameter typed `
 rebinds. Integer literal past `Int128` parses as mutable `BigInt`.
 """
 function bits_value(
-    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, node::SyntaxNode
+    file::SyntaxFile, index::Fills.FileIndex, loop::JS.AbstractSyntaxNode, node::SyntaxNode
 )::Bool
     kind_name(node) == "char" && return true
     kind_name(node) in Facts.LITERAL_LEAVES && return isbits(node.val)
@@ -166,7 +168,10 @@ end
 
 """`ONE_BASED` head that tells how loop `source` iterates: `UnitRange` for range literal, or head of `stable_annotation`."""
 function source_head(
-    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile,
+    index::Fills.FileIndex,
+    loop::JS.AbstractSyntaxNode,
+    source::SyntaxNode,
 )::Union{Nothing,String}
     call_head(source) == ":" && return "UnitRange"
     annotation = stable_annotation(file, index.positions, loop, source)
@@ -179,7 +184,10 @@ Whether no code can change length of loop `source`: `FIXED` parameter, range par
 literal whose bounds are each `bits_value`. Range over `BigInt` or mutable `Integer` changes length when bound changes.
 """
 function fixed_length(
-    file::SyntaxFile, index::Fills.FileIndex, loop::SyntaxNode, source::SyntaxNode
+    file::SyntaxFile,
+    index::Fills.FileIndex,
+    loop::JS.AbstractSyntaxNode,
+    source::SyntaxNode,
 )::Bool
     call_head(source) == ":" &&
         return all(limit -> bits_value(file, index, loop, limit), call_arguments(source))
@@ -210,7 +218,7 @@ function comprehension_fix(
     text::AbstractString,
     filtered::Bool,
     source_node::SyntaxNode,
-    captured::AbstractSet{String},
+    captured::AbstractSet{<:AbstractString},
 )::Fix
     replaced = Span(
         file.path, span(file, empty).first_byte, span(file, loop).last_byte, Precision.exact
@@ -235,7 +243,7 @@ function push_finding(
     index::Fills.FileIndex,
     assignment::SyntaxNode,
     loop::SyntaxNode,
-    defined::AbstractSet{String},
+    defined::AbstractSet{<:AbstractString},
 )::Union{Nothing,Finding}
     kind_name(assignment) == "=" || return nothing
     target, empty = target_name(children_of(assignment)[1]), children_of(assignment)[2]
@@ -293,12 +301,12 @@ function push_finding(
 end
 
 """Findings for loops that fill array assigned empty right before them, one `push!` per iteration."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     defined = Set{String}(
         something(identifier_name(definition_name(node)), "") for file in facts.files for
         kind in ("struct", "abstract", "primitive") for node in forms(file, kind)
     )
-    found, bound = Finding[], Fills.bound_names(facts.files)
+    found, bound = PlainFinding[], Fills.bound_names(facts.files)
     for file in facts.files
         index = Fills.FileIndex(
             Fills.binding_positions(file),

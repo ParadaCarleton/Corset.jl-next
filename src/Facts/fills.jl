@@ -4,6 +4,7 @@ hazards that keep fix manual.
 """
 module Fills
 
+using ConcreteStructs: @concrete
 using ..Facts
 using ..Facts: negated, operand, terms
 using Moshi.Data: @data, isa_variant
@@ -112,11 +113,12 @@ root_name(node::SyntaxNode)::Union{Nothing,String} =
     kind_name(node) == "." ? root_name(children_of(node)[1]) : identifier_name(node)
 
 """Base name that `node` names (`base_name`) when `bound` lacks its leftmost name: package can define own `Base`."""
-trusted_name(node::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
-    root_name(node) in bound ? nothing : base_name(node)
+trusted_name(
+    node::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::Union{Nothing,String} = root_name(node) in bound ? nothing : base_name(node)
 
 """Identifier names in `nodes` and their descendants."""
-names_in(nodes::AbstractVector{SyntaxNode})::Set{String} = Set(
+names_in(nodes::AbstractVector{<:JS.AbstractSyntaxNode})::Set{String} = Set(
     identifier_name(leaf) for node in nodes for
     leaf in descendants(node) if !isnothing(identifier_name(leaf))
 )
@@ -147,7 +149,7 @@ end
 """Bindings of `name` inside `root`, from `binding_positions`."""
 function binding_count(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
     root::SyntaxNode,
     name::AbstractString,
 )::Int
@@ -160,7 +162,7 @@ function binding_count(
 end
 
 """Outermost scope around `node` whose locals closure can capture; `nothing` at top level, where names are globals."""
-scope_root(node::SyntaxNode)::Union{Nothing,SyntaxNode} = (
+scope_root(node::JS.AbstractSyntaxNode)::Union{Nothing,SyntaxNode} = (
     scopes=filter(ancestor -> kind_name(ancestor) in SCOPES, ancestors(node));
     isempty(scopes) ? nothing : last(scopes)
 )
@@ -168,9 +170,9 @@ scope_root(node::SyntaxNode)::Union{Nothing,SyntaxNode} = (
 """Captured `names` that scope `root` binds twice: comprehension closure boxes them. Closure never boxes global."""
 boxed(
     file::SyntaxFile,
-    positions::AbstractDict{String,<:AbstractVector{<:Integer}},
-    root::Union{Nothing,SyntaxNode},
-    names::AbstractSet{String},
+    positions::AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}},
+    root::Union{Nothing,JS.AbstractSyntaxNode},
+    names::AbstractSet{<:AbstractString},
 )::Vector{String} =
     isnothing(root) ? String[] :
     sort!([name for name in names if binding_count(file, positions, root, name) > 1])
@@ -180,6 +182,12 @@ const DEFERRED = ("function", "->", "do", "generator")
 
 """Deferred code nodes (`DEFERRED`) inside function by scope root (`scope_root`), then by name they read."""
 const Deferred = IdDict{SyntaxNode,Dict{String,Vector{SyntaxNode}}}
+
+"""Wide form of `Deferred` for argument annotations."""
+const AbstractDeferred = AbstractDict{
+    <:JS.AbstractSyntaxNode,
+    <:AbstractDict{<:AbstractString,<:AbstractVector{<:JS.AbstractSyntaxNode}},
+}
 
 """Deferred code of `file` by scope root and name it reads."""
 function deferred_names(file::SyntaxFile)::Deferred
@@ -198,7 +206,10 @@ end
 
 """Whether deferred code in scope `root` outside `loop` names `target`; code around loop runs loop and is no reader."""
 function read_elsewhere(
-    index::Deferred, root::SyntaxNode, loop::SyntaxNode, target::AbstractString
+    index::AbstractDeferred,
+    root::JS.AbstractSyntaxNode,
+    loop::JS.AbstractSyntaxNode,
+    target::AbstractString,
 )::Bool
     around = ancestors(loop)
     return any(
@@ -219,13 +230,13 @@ end
 
 """Whether `target` names global in scope `root` of loop: loop at top level, or `global` declaration in scope names it."""
 global_target(
-    globals::IdDict{SyntaxNode,<:AbstractSet{String}},
-    root::Union{Nothing,SyntaxNode},
+    globals::AbstractDict{<:JS.AbstractSyntaxNode,<:AbstractSet{<:AbstractString}},
+    root::Union{Nothing,JS.AbstractSyntaxNode},
     target::AbstractString,
 )::Bool = isnothing(root) || target in get(globals, root, Set{String}())
 
 """Whether `try` between `loop` and its scope `root` can catch throw inside loop."""
-function guarded(loop::SyntaxNode, root::SyntaxNode)::Bool
+function guarded(loop::JS.AbstractSyntaxNode, root::JS.AbstractSyntaxNode)::Bool
     around = ancestors(loop)
     inside = something(findfirst(ancestor -> ancestor === root, around)) - 1
     return any(ancestor -> kind_name(ancestor) == "try", @view(around[1:inside]))
@@ -235,11 +246,17 @@ end
 File indexes for bindings, deferred reads, and global declarations.
 `bound` records names in use across package files.
 """
-struct FileIndex
-    positions::Dict{String,Vector{Int}}
-    deferred::Deferred
-    globals::IdDict{SyntaxNode,Set{String}}
-    bound::Set{String}
+@concrete struct FileIndex
+    positions <: AbstractDict{<:AbstractString,<:AbstractVector{<:Integer}}
+    deferred <: AbstractDict{
+        <:JS.TreeNode{<:JS.AbstractSyntaxData},
+        <:AbstractDict{
+            <:AbstractString,<:AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}
+        },
+    }
+    globals <:
+    AbstractDict{<:JS.TreeNode{<:JS.AbstractSyntaxData},<:AbstractSet{<:AbstractString}}
+    bound <: AbstractSet{<:AbstractString}
 end
 
 """Annotation heads whose values iterate as 1-based vector or without shape: comprehension over them gives `Vector`."""
@@ -304,7 +321,9 @@ Whether one of `names` is parameter of method around `loop` with `PER_VALUE` ann
 such values; comprehension closure capturing one compiles once per value.
 """
 function captures_per_value(
-    loop::SyntaxNode, names::AbstractSet{String}, bound::AbstractSet{String}
+    loop::JS.AbstractSyntaxNode,
+    names::AbstractSet{<:AbstractString},
+    bound::AbstractSet{<:AbstractString},
 )::Bool
     for ancestor in ancestors(loop)
         parts = kind_name(ancestor) == "function" ? signature(ancestor) : nothing
@@ -319,10 +338,11 @@ function captures_per_value(
 end
 
 """Head name of `annotation` (`trusted_name`): `Vector` for `Vector{Int}`."""
-annotation_head(annotation::SyntaxNode, bound::AbstractSet{String})::Union{Nothing,String} =
-    trusted_name(
-        kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound
-    )
+annotation_head(
+    annotation::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::Union{Nothing,String} = trusted_name(
+    kind_name(annotation) == "curly" ? children_of(annotation)[1] : annotation, bound
+)
 
 """
 Hazard of comprehension in place of `loop` that fills `target`, as end of manual fix text; `nothing` when it has none.
@@ -334,8 +354,8 @@ function hazard(
     file::SyntaxFile,
     index::FileIndex,
     target::AbstractString,
-    loop::SyntaxNode,
-    captured::AbstractSet{String},
+    loop::JS.AbstractSyntaxNode,
+    captured::AbstractSet{<:AbstractString},
 )::Union{Nothing,String}
     root = scope_root(loop)
     global_target(index.globals, root, target) &&
@@ -375,7 +395,7 @@ extent(file::SyntaxFile, head::SyntaxNode, tail::SyntaxNode=head)::UnitRange{Int
     span(file, head).first_byte:span(file, tail).last_byte
 
 """Condition text that holds when each of `nodes` holds, as operand of `&&`."""
-all_hold(file::SyntaxFile, nodes::AbstractVector{SyntaxNode})::String =
+all_hold(file::SyntaxFile, nodes::AbstractVector{<:JS.AbstractSyntaxNode})::String =
     join((operand(file, node, :&&) for node in nodes), " && ")
 
 """Base functions whose result is `Bool`."""
@@ -411,7 +431,9 @@ const PREDICATES = (
 Condition text that holds when `node` does not, as operand of `&&`. `!x` drops its `!` where Base predicate gives `x`:
 `!isempty(y)` gives `isempty(y)`. Other `x` can have type with own `!`, so its test stays: `!(!x)`.
 """
-function fails(file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String})::String
+function fails(
+    file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::String
     negation(node) || return negated(file, node, :&&)
     predicate = call_head(children_of(node)[2])
     return predicate in PREDICATES && !(predicate in bound) ? negated(file, node, :&&) :
@@ -420,7 +442,9 @@ end
 
 """Condition text that holds when none of `nodes` holds, as operand of `&&`: `a || b` gives `!a && !b`."""
 none_hold(
-    file::SyntaxFile, nodes::AbstractVector{SyntaxNode}, bound::AbstractSet{String}
+    file::SyntaxFile,
+    nodes::AbstractVector{<:JS.AbstractSyntaxNode},
+    bound::AbstractSet{<:AbstractString},
 )::String = join(
     (
         fails(file, term, bound) for node in nodes for
@@ -446,7 +470,7 @@ binds_names(node::SyntaxNode)::Bool =
 
 """Step that `statement` before push gives: binding or `continue` guard; `nothing` for other work."""
 function plain_step(
-    file::SyntaxFile, statement::SyntaxNode, bound::AbstractSet{String}
+    file::SyntaxFile, statement::SyntaxNode, bound::AbstractSet{<:AbstractString}
 )::Union{Nothing,Step.Type}
     kind, children = kind_name(statement), children_of(statement)
     whole = extent(file, statement)
@@ -490,7 +514,7 @@ under `if` without `else`, after `&&` or `||`, or in inner `for`. `nothing` when
 function fill_steps!(
     steps::AbstractVector{Step.Type},
     file::SyntaxFile,
-    statements::AbstractVector{SyntaxNode},
+    statements::AbstractVector{<:JS.AbstractSyntaxNode},
     target::AbstractString,
     bound::AbstractSet{String},
 )::Union{Nothing,Pushed}
@@ -573,7 +597,9 @@ const VALUE_MACROS = (
 )
 
 """Whether macro call `node` only gives value: `VALUE_MACROS` holds its name, and package binds no macro of that name."""
-function gives_value(file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String})::Bool
+function gives_value(
+    file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{<:AbstractString}
+)::Bool
     name = macro_name(file, node)
     return name in VALUE_MACROS &&
            !((startswith(name, '@') ? name : "@$(name)_str") in bound)
@@ -584,7 +610,9 @@ Whether code in `nodes` can leave loop: `return`, `break`, `continue`, or macro 
 (`gives_value`).
 """
 jumps(
-    file::SyntaxFile, nodes::AbstractVector{SyntaxNode}, bound::AbstractSet{String}
+    file::SyntaxFile,
+    nodes::AbstractVector{<:JS.AbstractSyntaxNode},
+    bound::AbstractSet{<:AbstractString},
 )::Bool = any(
     node ->
         kind_name(node) in EXITS ||
@@ -599,7 +627,9 @@ const LOCAL_SCOPES = ("for", "while", "let", "try", "generator", SCOPES...)
 Whether scope around `loop` binds one of `names` too. Assignment in loop then changes that local; clause of
 comprehension would bind new one.
 """
-function bound_around(file::SyntaxFile, loop::SyntaxNode, names::AbstractSet{String})::Bool
+function bound_around(
+    file::SyntaxFile, loop::SyntaxNode, names::AbstractSet{<:AbstractString}
+)::Bool
     around, inside = ancestors(loop), extent(file, loop)
     return any(file.bindings) do site
         (site.kind == BindingKind.field || !(identifier_name(site.name) in names)) &&
@@ -614,6 +644,11 @@ end
 """Clause of comprehension: `for` or `if` part, and steps it states."""
 const Clause = @NamedTuple{text::String, steps::Vector{Step.Type}}
 
+"""Wide form of `Clause` for argument annotations."""
+const AbstractClause = NamedTuple{
+    (:text, :steps),<:Tuple{AbstractString,AbstractVector{Step.Type}}
+}
+
 """
 Count of nested generators that inference follows: `[v for x in xs for y in (f(x),) for z in (g(y),)]` nests two.
 With three, inferred element type is lost.
@@ -621,11 +656,11 @@ With three, inferred element type is lost.
 const NESTED = 2
 
 """Text of tuple `node` with parentheses: `a, b` of assignment has none."""
-tuple_text(file::SyntaxFile, node::SyntaxNode)::String =
+tuple_text(file::SyntaxFile, node::JS.AbstractSyntaxNode)::String =
     (text=source(file, node); startswith(text, '(') ? text : "($text)")
 
 """Text of assignment target `node` as loop variable."""
-variable(file::SyntaxFile, node::SyntaxNode)::String =
+variable(file::SyntaxFile, node::JS.AbstractSyntaxNode)::String =
     kind_name(node) == "tuple" ? tuple_text(file, node) : source(file, node)
 
 """Text of value `node` as element of array or tuple."""
@@ -641,7 +676,7 @@ Merge independent bindings unless guard at or beyond `position` tests them. `tes
 function binding_clauses(
     file::SyntaxFile,
     bindings::AbstractVector{Step.Type},
-    tested::AbstractDict{String,<:Integer},
+    tested::AbstractDict{<:AbstractString,<:Integer},
     position::Integer,
 )::Vector{Clause}
     groups, open = Vector{Step.Type}[], Set{String}()
@@ -715,10 +750,10 @@ end
 Fill loop as comprehension. `text` goes between brackets. `nodes` records reads, and `bound` records local names.
 `stepwise` means comprehension advances source like loop. Comprehension with one clause takes source length first.
 """
-struct Fill
-    text::String
-    nodes::Vector{SyntaxNode}
-    bound::Set{String}
+@concrete struct Fill
+    text <: AbstractString
+    nodes <: AbstractVector{<:JS.TreeNode{<:JS.AbstractSyntaxData}}
+    bound <: AbstractSet{<:AbstractString}
     stepwise::Bool
 end
 
@@ -731,7 +766,7 @@ Text without comment and line break takes one line when it fits.
 """
 function layout(
     value::AbstractString,
-    parts::AbstractVector{Clause},
+    parts::AbstractVector{<:AbstractClause},
     comments::AbstractDict{<:Integer,<:AbstractVector{<:AbstractString}},
     indent::AbstractString,
 )::String
@@ -747,7 +782,7 @@ function layout(
 end
 
 """Source text of `bytes` in `file`."""
-text_at(file::SyntaxFile, bytes::UnitRange{<:Integer})::String =
+text_at(file::SyntaxFile, bytes::AbstractVector{<:Integer})::String =
     file.text[first(bytes):thisind(file.text, last(bytes))]
 
 """
@@ -758,10 +793,10 @@ Comments already in preserved node or binding text stay there.
 function part_comments(
     file::SyntaxFile,
     loop::SyntaxNode,
-    nodes::AbstractVector{SyntaxNode},
-    parts::AbstractVector{Clause},
+    nodes::AbstractVector{<:JS.AbstractSyntaxNode},
+    parts::AbstractVector{<:AbstractClause},
     rest::AbstractVector{Step.Type},
-    pushed::UnitRange{<:Integer},
+    pushed::AbstractVector{<:Integer},
 )::Dict{Int,Vector{String}}
     owners = @NamedTuple{bytes::UnitRange{Int}, part::Int}[
         (bytes=step.extent, part=part) for (part, clause) in enumerate(parts) for
@@ -793,7 +828,7 @@ end
 Whether assignment syntax of `node` gives keyword argument or named tuple field.
 Ignore grouped expressions, which can represent assignments.
 """
-function passes_keyword(file::SyntaxFile, node::SyntaxNode)::Bool
+function passes_keyword(file::SyntaxFile, node::JS.AbstractSyntaxNode)::Bool
     kind_name(node) == "=" || return false
     haskey(file.groups, node) && return false
     around = parent_of(node)

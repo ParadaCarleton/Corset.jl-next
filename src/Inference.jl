@@ -1172,14 +1172,15 @@ function infer_package(
     files::AbstractVector{<:SyntaxFile},
     store::Union{Nothing,StoreRequest},
     journal::Union{Nothing,Journal},
-)::Tuple{InferenceFacts,Vector{BlindSpot},Units,Union{Nothing,StoreRuntime}}
+)::Tuple{InferenceFacts,Vector{BlindSpot{String}},Units,Union{Nothing,StoreRuntime}}
     isnothing(journal) ||
         !isnothing(store) ||
         throw(ArgumentError("crash journal records store keys, so it needs method store"))
     structs = struct_stand_ins(Type[site.type for site in package.structs])
-    spots = BlindSpot[]
+    spots = BlindSpot{String}[]
     # Each signature notes whether stand-in signatures gave it, or call reached it.
-    pending, skipped = Tuple{MethodSite,Type,Bool}[], MethodSite[]
+    Site = eltype(package.methods)
+    pending, skipped = Tuple{Site,Type,Bool}[], Site[]
     # Methods with signature inference skipped or failed, or code that tests type: results miss some argument types.
     incomplete = Set{Method}()
     # Keyword body gets stand-ins for declared keyword types; wrapper passes default values only.
@@ -1199,7 +1200,7 @@ function infer_package(
     by_path = Dict(file.path => file for file in files)
     untyped_methods = Set(site.method for site in skipped)
     lines = Dict(file.path => Package.Lines(file) for file in files)
-    sites = Dict{Method,MethodSite}(
+    sites = Dict{Method,Site}(
         site.method => site for
         site in Iterators.flatten((package.methods, package.keyword_bodies))
     )
@@ -1232,7 +1233,7 @@ function infer_package(
     StoredUnit[], Set{Tuple{Method,Type}}(), Dict{Method,Int}(),
     Set{Method}()
     failing, gaps, settled, disrupting, narrowing = FailingCall[],
-    BlindSpot[], Set{Tuple{Method,Int}}(), Disruption[],
+    BlindSpot{String}[], Set{Tuple{Method,Int}}(), Disruption[],
     NarrowingLoss[]
     hard, iterates, elements, observed, declared = HardArray[],
     StatefulIterate[], ElementValues[], IdDict{Method,Vector{Tuple{Type,Type}}}(),
@@ -1448,7 +1449,9 @@ function infer_package(
                     pending,
                     (
                         get!(
-                            () -> Package.method_site(method, file, lines[file.path]),
+                            () -> Package.method_site(
+                                valtype(sites), method, file, lines[file.path]
+                            ),
                             sites,
                             method,
                         ),

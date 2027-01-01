@@ -195,7 +195,7 @@ end
 Findings for each explicit import statement with names its module never uses. Removals that delete every loader of
 package count it as sole loader of each: package keeps loading unless person decides.
 """
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     external = facts.external
     files, counts = Dict(file.path => file for file in facts.files),
     loader_counts(facts.files)
@@ -214,7 +214,7 @@ function findings(facts::FactSet)::Vector{Finding}
         unused_finding(files[imported.statement.file], imported, sole) for
         imported in external.explicit_imports
     )
-    return Finding[finding for finding in found if !isnothing(finding)]
+    return PlainFinding[finding for finding in found if !isnothing(finding)]
 end
 
 const ENTRY = RuleEntry(NAME, Group.readability, [105], Stage.external, findings)

@@ -40,11 +40,13 @@ function type_variables(sig::Type)::Set{Symbol}
 end
 
 """Findings for abstract parameters of invariant types in argument annotations of `site`, keyed on parameter node in `seen`."""
-function site_findings!(site::MethodSite, seen::AbstractSet{SyntaxNode})::Vector{Finding}
+function site_findings!(
+    site::MethodSite, seen::AbstractSet{SyntaxNode}
+)::Vector{PlainFinding}
     parts = isnothing(site.node) ? nothing : signature(site.node)
-    isnothing(parts) && return Finding[]
+    isnothing(parts) && return PlainFinding[]
     file, mod, bound = site.file, site.method.module, type_variables(site.method.sig)
-    found = Finding[]
+    found = PlainFinding[]
     for argument in parts.arguments, annotation in argument_annotations(argument)
         for parameter in invariant_parameters(mod, file, annotation, bound)
             parameter in seen && continue
@@ -70,12 +72,12 @@ function site_findings!(site::MethodSite, seen::AbstractSet{SyntaxNode})::Vector
 end
 
 """Findings for argument annotations of package methods with abstract parameter of invariant type."""
-function findings(facts::FactSet)::Vector{Finding}
+function findings(facts::FactSet)::Vector{PlainFinding}
     package = facts.package
     # Default arguments give one definition several methods; each parameter node reports once.
     seen = Base.IdSet{SyntaxNode}()
     return reduce(
-        vcat, (site_findings!(site, seen) for site in package.methods); init=Finding[]
+        vcat, (site_findings!(site, seen) for site in package.methods); init=PlainFinding[]
     )
 end
 

@@ -7,6 +7,7 @@ using ..Facts:
     Role,
     FactSet,
     Finding,
+    PlainFinding,
     Label,
     Span,
     Precision,
@@ -78,8 +79,10 @@ Anonymous `::T` binds nothing; so do targets such as `a[i]` and `a.b`.
 """
 function bound_identifiers(node::SyntaxNode)::Vector{SyntaxNode}
     kind, children = kind_name(node), children_of(node)
-    kind in ("tuple", "parameters") &&
-        return reduce(vcat, map(bound_identifiers, children); init=SyntaxNode[])
+    if kind in ("tuple", "parameters")
+        # Typed list: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+        return SyntaxNode[name for child in children for name in bound_identifiers(child)]
+    end
     (kind in ("=", "kw", "...") || (kind == "::" && length(children) == 2)) &&
         return bound_identifiers(children[1])
     return isnothing(identifier_name(node)) ? SyntaxNode[] : [node]
@@ -145,14 +148,14 @@ function error_label(path::String, text::AbstractString, diagnostic::JS.Diagnost
 end
 
 """Findings for parse errors of `facts`, always `deny`."""
-parse_problems(facts::FactSet)::Vector{Finding} = [
+parse_problems(facts::FactSet)::Vector{PlainFinding} = [
     Finding(
         PARSE_ERROR,
         :parse_error,
         Confidence.definite,
         "code does not parse",
         label,
-        Label[],
+        Label{String}[],
         "Julia rejects file at load; rules see recovered tree only",
         manual_fix("fix syntax at marked place"),
     ) for file in facts.files for label in file.parse_errors
