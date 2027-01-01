@@ -1013,7 +1013,7 @@ end))
                     checked,
                     stored.files,
                     Corset.Engine.PlainDiagnostic[],
-                    Corset.Baseline.Key[],
+                    Corset.Baseline.PlainKey[],
                     Corset.Engine.PlainDiagnostic[],
                     Corset.Facts.BlindSpot{String}[],
                 );

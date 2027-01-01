@@ -153,6 +153,9 @@ rules that read syntax report findings, and fixes of later stages stay out. `eff
     bans::B
 end
 
+"""`Settings` that `settings` resolves."""
+const PlainSettings = Settings{Dict{String,LevelSetting{String}},Vector{Ban}}
+
 """Groups each kind enables, and highest fix tier it applies. No kind enables `restriction`: its rules are opt-in."""
 const PRESETS = Dict(
     Kind.library => (
@@ -335,13 +338,13 @@ const EFFECTS_DEFAULT = false
 """Settings for project at `root` (`nothing` outside any project) and command-line `flags`; level names must name group or rule in `rules`."""
 function settings(
     root::Union{Nothing,AbstractString}, flags::Flags, rules::AbstractVector{<:RuleEntry}
-)::Settings
+)::PlainSettings
     table = isnothing(root) ? WrittenTable() : project_table(root)
     kind = isnothing(flags.kind) ? project_kind(table.kind, root) : something(flags.kind)
     names = Set(
         [map(string, collect(instances(Group.T))); [string(entry.name) for entry in rules]]
     )
-    levels = Dict{String,LevelSetting}()
+    levels = Dict{String,LevelSetting{String}}()
     written = [
         name => parse_enum(Level.T, level, "levels.$name") for (name, level) in table.levels
     ]

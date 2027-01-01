@@ -168,6 +168,9 @@ literal_writes(selectors::AbstractVector{<:Facts.FieldName})::Facts.FieldWrites 
     )
     waiting = sample_finding(1:1)
     @test isconcretetype(PlainFinding)
+    # Inference reads type of analysis that disk cache gives back, so printing code compiles for one type.
+    @test isconcretetype(Corset.Engine.PlainAnalysis)
+    @test isconcretetype(Corset.Engine.PlainReport)
     @test eltype([fixed, waiting]) == typeof(fixed) == typeof(waiting) == PlainFinding
     @test is_error(waiting.fix) && unwrap(fixed.fix).tier == Tier.safe
     # Reader of optional fix knows its result type.
@@ -1708,7 +1711,7 @@ end
                 texts,
                 0,
                 0,
-                Corset.Baseline.Key[],
+                Corset.Baseline.PlainKey[],
                 BlindSpot{String}[],
             ),
             false,
@@ -1765,7 +1768,7 @@ end
         Dict("long.jl" => "x = 1\n"^1000),
         0,
         0,
-        Corset.Baseline.Key[],
+        Corset.Baseline.PlainKey[],
         BlindSpot{String}[],
     )
     @test long.starts["long.jl"] == Facts.line_starts(long.sources["long.jl"])
@@ -1779,7 +1782,7 @@ end
         Corset.Baseline.Key("rule", "f.jl", "f", snippet) for snippet in ("a", "b")
     )
     @test Corset.Baseline.cover(Dict(key => 1), EvilArray([key, other])) ==
-        ([true, false], Corset.Baseline.Key[])
+        ([true, false], Corset.Baseline.PlainKey[])
     @test Corset.Rules.Docstring.as_docstring("# note\n", EvilArray([1:6]), "") ==
         "\"\"\"note\"\"\""
     @test_throws ArgumentError Corset.Render.line_text("a\nb", EvilArray([1, 3]), 1)
@@ -3092,6 +3095,7 @@ end
 
 @testset "levels and report" begin
     report = Corset.Engine.check(joinpath(CONFIG, "library"))
+    @test typeof(report) === Corset.Engine.PlainReport
     @test [
         (diagnostic.finding.rule, diagnostic.level) for diagnostic in report.diagnostics
     ] == [
@@ -3123,7 +3127,7 @@ end
         Dict{String,String}(),
         0,
         0,
-        Corset.Baseline.Key[],
+        Corset.Baseline.PlainKey[],
         BlindSpot{String}[],
     )
     @test !Corset.Engine.failed(warned)
@@ -3136,7 +3140,7 @@ end
             Dict{String,String}(),
             0,
             0,
-            Corset.Baseline.Key[],
+            Corset.Baseline.PlainKey[],
             BlindSpot{String}[],
         ),
     )
@@ -3154,7 +3158,7 @@ end
         Dict(path => "a\nb\nc\nd\ne\n"),
         1,
         0,
-        Corset.Baseline.Key[],
+        Corset.Baseline.PlainKey[],
         spots,
     )
     @test sprint(Corset.Render.render_coverage, report) == """
@@ -3174,7 +3178,7 @@ end
         report.sources,
         1,
         0,
-        Corset.Baseline.Key[],
+        Corset.Baseline.PlainKey[],
         [spot(1, "effects budget"), spot(2, "effects budget"), spot(3, "macro")],
     )
     @test Corset.CLI.budget_warning(budget) ==
@@ -3189,7 +3193,7 @@ end
                     report.sources,
                     1,
                     0,
-                    Corset.Baseline.Key[],
+                    Corset.Baseline.PlainKey[],
                     [spot(1, "effects budget")],
                 ),
             ),

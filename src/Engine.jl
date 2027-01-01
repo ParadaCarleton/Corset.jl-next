@@ -29,7 +29,7 @@ using ..Facts:
 using ..Rules: REGISTRY, entry
 using ..Rules.UnusedImport: UnusedImport
 using ..Rules.MisplacedImport: MisplacedImport
-using ..Config: Config, Flags, Settings, Level, level_of, project_root
+using ..Config: Config, Flags, Settings, PlainSettings, Level, level_of, project_root
 using ..OptOuts: OptOuts
 using ..Fixes: Fixes
 using ..Baseline: Baseline
@@ -71,6 +71,19 @@ files point at. Constructor computes line starts once per source, so positions o
     stale <: AbstractVector{<:Baseline.Key}
     blind_spots <: AbstractVector{<:BlindSpot}
 end
+
+"""`Report` of run: names of fields hold `String`, so code that prints it compiles once."""
+const PlainReport = Report{
+    Vector{PlainDiagnostic},
+    PlainSettings,
+    String,
+    Dict{String,String},
+    Dict{String,Vector{Int}},
+    Int,
+    Int,
+    Vector{Baseline.PlainKey},
+    Vector{BlindSpot{String}},
+}
 
 """Report with line starts of each of `sources`."""
 function Report(
@@ -853,6 +866,16 @@ keys, always-on check problems and blind spots.
     blind_spots <: AbstractVector{<:BlindSpot}
 end
 
+"""`Analysis` of run, as disk cache stores it: inference knows its type after read."""
+const PlainAnalysis = Analysis{
+    String,
+    Vector{String},
+    Vector{PlainDiagnostic},
+    Vector{Baseline.PlainKey},
+    Vector{PlainDiagnostic},
+    Vector{BlindSpot{String}},
+}
+
 """
 Facts and analysis of real `path` with discovered `sources` under `settings`. Opt-outs apply before levels. Cache
 directory `cache` keeps method store and library summaries unless `nothing`; crash `journal` directory as in `stage_facts`.
@@ -865,13 +888,13 @@ function analyze(
     cache::Union{Nothing,AbstractString},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
-)::Tuple{FactSet,Analysis}
+)::Tuple{FactSet,PlainAnalysis}
     loaded = stage(() -> load_package(sources, settings), timings, "package load")
     try
         # Target methods are newer than this call; in its world, `Float32(::TargetIrrational)` throws and `show` falls back.
         return Base.invokelatest(
             analyze_loaded, path, settings, cache, journal, timings, loaded
-        )::Tuple{FactSet,Analysis}
+        )::Tuple{FactSet,PlainAnalysis}
     finally
         isempty(loaded.copies) ||
             timed(() -> Package.retire!(loaded.copies), timings, "copy retire")
@@ -886,7 +909,7 @@ function analyze_loaded(
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
     loaded::Package.Loaded,
-)::Tuple{FactSet,Analysis}
+)::Tuple{FactSet,PlainAnalysis}
     sources = loaded.sources
     shipped = isnothing(cache) ? nothing : Cache.shipped_library
     stages = stage_facts(
@@ -948,7 +971,7 @@ function analyze_loaded(
         [Diagnostic(problem, Level.deny, Package.LOAD_SOURCE) for problem in loaded.errors];
         [Diagnostic(problem, Level.deny, OptOuts.SOURCE) for problem in problems]
     ]
-    blind_spots = [
+    blind_spots = BlindSpot{String}[
         sources.blind_spots;
         loaded.blind_spots;
         inference_spots;
@@ -958,7 +981,12 @@ function analyze_loaded(
     ]
     return facts,
     Analysis(
-        root, [file.path for file in sources.files], leveled, keys, checks, blind_spots
+        root,
+        String[file.path for file in sources.files],
+        leveled,
+        keys,
+        checks,
+        blind_spots,
     )
 end
 
@@ -991,7 +1019,7 @@ Project facts come from active environment, which package stage loads package fr
 """
 function inputs(
     path::AbstractString, flags::Flags
-)::Tuple{String,Settings,Discovery.Sources}
+)::Tuple{String,PlainSettings,Discovery.Sources}
     # Relaunch develops package at real path, so Julia records method files there; analyzed files must match.
     path = realpath(path)
     return path,
@@ -1012,7 +1040,7 @@ analysis(
     cache::Union{Nothing,String},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
-)::Tuple{Settings,Analysis} = analysis(
+)::Tuple{PlainSettings,PlainAnalysis} = analysis(
     timed(() -> inputs(path, flags), timings, "discovery"),
     flags,
     cache,
@@ -1027,13 +1055,13 @@ function analysis(
     cache::Union{Nothing,String},
     journal::Union{Nothing,AbstractString},
     timings::Union{Nothing,Sink},
-)::Tuple{Settings,Analysis}
+)::Tuple{PlainSettings,PlainAnalysis}
     real, settings, sources = found
     isnothing(cache) &&
         return settings, last(analyze(real, settings, sources, nothing, journal, timings))
     key, root, stored = timed(timings, "cache lookup") do
         entry, anchor = cache_key(real, flags, sources, Base.load_path(), cache)
-        entry, anchor, Cache.lookup(Analysis, cache, entry, entry; root=anchor)
+        entry, anchor, Cache.lookup(PlainAnalysis, cache, entry, entry; root=anchor)
     end
     isnothing(stored) || return settings, stored
     fresh = last(analyze(real, settings, sources, cache, journal, timings))
@@ -1053,11 +1081,11 @@ function cached(
     flags::Flags,
     cache::AbstractString,
     load_path::AbstractVector{<:AbstractString},
-)::Union{Nothing,Tuple{Settings,Analysis}}
+)::Union{Nothing,Tuple{PlainSettings,PlainAnalysis}}
     path = realpath(path)
     sources = Discovery.discover(path; environment=nothing)
     key, root = cache_key(path, flags, sources, load_path, cache)
-    stored = Cache.lookup(Analysis, cache, key, key; root)
+    stored = Cache.lookup(PlainAnalysis, cache, key, key; root)
     return isnothing(stored) ? nothing :
            (Config.settings(project_root(path), flags, REGISTRY), stored)
 end
@@ -1067,7 +1095,7 @@ unchecked(settings::Settings, key::Baseline.Key)::Bool =
     any(entry -> string(entry.name) == key.rule && !enabled(settings, entry), REGISTRY)
 
 """Report of `analyzed` under `settings`; baseline at project root hides known findings."""
-function report(settings::Settings, analyzed::Analysis)::Report
+function report(settings::Settings, analyzed::Analysis)::PlainReport
     covered, stale = Baseline.cover(Baseline.read_baseline(analyzed.root), analyzed.keys)
     filter!(key -> !unchecked(settings, key), stale)
     reported = [@view(analyzed.leveled[.!covered]); analyzed.problems]
@@ -1112,14 +1140,14 @@ check(
     cache::Union{Nothing,String}=nothing,
     journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
-)::Report = report(analysis(path, flags, cache, journal, timings)...)
+)::PlainReport = report(analysis(path, flags, cache, journal, timings)...)
 
 """
 Write baseline of `analyzed` at its project root: every reported finding, and old entries of rules `settings` leave
 unchecked (`unchecked`), which run can neither confirm nor retire. Return entry count.
 """
 function baseline(settings::Settings, analyzed::Analysis)::Int
-    kept = Baseline.Key[
+    kept = Baseline.PlainKey[
         key for
         (key, count) in Baseline.read_baseline(analyzed.root) if unchecked(settings, key)
         for _ in 1:count
@@ -1143,7 +1171,7 @@ function fix!(
     cache::Union{Nothing,String}=nothing,
     journal::Union{Nothing,AbstractString}=nothing,
     timings::Union{Nothing,Sink}=nothing,
-)::@NamedTuple{count::Int, stale::Bool, settings::Settings, analyzed::Analysis}
+)::@NamedTuple{count::Int, stale::Bool, settings::PlainSettings, analyzed::PlainAnalysis}
     found = timed(() -> inputs(path, flags), timings, "discovery")
     settings, analyzed = analysis(found, flags, cache, journal, timings)
     before = report(settings, analyzed)

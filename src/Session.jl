@@ -10,7 +10,7 @@ using Scratch: get_scratch!
 using ..Config: Flags
 using ..Discovery: Sources
 using ..Inference: Record, records, unfinished, log_file
-using ..Engine: Engine, Report
+using ..Engine: Engine, Report, PlainReport
 using ..Timings: stage_sink, metrics_note
 using ..CLI: CLI
 
@@ -144,7 +144,7 @@ function check(
     flags::Flags=Flags(),
     cache::Union{Nothing,AbstractString}=session_cache(),
     timings::Bool=false,
-)::Report
+)::PlainReport
     real = realpath(path)
     tracking(
         Base.JLOptions().code_coverage, Base.JLOptions().malloc_log, tracked_path(), real
@@ -172,9 +172,10 @@ function check(
             Engine.analysis(found, flags, cache, journal, stage_sink(stderr, timings))...,
         )
         # Journal that holds no crash serves no later run.
-        isempty(unfinished(records(journal))) && rm(journal; recursive=true)
+        isempty(unfinished(records(journal))) &&
+            rm(journal; recursive=true)
         checked
-    end::Report
+    end::PlainReport
     foreach(warning -> println(stderr, warning), CLI.warnings(report))
     return report
 end
