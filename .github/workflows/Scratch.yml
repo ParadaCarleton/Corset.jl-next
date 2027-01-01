@@ -1,0 +1,101 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+env:
+  JULIA_NUM_THREADS: "4"
+jobs:
+  bless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+      - run: |
+          CORSET_BLESS=1 julia --color=no --project=test --check-bounds=yes test/runtests.jl ui.jl > bless.log 2>&1 || true
+          git add -N test/ui; git diff -- test/ui > ui.diff; git diff --stat -- test/ui
+          grep -E 'Overall|Test Failed at|Error During Test at|ERROR' bless.log | cut -c1-300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bless
+          path: |
+            *.log
+            ui.diff
+  tests:
+    name: tests ${{ matrix.group.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - {name: inference, files: "plain_types.jl inference.jl"}
+          - {name: light, files: "elements.jl registry.jl units.jl fills.jl own_code.jl"}
+          - {name: cache, files: "cache.jl"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+      - run: |
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl ${{ matrix.group.files }} > tests.log 2>&1 && status=0 || status=$?
+          grep -E 'Overall|Test Failed at|Error During Test at|ERROR' tests.log | cut -c1-300
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-${{ matrix.group.name }}
+          path: "*.log"
+  reasons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: printf "[Corset]\nprecompile_workload = false\n" > LocalPreferences.toml
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: julia --color=no --project=. .github/reasons.jl > reasons.log 2>&1; tail -n 2 reasons.log | cut -c1-300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reasons
+          path: reasons.log
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          git config user.email ci@example.com; git config user.name ci
+          julia --color=no --project=. -m Corset fix src --tier breaking > fix.log 2>&1 || true
+          git diff -- src > fix.diff
+          grep -E 'applied|ERROR' fix.log | head; git diff --stat -- src | tail -n 30
+          tail -n 3 fix.log | cut -c1-300
+      - run: |
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          julia --color=no --project=test --check-bounds=yes test/runtests.jl plain_types.jl inference.jl elements.jl cache.jl fills.jl units.jl > fixed-tests.log 2>&1 || true
+          grep -E 'Overall|Test Failed at|Error During Test at|ERROR' fixed-tests.log | cut -c1-300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fix
+          path: |
+            fix.log
+            fix.diff
+            fixed-tests.log
