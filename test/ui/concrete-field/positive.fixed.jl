@@ -4,12 +4,17 @@
 module ConcreteFieldPositive
 
 """Model with concrete number, container, string and optional fields."""
-struct Model{R2 <: Real, C <: Integer, L <: AbstractString, W <: AbstractVector{<:Real}, F <: Union{Nothing, Real}}
+struct Model{R2 <: Real, C <: Integer, L <: AbstractString, W <: AbstractVector{<:Real}, F <: Real}
     rate::R2
     count::C
     label::L
     weights::W
-    fallback::F
+    fallback::Union{Nothing, F}
+
+    function Model(rate::R2, count::C, label::L, weights::W, fallback::Union{Nothing, Real}) where {R2 <: Real, C <: Integer, L <: AbstractString, W <: AbstractVector{<:Real}}
+        F = isnothing(fallback) ? Float64 : typeof(fallback)
+        return new{R2, C, L, W, F}(rate, count, label, weights, fallback)
+    end
 end
 
 """Holder whose container field wraps type parameter; abstract `scale` takes `S`, so field `s` takes `S2`."""
@@ -63,6 +68,52 @@ function users!(lazy::Lazy)::Vector{Int}
     isnothing(lazy.users) && (lazy.users = Int[])
     return something(lazy.users)
 end
+
+"""Limits with optional fields and flag."""
+struct Limits{U <: Integer, L <: Real}
+    strict::Bool
+    upper::Union{Nothing, U}
+    lower::Union{Nothing, L}
+
+    function Limits(strict, upper::Union{Nothing, Integer}, lower::Union{Nothing, Real})
+        U = isnothing(upper) ? Int : typeof(upper)
+        L = isnothing(lower) ? Float64 : typeof(lower)
+        return new{U, L}(strict, upper, lower)
+    end
+end
+
+"""Optional field of abstract type: constructor has no concrete type to name for empty field, so parameter holds `Nothing`."""
+struct Bounds
+    scale::Union{Nothing, Real}
+end
+
+"""Height that can be absent."""
+const Ceiling = Union{Nothing, Int}
+
+"""Optional field declared through alias: constructor writes type of value out."""
+struct Roof{H <: Integer}
+    height::Union{Nothing, H}
+
+    function Roof(height::Union{Nothing, Integer})
+        H = isnothing(height) ? Int64 : typeof(height)
+        return new{H}(height)
+    end
+end
+
+"""Struct with parameter of its own: parameter of optional field holds `Nothing`."""
+struct Window{T, R2 <: Union{Nothing, Integer}}
+    left::T
+    right::R2
+end
+
+"""Field that takes name of new parameter: argument `U` of constructor would hide it, so parameter holds `Nothing`."""
+struct Grid{U <: Union{Nothing, Integer}}
+    U::Symbol
+    upper::U
+end
+
+"""Struct on one line leaves no line for constructor, so parameter holds `Nothing`."""
+struct Edge{W <: Union{Nothing, Integer}}; weight::W; end
 
 """Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
 mutable struct Counter{T <: Integer}

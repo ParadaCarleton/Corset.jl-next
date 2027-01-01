@@ -63,6 +63,41 @@ function users!(lazy::Lazy)::Vector{Int}
     return something(lazy.users)
 end
 
+"""Limits with optional fields and flag."""
+struct Limits
+    strict::Bool
+    upper::Union{Nothing, Int}
+    lower::Union{Nothing, Float64}
+end
+
+"""Optional field of abstract type: constructor has no concrete type to name for empty field, so parameter holds `Nothing`."""
+struct Bounds
+    scale::Union{Nothing, Real}
+end
+
+"""Height that can be absent."""
+const Ceiling = Union{Nothing, Int}
+
+"""Optional field declared through alias: constructor writes type of value out."""
+struct Roof
+    height::Ceiling
+end
+
+"""Struct with parameter of its own: parameter of optional field holds `Nothing`."""
+struct Window{T}
+    left::T
+    right::Union{Nothing, Int}
+end
+
+"""Field that takes name of new parameter: argument `U` of constructor would hide it, so parameter holds `Nothing`."""
+struct Grid
+    U::Symbol
+    upper::Union{Nothing, Int}
+end
+
+"""Struct on one line leaves no line for constructor, so parameter holds `Nothing`."""
+struct Edge; weight::Union{Nothing, Int}; end
+
 """Counter with atomic field: fix keeps `@atomic`, which writes no constructor."""
 mutable struct Counter
     @atomic ticks::Int
