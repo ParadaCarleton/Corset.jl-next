@@ -280,3 +280,53 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
     = docs: corset explain abstract-element
 
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:182:13
+    |
+182 |     found = Real[]
+    |             ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: replace fill loop with comprehension and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:191:59
+    |
+191 | halves_of(values::AbstractVector{<:Real})::Vector{Real} = Real[value / 2 for value in values if value > 1]
+    |                                                           ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:194:60
+    |
+194 | halves_in(values::AbstractVector{<:Real})::Set{Real} = Set{Real}(value / 2 for value in values if value > 1)
+    |                                                            ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: drop element type and open result annotation: values give element type   [breaking]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Real`, which is not concrete
+   --> src/AbstractElementPositive.jl:197:72
+    |
+197 | halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+    |                                                                        ^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Sample`, which is not concrete
+   --> src/AbstractElementPositive.jl:205:59
+    |
+205 | samples(values::AbstractVector{<:Real})::Vector{Sample} = Sample[Sample(value) for value in values]
+    |                                                           ^^^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+

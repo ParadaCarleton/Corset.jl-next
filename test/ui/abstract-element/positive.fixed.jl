@@ -3,7 +3,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally, Sample, halves_over, halves_of, halves_in, halves_by, samples
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{<:Real} = [result for result in results]
@@ -169,5 +169,28 @@ const Reals = Vector{Real}
 
 """Annotation spells no element type: fix stays manual."""
 named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
+
+"""Halves of values above one: value asserts element type, so empty list keeps it for every caller."""
+function halves_over(values::AbstractVector{<:Real})::Vector{<:Real}
+    found = [(value / 2)::Real for value in values if value > 1]
+    return found
+end
+
+"""Value of comprehension asserts element type too."""
+halves_of(values::AbstractVector{<:Real})::Vector{<:Real} = [(value / 2)::Real for value in values if value > 1]
+
+"""Value of generator asserts element type too."""
+halves_in(values::AbstractVector{<:Real})::Set{<:Real} = Set((value / 2)::Real for value in values if value > 1)
+
+"""Empty dict of pairs that inference cannot type is `Dict{Any, Any}`: fix stays manual."""
+halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+
+"""Generic struct."""
+struct Sample{T}
+    value::T
+end
+
+"""Assertion of generic struct leaves empty list untyped: fix stays manual."""
+samples(values::AbstractVector{<:Real})::Vector{Sample} = Sample[Sample(value) for value in values]
 
 end
