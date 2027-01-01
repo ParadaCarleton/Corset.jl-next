@@ -399,6 +399,7 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
     contents=Corset.Facts.Contents.Empty(),
     written=Type[],
     converted=Type[],
+    result=nothing,
     escapes=false,
 )
 

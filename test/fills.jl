@@ -69,7 +69,7 @@ function fill_text(
     body::AbstractString; bound::AbstractSet{String}=Set{String}()
 )::Union{Nothing,Corset.Facts.Fills.Fill}
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
-    return fill_of(file, first(forms(file, "for")), "out", bound)
+    return fill_of(file, first(forms(file, "for")), "out", bound, nothing)
 end
 
 """Value of function around `body` for five numbers."""
@@ -153,7 +153,7 @@ end
 """,
         Role.package,
     )
-    @test fill_of(file, last(forms(file, "for")), "out", Set{String}()).text ==
+    @test fill_of(file, last(forms(file, "for")), "out", Set{String}(), nothing).text ==
         "y for x in xs for y in (3x,) if y > 3"
 end
 
@@ -177,9 +177,28 @@ end
 @testset "fill inputs accept string views and integer bounds" begin
     body = SubString("for x in xs\n    push!(out, x)\nend")
     file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
-    fill = fill_of(file, only(forms(file, "for")), SubString("out"), Set{String}())
+    fill = fill_of(file, only(forms(file, "for")), SubString("out"), Set{String}(), nothing)
     @test fill.text == "x for x in xs"
     @test Corset.Facts.Fills.text_at(file, UInt16(1):UInt16(8)) == "function"
+end
+
+@testset "fill value asserts stated element type" begin
+    for (pushed, expected) in (
+        "x / 3" => "(x / 3)::Real for x in xs",
+        "x" => "x::Real for x in xs",
+        "(x, 1)" => "(x, 1)::Real for x in xs",
+    )
+        body = "for x in xs\n    push!(out, $pushed)\nend\nReal"
+        file = Corset.Syntax.parse_file("fills.jl", wrapped(body), Role.package)
+        stated = last(
+            filter(
+                node -> Corset.Facts.identifier_name(node) == "Real",
+                Corset.Facts.leaves(file, "Identifier"),
+            ),
+        )
+        fill = fill_of(file, only(forms(file, "for")), "out", Set{String}(), stated)
+        @test fill.text == expected
+    end
 end
 
 @testset "names that package binds take no Base meaning" begin

@@ -191,13 +191,14 @@ function construction_nodes(
     site::MethodSite,
     built::AbstractVector{
         <:NamedTuple{
-            (:index, :declared, :contents, :written, :converted, :escapes),
+            (:index, :declared, :contents, :written, :converted, :result, :escapes),
             <:Tuple{
                 Integer,
                 Type,
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
+                Union{Nothing,Facts.ResultAnnotation},
                 Bool,
             },
         },
@@ -290,13 +291,14 @@ statement indexes in `unsure`. `chosen`: unit signature is narrower than method 
 function placed_elements(
     built::AbstractVector{
         <:NamedTuple{
-            (:index, :declared, :contents, :written, :converted, :escapes),
+            (:index, :declared, :contents, :written, :converted, :result, :escapes),
             <:Tuple{
                 Integer,
                 Type,
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
+                Union{Nothing,Facts.ResultAnnotation},
                 Bool,
             },
         },
@@ -330,6 +332,7 @@ function placed_elements(
                 construction.contents,
                 construction.written,
                 construction.converted,
+                construction.result,
                 construction.escapes,
                 chosen,
             ),
