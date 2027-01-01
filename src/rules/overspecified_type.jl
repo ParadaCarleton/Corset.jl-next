@@ -451,16 +451,9 @@ const NO_EDITS = PlainArgumentEdit[]
 `edits` holds fixes for each package method in one pass of `choose_widenings!`.
 `extras` memoizes `widened_extra!` by body. `nothing` means inference could not check a body.
 """
-const Planned = NamedTuple{
-    (:edits, :extras),
-    <:Tuple{IdDict{Method,<:Vector{<:ArgumentEdit}},Dict{Facts.BodyKey,Any}},
-}
-
-(::Type{Planned})(arguments::Any...; keywords...)::Planned = (@NamedTuple{
+const Planned = @NamedTuple{
     edits::IdDict{Method,Vector{PlainArgumentEdit}}, extras::Dict{Facts.BodyKey,Any}
-})(
-    arguments...; keywords...
-)
+}
 
 """Answer of walk over bodies: `type`, and whether walk met no body twice (`whole`)."""
 const Walked = @NamedTuple{type::Any, whole::Bool}
@@ -1206,86 +1199,9 @@ end
 """
 Memos of fix text: packages each root module binds by name (`loadable_packages`), and wide aliases (`Facts.wide_alias!`).
 """
-const TextMemos = NamedTuple{
-    (:loadable, :aliases),
-    <:Tuple{
-        IdDict{Module,Set{Base.PkgId}},
-        NamedTuple{
-            (:files, :found, :includes, :siblings),
-            <:Tuple{
-                Array{<:SyntaxFile,1},
-                Dict{
-                    @NamedTuple{owner::Module,name::Symbol},
-                    <:Union{
-                        Nothing,
-                        NamedTuple{
-                            (:name, :wider, :type, :expression, :edits, :loaded),
-                            <:Tuple{Symbol,Symbol,Any,Any,Array{<:Edit,1},Array{Int64,1}},
-                        },
-                    },
-                },
-                Dict{
-                    String,
-                    <:Array{
-                        <:NamedTuple{
-                            (:file, :call),<:Tuple{SyntaxFile,JS.TreeNode{JS.SyntaxData}}
-                        },
-                        1,
-                    },
-                },
-                Dict{
-                    @NamedTuple{owner::Module,name::Symbol},
-                    Array{
-                        @NamedTuple{
-                            name::Symbol,
-                            loaded::Union{
-                                Nothing,@NamedTuple{root::String,key::Array{Int64,1}}
-                            },
-                        },
-                        1,
-                    },
-                },
-            },
-        },
-    },
+const TextMemos = @NamedTuple{
+    loadable::IdDict{Module,Set{Base.PkgId}}, aliases::Facts.WideAliases
 }
-
-(::Type{TextMemos})(arguments::Any...; keywords...)::TextMemos = (@NamedTuple{
-    loadable::IdDict{Module,Set{Base.PkgId}},
-    aliases::@NamedTuple{
-        files::Array{SyntaxFile,1},
-        found::Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            Union{
-                Nothing,
-                @NamedTuple{
-                    name::Symbol,
-                    wider::Symbol,
-                    type,
-                    expression,
-                    edits::Array{Edit,1},
-                    loaded::Array{Int64,1},
-                },
-            },
-        },
-        includes::Dict{
-            String,
-            Array{@NamedTuple{file::SyntaxFile,call::JS.TreeNode{JS.SyntaxData}},1},
-        },
-        siblings::Dict{
-            @NamedTuple{owner::Module,name::Symbol},
-            Array{
-                @NamedTuple{
-                    name::Symbol,
-                    loaded::Union{Nothing,@NamedTuple{root::String,key::Array{Int64,1}}},
-                },
-                1,
-            },
-        },
-    },
-})(
-    arguments...; keywords...
-)
 
 """
 Reports for annotations with selected option, in first report `order`. `edits` holds fixes of each checked method
