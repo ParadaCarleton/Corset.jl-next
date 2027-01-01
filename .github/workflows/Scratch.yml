@@ -1,0 +1,35 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: main, commit: ce406fd6a1db5644c10a2e97aefb0ab6f333fdb3}
+          - {name: before-option, commit: e184a902ce3770c9069e8e9cf71e74545000d3b1}
+          - {name: option, commit: b552c2781893fc70b21225c196b2337b08967877}
+          - {name: results, commit: 608e8e6aa34bdbedac8f3f6976b883869f322924}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          for round in 1 2; do
+            julia --color=no --check-bounds=yes --startup-file=no --project=test test/fixtures/invalidation/probe.jl test/fixtures/invalidation/Invalidator.jl > "probe$round.log" 2> "probe$round.err" || tail -n 20 "probe$round.err"
+            echo "COUNT ${{ matrix.name }} round $round: $(($(wc -l < "probe$round.log") - 1)) Corset, $(tail -n 1 "probe$round.log") all"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ matrix.name }}
+          path: probe*.log
