@@ -338,9 +338,13 @@ end
             ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
-            before = specializations(Corset, Base)
-            @test rules(last(facts)) == found
-            @test specializations(Corset, Base) == before
+            # `last` compiles for type of `facts`, which is no rule code.
+            second = last(facts)
+            before = Base.IdSet{Core.MethodInstance}(specialized(Corset, Base))
+            @test rules(second) == found
+            # Failed test names each method that compiled again.
+            @test filter(instance -> !(instance in before), specialized(Corset, Base)) ==
+                Core.MethodInstance[]
         end
     end
     @testset "growth orders a chain of type variables once" begin

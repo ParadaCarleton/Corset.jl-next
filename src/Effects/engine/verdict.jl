@@ -76,8 +76,8 @@ function unit_accesses(
     rng::DefaultRng,
     provenance::AbstractVector{Provenance.T},
     callback::Bool,
-)::Tuple{Vector{Access},Vector{BlindAccess}}
-    accesses, blind = Access[], BlindAccess[]
+)::Tuple{Vector{PlainAccess},Vector{PlainBlindAccess}}
+    accesses, blind = PlainAccess[], PlainBlindAccess[]
     for ((place, below, effect_kind), effect) in effects
         drawn = effect_kind == EffectKind.default_rng
         cause = drawn ? drawn_cause(rng, effect.cause) : effect.cause
@@ -124,7 +124,9 @@ result_aliases(summary::Summary)::Vector{Place.Type} = reached_places(summary, f
 Blind spot `ALIAS` at `span` when result of `summary` reaches global of package of `method` through blind links only.
 Rule that asks whether result holds package global cannot tell.
 """
-function blind_alias_spots(summary::Summary, method::Method, span::Span)::Vector{BlindSpot}
+function blind_alias_spots(
+    summary::Summary, method::Method, span::Span
+)::Vector{<:BlindSpot}
     owner = Base.moduleroot(method.module)
     globals(places::AbstractVector{Place.Type})::Set{GlobalRef} = Set{GlobalRef}(
         ref for ref in map(root_global, places) if
@@ -132,7 +134,7 @@ function blind_alias_spots(summary::Summary, method::Method, span::Span)::Vector
     )
     return isempty(
         setdiff(globals(reached_places(summary, true)), globals(result_aliases(summary)))
-    ) ? BlindSpot[] : [BlindSpot(ALIAS, span)]
+    ) ? PlainBlindSpot[] : [BlindSpot(ALIAS, span)]
 end
 
 """Caller places and `Elsewhere` that result of `summary` reaches through slots of fresh objects; `blind` takes blind links too."""
@@ -181,8 +183,8 @@ pattern gives blind write. Lock inside `IO` gives IO. Fresh lock stays local.
 """
 function lock_writes(
     summary::Summary, span_of::Function, kind_of::Function
-)::Tuple{Vector{Access},Vector{BlindAccess}}
-    writes, blind = Access[], BlindAccess[]
+)::Tuple{Vector{PlainAccess},Vector{PlainBlindAccess}}
+    writes, blind = PlainAccess[], PlainBlindAccess[]
     for ((node, resource), hold) in summary.balance.held
         resource == Resource.lock || continue
         place = @match node begin
@@ -221,8 +223,8 @@ Lock gives `synchronization` kind, file gives `io`. Release pattern Corset canno
 """
 function unguarded_holds(
     summary::Summary, span_of::Function
-)::Tuple{Vector{UnguardedHold},Vector{BlindSpot}}
-    holds, spots = UnguardedHold[], BlindSpot[]
+)::Tuple{Vector{UnguardedHold},Vector{PlainBlindSpot}}
+    holds, spots = UnguardedHold[], PlainBlindSpot[]
     for ((_, resource), (; hold, throws)) in summary.balance.unguarded
         if hold.level == Level.blind
             push!(spots, BlindSpot(hold.reason, span_of(hold.cause)))
@@ -547,8 +549,8 @@ function method_facts(
     package::PackageFacts,
     incomplete::AbstractSet{Method},
     records::AbstractVector{<:Pair{Method,<:Union{Nothing,UnitVerdict}}},
-)::Tuple{Vector{MethodVerdict},Vector{BlindSpot}}
-    spots = BlindSpot[]
+)::Tuple{Vector{MethodVerdict},Vector{PlainBlindSpot}}
+    spots = PlainBlindSpot[]
     found, closed, cuts = IdDict{Method,Collected}(),
     IdDict{Method,Bool}(),
     IdDict{Method,Span}()

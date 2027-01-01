@@ -350,7 +350,7 @@ function struct_sites(
     sites::AbstractVector{<:MethodSite},
     files::AbstractVector{<:SyntaxFile},
     modules::AbstractVector{Module},
-)::Vector{StructSite}
+)::Vector{<:StructSite}
     built = Dict{String,Vector{Tuple{Int,Core.TypeName}}}()
     for site in sites
         name = constructed(site.method)
@@ -360,7 +360,7 @@ function struct_sites(
         )
     end
     # Untied form keeps its slot, so sites stay in file order: stand-in order decides which signatures fit `LIMIT`.
-    found, untied = Union{Nothing,StructSite}[],
+    found, untied = Union{Nothing,Facts.PlainStructSite}[],
     @NamedTuple{slot::Int, file::SyntaxFile, node::SyntaxNode, name::Symbol}[]
     for file in files
         starts, constructors = file.starts,
@@ -387,7 +387,7 @@ function struct_sites(
         length(named) == 1 &&
             (found[form.slot] = StructSite(only(named), form.file, form.node))
     end
-    return StructSite[site for site in found if !isnothing(site)]
+    return Facts.PlainStructSite[site for site in found if !isnothing(site)]
 end
 
 """
@@ -655,7 +655,7 @@ function load(sources::Sources)::Loaded
                 BlindSpot("package did not load", finding.primary.span);
                 moved_versions(project)
             ],
-            Copy[],
+            PlainCopy[],
         )
     end
     spots = Union{Nothing,BlindSpot{String}}[
@@ -685,7 +685,7 @@ function module_loaded(
         included_files(entry_modules(mod, project, sources.entries)),
         errors,
         blind_spots,
-        Copy[],
+        PlainCopy[],
     )
 end
 

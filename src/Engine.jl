@@ -582,7 +582,9 @@ Nothing loads outside package project, and when no enabled rule reads package: `
 """
 load_package(sources::Discovery.Sources, settings::Settings)::Package.Loaded =
     loads(sources.project, settings) ? Package.load(sources) :
-    Package.Loaded(sources, nothing, PlainFinding[], BlindSpot{String}[], Package.Copy[])
+    Package.Loaded(
+        sources, nothing, PlainFinding[], BlindSpot{String}[], Package.PlainCopy[]
+    )
 
 """
 Name of method store entry of checked real `path` in cache directory: package name and UUID of its project, and `path`

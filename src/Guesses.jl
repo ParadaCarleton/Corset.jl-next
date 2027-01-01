@@ -233,7 +233,7 @@ function annotation_guesses(
     package::PackageFacts,
     observed::AbstractDict{Method,<:AbstractVector{<:Tuple{Type,Type}}},
     incomplete::AbstractSet{Method},
-)::Vector{AnnotationGuess}
+)::Vector{<:AnnotationGuess}
     Sites = Vector{eltype(package.methods)}
     definitions, order = IdDict{SyntaxNode,Sites}(), SyntaxNode[]
     for site in package.methods
@@ -243,7 +243,7 @@ function annotation_guesses(
         haskey(definitions, node) || push!(order, node)
         push!(get!(Sites, definitions, node), site)
     end
-    found, known = AnnotationGuess[], EvidenceTexts()
+    found, known = Facts.PlainAnnotationGuess[], EvidenceTexts()
     for node in order
         sites = definitions[node]
         parts = signature(node)
