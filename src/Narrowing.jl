@@ -13,7 +13,6 @@ using ..Facts:
     kind_name,
     children_of,
     parent_of,
-    span,
     discarded,
     negation,
     exits,
