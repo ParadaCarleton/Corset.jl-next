@@ -471,8 +471,8 @@ end
 """
 Type test whose narrowing `&&` or `||` chain drops (`inference` stage fact). `test`: type test term; `guard`: statement
 that branches on chain value, or chain itself; `read`: first read after guard that inference types wider. `narrowed`:
-type test proves; `found`: type inference gives read. `chain`: `&&` or `||`. `split`: guard text with one guard per
-term, `nothing` when split is unsafe.
+type test proves; `found`: type inference gives read. `chain`: `&&` or `||`. `split`: guard text as `if` block
+that branches on each term, `nothing` when split is unsafe.
 """
 struct NarrowingLoss
     test::Span
