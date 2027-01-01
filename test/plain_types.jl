@@ -76,6 +76,8 @@ end
         @test isnothing(plain(Ring, Ring{IntStandIn}))
         @test isnothing(plain(Ring, Ring{ArrayStandIn{IntStandIn,1}}))
         @test plain(Ring, Ring{ArrayStandIn{IntStandIn,1}}, Ring{Int}) === Ring{Int}
+        @test isnothing(plain(Ring, Ring{Vector{IntStandIn}}))
+        @test plain(Ring, Ring{Vector{IntStandIn}}, Ring{Int}) === Ring{Int}
         @test plain(Ring, Ring{A} where {A<:ArrayStandIn{<:Real,1}}, Ring{Int}) ===
             Ring{Int}
         @test plain(Ring, Ring{ArrayStandIn{T,1} where {T<:Leaf}}, Ring{Int}) === Ring{Int}
