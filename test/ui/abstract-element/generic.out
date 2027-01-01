@@ -210,11 +210,11 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
     = docs: corset explain abstract-element
 
-warning[abstract-element]: container holds `NTuple{2, Note}`, which is not concrete
+warning[abstract-element]: container holds `Tuple{Note, Array{Int, 2}}`, which is not concrete
    --> src/AbstractElementGeneric.jl:227:26
     |
-227 | no_pairs()::Int = length(NTuple{2, Note}[])
-    |                          ^^^^^^^^^^^^^^^ abstract element type
+227 | no_pairs()::Int = length(Tuple{Note, Array{Int, 2}}[])
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
     = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
