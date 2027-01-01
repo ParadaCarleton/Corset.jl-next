@@ -485,7 +485,8 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
     )]
     exit_text = source(file, exit)
     lines = [guard_text(file, part, exit_text) for part in terms(chain)]
-    return Guard(term, chain, statement, some(join(lines, "\n" * indent)))
+    # Inference gives `join` type `AnnotatedString` too.
+    return Guard(term, chain, statement, some(join(lines, "\n" * indent)::String))
 end
 
 end

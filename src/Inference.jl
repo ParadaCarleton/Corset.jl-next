@@ -937,9 +937,9 @@ function narrowings(
     typed::TypedCode,
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     losses::AbstractVector{<:Narrowing.Loss},
-)::Vector{NarrowingLoss}
+)::Vector{<:NarrowingLoss}
     Base.require_one_based_indexing(nodes)
-    found, file = NarrowingLoss[], typed.site.file
+    found, file = Facts.PlainNarrowingLoss[], typed.site.file
     for loss in losses
         node = nodes[loss.test]
         guarded = isnothing(node) ? nothing : Narrowing.guard(file, node)
@@ -1254,7 +1254,7 @@ function infer_package(
     Set{Method}()
     failing, gaps, settled, disrupting, narrowing = Facts.PlainFailingCall[],
     BlindSpot{String}[], Set{Tuple{Method,Int}}(), Facts.PlainDisruption[],
-    NarrowingLoss[]
+    Facts.PlainNarrowingLoss[]
     hard, iterates, elements, observed, declared = Facts.PlainHardArray[],
     Facts.PlainStatefulIterate[],
     Facts.PlainElementValues[],
@@ -1321,7 +1321,7 @@ function infer_package(
                         false,
                         Facts.PlainDisruption[],
                         Facts.PlainHardArray[],
-                        NarrowingLoss[],
+                        Facts.PlainNarrowingLoss[],
                         Facts.PlainStatefulIterate[],
                         Facts.PlainElementValues[],
                         Type[],

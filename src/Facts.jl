@@ -627,6 +627,9 @@ term, `nothing` when split is unsafe.
     split <: Option{<:AbstractString}
 end
 
+"""`NarrowingLoss` with concrete type parameters, for container elements."""
+const PlainNarrowingLoss = NarrowingLoss{String,String,String,String,Option{String}}
+
 """
 Hard-coded `Array` construction that drops caller's array type (`inference` stage fact). `span`: construction call, or
 statement that holds it when mapping cannot narrow; `exit_span`: statement where array returns, is stored or meets
@@ -694,7 +697,7 @@ InferenceFacts()::InferenceFacts = InferenceFacts(
     EndlessCycle[],
     PlainDisruption[],
     PlainHardArray[],
-    NarrowingLoss[],
+    PlainNarrowingLoss[],
     PlainAnnotationGuess[],
     PlainStatefulIterate[],
     PlainElementValues[],
