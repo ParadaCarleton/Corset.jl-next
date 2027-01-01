@@ -72,6 +72,12 @@ function optional(words::Vector{String})::Int
     return length(found)
 end
 
+"""Name of union that holds generic struct."""
+const MaybeNote = Union{Nothing, Note}
+
+"""Alias hides struct name: fix stays manual."""
+no_notes()::Int = length(MaybeNote[])
+
 """Keys and values both name generic structs."""
 index()::Int = length(Dict{Note, Edge}())
 

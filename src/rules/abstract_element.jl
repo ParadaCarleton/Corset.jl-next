@@ -667,9 +667,16 @@ function plain_element!(
     if isnothing(type) || Facts.settled(type)
         return type
     end
-    name = Base.unwrap_unionall(type).name
-    plain = type === name.wrapper ? plain_name!(plains, name) : nothing
-    text = isnothing(plain) ? nothing : plain_text(something(plain), name.module, scope.mod)
+    body = Base.unwrap_unionall(type)
+    # Alias of union or of struct with some parameters names no struct alone.
+    if !(body isa DataType && body.name.wrapper === type)
+        return nothing
+    end
+    plain = plain_name!(plains, body.name)
+    if isnothing(plain)
+        return nothing
+    end
+    text = plain_text(plain, body.name.module, scope.mod)
     if isnothing(text) || Symbol(first(split(text, '.'))) in scope.variables
         return nothing
     end
