@@ -1,0 +1,38 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: before, source: 500e96a0a16ffe337f369bf08c992574e30e28e6}
+          - {name: after, source: 2167308db52e9b64f96ea77f4e9ffc20badac23f}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source }}
+          path: other
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          rm -r src && mv other/src src && rm -rf other
+          julia --color=no --project=test -e 'using Pkg; Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()' > setup.log 2>&1 || { tail -n 30 setup.log; exit 1; }
+          python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("test/perf.jl").read_text()
+          head = text[:re.search(r'^@testset', text, re.M).start()]
+          start = text.index('    @testset "package rules compile independent of struct count"')
+          stop = text.index('\n    @testset', start + 1)
+          pathlib.Path("test/perf_one.jl").write_text(head + text[start:stop] + "\n")
+          PY
+          julia --color=no --check-bounds=yes --code-coverage=none --project=test test/perf_one.jl > tests.log 2>&1 && status=0 || status=$?
+          cut -c1-3500 tests.log | tail -n 40
+          exit $status
