@@ -37,6 +37,9 @@ consumes), IR `operand`, whether it escapes (`false`: starts iteration), certain
     specialized::Bool
 end
 
+"""`IteratorEvent` with concrete type parameters, for container elements."""
+const PlainIteratorEvent = IteratorEvent{Int,Vector{Int}}
+
 """
 Kind of iterator that type gives: `multi` restarts at each start, `stateful` advances, `open` depends on value (finding),
 `blind` depends on `iterate` body that Corset does not read (blind spot).
@@ -252,7 +255,7 @@ function stateful_reuses(
 )::Tuple{Vector{PlainStatefulReuse},Vector{PlainBlindSpot}}
     Base.require_one_based_indexing(spans)
     # Escaping value can hold iterator (returned tuple), so only start needs type of either kind.
-    events = IteratorEvent[
+    events = PlainIteratorEvent[
         event for index in 1:length(walk.ir.stmts) for
         event in iterator_events(walk, index) if
         event.escapes || start_kind(walk, event.operand) in (Pass.open, Pass.blind)
@@ -331,8 +334,8 @@ end
 Iterator events of statement `index` of `walk`: returned value escapes; call starts or lets operands escape. Code that
 consumes `zip` result, or lets it escape to caller, starts each zipped operand (`joint_starts!`).
 """
-function iterator_events(walk::Walk, index::Integer)::Vector{IteratorEvent}
-    statement, found = walk.ir.stmts[index][:stmt], IteratorEvent[]
+function iterator_events(walk::Walk, index::Integer)::Vector{<:IteratorEvent}
+    statement, found = walk.ir.stmts[index][:stmt], PlainIteratorEvent[]
     if statement isa Core.ReturnNode
         isdefined(statement, :val) && push!(
             found,

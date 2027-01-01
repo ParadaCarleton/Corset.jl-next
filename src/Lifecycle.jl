@@ -5,6 +5,7 @@ using AutoHashEquals: @auto_hash_equals
 using ..Facts:
     AllocationKind,
     ArrayEvent,
+    PlainArrayEvent,
     ArrayEventKind,
     ArrayLife,
     Dimensions,
@@ -80,6 +81,9 @@ compiles once for any mix of `nothing` fields; tuple key would compile once per 
     order::I
 end
 
+"""`EventKey` with concrete type parameters, for container elements."""
+const PlainEventKey = EventKey{Int,Vector{Int}}
+
 """Merge key of `event` over units (`EventKey`)."""
 event_key(event::ArrayEvent)::EventKey = EventKey(
     event.span,
@@ -113,7 +117,7 @@ One array from its facts in each unit of method: events of all units, each once 
 lacks is `branch` at best, since that unit skips it. Dimensions and rebind pair only when units agree.
 """
 function merged_array(units::AbstractVector{<:ArrayLife})::ArrayLife
-    events, present = Dict{EventKey,ArrayEvent}(), Dict{EventKey,BitSet}()
+    events, present = Dict{PlainEventKey,PlainArrayEvent}(), Dict{PlainEventKey,BitSet}()
     for (position, unit) in enumerate(units), event in unit.events
         key = event_key(event)
         found = get(events, key, event)

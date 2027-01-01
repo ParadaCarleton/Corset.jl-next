@@ -568,6 +568,9 @@ signature does.
     confidence::Confidence.T
 end
 
+"""`EndlessCycle` with concrete type parameters, for container elements."""
+const PlainEndlessCycle = EndlessCycle{String,Vector{Label{String}}}
+
 """
 Weak value that changes input type (`inference` stage fact). `span`: weak value, or statement that holds it when
 mapping cannot narrow; `meeting`: call where it meets input; `exit_span`: statement where type changes, and `exit` how.
@@ -694,7 +697,7 @@ end
 """Inference facts of run without `inference` stage: no inferred method."""
 InferenceFacts()::InferenceFacts = InferenceFacts(
     PlainFailingCall[],
-    EndlessCycle[],
+    PlainEndlessCycle[],
     PlainDisruption[],
     PlainHardArray[],
     PlainNarrowingLoss[],

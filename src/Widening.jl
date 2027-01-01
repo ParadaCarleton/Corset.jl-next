@@ -70,6 +70,9 @@ Effect of leaving `origin` unconverted while other weak values convert: type cha
     expected::Type
 end
 
+"""`Change` with concrete type parameters, for container elements."""
+const PlainChange = Change{PlainOrigin,Int}
+
 """Whether `type` holds float stand-in, parameters, variable bounds and union members included."""
 function holds_float(@nospecialize(type::Any))::Bool
     type === FloatStandIn && return true
@@ -879,10 +882,10 @@ makes statement throw is dropped: it was index or field number there.
 """
 function changes!(
     edges::AbstractVector{Any}, instance::Core.MethodInstance, code::Core.CodeInfo
-)::Tuple{Vector{Change},Bool}
+)::Tuple{Vector{PlainChange},Bool}
     parameters = CC.sptypes_from_meth_instance(instance)
     found, dropped = Dict{Tuple{Int,Int},PlainOrigin}(), Set{Tuple{Int,Int}}()
-    meetings!(found, dropped, edges, code, parameters) || return Change[], false
+    meetings!(found, dropped, edges, code, parameters) || return PlainChange[], false
     origins() = sort!(collect(values(found)); by=origin -> (origin.index, origin.position))
     baseline, rounds = code, 0
     while true
@@ -896,13 +899,13 @@ function changes!(
             end
             baseline =
                 isempty(found) ? nothing : converted!(edges, instance, swaps(origins()))
-            (isnothing(baseline) || breaks(baseline, code)) && return Change[], false
+            (isnothing(baseline) || breaks(baseline, code)) && return PlainChange[], false
         end
         (rounds += 1) < ROUNDS && meetings!(found, dropped, edges, baseline, parameters) ||
             break
     end
     arguments = Int(instance.def.nargs)
-    changed = Change[]
+    changed = PlainChange[]
     for origin in origins()
         rest = filter(other -> other !== origin, origins())
         left = isempty(rest) ? code : converted!(edges, instance, swaps(rest))

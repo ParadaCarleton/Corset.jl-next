@@ -22,8 +22,8 @@ function closure_events(
     index::Integer,
     @nospecialize(callee::Any),
     operands::AbstractVector{Any},
-)::Tuple{Vector{Event},Vector{ClosureWrite}}
-    found, writes = Event[], ClosureWrite[]
+)::Tuple{Vector{Event},Vector{PlainClosureWrite}}
+    found, writes = Event[], PlainClosureWrite[]
     closures = PlainHeldClosure[
         held for operand in invoked_operands(walk, call, callee, operands) for
         held in held_closures(walk, operand)
@@ -152,8 +152,8 @@ end
 Captured fields of closure `type` that its methods in `world` write, by field position: `!` call or builtin store on
 captured field or below it, in lowered code. Lowered code has no types: callable skip reads constant callees.
 """
-function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
-    found = ClosureWrite[]
+function closure_writes(type::Type, world::UInt)::Vector{<:ClosureWrite}
+    found = PlainClosureWrite[]
     # `methods(type)` lists constructors; call methods match call signature of closure instance.
     matches = Base._methods_by_ftype(Tuple{type,Vararg{Any}}, -1, world)
     for method in (
@@ -179,12 +179,13 @@ function closure_writes(type::Type, world::UInt)::Vector{ClosureWrite}
         append!(
             found,
             (
-                ClosureWrite(field, EffectKind.memory, exact && length(fields) == 1) for
-                fields in written for field in fields
+                PlainClosureWrite(field, EffectKind.memory, exact && length(fields) == 1)
+                for fields in written for field in fields
             ),
         )
         append!(
-            found, (ClosureWrite(binding, EffectKind.memory, true) for binding in globals)
+            found,
+            (PlainClosureWrite(binding, EffectKind.memory, true) for binding in globals),
         )
     end
     return unique!(found)

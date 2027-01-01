@@ -41,6 +41,9 @@ struct ArrayEvent{I<:Integer,V<:AbstractVector{I}}
     order::I
 end
 
+"""`ArrayEvent` with concrete type parameters, for container elements."""
+const PlainArrayEvent = ArrayEvent{Int,Vector{Int}}
+
 """
 Rebind pair (F41): span of array before loop that loop `φ` joins with this broadcast; whether every array operand of
 broadcast is that `φ` value (`same_axes`), so `.=` keeps axes; whether both arrays have one concrete type (`same_type`);
