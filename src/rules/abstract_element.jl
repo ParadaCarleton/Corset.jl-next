@@ -722,31 +722,35 @@ function holds_plain(fact::ElementValues, container::DataType)::Bool
 end
 
 """
-Whether each `convert` of `facts` keeps `container`. Result annotation `Tuple{Vector{Note},Int}` converts container
-inside returned tuple: `edits` get plain types of its structs (`plain_element!`), so it keeps `container` after fix.
+Whether each `convert` of `facts` keeps `container`, which has type `declared` before fix. Result annotation
+`Tuple{Vector{Note},Int}` converts container inside returned tuple: `edits` get plain types of its structs
+(`plain_element!`), so it keeps `container` after fix.
 """
 function keeps_plain!(
     edits::AbstractVector{<:Edit},
     scope::Scope,
     file::SyntaxFile,
     facts::AbstractVector{<:ElementValues},
+    declared::DataType,
     container::DataType,
     plains::PlainNames,
 )::Bool
-    targets = unique!(
-        Type[
-            target for fact in facts for target in fact.converted if !(container <: target)
-        ],
-    )
-    if isempty(targets)
-        return true
-    elseif isnothing(scope.result) ||
-        length(targets) != 1 ||
-        only(targets) != scoped_type(scope, file, scope.result)
-        return false
+    annotation = isnothing(scope.result) ? nothing : scoped_type(scope, file, scope.result)
+    inside =
+        annotation isa DataType &&
+        annotation <: Tuple &&
+        declared in annotation.parameters &&
+        any(fact -> fact.escapes, facts)
+    for fact in facts, target in fact.converted
+        if !(container <: target) && !(inside && target == annotation)
+            return false
+        end
     end
-    result = plain_element!(edits, scope, file, scope.result, plains)
-    return !isnothing(result) && result <: Tuple && container in result.parameters
+    if !inside
+        return true
+    end
+    result = plain_element!(edits, scope, file, something(scope.result), plains)
+    return !isnothing(result) && container in result.parameters
 end
 
 """
@@ -812,7 +816,7 @@ function plain_fix(
     if isnothing(container) ||
         !all(fact -> holds_plain(fact, container), facts) ||
         any(place -> declared <: place && !(container <: place), places) ||
-        !keeps_plain!(edits, scope, file, facts, container, plains)
+        !keeps_plain!(edits, scope, file, facts, declared, container, plains)
         return manual_fix(MANUAL)
     end
     return joined_fix(

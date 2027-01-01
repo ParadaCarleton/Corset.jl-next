@@ -152,10 +152,10 @@ function sixths(values::Vector{Int})::Union{Nothing, Dict{Int, <:Real}}
     return Dict(value => value / 6 for value in values)
 end
 
-"""Two lists cross one annotation: later round fixes second."""
+"""Two lists cross one annotation: both fixes open it once."""
 function chosen(values::Vector{Int}, halve::Bool)::Vector{<:Real}
     halve && return [value / 2 for value in values]
-    return Real[2value for value in values]
+    return [2value for value in values]
 end
 
 """Early return needs conversion that annotation makes: fix stays manual."""

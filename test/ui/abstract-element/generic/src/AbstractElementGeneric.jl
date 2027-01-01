@@ -13,6 +13,64 @@ end
 """Tag of one word."""
 tag(word::String)::Tag = Tag(word)
 
+"""Link with weight."""
+struct Link{W <: Real}
+    weight::W
+end
+
+"""Link type that package names already."""
+const WholeLink = Link{Int}
+
+"""Shape of pin."""
+abstract type AbstractShape end
+
+"""Pin; its concrete type names shape that loads later."""
+struct Pin{S <: AbstractShape}
+    shape::S
+end
+
+"""Loads before constant that fix defines for `Pin`: fix stays manual."""
+module Early
+
+using ..Tags: Pin
+
+"""No pin."""
+no_pins()::Int = length(Pin[])
+
+end
+
+"""Round pin."""
+struct Round <: AbstractShape end
+
+"""Pin with round shape."""
+pin()::Pin = Pin(Round())
+
+end
+
+"""Imports structs by name: fix adds constants to import, new one and one that package has."""
+module Readers
+
+using ..Tags: Link, Tag, tag
+
+"""No tag."""
+no_tags()::Int = length(Tag[]) + length(tag("one").text)
+
+"""No link."""
+no_links()::Int = length(Link[])
+
+end
+
+"""Uses name of new constant for other binding: fix stays manual."""
+module Taken
+
+using ..Tags: Tag
+
+"""Number of plain tags."""
+const PlainTag = 1
+
+"""No tag."""
+no_tags()::Int = length(Tag[]) + PlainTag
+
 end
 
 """Mark on page."""
@@ -30,31 +88,8 @@ struct Page{N <: AbstractVector{<:Note}, M <: AbstractMark}
     mark::M
 end
 
-"""Loads before constant that fix defines for `Page`: fix stays manual."""
-module Early
-
-using ..AbstractElementGeneric: Page
-
-"""No page."""
-no_pages()::Int = length(Page[])
-
-end
-
 """Star on page."""
 struct Star <: AbstractMark end
-
-"""Imports struct by name: fix adds constant to import."""
-module Readers
-
-using ..AbstractElementGeneric: AbstractMark, Note, Star
-
-"""No note."""
-no_notes()::Int = length(Note[])
-
-"""Mark for page."""
-mark()::AbstractMark = Star()
-
-end
 
 """Edge with weight."""
 struct Edge{W <: Real}
@@ -63,29 +98,6 @@ end
 
 """Edge type that package names already."""
 const WholeEdge = Edge{Int}
-
-"""Imports struct with constant that package has: fix adds that constant to import."""
-module Graphs
-
-using ..AbstractElementGeneric: Edge
-
-"""No edge."""
-no_edges()::Int = length(Edge[])
-
-end
-
-"""Uses name of new constant for other binding: fix stays manual."""
-module Taken
-
-using ..AbstractElementGeneric: Note
-
-"""Number of plain notes."""
-const PlainNote = 1
-
-"""No note."""
-no_notes()::Int = length(Note[]) + PlainNote
-
-end
 
 """Package builds two types of this struct: fix stays manual."""
 struct Mixed{T}
