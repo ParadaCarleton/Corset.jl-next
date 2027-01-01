@@ -436,19 +436,7 @@ const PlainSyntaxFile = SyntaxFile{
     IdDict{SyntaxNode,UnitRange{Int64}},
     Vector{PlainLabel},
     Vector{PlainBindingSite},
-    Vector{
-        Union{
-            @NamedTuple{
-                bytes::UnitRange{Int64},
-                kind::Symbol,
-                message::String,
-                why::String,
-                fix::String,
-                rules::Union{Nothing,Vector{Symbol}},
-            },
-            PlainOptOut,
-        },
-    },
+    Vector{Union{CommentProblem,PlainOptOut}},
 }
 
 """
