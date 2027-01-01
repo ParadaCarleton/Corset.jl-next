@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
   test:
-    name: Corset - Julia ${{ matrix.version }}
+    name: Corset - Julia ${{ matrix.version }} (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Inference stage infers waves on every thread; relaunched process keeps this count.
@@ -25,6 +25,8 @@ jobs:
       matrix:
         # Corset supports latest Julia release only; prerelease compiler internals differ (`bb_vartables`).
         version: ["1.13"]
+        # Groups of `test/runtests.jl`: `serial` files run alone, so they wait for no other file here.
+        group: [parallel, serial]
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -34,16 +36,43 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       # Track `src` only: coverage counters in test fixtures void compiler `effect_free` proofs that rule tests check.
       # Runner table gives allocations and worker peak RSS per file; `peak.py` adds largest process, Corset children too.
-      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`)' 2>&1 | tee tests.log
+      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`, test_args = ["${{ matrix.group }}"])' 2>&1 | tee tests.log
       - name: Memory of each test file
         if: always()
         run: |
           { echo '```'; sed 's/\x1b\[[0-9;]*m//g' tests.log | grep '│'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Counter file name ends with process id (`Facts.jl.4242.cov`): job number before it keeps equal ids of two jobs apart.
+      - name: Put job number in names of line counters
+        run: |
+          find src -name '*.jl.*.cov' | while read -r file; do
+            mv "$file" "$(sed -E 's/[0-9]+\.cov$/${{ strategy.job-index }}&/' <<< "$file")"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: counters-${{ matrix.version }}-${{ matrix.group }}
+          path: src/**/*.cov
+          if-no-files-found: error
+          retention-days: 3
+  coverage:
+    name: line coverage
+    # Line can need tests of both groups: one report counts them together. Failed test job skips this job.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: counters-1.13-*
+          path: src
+          merge-multiple: true
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: src
       - name: Require 100% line coverage
-        if: matrix.version == '1.13'
         # Plain awk reads lcov.info; apt install of lcov failed on mirror outages.
         run: |
           # Checker rejects empty report and uncovered line, and merges records of same line.
