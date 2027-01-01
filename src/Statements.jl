@@ -81,10 +81,14 @@ end
 
 """
 Precedence of `node` as operand, from `Base.operator_precedence`: atom, macro call `@m(x)` and prefix or postfix call
-bind tightest; block, tuple and other unknown kinds bind loosest, so they keep parentheses.
+bind tightest; block, tuple and other unknown kinds bind loosest, so they keep parentheses. So does operator that stands
+as name: `!*` and `* && x` do not parse.
 """
 function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     kind = kind_name(node)
+    if isempty(children_of(node)) && Base.isoperator(Symbol(bare(file, node)))
+        return 0
+    end
     kind in ATOMS && return TIGHTEST
     kind == "macrocall" &&
         return get(codeunits(file.text), macro_span(file, node).last_byte + 1, 0x00) ==

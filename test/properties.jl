@@ -440,6 +440,16 @@ function safe_rules()::Vector{Symbol}
     return sort!(unique(safe))
 end
 
+@testset "operator that stands as name keeps parentheses in rewritten condition" begin
+    for (test, condition) in ("((*) && x)" => "!(*) || !x", "(!(*) && x)" => "(*) || !x")
+        fixed = fixed_once(
+            "function f(x)\n    $test || return nothing\n    return x\nend\n", Tier.safe
+        )
+        @test contains(fixed, "if $condition\n")
+        @test parses(fixed)
+    end
+end
+
 @testset "fix properties" begin
     @test count(fixable, STATEMENTS) >= 6 && count(fixable, EXPRESSIONS) >= 2
     @test safe_rules() == sort!([EQUIVALENT; BUG_FIXES; REWRITES])
