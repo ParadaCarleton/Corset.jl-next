@@ -1449,7 +1449,9 @@ function infer_package(
                     pending,
                     (
                         get!(
-                            () -> Package.method_site(method, file, lines[file.path]),
+                            () -> Package.method_site(
+                                valtype(sites), method, file, lines[file.path]
+                            ),
                             sites,
                             method,
                         ),
