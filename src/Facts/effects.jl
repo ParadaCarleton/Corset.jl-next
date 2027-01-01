@@ -300,6 +300,9 @@ more than one object, or foreign call. Callable argument access: unit runs calla
     through <: AbstractVector{<:Type}
 end
 
+"""`Access` with concrete type parameters, for container elements."""
+const PlainAccess = Access{Vector{Type}}
+
 """
 Resource hold that throw skips release of (`effects` stage fact, F98): span of acquire, span of statement that may
 throw while method holds resource, confidence (definite count, or `possible` from unknown count), and kind of resource:
@@ -323,6 +326,9 @@ writing function, and confidence: size change of same object gives `definite`.
     confidence::Confidence.T
 end
 
+"""`LoopWrite` with concrete type parameters, for container elements."""
+const PlainLoopWrite = LoopWrite{String}
+
 """
 `!` call that writes operand while it reads same memory through other operand (`effects` stage fact, F50): call span,
 name of writing function, and confidence: same object to function in `ALIAS_BREAKS` gives `definite`.
@@ -332,6 +338,9 @@ name of writing function, and confidence: same object to function in `ALIAS_BREA
     callee <: AbstractString
     confidence::Confidence.T
 end
+
+"""`SelfAlias` with concrete type parameters, for container elements."""
+const PlainSelfAlias = SelfAlias{String}
 
 """
 Iterator that package method starts twice, or lets escape after start (`effects` stage fact, F51): span of earlier and

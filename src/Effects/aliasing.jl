@@ -1,9 +1,9 @@
 # Self-alias calls of name tier (F50; `phase5.md`, row 7): `!` call that reads memory it writes through other operand.
 
 """Self-alias calls of `walk`, with `spans` of its IR statements (`self_alias`)."""
-function self_aliases(walk::Walk, spans::AbstractVector{Span})::Vector{SelfAlias}
+function self_aliases(walk::Walk, spans::AbstractVector{Span})::Vector{<:SelfAlias}
     Base.require_one_based_indexing(spans)
-    found = SelfAlias[]
+    found = PlainSelfAlias[]
     for index in 1:length(walk.ir.stmts)
         call = self_alias(walk, index)
         isnothing(call) && continue

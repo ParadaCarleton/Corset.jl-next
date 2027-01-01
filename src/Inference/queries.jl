@@ -321,8 +321,8 @@ function saved_summaries(runtime::StoreRuntime)::Dict{String,Tuple{Source,Vector
 end
 
 """Summaries of `unit_summary!` units in `derived` map of `Salsa.Inspect` by store key; callee of barrier (`derived_keys`)."""
-derived_summaries(derived::AbstractDict)::Dict{String,Tuple{Source,Vector{UInt8}}} =
-    Dict{String,Tuple{Source,Vector{UInt8}}}(
+derived_summaries(derived::AbstractDict)::Dict{String,<:Tuple{Source,Vector{UInt8}}} =
+    Dict{String,Tuple{PlainSource,Vector{UInt8}}}(
         only(key.args) => first(value) for
         (key, value) in derived if key isa Salsa.DerivedKey{typeof(unit_summary!)}
     )

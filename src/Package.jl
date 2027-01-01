@@ -655,7 +655,7 @@ function load(sources::Sources)::Loaded
                 BlindSpot("package did not load", finding.primary.span);
                 moved_versions(project)
             ],
-            Copy[],
+            PlainCopy[],
         )
     end
     spots = Union{Nothing,BlindSpot{String}}[
@@ -685,7 +685,7 @@ function module_loaded(
         included_files(entry_modules(mod, project, sources.entries)),
         errors,
         blind_spots,
-        Copy[],
+        PlainCopy[],
     )
 end
 

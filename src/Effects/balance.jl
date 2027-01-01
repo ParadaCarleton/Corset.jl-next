@@ -163,6 +163,9 @@ takes it: code elsewhere can reach value after them, so package call they can ru
     escapes <: AbstractSet{<:Integer}
 end
 
+"""`ValueReach` with concrete type parameters, for container elements."""
+const PlainValueReach = ValueReach{Set{Any}, BitSet}
+
 """Statement users of each root (`root_users`): `Unbuilt` until first value asks, then `Built`. Most units never ask."""
 @data RootUsers begin
     Unbuilt()
@@ -177,7 +180,7 @@ mutable struct Reaches{W<:Walk,V<:AbstractDict{<:Integer,<:ValueReach}}
 end
 
 """Reaches of `walk` before any value asks."""
-Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int,ValueReach}())
+Reaches(walk::Walk)::Reaches = Reaches(walk, RootUsers.Unbuilt(), Dict{Int,PlainValueReach}())
 
 """Reach of resource value `identity` of walk of `reaches`; computes and keeps it first time."""
 function value_reach!(reaches::Reaches, identity::Integer)::ValueReach

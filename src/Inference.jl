@@ -120,6 +120,9 @@ end
     analyzed::Bool
 end
 
+"""`SingleCall` with concrete type parameters, for container elements."""
+const PlainSingleCall = SingleCall{Int64}
+
 """
 Result of inferring one method on one signature, as method store keeps it.
 `calls` and `reached` hold package call information. `failures` lists calls that never return by statement index.
@@ -169,6 +172,9 @@ that text stays same: edit outside scope moves spans with scope start (`Cache.Fr
     scope::Scope.T
     digest <: AbstractString
 end
+
+"""`Source` with concrete type parameters, for container elements."""
+const PlainSource = Source{String, String}
 
 """
 Method store entry that run makes for unit queries (`unit_summary!`, `effects_record!`): `Source` of method; `code_digest` of
@@ -829,8 +835,8 @@ function stateful_iterates(
     typed::TypedCode,
     instance::Core.MethodInstance,
     nodes::AbstractVector{<:Union{Nothing,JS.AbstractSyntaxNode}},
-)::Vector{StatefulIterate}
-    found, file, parameters = StatefulIterate[],
+)::Vector{<:StatefulIterate}
+    found, file, parameters = Facts.PlainStatefulIterate[],
     typed.site.file,
     CC.sptypes_from_meth_instance(instance)
     for (statement, node) in zip(typed.code.code, nodes)
@@ -973,9 +979,9 @@ function single_calls(
     code::Core.CodeInfo,
     instance::Core.MethodInstance,
     by_path::AbstractDict{<:AbstractString,<:SyntaxFile},
-)::Vector{SingleCall}
+)::Vector{<:SingleCall}
     parameters = CC.sptypes_from_meth_instance(instance)
-    found = SingleCall[]
+    found = PlainSingleCall[]
     for (index, statement) in enumerate(code.code)
         call = statement_call(statement)
         isnothing(call) && continue

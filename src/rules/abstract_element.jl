@@ -58,10 +58,10 @@ const NAME = Symbol("abstract-element")
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
 """Module of method, names bound inside it, and its `result` annotation."""
-@concrete struct Scope
+@concrete struct Scope{R <: Union{Nothing, JS.TreeNode{<:JS.AbstractSyntaxData}}}
     mod::Module
     variables <: AbstractSet{Symbol}
-    result::Union{Nothing,SyntaxNode}
+    result::R
 end
 
 """Edits of one part of fix. `Refused`: code does not allow that part, so whole fix stays `manual`."""

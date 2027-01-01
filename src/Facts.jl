@@ -56,6 +56,7 @@ export JS,
     HardArray,
     ElementValues,
     ResultAnnotation,
+    PlainResultAnnotation,
     Contents,
     NarrowingLoss,
     AnnotationGuess,
@@ -256,6 +257,9 @@ end
     replacement <: AbstractString
 end
 
+"""`Edit` with concrete type parameters, for container elements."""
+const PlainEdit = Edit{String}
+
 """
 Edits that keep package code working once fix applies, as one unit: holder struct, or argument annotation.
 Opt-out of one of `rules` that covers unit code drops unit.
@@ -321,6 +325,9 @@ const PlainFinding = Finding{
     span::Span
 end
 
+"""`BlindSpot` with concrete type parameters, for container elements."""
+const PlainBlindSpot = BlindSpot{String}
+
 """
 Registry entry: rule metadata plus pure function `run(facts::FactSet)::Vector{PlainFinding}`. Findings need facts of
 `stage`; fixes improve with facts of `fix_stage`, so run computes them when rule is on. Fix stays `manual` without them.
@@ -361,6 +368,9 @@ RuleEntry(
     name <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     kind::BindingKind.T
 end
+
+"""`BindingSite` with concrete type parameters, for container elements."""
+const PlainBindingSite = BindingSite{SyntaxNode}
 
 # Opt-out comments as parse reads them: `SyntaxFile` field type.
 include("Facts/opt_outs.jl")
@@ -522,6 +532,9 @@ lets call return; `possible`: it finds one. Fact holds plain data, so method sto
     confidence::Confidence.T
 end
 
+"""`FailingCall` with concrete type parameters, for container elements."""
+const PlainFailingCall = FailingCall{String}
+
 """
 Package methods that never return and never throw (`inference` stage fact): loop without exit, or cycle of package calls
 without base case. `span` and `name`: name of first method of cycle; `calls`: package calls that close cycle, labeled.
@@ -568,6 +581,9 @@ fact). `span`: call; `iterator`: text of `s`.
     span::Span
     iterator <: AbstractString
 end
+
+"""`StatefulIterate` with concrete type parameters, for container elements."""
+const PlainStatefulIterate = StatefulIterate{String}
 
 """
 Type test whose narrowing `&&` or `||` chain drops (`inference` stage fact). `test`: type test term; `guard`: statement
@@ -618,6 +634,9 @@ method with untyped argument (callers outside package can pass other types); els
     tier::Tier.T
 end
 
+"""`AnnotationGuess` with concrete type parameters, for container elements."""
+const PlainAnnotationGuess = AnnotationGuess{PlainEdit, String, Vector{String}}
+
 include("Facts/elements.jl")
 
 """
@@ -643,13 +662,13 @@ end
 
 """Inference facts of run without `inference` stage: no inferred method."""
 InferenceFacts()::InferenceFacts = InferenceFacts(
-    FailingCall[],
+    PlainFailingCall[],
     EndlessCycle[],
     Disruption[],
     HardArray[],
     NarrowingLoss[],
-    AnnotationGuess[],
-    StatefulIterate[],
+    PlainAnnotationGuess[],
+    PlainStatefulIterate[],
     ElementValues[],
     DataType[],
 )
@@ -668,6 +687,9 @@ or name chain (`Precompilation.PkgPrecompileError`), its span, and whether impor
     imported::Bool
 end
 
+"""`InternalAccess` with concrete type parameters, for container elements."""
+const PlainInternalAccess = InternalAccess{String}
+
 """
 Names one bare `using` brings into package module (`external` stage fact): exporter module, span of its name in
 `using` statement, every used name it brings, and first use of each name in analyzed files.
@@ -679,6 +701,9 @@ Names one bare `using` brings into package module (`external` stage fact): expor
     uses <: AbstractVector{Tuple{Symbol,Span}}
 end
 
+"""`BareUsing` with concrete type parameters, for container elements."""
+const PlainBareUsing = BareUsing{Vector{Symbol}, Vector{Tuple{Symbol, Span}}}
+
 """
 Explicit import statement of package module (`external` stage fact): `using X: a`, `import X: a` or `import X`. Holds
 span of whole statement, names it binds, and every global use of them in its module, in source order.
@@ -688,6 +713,9 @@ span of whole statement, names it binds, and every global use of them in its mod
     names <: AbstractVector{Symbol}
     uses <: AbstractVector{Tuple{Symbol,Span}}
 end
+
+"""`ExplicitImport` with concrete type parameters, for container elements."""
+const PlainExplicitImport = ExplicitImport{Vector{Symbol}, Vector{Tuple{Symbol, Span}}}
 
 """
 External tool output on loaded package (`external` stage facts): pairs of package method sites `Test.detect_ambiguities`
@@ -707,9 +735,9 @@ end
 ExternalFacts()::ExternalFacts = ExternalFacts(
     Tuple{MethodSite,MethodSite}[],
     MethodSite[],
-    InternalAccess[],
-    BareUsing[],
-    ExplicitImport[],
+    PlainInternalAccess[],
+    PlainBareUsing[],
+    PlainExplicitImport[],
     BlindSpot{String}[],
 )
 
@@ -806,6 +834,9 @@ kind_name(node::JS.TreeNode)::String = string(JS.kind(node))::String
     node <: JuliaSyntax.TreeNode{<:JuliaSyntax.AbstractSyntaxData}
     bindings <: AbstractDict{Symbol,<:Argus.Binding}
 end
+
+"""`Match` with concrete type parameters, for container elements."""
+const PlainMatch = Match{SyntaxNode, BindingSet}
 
 """Forms (inner nodes) of `file` whose kind is named `name` (`"="`, `"catch"`), in source order."""
 forms(file::SyntaxFile, name::AbstractString)::Vector{SyntaxNode} =

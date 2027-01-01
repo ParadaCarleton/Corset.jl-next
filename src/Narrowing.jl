@@ -36,7 +36,7 @@ empty table: reached block holds slot of function itself at least.
 """
 @concrete struct Flow
     graph::CC.CFG
-    tables <: AbstractVector{<:AbstractVector{CC.VarState}}
+    tables <: AbstractVector{<:Vector{CC.VarState}}
 end
 
 """
@@ -50,6 +50,9 @@ Read of variable `slot` at statement `read` that inference types `found`, though
     narrowed::Type
     found::Type
 end
+
+"""`Loss` with concrete type parameters, for container elements."""
+const PlainLoss = Loss{Int64, Int64, Int64}
 
 """Type control flow proves and statement of its type test."""
 const Proof = @NamedTuple{type::Type, test::Int}
@@ -217,8 +220,8 @@ means test never gives that result here: lowering reads `x === nothing` again on
 function type_test(
     code::Core.CodeInfo,
     call::Expr,
-    parameters::AbstractVector{CC.VarState},
-    table::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
+    table::Vector{CC.VarState},
     assigned::AbstractDict{<:Integer,<:Type},
 )::Union{Nothing,@NamedTuple{slot::Int,type::Type,holds::Bool}}
     Base.require_one_based_indexing(table)
@@ -255,8 +258,8 @@ function outcomes(
     condition::Any,
     index::Integer,
     state::State,
-    parameters::AbstractVector{CC.VarState},
-    table::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
+    table::Vector{CC.VarState},
     assigned::AbstractDict{<:Integer,<:Type},
 )::BranchOutcomes
     current = Outcome.Proves(state.proven)
@@ -316,7 +319,7 @@ function transfer!(
     losses::AbstractVector{<:Loss},
     code::Core.CodeInfo,
     flow::Flow,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
     block::Integer,
     state::State,
 )::Vector{Pair{Int,State}}
@@ -390,8 +393,8 @@ Reads of typed `code` that lose narrowing type test proves, first read per test.
 more to collect reads.
 """
 function losses(
-    code::Core.CodeInfo, flow::Flow, parameters::AbstractVector{CC.VarState}
-)::Vector{Loss}
+    code::Core.CodeInfo, flow::Flow, parameters::Vector{CC.VarState}
+)::Vector{<:Loss}
     blocks = flow.graph.blocks
     (
         length(flow.tables) == length(blocks) &&
@@ -399,7 +402,7 @@ function losses(
     ) || error("control flow graph does not cover typed code")
     states = Union{Nothing,State}[nothing for _ in flow.graph.blocks]
     states[1] = (proven=Proven(), stored=StoredConditions())
-    pending, ignored = [1], Loss[]
+    pending, ignored = [1], PlainLoss[]
     while !isempty(pending)
         block = popfirst!(pending)
         isempty(flow.tables[block]) && continue
@@ -412,7 +415,7 @@ function losses(
             next in pending || push!(pending, next)
         end
     end
-    found = Loss[]
+    found = PlainLoss[]
     for (block, state) in enumerate(states)
         isnothing(state) ||
             isempty(flow.tables[block]) ||

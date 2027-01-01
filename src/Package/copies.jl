@@ -15,6 +15,9 @@ its load began, and world after it `ended` (`typemax` while it runs).
     ended <: Ref{<:Integer}
 end
 
+"""`Copy` with concrete type parameters, for container elements."""
+const PlainCopy = Copy{Vector{String}, UInt64, Base.RefValue{UInt64}}
+
 """
 Whether loaded package or extension `id` needs copy. Missing image prevents check. Missing source, changed size or
 changed CRC-32c makes image stale.
@@ -307,7 +310,7 @@ function copy_load!(
 )::Loaded
     project, files = sources.project::ProjectFacts, sources.files
     id = package_id(project)
-    copies = Copy[]
+    copies = PlainCopy[]
     # Wait before first copy: copy world starts window whose `@eval` methods retire.
     Base.acquire(COPIES)
     try

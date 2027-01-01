@@ -93,6 +93,9 @@ named tuple, array, `Pair`, `Ref`); function argument that other call runs.
     written::Bool
 end
 
+"""`ArgumentUse` with concrete type parameters, for container elements."""
+const PlainArgumentUse = ArgumentUse{Vector{Any}, Vector{Symbol}, Vector{Union{Int64, Symbol}}}
+
 """`!` functions that change size or key set of collection (Base docstrings): loop over it can skip or repeat elements (F48)."""
 const RESIZE_FUNCTIONS = Base.IdSet{Any}(
     Any[

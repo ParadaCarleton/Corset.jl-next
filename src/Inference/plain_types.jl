@@ -73,6 +73,9 @@ stand-in of Corset, so other callers pass any type. `bound`: inference knows bou
 """`Evidence` of type parameter, and its value when it is `shown`."""
 const Shown = @NamedTuple{evidence::Evidence.T, value::Any}
 
+"""Wide form of `Shown` for argument annotations."""
+const AbstractShown = NamedTuple{(:evidence, :value), <:Tuple{Evidence.T, Any}}
+
 """
 Evidence that `type` inside container gives: container keeps element type that code wrote, abstract one included
 (`Vector{Real}`), so each part must be `shown` as it stands.
@@ -116,7 +119,7 @@ function held_evidence(search::PlainSearch, @nospecialize(type::Any))::Evidence.
 end
 
 """Evidence of type whose `parts` each give evidence; `joined` makes its value from their values."""
-function joined_evidence(joined::Function, parts::AbstractVector{Shown})::Shown
+function joined_evidence(joined::Function, parts::AbstractVector{<:AbstractShown})::Shown
     evidence = maximum(part -> part.evidence, parts; init=Evidence.shown)
     value = evidence == Evidence.shown ? joined(Any[part.value for part in parts]) : nothing
     return (evidence=evidence, value=value)

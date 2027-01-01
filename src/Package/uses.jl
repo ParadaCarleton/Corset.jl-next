@@ -33,6 +33,9 @@ builds index once per body, so slot read scans no statement.
     constants <: AbstractDict{<:Integer,Some{Any}}
 end
 
+"""`Locals` with concrete type parameters, for container elements."""
+const PlainLocals = Locals{Dict{Int64, Vector{Any}}, Dict{Int64, Vector{Union{Int64, Symbol}}}, Dict{Int64, Some{Any}}}
+
 """
 Origins (`Origin`) value `operand` of lowered `code` can hold, for method with `nargs` arguments: argument or field of
 closure object (`getfield(#self#, :name)`). Join ignores order: local (slot past arguments) holds origins of every
@@ -391,8 +394,8 @@ function use_steps!(
     targets::Targets,
     closures::AbstractDict{Core.TypeName,<:AbstractVector{Method}},
     modules::AbstractSet{Module},
-)::Tuple{Vector{Tuple{Origin,ArgumentUse}},Vector{Tuple{Origin,Vector{Method},Int}}}
-    fixed, links = Tuple{Origin,ArgumentUse}[], Tuple{Origin,Vector{Method},Int}[]
+)::Tuple{Vector{Tuple{Origin,Facts.PlainArgumentUse}},Vector{Tuple{Origin,Vector{Method},Int}}}
+    fixed, links = Tuple{Origin,Facts.PlainArgumentUse}[], Tuple{Origin,Vector{Method},Int}[]
     nargs = Int(method.nargs)
     for (index, callee, head, operands) in lowered_calls(code)
         held = Vector{Origin}[origins(code, nargs, locals, operand) for operand in operands]
@@ -500,7 +503,7 @@ function argument_uses(
     targets = Targets(exact, inexact_keys, inexact_methods, IdDict{Type,Vector{Method}}())
     uses = IdDict{Method,Uses}(method => Uses() for (method, _, _) in bodies)
     links = Tuple{Uses,Origin,Vector{Method},Int}[]
-    locals = Locals[body_locals(code, method) for (method, code, _) in bodies]
+    locals = PlainLocals[body_locals(code, method) for (method, code, _) in bodies]
     sites, captured = capture_sites(bodies, closures), IdDict{Core.TypeName,Captures}()
     for (index, (method, code, key)) in pairs(bodies)
         name = closure_name(key, closures)
