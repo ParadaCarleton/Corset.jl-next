@@ -66,9 +66,7 @@ function templates(instance::Core.MethodInstance)::Vector{Int}
 end
 
 """Whether `call` of typed `code` builds hard-coded `Array`: constructor in `FILLS`, `similar(Vector{T}, n)` or `Vector{T}(undef, n)`."""
-function constructs(
-    code::Core.CodeInfo, call::Expr, parameters::AbstractVector{CC.VarState}
-)::Bool
+function constructs(code::Core.CodeInfo, call::Expr, parameters::Vector{CC.VarState})::Bool
     callee = code_argextype(call.args[1], code, parameters)
     callee isa Core.Const || return false
     callee.val in FILLS && return true
@@ -103,9 +101,7 @@ end
 
 """Hard-coded constructions of typed `code` with `slots` as templates."""
 function constructions(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    slots::AbstractVector{<:Integer},
+    code::Core.CodeInfo, parameters::Vector{CC.VarState}, slots::AbstractVector{<:Integer}
 )::Vector{Construction}
     found = Construction[]
     for (index, statement) in enumerate(code.code)
@@ -151,7 +147,7 @@ function meeting(
     left::Core.CodeInfo,
     baseline::Core.CodeInfo,
     code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
+    parameters::Vector{CC.VarState},
 )::Union{Nothing,Int}
     for (index, statement) in enumerate(left.code)
         call = statement_call(statement)

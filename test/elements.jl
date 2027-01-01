@@ -235,6 +235,10 @@ function converted_copy(x::Int)
     push!(copied, 2)
     return length(out)
 end
+refill!(items) = (empty!(items); push!(items, 0.5))
+refilled(x::Int) = (out=Real[x]; refill!(out); length(out))
+# Type `NamedTuple` names no keyword, so `init` can be among them.
+spread_keywords(x::Int, options::NamedTuple) = (out=Real[x]; sum(out; options...))
 abstract type Marker end
 struct Tagged <: Marker end
 Base.length(::Vector{Tagged}) = 0
@@ -604,6 +608,31 @@ end
     @test isempty(built(ElementCases.aliased_list, Tuple{}))
     @test isempty(built(ElementCases.local_list, Tuple{}))
     @test isempty(built(ElementCases.applied_type, Tuple{Int}))
+end
+
+@testset "call that can write into its arguments adds unknown write" begin
+    @test only(built(ElementCases.refilled, Tuple{Int})).written == [Any]
+    @test only(built(ElementCases.spread_keywords, Tuple{Int,NamedTuple})).written == [Any]
+end
+
+@testset "second assignment of lowering temporary counts only when it converts" begin
+    code = first(only(code_typed(ElementCases.narrowed, Tuple{Float64}; optimize=false)))
+    uses = Corset.Elements.use_index(code, false)
+    slot = only(id for id in eachindex(uses.assignments) if uses.assignments[id].count == 2)
+    assignments = uses.assignments[slot]
+    """Statement of `typed` that converts value of `slot`, as `reconverted` finds it."""
+    converted(typed::Core.CodeInfo)::Union{Nothing,Int} = Corset.Elements.reconverted(
+        typed,
+        Core.Compiler.VarState[],
+        Core.SlotNumber(slot),
+        assignments.first,
+        assignments,
+    )
+    @test converted(code) == assignments.last
+    other = copy(code)
+    operand = other.code[assignments.last].args[2].args[2]::Core.SSAValue
+    other.code[operand.id] = Expr(:call, GlobalRef(Base, :identity), Core.SlotNumber(slot))
+    @test isnothing(converted(other))
 end
 
 @testset "unrelated calls skip operand types" begin
