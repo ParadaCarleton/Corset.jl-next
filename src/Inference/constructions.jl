@@ -198,7 +198,7 @@ function construction_nodes(
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
-                Union{Nothing,PlainResultAnnotation},
+                Union{Nothing,Facts.ResultAnnotation},
                 Bool,
             },
         },
@@ -258,13 +258,13 @@ tell them apart.
 """
 function element_values!(
     edges::AbstractVector{Any}, typed::TypedCode, instance::Core.MethodInstance
-)::Vector{ElementValues}
+)::Vector{<:ElementValues}
     # Unit narrower than method signature (stand-in, or call that package makes) leaves other callers unseen.
     chosen = !(typed.site.method.sig <: typed.signature)
     built = Elements.constructions!(
         edges, typed.code, CC.sptypes_from_meth_instance(instance), chosen
     )
-    isempty(built) && return ElementValues[]
+    isempty(built) && return Facts.PlainElementValues[]
     any(
         construction -> typed.spans[construction.index].precision == Precision.line, built
     ) || return placed_elements(built, typed.site, typed.spans, Set{Int}(), chosen)
@@ -298,7 +298,7 @@ function placed_elements(
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
-                Union{Nothing,PlainResultAnnotation},
+                Union{Nothing,Facts.ResultAnnotation},
                 Bool,
             },
         },
@@ -307,7 +307,7 @@ function placed_elements(
     spans::AbstractVector{Span},
     unsure::AbstractSet{<:Integer},
     chosen::Bool,
-)::Vector{ElementValues}
+)::Vector{<:ElementValues}
     starts = site.file.starts
     lines = Dict{Int,Int}()
     if any(construction -> spans[construction.index].precision == Precision.line, built)
@@ -316,7 +316,7 @@ function placed_elements(
             lines[line] = get(lines, line, 0) + 1
         end
     end
-    found = ElementValues[]
+    found = Facts.PlainElementValues[]
     for construction in built
         construction.index in unsure && continue
         span = spans[construction.index]

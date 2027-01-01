@@ -357,6 +357,9 @@ source name of iterator (`none`: no name), and confidence: definite starts of on
     confidence::Confidence.T
 end
 
+"""`StatefulReuse` with concrete type parameters, for container elements."""
+const PlainStatefulReuse = StatefulReuse{Option{String}}
+
 """
 Index into array argument with offset axes that has no proof it comes from those axes (`effects` stage fact, F36):
 span of indexing call, span where index comes from (`nothing`: literal, argument or compiler value), source name of
@@ -368,6 +371,9 @@ array (`none`: no name), and confidence: absolute index or index of other array 
     array <: Option{<:AbstractString}
     confidence::Confidence.T
 end
+
+"""`UnprovenIndex` with concrete type parameters, for container elements."""
+const PlainUnprovenIndex = UnprovenIndex{Option{String}}
 
 """
 Index argument contract (`effects` stage fact, F36): parameter `index` (its elements when `element`) indexes array
@@ -426,7 +432,7 @@ end
 end
 
 """Index facts without entries."""
-IndexFacts()::IndexFacts = IndexFacts(UnprovenIndex[], IndexContract[], IndexCall[])
+IndexFacts()::IndexFacts = IndexFacts(PlainUnprovenIndex[], IndexContract[], IndexCall[])
 
 """
 Callee of call statement: `Methods` that dispatch reaches (none when no method matches: call throws), `Builtin` or

@@ -802,9 +802,9 @@ function hard_arrays(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:HardArrays.Change},
     branch::Bool,
-)::Vector{HardArray}
+)::Vector{<:HardArray}
     Base.require_one_based_indexing(nodes)
-    found, file = HardArray[], typed.site.file
+    found, file = Facts.PlainHardArray[], typed.site.file
     for change in changes
         construction = change.construction
         node = nodes[construction.index]
@@ -879,9 +879,9 @@ function disruptions(
     nodes::AbstractVector{Union{Nothing,SyntaxNode}},
     changes::AbstractVector{<:Widening.Change},
     branch::Bool,
-)::Vector{Disruption}
+)::Vector{<:Disruption}
     Base.require_one_based_indexing(nodes)
-    found, conversion = Disruption[],
+    found, conversion = Facts.PlainDisruption[],
     isempty(changes) ? nothing : converter(typed, instance)
     for change in changes
         origin, file = change.origin, typed.site.file

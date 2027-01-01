@@ -62,6 +62,9 @@ const PlainJobOutput = JobOutput{
     seconds <: Real
 end
 
+"""`TimedJob` with concrete type parameters, for container elements."""
+const PlainTimedJob = TimedJob{Option{PlainJobOutput},Float64}
+
 """
 `infer` of each `(method, signature, key)` in `jobs`, in order, with verdicts on its calls that never return
 (`call_verdicts!`) and on whether it ends (`endless_verdict`), each with compiler edges. Suspect of crash `journal` runs alone, first; so does each job of one-job wave or one-thread run.
@@ -72,12 +75,12 @@ function infer_wave!(
     jobs::AbstractVector{<:Tuple{Method,Type,String}},
     helpers::HelperVerdicts,
     files::AbstractDict{String,<:SyntaxFile},
-)::Vector{TimedJob}
+)::Vector{<:TimedJob}
     solo = length(jobs) == 1 || Threads.nthreads(:default) == 1
     alone = [
         solo || (!isnothing(journal) && key in journal.suspects) for (_, _, key) in jobs
     ]
-    single = Dict{Int,TimedJob}(
+    single = Dict{Int,PlainTimedJob}(
         position => journaled_infer!(journal, helpers, files, jobs[position]..., true) for
         position in findall(alone)
     )
@@ -86,7 +89,7 @@ function infer_wave!(
             () -> journaled_infer!(journal, helpers, files, jobs[position]..., false)
         ) for position in findall(!, alone)
     )
-    return TimedJob[
+    return PlainTimedJob[
         alone[position] ? single[position] : fetch(shared[position]) for
         position in eachindex(jobs)
     ]

@@ -591,6 +591,11 @@ exit, `expected` type with weak value converted. `possible` when method branches
     converted <: Option{<:AbstractString}
 end
 
+"""`Disruption` with concrete type parameters, for container elements."""
+const PlainDisruption = Disruption{
+    String,Option{Float64},String,String,String,String,String,Option{String}
+}
+
 """
 Call `iterate(s)` or `iterate(s, state)` in source, where inference types `s` as `Iterators.Stateful` (`inference` stage
 fact). `span`: call; `iterator`: text of `s`.
@@ -638,6 +643,9 @@ input array, and `exit` how. `value`: source text of call, empty without node; `
     confidence::Confidence.T
 end
 
+"""`HardArray` with concrete type parameters, for container elements."""
+const PlainHardArray = HardArray{String,String,String,Option{String}}
+
 """
 Type guess for untyped argument or missing result type (`inference` stage fact, `annotation` fix). `cause`: argument
 name, or signature call for result; `edit` writes annotation; `type`: guessed type text; `evidence`: observed types, at
@@ -682,12 +690,12 @@ end
 InferenceFacts()::InferenceFacts = InferenceFacts(
     PlainFailingCall[],
     EndlessCycle[],
-    Disruption[],
-    HardArray[],
+    PlainDisruption[],
+    PlainHardArray[],
     NarrowingLoss[],
     PlainAnnotationGuess[],
     PlainStatefulIterate[],
-    ElementValues[],
+    PlainElementValues[],
     DataType[],
 )
 

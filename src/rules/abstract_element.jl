@@ -855,14 +855,14 @@ function construction_facts(
     by_span::AbstractDict{Span,<:AbstractVector{<:ElementValues}},
     alone::Bool,
 )::AbstractVector{<:ElementValues}
-    on_line = get(by_span, line, ElementValues[])
-    isempty(on_line) && return get(by_span, exact, ElementValues[])
+    on_line = get(by_span, line, Facts.PlainElementValues[])
+    isempty(on_line) && return get(by_span, exact, Facts.PlainElementValues[])
     (
         alone &&
         !isnothing(head) &&
         all(fact -> fact.declared isa DataType && fact.declared.name === head, on_line)
-    ) || return ElementValues[]
-    return [get(by_span, exact, ElementValues[]); on_line]
+    ) || return Facts.PlainElementValues[]
+    return [get(by_span, exact, Facts.PlainElementValues[]); on_line]
 end
 
 """Container type name that construction `node` declares in `scope`: `Array` for literal and comprehension, callee head for constructor."""

@@ -82,3 +82,8 @@ Units of one method can disagree, so each unit keeps own fact.
     escapes::Bool
     chosen::Bool
 end
+
+"""`ElementValues` with concrete type parameters, for container elements."""
+const PlainElementValues = ElementValues{
+    Vector{Type},Vector{Type},Option{PlainResultAnnotation}
+}
