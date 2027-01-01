@@ -1,0 +1,25 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [types, corset]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          mkdir -p "$RUNNER_TEMP/env"
+          julia --color=no --startup-file=no --project="$RUNNER_TEMP/env" -e '
+              using Pkg
+              Pkg.add(["ErrorTypes", "Moshi", "ConcreteStructs"])
+              ARGS[1] == "corset" && Pkg.develop(path=pwd())' ${{ matrix.part }} > setup.log 2>&1 || tail -n 40 setup.log
+          julia --color=no --startup-file=no --project="$RUNNER_TEMP/env" probe-${{ matrix.part }}.jl
