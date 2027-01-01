@@ -48,7 +48,6 @@ Loop with other work or several writes, literal of mixed value types, constructo
 module AbstractElement
 
 using ConcreteStructs: @concrete
-using ErrorTypes: is_error, unwrap
 using ...Facts
 
 const Fills = Facts.Fills

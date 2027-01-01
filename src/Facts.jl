@@ -33,6 +33,8 @@ export Precision,
 export Span, Label, Edit, Repair, Fix, Finding, BlindSpot, RuleEntry, PlainFix, PlainFinding
 # Rules read sum types of facts (`Callee`, `Place`) by matching each case (`Facts/effects.jl` imports macro).
 export @match
+# Rules read optional fields of facts (`Option` of ErrorTypes) through these functions.
+export Option, is_error, is_ok_and, map_or, unwrap
 export JS,
     SyntaxFile,
     SyntaxNode,

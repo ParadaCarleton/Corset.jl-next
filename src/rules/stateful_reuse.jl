@@ -54,7 +54,6 @@ inference reaches, as `never-succeeds` does. Fix is `manual`.
 """
 module StatefulReuse
 
-using ErrorTypes: map_or
 using ...Facts
 
 const NAME = Symbol("stateful-reuse")

@@ -36,7 +36,6 @@ else fix is `manual`.
 """
 module LostNarrowing
 
-using ErrorTypes: is_error, unwrap
 using ...Facts
 
 const NAME = Symbol("lost-narrowing")

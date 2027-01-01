@@ -56,7 +56,6 @@ gives `similar(xs, T, n)`. It stays `manual` for computed `fill` value, type wit
 """
 module TypeDisruption
 
-using ErrorTypes: is_error, unwrap
 using ...Facts
 
 const NAME = Symbol("type-disruption")

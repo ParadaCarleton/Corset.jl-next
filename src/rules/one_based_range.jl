@@ -55,7 +55,6 @@ Rule sees methods inference reaches. Fix is `manual`.
 """
 module OneBasedRange
 
-using ErrorTypes: Option, is_ok_and, map_or
 using ...Facts
 
 const NAME = Symbol("one-based-range")
