@@ -79,8 +79,10 @@ Anonymous `::T` binds nothing; so do targets such as `a[i]` and `a.b`.
 """
 function bound_identifiers(node::SyntaxNode)::Vector{SyntaxNode}
     kind, children = kind_name(node), children_of(node)
-    kind in ("tuple", "parameters") &&
-        return reduce(vcat, map(bound_identifiers, children); init=SyntaxNode[])
+    if kind in ("tuple", "parameters")
+        # Typed list: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+        return SyntaxNode[name for child in children for name in bound_identifiers(child)]
+    end
     (kind in ("=", "kw", "...") || (kind == "::" && length(children) == 2)) &&
         return bound_identifiers(children[1])
     return isnothing(identifier_name(node)) ? SyntaxNode[] : [node]
