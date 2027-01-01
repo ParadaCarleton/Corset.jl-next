@@ -445,6 +445,11 @@ const PlainIndexCall = IndexCall{
     calls <: AbstractVector{<:IndexCall}
 end
 
+"""`IndexFacts` with concrete type parameters, for container elements."""
+const PlainIndexFacts = IndexFacts{
+    Vector{PlainUnprovenIndex},Vector{PlainIndexContract},Vector{PlainIndexCall}
+}
+
 """Index facts without entries."""
 IndexFacts()::IndexFacts =
     IndexFacts(PlainUnprovenIndex[], PlainIndexContract[], PlainIndexCall[])
@@ -523,6 +528,11 @@ result or lacks proof decides.
     open_dispatch::Bool
 end
 
+"""`CallFact` with concrete type parameters, for container elements."""
+const PlainCallFact = CallFact{
+    Vector{EffectKind.T},Vector{EffectKind.T},Vector{EffectKind.T},Vector{EffectKind.T}
+}
+
 """
 Whether `call` has no effect: code drops its result, and compiler proves it writes nothing, cannot throw and terminates.
 Name trust must see no write either. `Core.donotdelete` is exempt.
@@ -562,6 +572,21 @@ trust lets calls of its function write: `!` name, or Base IO, synchronization, R
     claims <: AbstractVector{Symbol}
 end
 
+"""`MethodEffects` with concrete type parameters, for container elements."""
+const PlainMethodEffects = MethodEffects{
+    PlainMethodSite,
+    Vector{PlainAccess},
+    Vector{PlainAccess},
+    Vector{Place.Type},
+    Vector{UnguardedHold},
+    Vector{PlainCallFact},
+    Vector{PlainLoopWrite},
+    Vector{PlainSelfAlias},
+    Vector{PlainStatefulReuse},
+    PlainIndexFacts,
+    Vector{Symbol},
+}
+
 """
 `effects` stage facts: facts per package method with units. `keyword_bodies`: facts of keyword bodies (`#f#1`) of
 package methods with keywords. Method with keywords calls its body, so rules follow calls into it; no rule reports it.
@@ -572,4 +597,4 @@ package methods with keywords. Method with keywords calls its body, so rules fol
 end
 
 """Effects facts of run without `effects` stage: no method effects."""
-EffectsFacts()::EffectsFacts = EffectsFacts(MethodEffects[], MethodEffects[])
+EffectsFacts()::EffectsFacts = EffectsFacts(PlainMethodEffects[], PlainMethodEffects[])

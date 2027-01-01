@@ -75,7 +75,7 @@ function contradictions(method::MethodEffects, claim::Symbol)::Vector{Tuple{Stri
     claim === :effect_free && return seen
     claim === :inaccessiblememonly && return [seen; state]
     claim === :notaskstate && return task
-    return Tuple{String,Access}[]
+    return Tuple{String,Facts.PlainAccess}[]
 end
 
 """Findings for each `@assume_effects` claim of package method that own analysis contradicts; definite access first."""

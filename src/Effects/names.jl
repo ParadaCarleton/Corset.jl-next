@@ -15,6 +15,9 @@ unknown objects that `inner` omits (`untracked`).
     untracked::Bool
 end
 
+"""`Value` with concrete type parameters, for container elements."""
+const PlainValue = Value{Set{Place.Type},Set{Place.Type}}
+
 """Whether `first` and `second` hold same places: fixpoint test compares set contents."""
 Base.:(==)(first::Value, second::Value)::Bool =
     first.fresh == second.fresh &&
@@ -405,7 +408,7 @@ function call_value(walk::Walk, call::Expr, @nospecialize(type::Any))::Value
         # View lies beneath its array alone and holds index operands: `values[indices] .= 0` writes `values` only.
         indexing = callee in INDEX_VIEWS
         # Result can hold several operands at once (`zip(a, b)`): fresh operand leaves certainty of caller operand.
-        values = Value[
+        values = PlainValue[
             operand_value(walk, operand) for
             operand in aliased_operands(walk, callee, operands)
         ]

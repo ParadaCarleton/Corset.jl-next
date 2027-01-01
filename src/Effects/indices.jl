@@ -21,17 +21,17 @@ Claim that part of IR value indexes array `root` (`underlying` value with same a
 `dimension`: 0 for linear or Cartesian index, `d` for dimension `d`. `path` leads from value to index: 0 takes element,
 `k > 0` takes tuple field `k`.
 """
-@concrete struct Claim
+struct Claim{I<:Integer,P<:Tuple{Vararg{Integer}}}
     root::Any
-    dimension <: Integer
-    path <: Tuple{Vararg{Integer}}
+    dimension::I
+    path::P
 end
 
-"""Claims of one IR value."""
-const Claims = Set{<:Claim}
+"""`Claim` for container elements: claims of one value have paths of several lengths."""
+const PlainClaim = Claim{Int,Tuple{Vararg{Int}}}
 
-(::Type{Claims})(arguments::Any...; keywords...)::Claims =
-    (Set{Claim})(arguments...; keywords...)
+"""Claims of one IR value."""
+const Claims = Set{PlainClaim}
 
 """Functions whose result has axes of their only array operand."""
 const SAME_AXES = Base.IdSet{Any}(Any[similar, copy, zero, deepcopy])
@@ -117,13 +117,14 @@ real_claims(claims::AbstractSet{<:Claim})::Claims =
 
 """Claims of `claims` whose path starts with `step`, with that step dropped."""
 stepped(claims::AbstractSet{<:Claim}, step::Integer)::Claims = Claims(
-    Claim(claim.root, claim.dimension, Base.tail(claim.path)) for
+    PlainClaim(claim.root, claim.dimension, Base.tail(claim.path)) for
     claim in claims if !isempty(claim.path) && first(claim.path) == step
 )
 
 """Claims of `claims` with `step` put before their path."""
-prefixed(claims::AbstractSet{<:Claim}, step::Integer)::Claims =
-    Claims(Claim(claim.root, claim.dimension, (step, claim.path...)) for claim in claims)
+prefixed(claims::AbstractSet{<:Claim}, step::Integer)::Claims = Claims(
+    PlainClaim(claim.root, claim.dimension, (step, claim.path...)) for claim in claims
+)
 
 """Claims of `claims` on value itself (empty path)."""
 scalar(claims::AbstractSet{<:Claim})::Claims =
@@ -140,8 +141,8 @@ function origin(claims::AbstractVector{<:AbstractSet{<:Claim}})::Claims
     for operand in claims, claim in scalar(operand)
         claim.root isa Trusted && push!(trusted, claim)
     end
-    isempty(trusted) && return Claims([Claim(Absolute(), 0, ())])
-    return length(trusted) == 1 ? trusted : Claims([Claim(Trusted(0), 0, ())])
+    isempty(trusted) && return Claims([PlainClaim(Absolute(), 0, ())])
+    return length(trusted) == 1 ? trusted : Claims([PlainClaim(Trusted(0), 0, ())])
 end
 
 """Whether `claims` hold claim of index argument (`Trusted`)."""
@@ -160,7 +161,7 @@ function choice_claims(claims::AbstractVector{<:AbstractSet{<:Claim}})::Claims
     ]
     found = origin(claims)
     isempty(others) && return found
-    trusted_index(found) && (found = Claims([Claim(Absolute(), 0, ())]))
+    trusted_index(found) && (found = Claims([PlainClaim(Absolute(), 0, ())]))
     # Loop, since splat `intersect(others...)` infers through code that `IteratorSize` methods of other sets invalidate.
     shared = copy(first(others))
     for operand in others
@@ -199,14 +200,14 @@ function operand_claims(proof::Proof, @nospecialize(operand::Any))::Claims
     type = operand_type(proof.walk, operand)
     if operand isa Core.Argument
         type <: Union{Integer,CartesianIndex} &&
-            return Claims([Claim(Trusted(operand.n - 1), 0, ())])
+            return Claims([PlainClaim(Trusted(operand.n - 1), 0, ())])
         type <: Union{AbstractArray{<:Integer},AbstractArray{<:CartesianIndex}} &&
-            return Claims([Claim(Trusted(operand.n - 1), 0, (0,))])
+            return Claims([PlainClaim(Trusted(operand.n - 1), 0, (0,))])
         return Claims()
     end
     constant = constant_value(proof.walk, operand)
     return constant isa Integer && !(constant isa Bool) ?
-           Claims([Claim(Absolute(), 0, ())]) : Claims()
+           Claims([PlainClaim(Absolute(), 0, ())]) : Claims()
 end
 
 """Index claims on array `operand` in `proof` at `path`: linear, and first dimension of vector."""
@@ -215,7 +216,7 @@ function index_claims(
 )::Claims
     array = root(proof, operand)
     dimensions = dimension_count(operand_type(proof.walk, operand)) == 1 ? (0, 1) : (0,)
-    return Claims(Claim(array, dimension, path) for dimension in dimensions)
+    return Claims(PlainClaim(array, dimension, path) for dimension in dimensions)
 end
 
 """Array operands of `operands` in `proof`."""
@@ -377,7 +378,7 @@ function call_claims(
     callee === enumerate &&
         count == 1 &&
         return union(
-            Claims([Claim(Absolute(), 0, (0, 1))]),
+            Claims([PlainClaim(Absolute(), 0, (0, 1))]),
             prefixed(prefixed(stepped(operand_claims(proof, first_operand), 0), 2), 0),
         )
     # `@simd` loop reads element `i` of iterated range through `simd_index`.
@@ -397,7 +398,9 @@ function call_claims(
         )...,
     )
     # `Base.OneTo(n)` starts at 1 whatever `n` is.
-    callee isa Type && callee <: Base.OneTo && return Claims([Claim(Absolute(), 0, (0,))])
+    callee isa Type &&
+        callee <: Base.OneTo &&
+        return Claims([PlainClaim(Absolute(), 0, (0,))])
     callee === (:) && return range_claims(
         proof, count == 3 ? Any[first_operand, operands[3]] : operands, callee, operands
     )
@@ -413,7 +416,7 @@ function call_claims(
     # `i ÷ 2` of index argument `i` is no index the caller proves: heap parent assumes one-based axes.
     callee in INDEX_ARITHMETIC && return isempty(
         origin(Claims[operand_claims(proof, operand) for operand in operands])
-    ) ? Claims() : Claims([Claim(Absolute(), 0, ())])
+    ) ? Claims() : Claims([PlainClaim(Absolute(), 0, ())])
     return Claims()
 end
 
@@ -424,7 +427,7 @@ function dimension_claims(
     Base.require_one_based_indexing(operands)
     dimension = constant_value(proof.walk, operands[2])
     dimension isa Integer || return Claims()
-    return Claims([Claim(root(proof, operands[1]), Int(dimension), path)])
+    return Claims([PlainClaim(root(proof, operands[1]), Int(dimension), path)])
 end
 
 """Claims of `axes(x)`: field `d` holds range of indices of dimension `d`."""
@@ -432,7 +435,7 @@ function axes_claims(proof::Proof, @nospecialize(array::Any))::Claims
     count = dimension_count(operand_type(proof.walk, array))
     isnothing(count) && return Claims()
     return Claims(
-        Claim(root(proof, array), dimension, (dimension, 0)) for dimension in 1:count
+        PlainClaim(root(proof, array), dimension, (dimension, 0)) for dimension in 1:count
     )
 end
 
@@ -457,10 +460,11 @@ function absolute_claims(
     proof::Proof, @nospecialize(callee::Any), operands::AbstractVector{Any}
 )::Claims
     Base.require_one_based_indexing(operands)
-    (callee !== size || length(operands) == 2) && return Claims([Claim(Absolute(), 0, ())])
+    (callee !== size || length(operands) == 2) &&
+        return Claims([PlainClaim(Absolute(), 0, ())])
     count = dimension_count(operand_type(proof.walk, operands[1]))
     return isnothing(count) ? Claims() :
-           Claims(Claim(Absolute(), 0, (dimension,)) for dimension in 1:count)
+           Claims(PlainClaim(Absolute(), 0, (dimension,)) for dimension in 1:count)
 end
 
 """Position of tuple or pair field that `first` or `second` names."""
@@ -507,9 +511,9 @@ function range_claims(
     claims = Claims[operand_claims(proof, bound) for bound in bounds]
     found = choice_claims(claims)
     # Method lookup only for absolute start.
-    Claim(Absolute(), 0, ()) in first(claims) &&
+    PlainClaim(Absolute(), 0, ()) in first(claims) &&
         base_range(proof, callee, operands) &&
-        push!(found, Claim(Absolute(), 0, ()))
+        push!(found, PlainClaim(Absolute(), 0, ()))
     return prefixed(found, 0)
 end
 
