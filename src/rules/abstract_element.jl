@@ -58,11 +58,14 @@ const NAME = Symbol("abstract-element")
 const TYPED_LITERALS = ("typed_hcat", "typed_vcat", "typed_ncat", "typed_comprehension")
 
 """Module of method, names bound inside it, and its `result` annotation."""
-@concrete struct Scope{R<:Union{Nothing,JS.TreeNode{<:JS.AbstractSyntaxData}}}
+@concrete struct Scope
     mod::Module
     variables <: AbstractSet{Symbol}
-    result::R
+    result <: Option{<:JS.TreeNode{<:JS.AbstractSyntaxData}}
 end
+
+"""`Scope` with concrete type parameters, for container elements."""
+const PlainScope = Scope{Set{Symbol},Option{SyntaxNode}}
 
 """Edits of one part of fix. `Refused`: code does not allow that part, so whole fix stays `manual`."""
 Facts.@data Rewrite begin
@@ -240,10 +243,12 @@ end
 Element facts of each construction span (`ElementValues`): exact span of construction node, or line span of
 construction alone on its line. Units of one method each add fact.
 """
-function facts_by_span(inference::InferenceFacts)::Dict{Span,Vector{ElementValues}}
-    found = Dict{Span,Vector{ElementValues}}()
+function facts_by_span(
+    inference::InferenceFacts
+)::Dict{Span,Vector{Facts.PlainElementValues}}
+    found = Dict{Span,Vector{Facts.PlainElementValues}}()
     for fact in inference.element_values
-        push!(get!(() -> ElementValues[], found, fact.span), fact)
+        push!(get!(() -> Facts.PlainElementValues[], found, fact.span), fact)
     end
     return found
 end
@@ -528,8 +533,10 @@ function annotation_edits(
     ]
     all(passed -> passed.type <: passed.result.type, returned) &&
         return Rewrite.Edits(Edit{String}[])
-    annotation, starts = scope.result, Int[]
-    isnothing(annotation) && return Rewrite.Refused()
+    if is_error(scope.result)
+        return Rewrite.Refused()
+    end
+    annotation, starts = unwrap(scope.result), Int[]
     opened = opened_type!(starts, scope, file, annotation, true)
     isnothing(opened) && return Rewrite.Refused()
     all(
@@ -728,11 +735,10 @@ Parts of result annotation `Tuple{Vector{Note},Int}` that name type `declared`; 
 converts container inside tuple to them.
 """
 function tuple_parts(scope::Scope, file::SyntaxFile, declared::Type)::Vector{SyntaxNode}
-    annotation = scope.result
-    if isnothing(annotation) || kind_name(annotation) != "curly"
+    if !is_ok_and(annotation -> kind_name(annotation) == "curly", scope.result)
         return SyntaxNode[]
     end
-    head, parts... = children_of(annotation)
+    head, parts... = children_of(unwrap(scope.result))
     return SyntaxNode[
         part for part in parts if scoped_type(scope, file, head) === Tuple &&
             opened_type!(Int[], scope, file, part, false) == declared
@@ -759,7 +765,7 @@ function keeps_plain!(
     for fact in facts, target in fact.converted
         annotated =
             !isempty(parts) &&
-            target == opened_type!(Int[], scope, file, something(scope.result), false)
+            target == opened_type!(Int[], scope, file, unwrap(scope.result), false)
         if !(container <: target || annotated)
             return false
         end
@@ -876,13 +882,17 @@ function declared_head(
 end
 
 """Scope of each method definition node of `package`: module of method and its type parameter names."""
-function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode,Scope}
-    scopes = IdDict{SyntaxNode,Scope}()
+function definition_scopes(package::PackageFacts)::IdDict{SyntaxNode,PlainScope}
+    scopes = IdDict{SyntaxNode,PlainScope}()
     for site in package.methods
         definition = site.node
         isnothing(definition) && continue
         scope = get!(scopes, definition) do
-            Scope(site.method.module, Set{Symbol}(), result_annotation(definition))
+            Scope(
+                site.method.module,
+                Set{Symbol}(),
+                Facts.optional(SyntaxNode, result_annotation(definition)),
+            )
         end
         parameter_names!(scope.variables, site.method)
     end
@@ -916,11 +926,12 @@ function bind_locals!(
 end
 
 """Construction node in method body, its source line, scope, and unsettled element type nodes."""
-const Construction = NamedTuple{
-    (:file, :node, :line, :scope, :elements),
-    <:Tuple{
-        SyntaxFile,JS.TreeNode{JS.SyntaxData},Span,Scope,Array{JS.TreeNode{JS.SyntaxData},1}
-    },
+const Construction = @NamedTuple{
+    file::Facts.PlainSyntaxFile,
+    node::SyntaxNode,
+    line::Span,
+    scope::PlainScope,
+    elements::Vector{SyntaxNode},
 }
 
 """Wide form of `Construction` for argument annotations."""
@@ -942,12 +953,12 @@ function line_counts(constructions::AbstractVector{<:AbstractConstruction})::Dic
 end
 
 """Index of each file that holds container its writes type (`Contents.Filled`), by path."""
-function fill_indexes(facts::FactSet)::Dict{String,Fills.FileIndex}
+function fill_indexes(facts::FactSet)::Dict{String,Fills.PlainFileIndex}
     paths = Set(
         fact.span.file for
         fact in facts.inference.element_values if !isnothing(written_type(fact))
     )
-    isempty(paths) && return Dict{String,Fills.FileIndex}()
+    isempty(paths) && return Dict{String,Fills.PlainFileIndex}()
     bound = Fills.bound_names(facts.files)
     return Dict(
         file.path => Fills.FileIndex(

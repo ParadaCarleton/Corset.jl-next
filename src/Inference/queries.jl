@@ -257,8 +257,8 @@ function store_context(
         lines,
         sites,
         journal,
-        Dict{String,Tuple{String,Entry}}(),
-        Dict{String,Tuple{String,Entry}}(),
+        Dict{String,Tuple{String,PlainEntry}}(),
+        Dict{String,Tuple{String,PlainEntry}}(),
         tally ? Tally() : nothing,
     )
 end
@@ -312,16 +312,18 @@ derived_keys(
 Summary of each unit that saved store in `runtime` holds, valid or not, by store key (`unit_summary!`). Run compares
 summaries it infers again with them (`inferred_outcome`); query that infers again replaces value, so read first.
 """
-function saved_summaries(runtime::StoreRuntime)::Dict{String,Tuple{Source,Vector{UInt8}}}
+function saved_summaries(
+    runtime::StoreRuntime
+)::Dict{String,Tuple{PlainSource,Vector{UInt8}}}
     _, derived = Salsa.Inspect.all_inputs_and_derived_vals(Salsa.storage(runtime))
     # Barrier: caller infers no `derived_summaries` instance for abstract map (`derived_keys`).
     return Base.inferencebarrier(derived_summaries)(
         derived
-    )::Dict{String,<:Tuple{Source,Vector{UInt8}}}
+    )::Dict{String,Tuple{PlainSource,Vector{UInt8}}}
 end
 
 """Summaries of `unit_summary!` units in `derived` map of `Salsa.Inspect` by store key; callee of barrier (`derived_keys`)."""
-derived_summaries(derived::AbstractDict)::Dict{String,<:Tuple{Source,Vector{UInt8}}} =
+derived_summaries(derived::AbstractDict)::Dict{String,Tuple{PlainSource,Vector{UInt8}}} =
     Dict{String,Tuple{PlainSource,Vector{UInt8}}}(
         only(key.args) => first(value) for
         (key, value) in derived if key isa Salsa.DerivedKey{typeof(unit_summary!)}
@@ -346,7 +348,7 @@ function inferred_outcome(
 end
 
 """Unit that method store keeps (`kept_unit!`): source, serialized `Inferred` result and `effects` stage record."""
-const Kept = Tuple{Source,Vector{UInt8},Vector{UInt8}}
+const Kept = Tuple{PlainSource,Vector{UInt8},Vector{UInt8}}
 
 """
 Summary and effects record (empty without one) that store `runtime` keeps of unit under store `key` (`Kept`);

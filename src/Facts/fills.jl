@@ -259,6 +259,11 @@ File indexes for bindings, deferred reads, and global declarations.
     bound <: AbstractSet{<:AbstractString}
 end
 
+"""`FileIndex` with concrete type parameters, for container elements."""
+const PlainFileIndex = FileIndex{
+    Dict{String,Vector{Int}},Deferred,IdDict{SyntaxNode,Set{String}},Set{String}
+}
+
 """Annotation heads whose values iterate as 1-based vector or without shape: comprehension over them gives `Vector`."""
 const ONE_BASED = (
     "Vector",

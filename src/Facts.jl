@@ -487,10 +487,18 @@ function parse_pattern(text::AbstractString)::IndexedPattern
 end
 
 """Project ban from config: Argus pattern, or name regex that must match whole name; text as written, and reason."""
-@concrete struct Ban
-    text <: AbstractString
-    target <: Union{AbstractPattern,IndexedPattern}
-    reason <: AbstractString
+struct Ban{T<:AbstractString,P<:Union{AbstractPattern,IndexedPattern},R<:AbstractString}
+    text::T
+    target::P
+    reason::R
+end
+
+"""`Ban` for container elements: one list holds patterns and name regexes."""
+const PlainBan = Ban{String,Union{Regex,IndexedPattern},String}
+
+"""`value` of type `T` as optional field of fact: `none` for `nothing`."""
+function optional(type::Type{T}, value::Union{Nothing,T})::Option{T} where {T}
+    return isnothing(value) ? none(type) : some(value)
 end
 
 include("Facts/order.jl")

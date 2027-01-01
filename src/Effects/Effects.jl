@@ -4,7 +4,7 @@ gives per-unit records and other method facts.
 """
 module Effects
 
-using ErrorTypes: Option, none, some
+using ErrorTypes: Option, is_error, map_or, none, some, unwrap
 using Moshi.Data: @data, isa_variant
 using Moshi.Match: @match
 using ..Facts:

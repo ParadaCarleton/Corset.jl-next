@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws, @test_broken
 using Corset: Corset
-using ErrorTypes: some, unwrap_or
+using ErrorTypes: none, some, unwrap_or
 using Corset.Facts:
     Facts,
     MethodEffects,
@@ -697,7 +697,7 @@ end
     for count in 0:4
         counts =
             count == 0 ? Effects.Counts() :
-            Effects.Counts(resource => Effects.Hold(count, count, count))
+            Effects.Counts(resource => Effects.Hold(some(count), some(count), count))
         Effects.add_path!(
             paths,
             Effects.Path(counts, Dict{Any,Bool}(:flag => isodd(count)), Set{Any}(), false),
@@ -705,7 +705,7 @@ end
     end
     joined = only(paths)
     # Joins of 0 and 1 keep bound 1; join with 2 passes it, so count grows without bound.
-    @test joined.counts == Effects.Counts(resource => Effects.Hold(nothing, nothing, 1))
+    @test joined.counts == Effects.Counts(resource => Effects.Hold(none(Int), none(Int), 1))
     @test isempty(joined.conditions) &&
         joined.dropped == Set{Any}([:flag]) &&
         !joined.blurred
@@ -714,7 +714,9 @@ end
 """Counts with one hold of `resource`: `count` and bound `most`, acquired at statement 1."""
 one_hold(
     resource::Effects.Resource, count::Union{Nothing,Int}, most::Union{Nothing,Int}
-)::Effects.Counts = Effects.Counts(resource => Effects.Hold(count, most, 1))
+)::Effects.Counts = Effects.Counts(
+    resource => Effects.Hold(Facts.optional(Int, count), Facts.optional(Int, most), 1)
+)
 
 @testset "hold bound" begin
     resource = (7, EffectKind.synchronization)

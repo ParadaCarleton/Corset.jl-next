@@ -298,7 +298,7 @@ function fix_blocker(
 end
 
 """Uses of argument without need."""
-const NO_USES = Dict{Int,ArgumentUse}()
+const NO_USES = Dict{Int,Facts.PlainArgumentUse}()
 
 """Argument of one method: method and position, 1 for first argument after function. Name differs from `Facts.Place`."""
 const MethodArgument = @NamedTuple{method::Method, position::Int}
@@ -1027,15 +1027,18 @@ Annotation under check in `site`. `written` is the original node. `annotation` p
     written <: JS.TreeNode{<:JS.AbstractSyntaxData}
     annotation <: JS.TreeNode{<:JS.AbstractSyntaxData}
     declared::Any
-    slot <: Union{Nothing,Slot}
+    slot <: Option{<:Slot}
     unknown::Bool
 end
+
+"""`Pending` with concrete type parameters, for container elements."""
+const PlainPending = Pending{Facts.PlainMethodSite,SyntaxNode,SyntaxNode,Option{PlainSlot}}
 
 """Add `slot` to `slots` of its method, once per annotation; `order` keeps methods in order of first slot."""
 function add_slot!(
     slots::AbstractDict{Method,<:Vector{<:Slot}}, order::AbstractVector{Method}, slot::Slot
 )::Nothing
-    held = get!(() -> (push!(order, slot.method); Slot[]), slots, slot.method)
+    held = get!(() -> (push!(order, slot.method); PlainSlot[]), slots, slot.method)
     any(other -> other.annotation === slot.annotation, held) || push!(held, slot)
     return nothing
 end
@@ -1044,15 +1047,12 @@ end
 Package fix plan: `pending` holds annotations to check and `options` holds their candidate widenings.
 `checked` lists methods. `slots` maps each method to changed signature positions. `order` records methods by first slot.
 """
-const Plan = NamedTuple{
-    (:pending, :options, :checked, :slots, :order),
-    <:Tuple{
-        Array{<:Pending,1},
-        IdDict{JS.TreeNode{JS.SyntaxData},Array{Any,1}},
-        Array{Method,1},
-        IdDict{Method,<:Array{<:Slot,1}},
-        Array{Method,1},
-    },
+const Plan = @NamedTuple{
+    pending::Vector{PlainPending},
+    options::IdDict{SyntaxNode,Vector{Any}},
+    checked::Vector{Method},
+    slots::IdDict{Method,Vector{PlainSlot}},
+    order::Vector{Method},
 }
 
 """`Plan` for argument annotations of `package` methods on package functions; fast paths pass."""
@@ -1068,8 +1068,8 @@ function fix_plan(package::PackageFacts)::Plan
         node = site.node
         isnothing(node) || push!(get!(Vector{Method}, found, node), site.method)
     end
-    pending, options, checked = Pending[], IdDict{SyntaxNode,Vector{Any}}(), Method[]
-    slots, order = IdDict{Method,Vector{Slot}}(), Method[]
+    pending, options, checked = PlainPending[], IdDict{SyntaxNode,Vector{Any}}(), Method[]
+    slots, order = IdDict{Method,Vector{PlainSlot}}(), Method[]
     for site in package.methods
         parts = isnothing(site.node) ? nothing : signature(site.node)
         (
@@ -1166,7 +1166,12 @@ function fix_plan(package::PackageFacts)::Plan
                 push!(
                     pending,
                     Pending(
-                        site, written, annotation, something(declared), own, unknown_last
+                        site,
+                        written,
+                        annotation,
+                        something(declared),
+                        Facts.optional(PlainSlot, own),
+                        unknown_last,
                     ),
                 )
                 isnothing(own) || add_slot!(slots, order, own)
@@ -1288,8 +1293,8 @@ function fix_reports(
         type = item.unknown || !placed || !fits ? nothing : wide
         isnothing(type) && push!(edits.unbuilt, site.method)
         edit =
-            isnothing(type) || isnothing(slot) ? nothing :
-            ArgumentEdit(slot.positions, filled(slot, type))
+            isnothing(type) || is_error(slot) ? nothing :
+            ArgumentEdit(unwrap(slot).positions, filled(unwrap(slot), type))
         isnothing(edit) || push!(edits.built[site.method], edit)
         # Head of fix that keeps type name changes nothing: it names no part to widen.
         kept_head =
