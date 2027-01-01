@@ -220,12 +220,94 @@ function plain_name!(plains::PlainNames, name::Core.TypeName)::Union{Nothing,Pla
     return plains.found[name]
 end
 
-"""Text that names constant of `plain` of struct module `owner` in `mod`; `nothing` when `mod` binds no module on path to it."""
-function plain_text(plain::PlainName, owner::Module, mod::Module)::Union{Nothing,String}
-    constant = plain.alias.wider
+"""
+Module that `path` of import statement that ran in `mod` names: each dot after first steps out of module, and names step
+in. `nothing` for path without dots: it starts at other package.
+"""
+function import_source(
+    mod::Module, file::SyntaxFile, path::SyntaxNode
+)::Union{Nothing,Module}
+    steps = children_of(path)
+    dots = count(step -> kind_name(step) == ".", steps)
+    if dots == 0
+        return nothing
+    end
+    current = mod
+    for _ in 2:dots
+        current = parentmodule(current)
+    end
+    for step in steps[(dots + 1):end]
+        current = getglobal(current, Symbol(source(file, step)))::Module
+    end
+    return current
+end
+
+"""Load place of constant of `plain` in struct module `owner`; `nothing` when Corset finds no sole definition."""
+function constant_key(
+    plains::PlainNames, plain::PlainName, owner::Module
+)::Union{Nothing,PackageKey}
+    if !isnothing(plain.place)
+        (; file, node) = something(plain.place)
+        return package_key(plains.aliases, file, node)
+    end
+    found = filter(
+        ((file, node),) -> !isempty(load_key(plains.aliases, owner, file, node, true)),
+        get(plains.defined, String(plain.alias.wider), Tuple{SyntaxFile,SyntaxNode}[]),
+    )
+    return length(found) == 1 ? package_key(plains.aliases, only(found)...) : nothing
+end
+
+"""
+Edit that adds constant of `plain` to import of its struct `name` in `mod`: `using ..Items: Item` becomes `using ..Items:
+Item, PlainItem`. `nothing` when `mod` has that name for other binding, imports struct by no such statement, or runs
+import before constant exists.
+"""
+function constant_import(
+    plains::PlainNames, plain::PlainName, name::Core.TypeName, mod::Module
+)::Union{Nothing,Edit{String}}
+    constant, defined = plain.alias.wider, constant_key(plains, plain, name.module)
+    if isnothing(defined) || isdefined(mod, constant)
+        return nothing
+    end
+    for file in plains.aliases.files,
+        kind in ("using", "import"),
+        statement in forms(file, kind)
+
+        colon = first(children_of(statement))
+        if kind_name(colon) != ":" ||
+            isempty(load_key(plains.aliases, mod, file, statement, true)) ||
+            import_source(mod, file, first(children_of(colon))) !== name.module
+            continue
+        end
+        for entry in children_of(colon)[2:end]
+            used = package_key(plains.aliases, file, statement)
+            if source(file, entry) == string(name.name) &&
+                !isnothing(used) &&
+                used.root == defined.root &&
+                defined.key < used.key
+                stop = span(file, entry).last_byte
+                return Edit(Span(file.path, stop + 1, stop, Precision.exact), ", $constant")
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+Text that names constant of `plain` of struct `name` in `mod`, with edit of import it needs (`constant_import`).
+`nothing` when `mod` has no path to constant.
+"""
+function plain_use(
+    plains::PlainNames, plain::PlainName, name::Core.TypeName, mod::Module
+)::Union{Nothing,@NamedTuple{text::String,edits::Vector{Edit{String}}}}
+    constant, owner = plain.alias.wider, name.module
     if mod === owner || (isdefined(mod, constant) && binding_owner(mod, constant) === owner)
-        return String(constant)
+        return (text=String(constant), edits=Edit{String}[])
     end
     path = module_path(owner, mod, module_handles(mod), NO_IMPORTS)
-    return isnothing(path) ? nothing : "$(path.text).$constant"
+    if !isnothing(path)
+        return (text="$(path.text).$constant", edits=Edit{String}[])
+    end
+    added = constant_import(plains, plain, name, mod)
+    return isnothing(added) ? nothing : (text=String(constant), edits=[added])
 end

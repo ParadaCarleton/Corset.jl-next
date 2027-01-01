@@ -119,8 +119,11 @@ function shown_type!(
     return same ? Some{Any}(type) : applied_type(body.name, parameters)
 end
 
-"""Whether `type` is abstract type itself: `Real`, `AbstractVector{Int}`, `Any`."""
-abstract_name(@nospecialize(type::Type))::Bool = type isa DataType && isabstracttype(type)
+"""Whether `type` is abstract type itself: `Real`, `AbstractVector{Int}`, `Any`, `Type`."""
+function abstract_name(@nospecialize(type::Type))::Bool
+    body = Base.unwrap_unionall(type)
+    return body isa DataType && isabstracttype(body)
+end
 
 """Whether each parameter of struct type `type` shows its own value: struct stand-in holds bounds that no code builds."""
 function shows_all!(search::PlainSearch, type::DataType)::Bool
@@ -172,7 +175,8 @@ function shown_values!(
             continue
         end
         value = shown_value!(search, parameter)
-        if isnothing(value) || (something(value) isa Type && !Facts.settled(something(value)))
+        if isnothing(value) ||
+            (something(value) isa Type && !Facts.settled(something(value)))
             continue
         end
         open = parameter isa TypeVar || parameter === declared.ub

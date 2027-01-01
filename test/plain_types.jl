@@ -95,6 +95,8 @@ end
     @testset "containers keep element types code wrote" begin
         @test plain(Ring, Ring{Vector{Real}}) === Ring{Vector{Real}}
         @test plain(Ring, Ring{Vector{Any}}) === Ring{Vector{Any}}
+        @test plain(Ring, Ring{Vector{Type}}) === Ring{Vector{Type}}
+        @test isnothing(plain(Ring, Ring{Type}))
         @test isnothing(plain(Ring, Ring{Vector{T}} where {T<:Real}))
         @test isnothing(plain(Ring, Ring{Tuple{Vararg{Int}}}))
         @test plain(Ring, Ring{:name}) === Ring{:name}

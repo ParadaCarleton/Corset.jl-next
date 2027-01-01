@@ -823,7 +823,8 @@ isempty(words) &amp;&amp; return PlainNote[]
 <li>Parameter with two values leaves struct without plain type: <code>Mixed{Int}</code> and <code>Mixed{Float64}</code>. Fix stays <code>manual</code>.</li>
 <li>Constant: one that module of struct has already, under any name; else <code>Plain</code> and struct name. Name that package uses for other value keeps fix <code>manual</code>.</li>
 <li>Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (<code>load_key</code>) keeps fix <code>manual</code>.</li>
-<li>Container in other module names constant through module that it binds (<code>Facts.PlainNote</code>). Module without such binding keeps fix <code>manual</code>.</li>
+<li>Container in other module names constant through module that it binds (<code>Facts.PlainNote</code>).</li>
+<li>Module that imports only struct gets constant in same import: <code>using ..Facts: Note</code> becomes <code>using ..Facts: Note, PlainNote</code>. Import that loads before constant keeps fix <code>manual</code>.</li>
 <li>Site keeps fix <code>manual</code> when unit writes value of other type (stand-in included), when <code>convert</code> needs declared container type, or when argument or field type of package does (<code>f(notes::Vector{Note})</code>).</li>
 <li>Result annotation opens as for other fixes. Return that has plain type already loses its conversion.</li>
 <li>Tier <code>breaking</code>: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.</li>

@@ -30,8 +30,31 @@ struct Page{N <: AbstractVector{<:Note}, M <: AbstractMark}
     mark::M
 end
 
+"""Loads before constant that fix defines for `Page`: fix stays manual."""
+module Early
+
+using ..AbstractElementGeneric: Page
+
+"""No page."""
+no_pages()::Int = length(Page[])
+
+end
+
 """Star on page."""
 struct Star <: AbstractMark end
+
+"""Imports struct by name: fix adds constant to import."""
+module Readers
+
+using ..AbstractElementGeneric: AbstractMark, Note, Star
+
+"""No note."""
+no_notes()::Int = length(Note[])
+
+"""Mark for page."""
+mark()::AbstractMark = Star()
+
+end
 
 """Edge with weight."""
 struct Edge{W <: Real}
@@ -40,6 +63,29 @@ end
 
 """Edge type that package names already."""
 const WholeEdge = Edge{Int}
+
+"""Imports struct with constant that package has: fix adds that constant to import."""
+module Graphs
+
+using ..AbstractElementGeneric: Edge
+
+"""No edge."""
+no_edges()::Int = length(Edge[])
+
+end
+
+"""Uses name of new constant for other binding: fix stays manual."""
+module Taken
+
+using ..AbstractElementGeneric: Note
+
+"""Number of plain notes."""
+const PlainNote = 1
+
+"""No note."""
+no_notes()::Int = length(Note[]) + PlainNote
+
+end
 
 """Note of one word."""
 note(word::String)::Note = Note(word, length(word))

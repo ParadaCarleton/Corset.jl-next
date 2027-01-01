@@ -676,12 +676,12 @@ function plain_element!(
     if isnothing(plain)
         return nothing
     end
-    text = plain_text(plain, body.name.module, scope.mod)
-    if isnothing(text) || Symbol(first(split(text, '.'))) in scope.variables
+    used = plain_use(plains, plain, body.name, scope.mod)
+    if isnothing(used) || Symbol(first(split(used.text, '.'))) in scope.variables
         return nothing
     end
-    append!(edits, plain.alias.edits)
-    push!(edits, Edit(span(file, node), text))
+    append!(edits, plain.alias.edits, used.edits)
+    push!(edits, Edit(span(file, node), used.text))
     return plain.alias.type
 end
 

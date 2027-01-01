@@ -215,7 +215,8 @@ isempty(words) && return PlainNote[]
 - Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
 - Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
 - Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (`load_key`) keeps fix `manual`.
-- Container in other module names constant through module that it binds (`Facts.PlainNote`). Module without such binding keeps fix `manual`.
+- Container in other module names constant through module that it binds (`Facts.PlainNote`).
+- Module that imports only struct gets constant in same import: `using ..Facts: Note` becomes `using ..Facts: Note, PlainNote`. Import that loads before constant keeps fix `manual`.
 - Site keeps fix `manual` when unit writes value of other type (stand-in included), when `convert` needs declared container type, or when argument or field type of package does (`f(notes::Vector{Note})`).
 - Result annotation opens as for other fixes. Return that has plain type already loses its conversion.
 - Tier `breaking`: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.
