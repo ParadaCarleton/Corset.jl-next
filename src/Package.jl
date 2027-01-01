@@ -211,19 +211,28 @@ function fits(node::SyntaxNode, method::Method)::Bool
 end
 
 """
-Site of `method` in `file`: exact when one definition of its source name and fitting arity (`fits`) starts on method
-line, line precision otherwise. Both give one type, so list of sites holds concrete type.
+Type of every site in files of type `F`, with and without definition node. Lists name it: inference gives `Any` for
+empty list when file type is abstract.
 """
-function method_site(method::Method, file::SyntaxFile, lines::Lines)::MethodSite
-    Site = MethodSite{typeof(file),Union{Nothing,SyntaxNode}}
+function site_type(::Type{F})::Type{<:MethodSite} where {F<:SyntaxFile}
+    return MethodSite{F,Union{Nothing,SyntaxNode}}
+end
+
+"""
+Site of type `S` (`site_type`) for `method` in `file`: exact when one definition of its source name and fitting arity
+(`fits`) starts on method line, line precision otherwise.
+"""
+function method_site(
+    ::Type{S}, method::Method, file::SyntaxFile, lines::Lines
+)::S where {S<:MethodSite}
     candidates = filter(
         node -> defined_name(file, node) == source_name(method) && fits(node, method),
         get(lines.definitions, method.line, SyntaxNode[]),
     )
     length(candidates) == 1 &&
-        return Site(method, file, only(candidates), Facts.span(file, only(candidates)))
+        return S(method, file, only(candidates), Facts.span(file, only(candidates)))
     start = file.starts[method.line]
-    return Site(method, file, nothing, Span(file.path, start, start, Precision.line))
+    return S(method, file, nothing, Span(file.path, start, start, Precision.line))
 end
 
 """
@@ -267,7 +276,7 @@ end
 """Sites of keyword bodies of method `sites`: each body at site of its wrapper, since both come from one definition."""
 keyword_body_sites(sites::AbstractVector{<:MethodSite})::Vector{<:MethodSite} = unique!(
     site -> site.method,
-    [
+    eltype(sites)[
         eltype(sites)(body, site.file, site.node, site.span) for site in sites for
         body in (keyword_body(site.method),) if !isnothing(body)
     ],
@@ -293,10 +302,11 @@ function method_sites(
         file = get(by_path, string(method.file), nothing)
         return !generated(method) && !isnothing(file) && method.line <= length(file.starts)
     end
-    sites = map(written) do method
-        path = string(method.file)
-        return method_site(method, by_path[path], lines[path])
-    end
+    Site = site_type(eltype(files))
+    sites = Site[
+        method_site(Site, method, by_path[string(method.file)], lines[string(method.file)])
+        for method in written
+    ]
     # Printed signature orders methods of one definition.
     return tie_order(
         sites,

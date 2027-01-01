@@ -408,7 +408,10 @@ empty_construction(position::Integer)::Corset.Elements.Built = (
         @test !isempty(sites)
         @test isconcretetype(eltype(sites))
     end
-    # List without entry keeps type that `method_site` gives.
+    # Empty list keeps type of its files, abstract file type included: inference gives `Any` there.
+    unread = Corset.Package.method_sites(Method[], Corset.Facts.SyntaxFile[])
+    @test eltype(unread) == Corset.Package.site_type(Corset.Facts.SyntaxFile)
+    @test isempty(Corset.Package.keyword_body_sites(unread))
     none = Corset.Package.method_sites(Method[], FILES)
     @test typeof(none) == typeof(PACKAGE.methods)
     @test typeof(Corset.Package.overwrites(none)) ==
