@@ -1,0 +1,61 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JULIA_NUM_THREADS: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [units.jl, ui.jl, cli.jl, "properties.jl cache.jl session.jl", "inference.jl invalidation.jl", rest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          cp test/Manifest.toml before.toml
+          julia --color=no --project=test -e 'using Pkg; Pkg.resolve()' > resolve.log 2>&1 || tail -n 30 resolve.log
+          diff before.toml test/Manifest.toml | head -40 || true
+          git diff --stat -- test/Project.toml Project.toml
+          git checkout -- test/Project.toml
+      - run: |
+          julia --color=no --project=test -e '
+              block = match(r"const FILES = \[(.*?)\]"s, read("test/runtests.jl", String))[1]
+              listed = [String(found[1]) for found in eachmatch(r"\"([^\"]+)\"", block)]
+              named = split("units.jl ui.jl cli.jl properties.jl cache.jl session.jl inference.jl invalidation.jl")
+              picked = ARGS[1] == "rest" ? setdiff(listed, named) : split(ARGS[1])
+              println("PICKED ", join(picked, " "))
+              run(`$(Base.julia_cmd()) --color=no --project=test --check-bounds=yes test/runtests.jl $picked`)' "${{ matrix.part }}" > tests.log 2>&1 || true
+          grep -E 'PICKED|Overall|Test Failed at|Error During Test at|ERROR|precompiled in' tests.log | cut -c1-400
+      - if: always()
+        run: echo "part=$(echo '${{ matrix.part }}' | tr ' .' '__')" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-${{ env.part }}
+          path: |
+            tests.log
+            resolve.log
+            test/Manifest.toml
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          julia --color=no --project=. -m Corset check src -D warnings --timings > lint.log 2>&1 || true
+          grep -o -E '(error|warning)\[[a-z-]+\]' lint.log | sort | uniq -c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lint
+          path: lint.log
