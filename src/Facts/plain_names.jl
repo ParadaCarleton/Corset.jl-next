@@ -56,7 +56,7 @@ struct fix gives new parameters (`Growth`) drops: constant would lack them. Next
 function plain_names(
     package::PackageFacts,
     files::AbstractVector{<:SyntaxFile},
-    types::AbstractVector{<:DataType},
+    types::AbstractVector{<:Type},
 )::PlainNames
     defined = Dict{String,Vector{Tuple{SyntaxFile,SyntaxNode}}}()
     for file in files, kind in (isempty(types) ? () : DEFINING), node in forms(file, kind)
@@ -80,9 +80,7 @@ function plain_names(
 end
 
 """Constant of `owner` that holds `type`: `preferred` name first, then first name in order."""
-function constant_name(
-    owner::Module, type::DataType, preferred::Symbol
-)::Union{Nothing,Symbol}
+function constant_name(owner::Module, type::Type, preferred::Symbol)::Union{Nothing,Symbol}
     for name in [preferred; sort!(names(owner; all=true))]
         if Base.isidentifier(name) &&
             isdefinedglobal(owner, name) &&

@@ -361,7 +361,7 @@ const Filling = @NamedTuple{target::String, assignment::SyntaxNode, loop::Syntax
 Statements that bind local to container `node` and fill it: `for` loop must be first statement after assignment, in same
 block, that names local. `nothing` for other use.
 """
-function filling(node::SyntaxNode)::Union{Nothing,Filling}
+function filling(node::JS.AbstractSyntaxNode)::Union{Nothing,Filling}
     assignment = parent_of(node)
     kind_name(assignment) == "=" || return nothing
     target, block = identifier_name(first(children_of(assignment))), parent_of(assignment)
@@ -380,7 +380,7 @@ Edits that replace `loop` with `statement` and delete the original assignment's 
 Move comments on those lines above the replacement. `Refused` when other code shares those lines.
 """
 function moved_assignment(
-    file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
+    file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::AbstractString
 )::Rewrite.Type
     whole, place = span(file, assignment), span(file, loop)
     lines = owned_lines(file, whole)
@@ -402,7 +402,7 @@ function filled_text(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
-    declared::DataType,
+    declared::Type,
     fill::Fills.Fill,
     world::UInt,
 )::Union{Nothing,String}
@@ -442,8 +442,8 @@ comprehension takes length of source first, and `push-loop` reports such loop. V
 function fill_edits(
     scope::Scope,
     file::SyntaxFile,
-    node::SyntaxNode,
-    declared::DataType,
+    node::JS.AbstractSyntaxNode,
+    declared::Type,
     index::Fills.FileIndex,
     stated::Union{Nothing,SyntaxNode},
     world::UInt,
@@ -597,9 +597,9 @@ function construction_fix(
     scope::Scope,
     file::SyntaxFile,
     node::SyntaxNode,
-    elements::AbstractVector{SyntaxNode},
+    elements::AbstractVector{<:JS.AbstractSyntaxNode},
     facts::AbstractVector{<:ElementValues},
-    indexes::AbstractDict{String,Fills.FileIndex},
+    indexes::AbstractDict{<:AbstractString,<:Fills.FileIndex},
     world::UInt,
 )::Fix
     (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
@@ -669,7 +669,9 @@ function plain_element!(
     end
     body = Base.unwrap_unionall(type)
     # Alias of union or of struct with some parameters names no struct alone.
-    if !(body isa DataType && body.name.wrapper === type)
+    if !(body isa DataType)
+        return nothing
+    elseif body.name.wrapper !== type
         return nothing
     end
     plain = plain_name!(plains, body.name)
@@ -713,7 +715,7 @@ end
 Whether unit of `fact` lets its container become `container`: each write can store its element type, and values fit it.
 Stand-in value has other type: other callers can write it too.
 """
-function holds_plain(fact::ElementValues, container::DataType)::Bool
+function holds_plain(fact::ElementValues, container::Type)::Bool
     element = eltype(container)
     return all(
         written -> typeintersect(written, element) !== Union{},
@@ -725,7 +727,7 @@ end
 Parts of result annotation `Tuple{Vector{Note},Int}` that name type `declared`; none for other annotation. Return
 converts container inside tuple to them.
 """
-function tuple_parts(scope::Scope, file::SyntaxFile, declared::DataType)::Vector{SyntaxNode}
+function tuple_parts(scope::Scope, file::SyntaxFile, declared::Type)::Vector{SyntaxNode}
     annotation = scope.result
     if isnothing(annotation) || kind_name(annotation) != "curly"
         return SyntaxNode[]
@@ -746,7 +748,7 @@ function keeps_plain!(
     scope::Scope,
     file::SyntaxFile,
     facts::AbstractVector{<:ElementValues},
-    declared::DataType,
+    declared::Type,
     container::DataType,
     plains::PlainNames,
 )::Bool
@@ -766,10 +768,12 @@ function keeps_plain!(
 end
 
 """
-Argument and field types of `package` that name struct of `plains`: value of plain container type must pass where value
-of declared type passes.
+Argument and field types of `package` that name struct of `types` (plain types by struct name): value of plain container
+type must pass where value of declared type passes.
 """
-function struct_places(package::PackageFacts, plains::PlainNames)::Vector{Type}
+function struct_places(
+    package::PackageFacts, types::AbstractDict{Core.TypeName,<:Type}
+)::Vector{Type}
     found, seen = Type[], Base.IdSet{Type}()
     signatures = [
         [site.method.sig for site in package.methods]
@@ -784,9 +788,7 @@ function struct_places(package::PackageFacts, plains::PlainNames)::Vector{Type}
         type = Base.rewrap_unionall(Base.unwrapva(place), signature)
         if !(type in seen)
             push!(seen, type)
-            if any(
-                name -> haskey(plains.types, name), Facts.type_names!(Core.TypeName[], type)
-            )
+            if any(name -> haskey(types, name), Facts.type_names!(Core.TypeName[], type))
                 push!(found, type)
             end
         end
@@ -803,7 +805,7 @@ argument or field type of package (`places`) needs declared container type.
 function plain_fix(
     scope::Scope,
     file::SyntaxFile,
-    elements::AbstractVector{SyntaxNode},
+    elements::AbstractVector{<:JS.AbstractSyntaxNode},
     facts::AbstractVector{<:ElementValues},
     plains::PlainNames,
     places::AbstractVector{<:Type},
@@ -986,7 +988,7 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     fill_indexes(facts),
     PlainFinding[]
     plains = plain_names(package, facts.files, facts.inference.plain_types)
-    places = struct_places(package, plains)
+    places = struct_places(package, plains.types)
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),

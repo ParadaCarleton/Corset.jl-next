@@ -280,3 +280,13 @@ warning[abstract-element]: container holds `Scale`, which is not concrete
     = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
     = docs: corset explain abstract-element
 
+warning[abstract-element]: container holds `TextNote`, which is not concrete
+   --> src/AbstractElementGeneric.jl:298:31
+    |
+298 | no_text_notes()::Int = length(TextNote[])
+    |                               ^^^^^^^^ abstract element type
+    |
+    = why: abstract storage can box elements and leave concrete types unknown on read
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+    = docs: corset explain abstract-element
+

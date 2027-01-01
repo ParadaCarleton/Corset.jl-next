@@ -10,8 +10,8 @@ struct name says nothing about its parameters, so it adds none. `variables` hold
 outermost first; `seen` holds types walked before.
 """
 function struct_types!(
-    found::AbstractVector{Type},
-    seen::AbstractSet{Type},
+    found::AbstractVector{<:Type},
+    seen::AbstractSet{<:Type},
     @nospecialize(type::Any),
     variables::AbstractVector{TypeVar},
     structs::AbstractSet{Core.TypeName},

@@ -307,4 +307,10 @@ scale()::Scale = Scale{1.5}()
 """Corset reads no fraction in type text: fix stays manual."""
 no_scales()::Int = length(Scale[])
 
+"""Name of `Note` with one open parameter."""
+const TextNote = Note{String}
+
+"""Alias fixes one parameter and leaves other: fix stays manual."""
+no_text_notes()::Int = length(TextNote[])
+
 end

@@ -367,6 +367,11 @@ end
 """Assignment count and first and last assignment positions of a slot."""
 const SlotAssignments = @NamedTuple{count::Int, first::Int, last::Int}
 
+"""Wide form of `SlotAssignments` for argument annotations."""
+const AbstractSlotAssignments = NamedTuple{
+    (:count, :first, :last),<:Tuple{Integer,Integer,Integer}
+}
+
 """
 Slots and SSA values that unreached statements use, in unit with chosen argument types: other callers can reach them.
 """
@@ -387,7 +392,7 @@ function statement_reads!(
     values::AbstractVector{<:Integer},
     slots::AbstractVector{<:Integer},
     @nospecialize(statement::Any),
-    lengths::BitSet,
+    lengths::AbstractSet{<:Integer},
 )::Nothing
     if statement isa Core.ReturnNode
         isdefined(statement, :val) && reads!(values, slots, statement.val, lengths)
@@ -656,7 +661,7 @@ function reconverted(
     parameters::AbstractVector{CC.VarState},
     slot::Core.SlotNumber,
     bound::Integer,
-    assignments::SlotAssignments,
+    assignments::AbstractSlotAssignments,
 )::Union{Nothing,Int}
     assignments.count == 2 || return nothing
     position = bound == assignments.first ? assignments.last : assignments.first
