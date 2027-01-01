@@ -51,7 +51,7 @@ function verdict_accesses(
     site_of::Function,
     rng::DefaultRng,
     provenance::AbstractVector{Provenance.T},
-)::Tuple{Vector{Access},Vector{BlindAccess}}
+)::Tuple{Vector{PlainAccess},Vector{PlainBlindAccess}}
     accesses, blind = unit_accesses(own, span_of, site_of, rng, provenance, false)
     resolved === own && return accesses, blind
     called = Accesses(
@@ -254,8 +254,8 @@ Worst access per place, coverage, kind and callback mark over `accesses` of all 
 cause stays. Package methods of draws merge (`Access.through`): unit that draws through none empties them and gives
 cause, site and confidence, since its draw is the one callers cannot trust.
 """
-function worst(accesses::AbstractVector{<:Access})::Vector{Access}
-    found = Dict{Tuple{Place.Type,Bool,EffectKind.T,Bool},Access}()
+function worst(accesses::AbstractVector{<:Access})::Vector{PlainAccess}
+    found = Dict{Tuple{Place.Type,Bool,EffectKind.T,Bool},PlainAccess}()
     for access in accesses
         key = (access.place, access.below, access.kind, access.callback)
         old = get(found, key, nothing)
@@ -306,7 +306,7 @@ function joined_through(
 end
 
 """Blind accesses of all units, each once, by place."""
-blind_order(accesses::AbstractVector{<:BlindAccess})::Vector{BlindAccess} = text_order(
+blind_order(accesses::AbstractVector{<:BlindAccess})::Vector{PlainBlindAccess} = text_order(
     unique(accesses), access -> place_key(access.place, access.below, access.kind)
 )
 
@@ -560,10 +560,10 @@ function method_facts(
         record.verdict || continue
         writes, reads, blind_writes, blind_reads, aliases, unguarded, calls = get!(
             () -> (
-                Access[],
-                Access[],
-                BlindAccess[],
-                BlindAccess[],
+                PlainAccess[],
+                PlainAccess[],
+                PlainBlindAccess[],
+                PlainBlindAccess[],
                 Place.Type[],
                 UnguardedHold[],
                 Calls(),
