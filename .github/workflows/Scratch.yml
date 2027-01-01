@@ -1,0 +1,36 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JULIA_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: |
+          julia --color=no --project=. -e 'using Pkg
+              block = match(r"const FILES = \[(.*?)\]"s, read("test/runtests.jl", String))[1]
+              listed = [String(found[1]) for found in eachmatch(r"\"([^\"]+)\"", block)]
+              picked = filter(!=("invalidation.jl"), listed)
+              println("PICKED ", length(picked), " of ", length(listed), " listed: ", join(picked, " "))
+              Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`, test_args = Cmd(picked))' > tests.log 2>&1 || true
+          grep -E 'PICKED|Overall|Test Failed at|Error During Test at' tests.log | cut -c1-600
+      - uses: julia-actions/julia-processcoverage@v1
+        with:
+          directories: src
+      - run: awk -f .github/coverage.awk lcov.info > uncovered.txt 2>&1 || true; wc -l uncovered.txt; head -c 20000 uncovered.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            lcov.info
+            uncovered.txt
