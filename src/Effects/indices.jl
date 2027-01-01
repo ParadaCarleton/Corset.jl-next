@@ -596,7 +596,7 @@ function index_facts(
     axes_agreements(proof)
     found, contracts, calls, spots = Tuple{UnprovenIndex,Any,Any}[],
     IndexContract[], IndexCall[],
-    BlindSpot[]
+    PlainBlindSpot[]
     for index in 1:count
         site = span_of(index)
         isnothing(site) && continue
@@ -871,12 +871,12 @@ function index_contracts(
     agreements::AbstractVector{<:Tuple{Integer,Any,Any}},
     index::Integer,
     site::Span,
-)::Tuple{Vector{IndexContract},Vector{BlindSpot}}
+)::Tuple{Vector{IndexContract},Vector{PlainBlindSpot}}
     parts = offset_indexing(proof, domtree, guards, index)
-    isnothing(parts) && return IndexContract[], BlindSpot[]
+    isnothing(parts) && return IndexContract[], PlainBlindSpot[]
     _, array_root, block, indices, dimensions = parts
-    array_root isa Core.Argument || return IndexContract[], BlindSpot[]
-    found, spots = IndexContract[], BlindSpot[]
+    array_root isa Core.Argument || return IndexContract[], PlainBlindSpot[]
+    found, spots = IndexContract[], PlainBlindSpot[]
     for (position, operand) in enumerate(indices)
         selects_all(proof, operand) && continue
         claims = operand_claims(proof, operand)
@@ -1309,10 +1309,10 @@ function unit_indices(
         passes_stand_in(walk) ||
         lowered_reaches(method, typed.signature, walk.modules)
     (Base.hasgenerator(method) || reaches) ||
-        return (; facts=IndexFacts(), spots=BlindSpot[], edges=OffsetEdges.Skipped())
+        return (; facts=IndexFacts(), spots=PlainBlindSpot[], edges=OffsetEdges.Skipped())
     signature = offset_signature(method, typed.signature)
     isnothing(signature) &&
-        return (; facts=IndexFacts(), spots=BlindSpot[], edges=OffsetEdges.Skipped())
+        return (; facts=IndexFacts(), spots=PlainBlindSpot[], edges=OffsetEdges.Skipped())
     signature isa String && return (;
         facts=IndexFacts(),
         spots=[BlindSpot(signature, typed.site.span)],

@@ -508,8 +508,8 @@ structs (`struct_growth`), field that names one gets issue too (`grown_problem`)
 """
 function field_issues(
     structs::AbstractVector{<:StructSite}, grown::AbstractSet{Core.TypeName}
-)::Vector{FieldIssue}
-    found = FieldIssue[]
+)::Vector{<:FieldIssue}
+    found = PlainFieldIssue[]
     for site in structs
         body = Base.unwrap_unionall(site.type)
         body isa DataType || continue

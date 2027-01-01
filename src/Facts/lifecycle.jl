@@ -62,6 +62,9 @@ field name that is no constant has name `nothing`: it can load any field.
     name::Union{Nothing,Symbol}
 end
 
+"""`FieldKey` with concrete type parameters, for container elements."""
+const PlainFieldKey = FieldKey{String}
+
 """
 Field load whose receiver can be several structs (`Union`, abstract type, `Any`): receiver type, field name (`nothing`:
 any field), and `custom` receiver types that package `getproperty` methods serve (name there can mean any field).
@@ -118,4 +121,4 @@ end
 
 """Lifecycle facts of run without `lifecycle` stage: no arrays, no scratch fields."""
 LifecycleFacts()::LifecycleFacts =
-    LifecycleFacts(MethodArrays[], FieldKey[], BlindSpot{String}[])
+    LifecycleFacts(MethodArrays[], PlainFieldKey[], BlindSpot{String}[])

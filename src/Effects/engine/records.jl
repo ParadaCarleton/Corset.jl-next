@@ -10,6 +10,9 @@ Access Corset cannot judge (`engine.md`, Facts): place, whether it covers places
     spot <: BlindSpot
 end
 
+"""`BlindAccess` with concrete type parameters, for container elements."""
+const PlainBlindAccess = BlindAccess{BlindSpot{String}}
+
 """
 Call statement as engine resolves it (`engine.md`, Facts): span, callee, kinds of writes call makes at any certainty,
 holds it leaves included. Compiler effects give `throws` (may throw) and `terminates`. `used`: code reads result.
@@ -22,6 +25,9 @@ holds it leaves included. Compiler effects give `throws` (may throw) and `termin
     terminates::Bool
     used::Bool
 end
+
+"""`CallSummary` with concrete type parameters, for container elements."""
+const PlainCallSummary = CallSummary{Vector{EffectKind.T}}
 
 """Call summaries of one unit, each keyed by source statement and span, in statement order (`add_calls!`)."""
 const UnitCalls = Vector{<:Pair{Tuple{Int64,Span},<:CallSummary}}
@@ -52,6 +58,18 @@ blind spot. Method store entry of unit keeps record (`record_bytes`), so stored 
     cut::Union{Nothing,Span}
     own_cut::Bool
 end
+
+"""`UnitVerdict` with concrete type parameters, for container elements."""
+const PlainUnitVerdict = UnitVerdict{
+    Vector{Access{Vector{Type}}},
+    Vector{Access{Vector{Type}}},
+    Vector{PlainBlindAccess},
+    Vector{PlainBlindAccess},
+    Vector{Place.Type},
+    Vector{UnguardedHold},
+    Vector{Pair{Tuple{Int64,Span},PlainCallSummary}},
+    Vector{BlindSpot{String}},
+}
 
 """Call facts of `root` with code in `run`, with spans from `span_of` (`root_calls!`)."""
 function unit_calls!(run::Run, root::AbstractVariant, span_of::Function)::UnitCalls
@@ -242,10 +260,10 @@ function unit_verdict!(run::Run, typed::TypedCode, root::AbstractVariant)::UnitV
     # Unit that always throws on stand-ins shows no behavior of declared signature.
     typed.result === Union{} && return UnitVerdict(
         false,
-        Access[],
-        Access[],
-        BlindAccess[],
-        BlindAccess[],
+        PlainAccess[],
+        PlainAccess[],
+        PlainBlindAccess[],
+        PlainBlindAccess[],
         Place.Type[],
         UnguardedHold[],
         UnitCalls(),

@@ -38,13 +38,13 @@ function unit_effects(
     if typed.result === Union{}
         record = UnitEffects(
             false,
-            Access[],
-            Access[],
+            PlainAccess[],
+            PlainAccess[],
             Place.Type[],
             UnguardedHold[],
             UnitCalls(),
-            LoopWrite[],
-            SelfAlias[],
+            PlainLoopWrite[],
+            PlainSelfAlias[],
             StatefulReuse[],
             IndexFacts(),
             ArrayLife[],
@@ -455,8 +455,8 @@ function method_facts(
     incomplete::AbstractSet{Method},
     records::AbstractVector{<:Pair{Method,<:Union{Nothing,UnitEffects}}},
     verdicts::AbstractVector{<:Summaries.MethodVerdict},
-)::Tuple{EffectsFacts,Vector{BlindSpot}}
-    spots, verdict_of = BlindSpot[],
+)::Tuple{EffectsFacts,Vector{PlainBlindSpot}}
+    spots, verdict_of = PlainBlindSpot[],
     IdDict{Method,Summaries.MethodVerdict}(
         verdict.site.method => verdict for verdict in verdicts
     )
@@ -625,7 +625,7 @@ function effects_facts(
     verdicts, engine_spots, fresh_verdicts, entries, hits = Summaries.cached_effects(
         package,
         units,
-        Union{Nothing,Summaries.UnitVerdict}[
+        Union{Nothing,Summaries.PlainUnitVerdict}[
             isnothing(pair) ? nothing : last(pair) for pair in kept
         ],
         journal,
