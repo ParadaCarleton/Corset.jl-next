@@ -20,6 +20,9 @@ end
 struct Fixed{N,T}
     values::NTuple{N,T}
 end
+struct Shelf{L<:AbstractVector{<:Union{Nothing,Leaf}}}
+    leaves::L
+end
 struct Ring{R}
     next::R
 end
@@ -39,7 +42,7 @@ function plain(type::Type, built::Type...)::Union{Nothing,DataType}
     search = PlainSearch(
         IdDict{Core.TypeName,Vector{Type}}(
             struct_name(getglobal(PlainCases, name)) => Type[] for
-            name in (:Leaf, :Branch, :Holder, :Fixed, :Ring, :Narrow)
+            name in (:Leaf, :Branch, :Holder, :Fixed, :Shelf, :Ring, :Narrow)
         ),
         IdDict{Core.TypeName,Union{Nothing,DataType}}(),
     )
@@ -55,7 +58,7 @@ function plain(type::Type, built::Type...)::Union{Nothing,DataType}
 end
 
 @testset "plain type of generic struct" begin
-    (; Leaf, Branch, Holder, Fixed, Ring, Narrow) = PlainCases
+    (; Leaf, Branch, Holder, Fixed, Shelf, Ring, Narrow) = PlainCases
     @testset "one value per parameter" begin
         @test plain(Leaf, Leaf{String}) === Leaf{String}
         @test isnothing(plain(Leaf))
@@ -116,6 +119,9 @@ end
         @test plain(Ring, Ring{Vector{Leaf{AbstractString}}}, Ring{Int}) === Ring{Int}
         # Tuple length of struct inside container is choice of Corset.
         @test isnothing(plain(Ring, Ring{Vector{Fixed{TUPLE_LENGTH,Int}}}, Fixed{3,Int}))
+        # Bound of field names open struct in union: value of call still counts.
+        mixed = Shelf{Vector{Union{Nothing,Leaf{String}}}}
+        @test plain(Shelf, mixed) === mixed
         # Bound of variable inside container names struct; list fits it.
         @test plain(
             Branch, Branch{Vector{Leaf{String}},Int}, Branch{Vector{L},Int} where {L<:Leaf}

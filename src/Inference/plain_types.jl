@@ -79,11 +79,8 @@ Evidence that `type` inside container gives: container keeps element type that c
 """
 function held_evidence(search::PlainSearch, @nospecialize(type::Any))::Evidence.T
     if type isa TypeVar
-        # `Vector{<:Item}` holds items of plain type: bound waits for nothing.
-        named = Base.unwrap_unionall(type.ub)
-        open =
-            type.ub isa UnionAll && named isa DataType && haskey(search.built, named.name)
-        return open ? Evidence.bound : held_evidence(search, type.ub)
+        # `Vector{<:Union{Nothing,Item}}` can hold items of plain type: bound waits for no fix.
+        return min(held_evidence(search, type.ub), Evidence.bound)
     elseif type isa Union
         return max(held_evidence(search, type.a), held_evidence(search, type.b))
     elseif Base.isvarargtype(type)
