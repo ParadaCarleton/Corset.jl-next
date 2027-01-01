@@ -48,6 +48,7 @@ Loop with other work or several writes, literal of mixed value types, constructo
 module AbstractElement
 
 using ConcreteStructs: @concrete
+using ErrorTypes: is_error, unwrap
 using ...Facts
 
 const Fills = Facts.Fills
@@ -315,7 +316,7 @@ hide its element type from inference. Empty comprehension then gives `Any[]`, wh
 """
 needs_bound(facts::AbstractVector{<:ElementValues})::Bool =
     any(fact -> fact.chosen, facts) &&
-    any(fact -> fact.escapes || !isnothing(fact.result), facts)
+    any(fact -> fact.escapes || !is_error(fact.result), facts)
 
 """
 Whether assertion of `declared` element type on each value types empty container. Base widens generic struct without
@@ -523,8 +524,8 @@ function annotation_edits(
     built::Bool,
 )::Rewrite.Type
     returned = [
-        (type=type, result=something(fact.result)) for
-        (type, fact) in zip(given, facts) if !isnothing(fact.result)
+        (type=type, result=unwrap(fact.result)) for
+        (type, fact) in zip(given, facts) if !is_error(fact.result)
     ]
     all(passed -> passed.type <: passed.result.type, returned) &&
         return Rewrite.Edits(Edit{String}[])

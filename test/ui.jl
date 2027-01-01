@@ -9,7 +9,7 @@
 using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
-using ErrorTypes: is_ok_and
+using ErrorTypes: is_ok_and, none, some
 using Moshi.Data: isa_variant
 using Moshi.Match: @match
 using Test: @test, @testset, @test_logs, @test_throws
@@ -458,7 +458,7 @@ end
 
 @testset "abstract-element uses container parameters for write checks" begin
     (; AbstractElement) = Corset.Rules
-    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, Span) = Corset.Facts
     (; Item, Sample) = ElementFixCases
     span = Span("element-fix.jl", 1, 1, Precision.exact)
     vector = ElementValues(
@@ -467,7 +467,7 @@ end
         Contents.Untyped(Vector{Sample}),
         Type[Sample],
         Type[],
-        nothing,
+        none(PlainResultAnnotation),
         false,
         false,
     )
@@ -477,7 +477,7 @@ end
         Contents.Untyped(Dict{Int,Sample}),
         Type[Pair{Int,Sample}],
         Type[],
-        nothing,
+        none(PlainResultAnnotation),
         false,
         false,
     )
@@ -516,7 +516,7 @@ end
             Contents.Untyped(given),
             Type[],
             Type[],
-            ResultAnnotation(declared, Type[returned]),
+            some(ResultAnnotation(declared, Type[returned])),
             false,
             chosen,
         )
@@ -585,7 +585,7 @@ end
 
 @testset "abstract-element takes one write in unit with chosen argument types" begin
     rule = Corset.Rules.AbstractElement
-    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, Span) = Corset.Facts
     span = Span("element-fill.jl", 1, 1, Precision.exact)
     for (written, chosen, fills) in (
         (Type[Int], false, true),
@@ -599,7 +599,7 @@ end
             Contents.Filled(Vector{Int}),
             written,
             Type[],
-            nothing,
+            none(PlainResultAnnotation),
             false,
             chosen,
         )
@@ -613,7 +613,7 @@ end
             Contents.Filled(Vector{Int}),
             Type[Int],
             Type[target],
-            nothing,
+            none(PlainResultAnnotation),
             false,
             false,
         )
@@ -623,7 +623,7 @@ end
 
 @testset "abstract-element claims no proof for unseen callers" begin
     rule = Corset.Rules.AbstractElement
-    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, Span) = Corset.Facts
     span = Span("element-fill.jl", 1, 1, Precision.exact)
     for (escapes, chosen, tier) in (
         (false, false, Tier.safe),
@@ -633,7 +633,14 @@ end
     )
         contents = Contents.Untyped(Vector{Int})
         fact = ElementValues(
-            span, Vector{Real}, contents, Type[], Type[], nothing, escapes, chosen
+            span,
+            Vector{Real},
+            contents,
+            Type[],
+            Type[],
+            none(PlainResultAnnotation),
+            escapes,
+            chosen,
         )
         @test rule.element_tier([fact]) == tier
     end
@@ -649,7 +656,7 @@ end
 
 @testset "abstract-element distinguishes fill types from literal types" begin
     rule = Corset.Rules.AbstractElement
-    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, Span) = Corset.Facts
     span = Span("element-fill.jl", 1, 1, Precision.exact)
     for (contents, given, written) in (
         (Contents.Filled(Vector{Int}), Vector{Int}, Vector{Int}),
@@ -657,7 +664,14 @@ end
         (Contents.Promoting(), nothing, nothing),
     )
         fact = ElementValues(
-            span, Vector{Real}, contents, Type[], Type[], nothing, false, false
+            span,
+            Vector{Real},
+            contents,
+            Type[],
+            Type[],
+            none(PlainResultAnnotation),
+            false,
+            false,
         )
         @test rule.given_type(fact) === given
         @test rule.written_type(fact) === written
@@ -707,7 +721,7 @@ end
 
 @testset "abstract-element span lookup accepts dictionary interfaces" begin
     rule = Corset.Rules.AbstractElement
-    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, Span) = Corset.Facts
     exact = Span("elements.jl", 3, 9, Precision.exact)
     line = Span(exact.file, 1, 1, Precision.line)
     known = ElementValues(
@@ -716,12 +730,19 @@ end
         Contents.Untyped(Vector{Int}),
         Type[],
         Type[],
-        nothing,
+        none(PlainResultAnnotation),
         false,
         false,
     )
     ambiguous = ElementValues(
-        line, Vector{Real}, Contents.Promoting(), Type[], Type[], nothing, false, false
+        line,
+        Vector{Real},
+        Contents.Promoting(),
+        Type[],
+        Type[],
+        none(PlainResultAnnotation),
+        false,
+        false,
     )
     by_span = Base.ImmutableDict(Base.ImmutableDict(exact => [known]), line => [ambiguous])
     head = Base.unwrap_unionall(Array).name
@@ -764,11 +785,13 @@ end
             head
         @test replacements(rule.drop_edits(scope, file, node, declared, stated)) == expected
     end
-    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
-    annotation = ResultAnnotation(Vector{Real}, Type[Vector{Real}])
+    (; Contents, ElementValues, PlainResultAnnotation, Precision, ResultAnnotation, Span) =
+        Corset.Facts
+    absent = none(PlainResultAnnotation)
+    annotation = some(ResultAnnotation(Vector{Real}, Type[Vector{Real}]))
     for (result, escapes, chosen, needs) in (
-        (nothing, false, true, false),
-        (nothing, true, true, true),
+        (absent, false, true, false),
+        (absent, true, true, true),
         (annotation, false, true, true),
         (annotation, true, false, false),
     )

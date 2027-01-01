@@ -36,6 +36,7 @@ else fix is `manual`.
 """
 module LostNarrowing
 
+using ErrorTypes: is_error, unwrap
 using ...Facts
 
 const NAME = Symbol("lost-narrowing")
@@ -45,12 +46,14 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     inference = facts.inference
     return map(inference.narrowings) do lost
         fix =
-            isnothing(lost.split) ?
+            is_error(lost.split) ?
             manual_fix(
                 "move type test of `$(lost.variable)` to guard of its own, before chain"
             ) :
             Fix(
-                "split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe
+                "split guard, one guard per term",
+                [Edit(lost.guard, unwrap(lost.split))],
+                Tier.safe,
             )
         return Finding(
             NAME,

@@ -51,9 +51,14 @@ Inference `output` of wave job with verdicts on its calls that never return (`ca
     endless_edges <: AbstractVector{Any}
 end
 
-"""Output of one wave job (`nothing` when inference gives no code) and seconds job took on its thread."""
+"""`JobOutput` of every wave job."""
+const PlainJobOutput = JobOutput{
+    Output{Vector{Any}},Vector{PlainCallVerdict},Vector{Any},Vector{Any}
+}
+
+"""Output of one wave job (`none` when inference gives no code) and seconds job took on its thread."""
 @concrete struct TimedJob
-    output <: Union{Nothing,JobOutput}
+    output <: Option{<:JobOutput}
     seconds <: Real
 end
 
@@ -104,13 +109,17 @@ function journaled_infer!(
     start = time_ns()
     isnothing(journal) || record!(journal, start_record(key, method_label(method), alone))
     result = infer(method, signature)
-    verdicts =
-        isnothing(result) ? nothing :
-        JobOutput(
-            result,
-            call_verdicts!(helpers, method, signature, result, files)...,
-            endless_verdict(method, signature, result)...,
+    verdicts = if isnothing(result)
+        none(PlainJobOutput)
+    else
+        some(
+            JobOutput(
+                result,
+                call_verdicts!(helpers, method, signature, result, files)...,
+                endless_verdict(method, signature, result)...,
+            ),
         )
+    end
     isnothing(journal) || record!(journal, finish_record(key))
     return TimedJob(verdicts, (time_ns() - start) / 1.0e9)
 end

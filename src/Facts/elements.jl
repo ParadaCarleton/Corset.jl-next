@@ -72,13 +72,13 @@ and writes: return, array-valued read, or unknown use.
 `chosen`: unit signature is narrower than method signature. Other callers can give other values and writes.
 Units of one method can disagree, so each unit keeps own fact.
 """
-@concrete struct ElementValues{R<:Union{Nothing,ResultAnnotation}}
+@concrete struct ElementValues
     span::Span
     declared::Type
     contents::Contents.Type
     written <: AbstractVector{<:Type}
     converted <: AbstractVector{<:Type}
-    result::R
+    result <: Option{<:ResultAnnotation}
     escapes::Bool
     chosen::Bool
 end

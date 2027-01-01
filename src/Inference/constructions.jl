@@ -198,7 +198,7 @@ function construction_nodes(
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
-                Union{Nothing,Facts.ResultAnnotation},
+                Union{Nothing,PlainResultAnnotation},
                 Bool,
             },
         },
@@ -298,7 +298,7 @@ function placed_elements(
                 Facts.Contents.Type,
                 AbstractVector{<:Type},
                 AbstractVector{<:Type},
-                Union{Nothing,Facts.ResultAnnotation},
+                Union{Nothing,PlainResultAnnotation},
                 Bool,
             },
         },
@@ -332,7 +332,11 @@ function placed_elements(
                 construction.contents,
                 construction.written,
                 construction.converted,
-                construction.result,
+                if isnothing(construction.result)
+                    none(PlainResultAnnotation)
+                else
+                    some(construction.result)
+                end,
                 construction.escapes,
                 chosen,
             ),

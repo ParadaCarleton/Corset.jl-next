@@ -57,15 +57,14 @@ Fix of `disruption`: irrational constant for float literal that spells one (`man
 `Float32` range: `oftype(x, 1e39)` gives `Inf32`.
 """
 function weak_fix(disruption::Disruption)::Fix
-    irrational =
-        isnothing(disruption.float) ? nothing : irrational_name(something(disruption.float))
+    float = disruption.float
+    irrational = map_or(irrational_name, float, nothing)
     if !isnothing(irrational)
         package = irrational in BASE_IRRATIONALS ? "" : " from IrrationalConstants.jl"
         return manual_fix("use irrational `$irrational`$package; it takes input type")
     end
-    value = disruption.float
-    if !isnothing(value) && !iszero(value) && isfinite(value)
-        narrowed = Float32(value)
+    if is_ok_and(number -> !iszero(number) && isfinite(number), float)
+        narrowed = Float32(unwrap(float))
         isinf(narrowed) && return manual_fix(
             "`$(disruption.value)` overflows `Float32` input: rescale, or opt out to keep `Float64`",
         )
@@ -73,12 +72,14 @@ function weak_fix(disruption::Disruption)::Fix
             "`$(disruption.value)` rounds to zero in `Float32` input: rescale, or opt out to keep `Float64`",
         )
     end
-    converted = disruption.converted
-    isnothing(converted) || return Fix(
-        "convert to input type: `$converted`",
-        [Edit(disruption.span, converted)],
-        Tier.likely,
-    )
+    if !is_error(disruption.converted)
+        converted = unwrap(disruption.converted)
+        return Fix(
+            "convert to input type: `$converted`",
+            [Edit(disruption.span, converted)],
+            Tier.likely,
+        )
+    end
     disruption.kind == Weak.name && return manual_fix(
         "drop conversion, or keep input type with `float(x)` or `oftype(x, y)`"
     )
