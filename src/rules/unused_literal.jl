@@ -24,6 +24,7 @@ area(r) = π * r^2
 
 ## Limitations
 Rule skips code inside macro arguments, since macro may give literal meaning.
+Attaching an interpolated string can reorder evaluation. Review interpolation before attaching it.
 Last top-level statement of file passes, since `include` returns its value.
 Struct body passes: string there documents field.
 Fix turns string into comment; it deletes other literals at `likely`, since comment above may describe them.
@@ -76,8 +77,15 @@ end
 function detached(
     file::SyntaxFile, node::SyntaxNode, next::SyntaxNode
 )::Union{Nothing,Finding}
-    (kind_name(node) == "string" && defines(next) && takes_docstring(file, next)) ||
+    if !(kind_name(node) == "string" && defines(next) && takes_docstring(file, next))
         return nothing
+    end
+    fix = if literal(node)
+        gap = (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)
+        join_fix(file, gap)
+    else
+        manual_fix("check interpolation evaluation before attaching docstring")
+    end
     return finding(
         NAME,
         file,
@@ -87,9 +95,7 @@ function detached(
         message="docstring is detached from definition",
         label="string dropped",
         why="blank line, comment or `;` ends docstring; Julia drops string, so help shows nothing",
-        fix=join_fix(
-            file, (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)
-        ),
+        fix,
         causes=[Label(span(file, next), "definition without docstring")],
     )
 end

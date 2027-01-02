@@ -162,32 +162,31 @@ function statement(value::Any)::Any
     return Expr(:if, test, branches...)
 end
 
-"""
-Statements that `expression` stands for in block: docstring that interpolates runs its code, as string above definition
-does, so it gives string and definition. Other docstring gives definition alone.
-"""
-function statements(expression::Any)::Vector{Any}
-    if !(
-        Meta.isexpr(expression, :macrocall) &&
-        expression.args[1] == GlobalRef(Core, Symbol("@doc"))
+"""Definition from a literal docstring statement. Preserve interpolated docs and other expressions."""
+function without_literal_docstring(expression::Any)::Any
+    if (
+        Meta.isexpr(expression, :macrocall, 4) &&
+        expression.args[1] == GlobalRef(Core, Symbol("@doc")) &&
+        is_string(expression.args[3])
     )
-        return Any[expression]
+        return expression.args[4]
     end
-    text, definition = expression.args[(end - 1):end]
-    return is_string(text) ? Any[definition] : Any[text, definition]
+    return expression
 end
 
 """
-`expression` without line numbers, docstrings, dropped string statements, and `return` on last statement of method body.
+`expression` without line numbers, literal docstrings, discarded strings, and final `return` of method body.
 Julia drops value of string statement unless it is last of block whose value counts; module, loop and `finally` bodies
 drop every value.
 Statement whose value Julia drops (`dropped`) takes `if` form (`statement`). File value is last top-level statement.
 """
 function normalized(expression::Any, dropped::Bool=false)::Any
-    expression isa Expr || return expression
+    if !(expression isa Expr)
+        return expression
+    end
     kept = Any[argument for argument in expression.args if !(argument isa LineNumberNode)]
     if expression.head in (:block, :toplevel)
-        kept = Any[part for argument in kept for part in statements(argument)]
+        map!(without_literal_docstring, kept, kept)
     end
     arguments = Any[
         normalized(argument, flag) for (argument, flag) in
@@ -465,9 +464,13 @@ end
     @test same("while f()\n\"a\"\nend\n", "while f()\nend\n") &&
         same("try\nf()\nfinally\n\"a\"\nend\n", "try\nf()\nfinally\nend\n")
     @test !same("f() = \"a\"\n", "f() = nothing\n") && !same("\"a\"\n", "")
-    # Docstring that interpolates runs same code as string that blank line detaches from definition.
-    @test same("\"\$a\"\n\nb = c\n", "\"\$a\"\nb = c\n")
+    # Attached documentation evaluates interpolation after the documented assignment.
+    detached_doc = "history = Int[]\nrevision = 0\n" *
+                   "\"\$(push!(history, revision))\"\n\nrevision = 1\n"
+    attached_doc = replace(detached_doc, "\n\n" => "\n")
+    @test !same(detached_doc, attached_doc)
     @test !same("\"\$a\"\nb = c\n", "b = c\n")
+    @test fixed_once(detached_doc, Tier.safe) == detached_doc
     @test same("\"a\"\nb = c\n", "b = c\n")
     # Block whose value module drops drops its last string too.
     @test same(
