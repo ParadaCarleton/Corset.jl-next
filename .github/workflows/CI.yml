@@ -51,11 +51,17 @@ jobs:
           retention-days: 3
   coverage:
     name: line coverage
-    # Line can need tests of both groups: one report counts them together. Failed test job skips this job.
+    # Keep the combined test and coverage check red when a shard fails.
     needs: test
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Require both test shards to pass
+        if: needs.test.result != 'success'
+        run: |
+          echo "Test shards did not pass" >&2
+          exit 1
       - uses: actions/checkout@v4
       - name: Check coverage counter staging
         run: python3 -m unittest discover -s .github -p test_coverage_counters.py
