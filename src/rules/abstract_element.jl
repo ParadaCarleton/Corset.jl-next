@@ -636,6 +636,23 @@ function annotation_edits(
     return Rewrite.Edits([Edit(place, join(pieces, "<:"))])
 end
 
+"""Add `types` of definition `owner` to `found`, each with type parameters of `owner` it reads. `seen` holds added types."""
+function add_types!(
+    found::AbstractVector{Type},
+    seen::Base.IdSet{Type},
+    types::Core.SimpleVector,
+    @nospecialize(owner::Type),
+)::Nothing
+    for type in types
+        full = Base.rewrap_unionall(Base.unwrapva(type), owner)::Type
+        if !(full in seen)
+            push!(seen, full)
+            push!(found, full)
+        end
+    end
+    return nothing
+end
+
 """
 Types that package code needs its values to have: argument types of methods, field types of structs, and types that method
 bodies assert or test (`x::T`, `x isa T`).
@@ -645,17 +662,15 @@ function needed_types(
     scopes::IdDict{SyntaxNode,Scope},
     files::AbstractVector{SyntaxFile},
 )::Vector{Type}
-    found = Base.IdSet{Type}()
-    signatures = [
-        [site.method.sig for site in [package.methods; package.keyword_bodies]]
-        [
-            Base.rewrap_unionall(
-                Tuple{fieldtypes(Base.unwrap_unionall(site.type))...}, site.type
-            ) for site in package.structs
-        ]
-    ]
-    for signature in signatures, place in Facts.tuple_parameters(signature)
-        push!(found, Base.rewrap_unionall(Base.unwrapva(place), signature))
+    found, seen = Type[], Base.IdSet{Type}()
+    for sites in (package.methods, package.keyword_bodies), site in sites
+        signature = site.method.sig::Type
+        add_types!(found, seen, Facts.tuple_parameters(signature), signature)
+    end
+    for site in package.structs
+        body = Base.unwrap_unionall(site.type)::DataType
+        fields = Base.datatype_fieldtypes(body)::Core.SimpleVector
+        add_types!(found, seen, fields, site.type)
     end
     for file in files, kind in ("::", "call"), node in forms(file, kind)
         owner = enclosing_definition(scopes, node)
@@ -672,31 +687,31 @@ function needed_types(
             end
         end
     end
-    return collect(Type, found)
+    return found
 end
 
 """
-Container type that fix gives `fact`. Unit with chosen argument types shows one of them: other callers can give each
-element type below declared one.
+Container type that fix gives `fact` of `declared` type. Unit with chosen argument types shows one of them: other callers
+can give each element type below declared one.
 """
-function narrowed_type(fact::ElementValues)::Union{Nothing,Type}
+function narrowed_type(fact::ElementValues, declared::DataType)::Union{Nothing,Type}
     if !fact.chosen
         return given_type(fact)
     end
-    parameters = fact.declared.parameters
-    held = Facts.HELD[fact.declared.name]
-    variables = [TypeVar(:T, parameters[position]) for position in 1:held]
+    held = Facts.HELD[declared.name]
+    variables = TypeVar[TypeVar(:T, declared.parameters[position]) for position in 1:held]
     return foldr(
         UnionAll,
         variables;
-        init=fact.declared.name.wrapper{variables...,parameters[(held + 1):end]...},
+        init=declared.name.wrapper{variables...,declared.parameters[(held + 1):end]...},
     )
 end
 
 """Whether package code takes declared container of `fact` and rejects container that fix gives (`needed_types`)."""
 function needs_declared(fact::ElementValues, needed::AbstractVector{<:Type})::Bool
-    narrowed = narrowed_type(fact)
-    return any(type -> fact.declared <: type && !(narrowed <: type), needed)
+    declared = fact.declared::DataType
+    narrowed = narrowed_type(fact, declared)
+    return any(type -> declared <: type && !(narrowed <: type), needed)
 end
 
 """
