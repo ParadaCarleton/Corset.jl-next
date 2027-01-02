@@ -301,9 +301,9 @@ include("compilation.jl")
             foreach(method -> method_signatures(method, structs), methods)
         warm, rest = cases[1, :], vec(cases[2:end, :])
         signatures_of(warm)
-        before = specializations(Corset.Signatures, Base)
+        known = known_specializations(Corset.Signatures, Base)
         signatures_of(rest)
-        @test specializations(Corset.Signatures, Base) == before
+        @test isempty(added_specializations(known, Corset.Signatures, Base))
     end
     @testset "struct bound rejects stand-in" begin
         # Array stand-in with element `Any` fits method bound of `V`, not struct bound `V <: AbstractVector{E}`.

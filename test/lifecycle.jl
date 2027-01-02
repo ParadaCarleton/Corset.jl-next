@@ -341,11 +341,11 @@ end
     bare = Facts.ArrayEvent(
         span(7), WRITE, ELEMENT, [2], SURE, nothing, nothing, :+, false, 3
     )
-    before = specializations(Corset, Base)
+    known = known_specializations(Corset, Base)
     merged_bare = Corset.Lifecycle.merged_array([
         life([2], [bare], nothing), life([2], [bare], nothing)
     ])
-    @test specializations(Corset, Base) == before
+    @test isempty(added_specializations(known, Corset, Base))
     @test events(merged_bare) == [(WRITE, ELEMENT, [2], SURE, false)]
     # Source statement tells apart allocations of one span, also when unit lacks one of them.
     @test Corset.Lifecycle.array_key(life([2], [write], nothing)) !=
