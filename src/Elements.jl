@@ -430,9 +430,10 @@ function reconverts_slot(
 end
 
 """
-Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`. Variable counts when statement
-reads or assigns it. Lowering temporary counts when statement assigns it other value (`c ? 1:0 : Real[x]`): conversion of
-result annotation is out of reach for value that has its type (`reconverts_slot`).
+Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`.
+Record each source variable the statement reads or assigns.
+Record assignments to lowering temporaries, such as a branch of `c ? (1:0) : Real[x]`.
+Skip the lowered conversion of a temporary to its own declared type (`reconverts_slot`).
 """
 function skipped_uses(code::Core.CodeInfo)::SkippedUses
     values, slots, lengths, assigned = Int[], Int[], BitSet(), BitSet()
@@ -699,8 +700,8 @@ function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber
 end
 
 """
-Whether inference reached no `return` of some value in `code`. Lowering ends code that never returns with
-`return nothing`, which returns no value.
+Whether at least one value-returning statement in `code` is unreached.
+Ignore synthetic returns at the end of paths that never return.
 """
 skips_return(code::Core.CodeInfo)::Bool = any(code.code) do statement
     statement isa Core.Const &&
@@ -1153,8 +1154,8 @@ Use `uses` to check whether container escapes beyond known reads and writes: ret
 Call that keeps its arguments unwritten by its name (`keeps_arguments`) escapes only. Its result can hold container, so it
 must reach `return` alone (`only_returned!`). Use other than known read, write, conversion, such call or return can write
 unseen: it adds `Any` to `written`. Container in reassigned slot does too, since later writes can reach it.
-`converted` holds target types of `convert` calls on container; `result` holds target of result annotation. Call to abstract target
-escapes: its result keeps narrowed type.
+`converted` holds target types of `convert` calls on container.
+`result` holds target of result annotation. Call to abstract target escapes because its result keeps narrowed type.
 Result of writer (`push!`) and of call that moves elements (`sort!`) is container: scan follows it, and variables that
 statements bind to it once.
 Known reads, writes and conversions must reach Base or Core methods before and after narrowing to `narrowed`. Other
