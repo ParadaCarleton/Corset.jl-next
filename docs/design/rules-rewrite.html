@@ -822,13 +822,17 @@ isempty(words) &amp;&amp; return PlainNote[]
 <li>Struct that holds open list (<code>Page(Note[])</code>) waits: fix of list changes its type first. Next round of <code>corset fix</code> writes constant. List that stays open keeps its struct <code>manual</code>.</li>
 <li>Interpolation of value with unknown type gives <code>String</code> or <code>AnnotatedString</code>; <code>String</code> stands for both.</li>
 <li>Call that leaves parameter open rules out value of other call, unless bound admits it. Optional field gives <code>Reply{Nothing}</code> and <code>Reply{&lt;:Answer}</code>, so struct has two types. <code>Union</code> bound admits only <code>Union</code> value.</li>
-<li>Parameter with two values leaves struct without plain type: <code>Mixed{Int}</code> and <code>Mixed{Float64}</code>. Fix stays <code>manual</code>.</li>
+<li>Struct that package builds as two or three types takes union of them: <code>const PlainMixed = Union{Mixed{Float64}, Mixed{Int64}}</code>. Julia splits such union on read. Fix stays <code>manual</code> for more types.</li>
+<li>Types that differ in optional field (<code>Reply{Nothing}</code>) give no union: fix of field gives struct one type.</li>
+<li>Type that only callers choose stays out of constant. List then rejects it, which tier <code>breaking</code> states (owner, 2027-01-01).</li>
 <li>Struct that struct fix gives new parameters (<code>Growth</code>) waits: constant would lack them. Next round of <code>corset fix</code> writes constant.</li>
 <li>Constant: one that module of struct has already, under any name; else <code>Plain</code> and struct name. Name that package uses for other value keeps fix <code>manual</code>.</li>
 <li>Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (<code>load_key</code>) keeps fix <code>manual</code>.</li>
 <li>Container in other module names constant through module that it binds (<code>Facts.PlainNote</code>).</li>
 <li>Module that imports only struct gets constant in same import: <code>using ..Facts: Note</code> becomes <code>using ..Facts: Note, PlainNote</code>. Import that loads before constant keeps fix <code>manual</code>.</li>
-<li>Site keeps fix <code>manual</code> when unit writes value of other type (stand-in included), when <code>convert</code> needs declared container type, or when argument or field type of package does (<code>f(notes::Vector{Note})</code>).</li>
+<li>Site keeps fix <code>manual</code> when unit writes value of other type (stand-in included), when <code>convert</code> needs declared container type, or when argument type, field type or <code>isa</code> test of package does (<code>f(notes::Vector{Note})</code>).</li>
+<li>Fix repairs package code that new list type would break (owner, 2027-01-01). Type of local that holds container takes constant: <code>found::Vector{PlainNote} = PlainNote[]</code>. Type assertions on calls, indexes and fields open: <code>notes(words)::Vector{&lt;:Note}</code>.</li>
+<li>Argument with exact container type opens first, by <code>overspecified-type</code>. Next round of <code>corset fix</code> then writes constant.</li>
 <li>Result annotation that converts container inside tuple takes constant too: <code>Tuple{Vector{Note},Int}</code> becomes <code>Tuple{Vector{PlainNote},Int}</code>. Other parts of tuple stay as written.</li>
 <li>Result annotation of container itself opens as for other fixes. Return that has plain type already loses its conversion.</li>
 <li>Tier <code>breaking</code>: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.</li>

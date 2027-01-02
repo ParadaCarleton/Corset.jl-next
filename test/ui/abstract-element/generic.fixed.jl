@@ -116,10 +116,13 @@ end
 """Edge type that package names already."""
 const WholeEdge = Edge{Int}
 
-"""Package builds two types of this struct: fix stays manual."""
+"""Package builds two types of this struct: constant is union of them."""
 struct Mixed{T}
     value::T
 end
+
+"""`Mixed` of each type that package builds, for container elements."""
+const PlainMixed = Union{Mixed{Float64}, Mixed{Int64}}
 
 """Note of one word."""
 note(word::String)::Note = Note(word, length(word))
@@ -198,8 +201,16 @@ edges()::Int = length(WholeEdge[]) + Edge(1).weight
 """Two types of one struct."""
 mixed()::Tuple = (Mixed(1), Mixed(0.5))
 
-"""Fix stays manual."""
-no_mixed()::Int = length(Mixed[])
+"""List takes both types."""
+no_mixed()::Int = length(PlainMixed[])
+
+"""Written list takes both types too."""
+function scores()::Int
+    found = PlainMixed[]
+    push!(found, Mixed(1))
+    push!(found, Mixed(0.5))
+    return length(found)
+end
 
 """Callers choose text type: fix stays manual."""
 struct Quote{T <: AbstractString}
@@ -238,11 +249,54 @@ queued(tickets::Vector{Ticket})::Int = length(tickets)
 """List with concrete element type fits no method: fix stays manual."""
 no_tickets()::Int = queued(Ticket[])
 
-"""Variable takes `Vector{Note}` only: fix stays manual."""
+"""Type of variable takes constant too."""
 function annotated()::Int
-    found::Vector{Note} = Note[]
+    found::Vector{PlainNote} = PlainNote[]
     return length(found)
 end
+
+"""Variable with other type keeps list: fix stays manual."""
+function converted()::Int
+    found::Vector{Union{Nothing, Note}} = Note[]
+    return length(found)
+end
+
+"""Assertion on result of other method opens: list there takes constant."""
+asserted(words::Vector{String})::Int = length(notes(words)::Vector{<:Note})
+
+"""Assertion on value of cache opens with its union."""
+cached(cache::Dict{String, Any})::Bool = isnothing(cache["notes"]::Union{Nothing, Vector{<:Note}})
+
+"""Memo with text and number of uses."""
+struct Memo{T <: AbstractString}
+    text::T
+end
+
+"""`Memo` with concrete type parameters, for container elements."""
+const PlainMemo = Memo{String}
+
+"""Caller picks text type; package itself builds `Memo{String}` only, so constant names that type."""
+memo(text::AbstractString)::Memo = Memo(text)
+
+"""Memo of package itself."""
+blank_memo()::Memo = Memo("none")
+
+"""List rejects memo of caller with other text type: fix is `breaking`."""
+no_memos()::Vector{<:Memo} = PlainMemo[]
+
+"""Stamp with number."""
+struct Stamp{N <: Integer}
+    number::N
+end
+
+"""First stamp."""
+stamp()::Stamp = Stamp(1)
+
+"""Tests for exact list type."""
+stamped(found::Any)::Bool = found isa Vector{Stamp}
+
+"""Test for `Vector{Stamp}` is false for other list: fix stays manual."""
+no_stamps()::Int = length(Stamp[])
 
 """Number inside element type stays."""
 no_pairs()::Int = length(Tuple{PlainNote, Array{Int, 2}}[])

@@ -279,6 +279,77 @@ function plain_type!(search::PlainSearch, name::Core.TypeName)::Union{Nothing,Da
     return search.solved[name]
 end
 
+"""Most types that union of `plain_union!` holds: Julia widens inferred union of more types to abstract type."""
+const UNION_TYPES = 3
+
+"""
+`type` with `String` in place of `AnnotatedString` parameter where one of `types` holds `String`: text from interpolation
+of value with unknown type is either.
+"""
+function plain_text(type::DataType, types::AbstractVector{<:DataType})::DataType
+    parameters = Any[
+        parameter isa Type &&
+        parameter <: Base.AnnotatedString &&
+        any(other -> other.parameters[position] === String, types) ? String : parameter for
+        (position, parameter) in enumerate(type.parameters)
+    ]
+    return type.name.wrapper{parameters...}
+end
+
+"""
+Whether `types` of one struct differ in optional field: `Item{Nothing}` beside `Item{Note}`. Fix of field gives them one
+type.
+"""
+optional_field(types::AbstractVector{<:DataType})::Bool =
+    any(eachindex(first(types).parameters)) do position
+        values = Any[type.parameters[position] for type in types]
+        return Nothing in values && !allequal(values)
+    end
+
+"""
+Union of types that package code builds of generic struct `name`, two or three (`UNION_TYPES`): list then takes each of
+them. `nothing` when type waits for other fix, when type that leaves parameter open can be one more, or when types
+differ in optional field (`optional_field`).
+"""
+function plain_union!(search::PlainSearch, name::Core.TypeName)::Union{Nothing,Union}
+    found, loose = DataType[], Type[]
+    for type in search.built[name]
+        shown = Shown[
+            if chosen_count(name, position, parameter)
+                (evidence=Evidence.chosen, value=nothing)
+            else
+                shown_value!(search, parameter)
+            end for (position, parameter) in
+            enumerate((Base.unwrap_unionall(type)::DataType).parameters)
+        ]
+        evidence = maximum(part -> part.evidence, shown)
+        if evidence == Evidence.waiting
+            return nothing
+        elseif evidence == Evidence.bound
+            push!(loose, type)
+        elseif evidence == Evidence.shown
+            applied = applied_type(name, Any[part.value for part in shown])
+            if isnothing(applied) || !isconcretetype(something(applied))
+                return nothing
+            end
+            push!(found, something(applied))
+        end
+    end
+    types = unique!(DataType[plain_text(type, found) for type in found])
+    if !(length(types) in 2:UNION_TYPES) || optional_field(types)
+        return nothing
+    end
+    admitted = all(loose) do type
+        any(types) do member
+            all(
+                position -> fits_parameter(member.parameters[position], type, position),
+                eachindex(member.parameters),
+            )
+        end
+    end
+    return admitted ? Union{types...} : nothing
+end
+
 """Names of generic structs of `package`: struct fix gives most of them their parameters."""
 generic_structs(package::PackageFacts)::Base.IdSet{Core.TypeName} =
     Base.IdSet{Core.TypeName}(
@@ -286,12 +357,15 @@ generic_structs(package::PackageFacts)::Base.IdSet{Core.TypeName} =
         site in package.structs if site.type isa UnionAll
     )
 
-"""Plain types (`plain_type!`) of generic `structs` in order of their sites in `package`; `built` lists types units build."""
+"""
+Plain types of generic `structs` in order of their sites in `package`: one type (`plain_type!`) or union of few
+(`plain_union!`). `built` lists types units build.
+"""
 function plain_types(
     package::PackageFacts,
     built::AbstractVector{<:Type},
     structs::AbstractSet{Core.TypeName},
-)::Vector{DataType}
+)::Vector{Type}
     search = PlainSearch(
         IdDict{Core.TypeName,Vector{Type}}(name => Type[] for name in structs),
         IdDict{Core.TypeName,Union{Nothing,DataType}}(),
@@ -303,11 +377,16 @@ function plain_types(
             push!(search.built[(Base.unwrap_unionall(type)::DataType).name], type)
         end
     end
-    found = DataType[]
+    found = Type[]
     for site in package.structs
         if site.type isa UnionAll
-            plain = plain_type!(search, (Base.unwrap_unionall(site.type)::DataType).name)
-            isnothing(plain) || push!(found, plain)
+            name = (Base.unwrap_unionall(site.type)::DataType).name
+            plain = @something(
+                plain_type!(search, name), plain_union!(search, name), Some(nothing)
+            )
+            if !isnothing(plain)
+                push!(found, plain)
+            end
         end
     end
     return found

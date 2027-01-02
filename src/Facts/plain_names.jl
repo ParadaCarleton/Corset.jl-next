@@ -14,7 +14,7 @@ Plain types of generic package structs by struct name (`types`), their `sites`, 
 `plain_name!`), package definitions by name (`defined`), and alias memo of package files.
 """
 const PlainNames = @NamedTuple{
-    types::IdDict{Core.TypeName,DataType},
+    types::IdDict{Core.TypeName,Type},
     sites::IdDict{Core.TypeName,PlainStructSite},
     found::IdDict{Core.TypeName,Union{Nothing,PlainName}},
     defined::Dict{String,Vector{Tuple{PlainSyntaxFile,SyntaxNode}}},
@@ -49,6 +49,9 @@ function defining_statement(node::SyntaxNode)::SyntaxNode
     return node
 end
 
+"""Name of struct that plain `type` holds: union holds types of one struct."""
+plain_struct(type::Type)::Core.TypeName = (first(Base.uniontypes(type))::DataType).name
+
 """
 `PlainNames` of `package` in `files` for its plain `types`; no constant is searched yet. Type that names struct which
 struct fix gives new parameters (`Growth`) drops: constant would lack them. Next fix round sees parameters.
@@ -68,8 +71,8 @@ function plain_names(
         end
     end
     return (
-        types=IdDict{Core.TypeName,DataType}(
-            type.name => type for type in types if
+        types=IdDict{Core.TypeName,Type}(
+            plain_struct(type) => type for type in types if
             isdisjoint(type_names!(Core.TypeName[], type), package.growth.grown)
         ),
         sites=IdDict{Core.TypeName,PlainStructSite}(
@@ -198,13 +201,16 @@ function plain_name!(plains::PlainNames, name::Core.TypeName)::Union{Nothing,Pla
         return nothing
     end
     place = constant_place(plains, owner, plains.sites[name], text, parts)
+    held =
+        type isa Union ? "of each type that package builds" :
+        "with concrete type parameters"
     insertion =
         isnothing(place) ? nothing :
         insertion_after(
             place.file,
             place.node,
             [
-                "\"\"\"`$(name.name)` with concrete type parameters, for container elements.\"\"\"",
+                "\"\"\"`$(name.name)` $held, for container elements.\"\"\"",
                 "const $constant = $text",
             ],
         )
