@@ -41,8 +41,12 @@ Returned list asserts its element type when other callers can pass abstract elem
 Without assertion, empty list is `Any[]`. Returned `Dict` and list of generic structs stay `manual` there.
 Container of generic structs that no value types (`Item[]` as argument, early return or default) names concrete type that
 package builds: fix adds `const PlainItem = Item{String, Int}` after struct and writes `PlainItem[]`. It uses constant
-that package has already. Fix is `breaking`: list rejects `Item` with other parameters. It stays `manual` when package
-builds struct with several types, or type comes from caller.
+that package has already. Constant is union when package builds two or three types. Fix is `breaking`: list rejects `Item`
+with other parameters, which callers can build. It stays `manual` when package builds more types, or when only callers
+pick type.
+Fix keeps package itself working: it updates type of local that holds container, and opens type assertions
+(`notes(words)::Vector{Note}`) in package methods. Fix stays `manual` while package method or field takes exactly old
+container type, or `isa` tests for it. Fix of `overspecified-type` opens such argument first; next round then fixes list.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
@@ -509,6 +513,82 @@ function opened_type!(
     return foldr(UnionAll, variables; init=constructor{arguments...})
 end
 
+"""Edit that writes `<:` in annotation `node` before type at each byte of `starts` (`opened_type!`)."""
+function opened_edit(
+    file::SyntaxFile, node::SyntaxNode, starts::AbstractVector{<:Integer}
+)::Edit{String}
+    place = span(file, node)
+    text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
+    pieces, start = String[], 1
+    for position in sort(starts)
+        stop = position - place.first_byte + 1
+        push!(pieces, text[start:prevind(text, stop)])
+        start = stop
+    end
+    push!(pieces, text[start:end])
+    return Edit(place, join(pieces, "<:"))
+end
+
+"""Kinds of expressions that can give container of other method: `notes(words)`, `cache[key]`, `page.notes`."""
+const READ_KINDS = ("call", "ref", ".")
+
+"""
+Edits that open type assertions in methods of `files`, by container type they name: `notes(words)::Vector{Note}` becomes
+`notes(words)::Vector{<:Note}`. Assertion throws for container with other element type; annotation of signature or local
+converts it.
+"""
+function assertion_edits(
+    scopes::IdDict{SyntaxNode,<:Scope}, files::AbstractVector{<:SyntaxFile}
+)::IdDict{Type,Vector{Edit{String}}}
+    found = IdDict{Type,Vector{Edit{String}}}()
+    for file in files, node in forms(file, "::")
+        parts, around = children_of(node), parent_of(node)
+        owner = enclosing_definition(scopes, node)
+        # Signature has same form: `g(x)::T = x`.
+        signature =
+            kind_name(around) in ("=", "function", "where") &&
+            first(children_of(around)) === node
+        if isnothing(owner) ||
+            length(parts) != 2 ||
+            !(kind_name(first(parts)) in READ_KINDS) ||
+            signature
+            continue
+        end
+        scope, starts = scopes[owner.definition], Int[]
+        declared = opened_type!(Int[], scope, file, last(parts), false)
+        opened_type!(starts, scope, file, last(parts), true)
+        if !isnothing(declared) && !isempty(starts)
+            opened = opened_edit(file, last(parts), starts)
+            for member in Base.uniontypes(declared)
+                push!(get!(Vector{Edit{String}}, found, member), opened)
+            end
+        end
+    end
+    return found
+end
+
+"""
+Types that `isa` tests in methods of `files` name: `found isa Vector{Note}` is false for container with other element type.
+Opened test can send list of other caller to branch that writes it, so test takes no edit.
+"""
+function tested_types(
+    scopes::IdDict{SyntaxNode,<:Scope}, files::AbstractVector{<:SyntaxFile}
+)::Vector{Type}
+    found = Type[]
+    for file in files, node in forms(file, "call")
+        owner = enclosing_definition(scopes, node)
+        if isnothing(owner) || call_head(node) != "isa" || length(children_of(node)) != 3
+            continue
+        end
+        scope = scopes[owner.definition]
+        tested = opened_type!(Int[], scope, file, last(children_of(node)), false)
+        if !isnothing(tested)
+            push!(found, tested)
+        end
+    end
+    return found
+end
+
 """
 Edits to let result annotation pass changed container in each of `facts`; `given` lists its new type in each. Empty
 when annotation passes it already. With `built`, return that has new type already may lose its conversion.
@@ -544,16 +624,7 @@ function annotation_edits(
             ),
         returned,
     ) || return Rewrite.Refused()
-    place = span(file, annotation)
-    text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
-    pieces, start = String[], 1
-    for position in sort!(starts)
-        stop = position - place.first_byte + 1
-        push!(pieces, text[start:prevind(text, stop)])
-        start = stop
-    end
-    push!(pieces, text[start:end])
-    return Rewrite.Edits([Edit(place, join(pieces, "<:"))])
+    return Rewrite.Edits([opened_edit(file, annotation, starts)])
 end
 
 """
@@ -739,14 +810,32 @@ function tuple_parts(scope::Scope, file::SyntaxFile, declared::Type)::Vector{Syn
     ]
 end
 
+"""Type of local that `node` initializes, when it names type `declared`: `found::Vector{Note} = Note[]`."""
+function local_type(
+    scope::Scope, file::SyntaxFile, node::SyntaxNode, declared::Type
+)::Union{Nothing,SyntaxNode}
+    assignment = parent_of(node)
+    if kind_name(assignment) != "="
+        return nothing
+    end
+    target = first(children_of(assignment))
+    if kind_name(target) != "::"
+        return nothing
+    end
+    named = last(children_of(target))
+    return opened_type!(Int[], scope, file, named, false) == declared ? named : nothing
+end
+
 """
-Whether each `convert` of `facts` keeps `container`, which has type `declared` before fix. Result annotation that
-converts container inside returned tuple (`tuple_parts`) takes its type: `edits` get plain types (`plain_element!`).
+Whether each `convert` of `facts` keeps `container` of construction `node`, which has type `declared` before fix. Result
+annotation that converts container inside returned tuple (`tuple_parts`) takes its type, and so does type of local that
+construction initializes (`local_type`): `edits` get plain types (`plain_element!`).
 """
 function keeps_plain!(
     edits::AbstractVector{<:Edit},
     scope::Scope,
     file::SyntaxFile,
+    node::SyntaxNode,
     facts::AbstractVector{<:ElementValues},
     declared::Type,
     container::DataType,
@@ -756,12 +845,23 @@ function keeps_plain!(
     if any(fact -> fact.escapes, facts)
         append!(parts, tuple_parts(scope, file, declared))
     end
-    for fact in facts, target in fact.converted
-        annotated =
-            !isempty(parts) &&
-            target == opened_type!(Int[], scope, file, something(scope.result), false)
-        if !(container <: target || annotated)
-            return false
+    initialized = local_type(scope, file, node, declared)
+    if !isnothing(initialized)
+        push!(parts, initialized)
+    end
+    for fact in facts
+        # Local converts once; second conversion to same type is other code.
+        own = isnothing(initialized) ? 0 : 1
+        for target in fact.converted
+            annotated =
+                !isnothing(scope.result) &&
+                length(parts) > own &&
+                target == opened_type!(Int[], scope, file, something(scope.result), false)
+            typed =
+                own == 1 && target == declared && count(==(declared), fact.converted) == 1
+            if !(container <: target || annotated || typed)
+                return false
+            end
         end
     end
     return all(part -> plain_element!(edits, scope, file, part, plains) == container, parts)
@@ -796,15 +896,20 @@ function struct_places(
     return found
 end
 
+"""Whether each of `places` that takes `declared` container takes `given` too: method or field of package keeps working."""
+fits_places(declared::Type, given::Type, places::AbstractVector{<:Type})::Bool =
+    all(place -> !(declared <: place) || given <: place, places)
+
 """
 Fix of construction `node` whose element types `elements` name generic package structs: constant for plain type of each
 (`plain_element!`), since package code builds struct with these types only. Fix is `breaking`: container rejects struct
 with other types. `manual` when write of unit, `convert`, result annotation, or
-argument or field type of package (`places`) needs declared container type.
+argument type, field type or `isa` test of package (`places`) needs declared container type.
 """
 function plain_fix(
     scope::Scope,
     file::SyntaxFile,
+    node::SyntaxNode,
     elements::AbstractVector{<:JS.AbstractSyntaxNode},
     facts::AbstractVector{<:ElementValues},
     plains::PlainNames,
@@ -829,13 +934,13 @@ function plain_fix(
     ]
     if isnothing(container) ||
         !all(fact -> holds_plain(fact, container), facts) ||
-        any(place -> declared <: place && !(container <: place), places) ||
-        !keeps_plain!(edits, scope, file, facts, declared, container, plains)
+        !fits_places(declared, container, places) ||
+        !keeps_plain!(edits, scope, file, node, facts, declared, container, plains)
         return manual_fix(MANUAL)
     end
     return joined_fix(
         "name `$(join(unique(names), "` and `"))`",
-        "package builds these structs with one concrete type each",
+        "package builds no other types of these structs",
         Rewrite.Edits(unique!(edits)),
         annotation_edits(scope, file, facts, fill(container, length(facts)), true),
         Tier.breaking,
@@ -988,7 +1093,8 @@ function findings(facts::FactSet)::Vector{PlainFinding}
     fill_indexes(facts),
     PlainFinding[]
     plains = plain_names(package, facts.files, facts.inference.plain_types)
-    places = struct_places(package, plains.types)
+    places = [struct_places(package, plains.types); tested_types(scopes, facts.files)]
+    asserted = assertion_edits(scopes, facts.files)
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),
@@ -1001,9 +1107,13 @@ function findings(facts::FactSet)::Vector{PlainFinding}
             scope, file, node, elements, matched, indexes, package.world
         )
         fix = if isempty(typed.edits)
-            plain_fix(scope, file, elements, matched, plains, places)
+            plain_fix(scope, file, node, elements, matched, plains, places)
         else
             typed
+        end
+        if !isempty(fix.edits) && any(fact -> fact.escapes, matched)
+            opened = get(asserted, first(matched).declared, Edit{String}[])
+            fix = Fix(fix.text, unique!([fix.edits; opened]), fix.tier)
         end
         append!(found, [element_finding(file, element, fix) for element in elements])
     end

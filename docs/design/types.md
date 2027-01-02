@@ -214,13 +214,17 @@ isempty(words) && return PlainNote[]
 - Struct that holds open list (`Page(Note[])`) waits: fix of list changes its type first. Next round of `corset fix` writes constant. List that stays open keeps its struct `manual`.
 - Interpolation of value with unknown type gives `String` or `AnnotatedString`; `String` stands for both.
 - Call that leaves parameter open rules out value of other call, unless bound admits it. Optional field gives `Reply{Nothing}` and `Reply{<:Answer}`, so struct has two types. `Union` bound admits only `Union` value.
-- Parameter with two values leaves struct without plain type: `Mixed{Int}` and `Mixed{Float64}`. Fix stays `manual`.
+- Struct that package builds as two or three types takes union of them: `const PlainMixed = Union{Mixed{Float64}, Mixed{Int64}}`. Julia splits such union on read. Fix stays `manual` for more types.
+- Types that differ in optional field (`Reply{Nothing}`) give no union: fix of field gives struct one type.
+- Type that only callers choose stays out of constant. List then rejects it, which tier `breaking` states (owner, 2027-01-01).
 - Struct that struct fix gives new parameters (`Growth`) waits: constant would lack them. Next round of `corset fix` writes constant.
 - Constant: one that module of struct has already, under any name; else `Plain` and struct name. Name that package uses for other value keeps fix `manual`.
 - Place: after struct, or after last definition that type text reads. Definition that Corset cannot place in load order (`load_key`) keeps fix `manual`.
 - Container in other module names constant through module that it binds (`Facts.PlainNote`).
 - Module that imports only struct gets constant in same import: `using ..Facts: Note` becomes `using ..Facts: Note, PlainNote`. Import that loads before constant keeps fix `manual`.
-- Site keeps fix `manual` when unit writes value of other type (stand-in included), when `convert` needs declared container type, or when argument or field type of package does (`f(notes::Vector{Note})`).
+- Site keeps fix `manual` when unit writes value of other type (stand-in included), when `convert` needs declared container type, or when argument type, field type or `isa` test of package does (`f(notes::Vector{Note})`).
+- Fix repairs package code that new list type would break (owner, 2027-01-01). Type of local that holds container takes constant: `found::Vector{PlainNote} = PlainNote[]`. Type assertions on calls, indexes and fields open: `notes(words)::Vector{<:Note}`.
+- Argument with exact container type opens first, by `overspecified-type`. Next round of `corset fix` then writes constant.
 - Result annotation that converts container inside tuple takes constant too: `Tuple{Vector{Note},Int}` becomes `Tuple{Vector{PlainNote},Int}`. Other parts of tuple stay as written.
 - Result annotation of container itself opens as for other fixes. Return that has plain type already loses its conversion.
 - Tier `breaking`: container rejects struct with other parameters. Comprehension and dropped element type go first, since they follow values of each caller.

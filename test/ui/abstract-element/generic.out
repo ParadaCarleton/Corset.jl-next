@@ -17,7 +17,7 @@ warning[abstract-element]: container holds `Tag`, which is not concrete
    |                         ^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: name `PlainTag`: package builds these structs with one concrete type each   [breaking]
+   = fix: name `PlainTag`: package builds no other types of these structs   [breaking]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Link`, which is not concrete
@@ -27,7 +27,7 @@ warning[abstract-element]: container holds `Link`, which is not concrete
    |                          ^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: name `WholeLink`: package builds these structs with one concrete type each   [breaking]
+   = fix: name `WholeLink`: package builds no other types of these structs   [breaking]
    = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Tag`, which is not concrete
@@ -47,7 +47,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |                              ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote` and open result annotation: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote` and open result annotation: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
@@ -57,7 +57,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |                ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
@@ -67,7 +67,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |                                                 ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
@@ -77,7 +77,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |             ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
@@ -87,7 +87,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |                    ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Pad`, which is not concrete
@@ -107,7 +107,7 @@ warning[abstract-element]: container holds `Page`, which is not concrete
     |                                                                                        ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainPage`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainPage`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Tags.Tag`, which is not concrete
@@ -117,7 +117,7 @@ warning[abstract-element]: container holds `Tags.Tag`, which is not concrete
     |                                                                               ^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `Tags.PlainTag`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `Tags.PlainTag`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Union{Nothing, Note}`, which is not concrete
@@ -127,7 +127,7 @@ warning[abstract-element]: container holds `Union{Nothing, Note}`, which is not 
     |             ^^^^^^^^^^^^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `MaybeNote`, which is not concrete
@@ -147,7 +147,7 @@ warning[abstract-element]: container holds `Note`, which is not concrete
     |                            ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote` and `WholeEdge`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote` and `WholeEdge`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Edge`, which is not concrete
@@ -157,7 +157,7 @@ warning[abstract-element]: container holds `Edge`, which is not concrete
     |                                  ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote` and `WholeEdge`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote` and `WholeEdge`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Edge`, which is not concrete
@@ -167,7 +167,7 @@ warning[abstract-element]: container holds `Edge`, which is not concrete
     |                       ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `WholeEdge`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `WholeEdge`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Mixed`, which is not concrete
@@ -227,7 +227,7 @@ warning[abstract-element]: container holds `Tuple{Note, Array{Int, 2}}`, which i
     |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainNote`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainNote`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Note`, which is not concrete
@@ -247,7 +247,7 @@ warning[abstract-element]: container holds `Card`, which is not concrete
     |                          ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainCard`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainCard`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Entry`, which is not concrete
@@ -257,7 +257,7 @@ warning[abstract-element]: container holds `Entry`, which is not concrete
     |                            ^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: name `PlainEntry`: package builds these structs with one concrete type each   [breaking]
+    = fix: name `PlainEntry`: package builds no other types of these structs   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Claim`, which is not concrete
