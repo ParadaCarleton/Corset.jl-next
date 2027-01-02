@@ -3,35 +3,13 @@ using ParallelTestRunner: ParallelTestRunner
 # Test sets of property tests hold Supposition reports; runner deserializes them only with package loaded.
 using Supposition: Supposition
 
-const FILES = [
-    "units.jl",
-    "standins.jl",
-    "signatures.jl",
-    "inference.jl",
-    "widening.jl",
-    "hard_arrays.jl",
-    "guesses.jl",
-    "narrowing.jl",
-    "own_code.jl",
-    "specialize.jl",
-    "elements.jl",
-    "fills.jl",
-    "effects.jl",
-    "summary_cache.jl",
-    "names.jl",
-    "indices.jl",
-    "lifecycle.jl",
-    "registry.jl",
-    "ui.jl",
-    "properties.jl",
-    "cli.jl",
-    "session.jl",
-    "file_lock.jl",
-    "skill.jl",
-    "cache.jl",
-    "invalidation.jl",
-    "perf.jl",
+"""Files of `test` without tests of their own: runner, coverage check and code that test files include."""
+const HELPERS = [
+    "compilation.jl", "coverage.jl", "helpers.jl", "plain_reports.jl", "runtests.jl"
 ]
+
+"""Test files: every other Julia file of `test`, so new file runs without entry in list."""
+const FILES = filter(file -> endswith(file, ".jl") && !(file in HELPERS), readdir(@__DIR__))
 
 """Files that run alone after parallel batch: speed tests measure time, cache tests compare keys of whole `test` and `src` trees."""
 const SERIAL = ["cache.jl", "summary_cache.jl", "perf.jl"]
