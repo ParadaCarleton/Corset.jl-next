@@ -395,6 +395,10 @@ end
         (text="NTuple{0, Real}", vague=false),
         (text="Tuple{Int, Vararg{Real, 2}}", vague=true),
         (text="Tuple{Vararg{Int, 2}}", vague=false),
+        # Types of values each have own type.
+        (text="Type{Real}", vague=false),
+        # Method parameter names no type that Corset knows.
+        (text="T{Real}", vague=false),
     )
         file = Corset.Syntax.parse_file("tuple-members.jl", case.text, Role.package)
         node = only(Corset.Facts.children_of(file.tree))
