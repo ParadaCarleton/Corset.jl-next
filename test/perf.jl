@@ -157,10 +157,11 @@ end
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 return () -> Base.invokelatest(Corset.Package.package_facts, [mod], files)
             end
-            first(facts)()
-            before = specializations(Corset, Base)
-            last(facts)()
-            @test specializations(Corset, Base) == before
+            warm, measured = facts
+            warm()
+            known = known_specializations(Corset, Base)
+            measured()
+            @test isempty(added_specializations(known, Corset, Base))
         end
     end
     @testset "inference and effects compile independent of package" begin
@@ -189,10 +190,11 @@ end
                     )
                 end
             end
-            first(stages)()
-            before = specializations(Corset, Base)
-            last(stages)()
-            @test specializations(Corset, Base) == before
+            warm, measured = stages
+            warm()
+            known = known_specializations(Corset, Base)
+            measured()
+            @test isempty(added_specializations(known, Corset, Base))
         end
     end
     @testset "effects compile once for any constant type" begin
@@ -275,9 +277,9 @@ end
                 finding.rule in RULES
             ])
             @test rules(first(facts)) == RULES
-            before = specializations(Corset)
+            known = known_specializations(Corset)
             @test rules(last(facts)) == RULES
-            @test specializations(Corset) == before
+            @test isempty(added_specializations(known, Corset))
         end
     end
     @testset "effects rules compile independent of package" begin
@@ -329,9 +331,11 @@ end
             ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
-            before = specializations(Corset, Base)
-            @test rules(last(facts)) == found
-            @test specializations(Corset, Base) == before
+            # `last` is Base code that compiles for this vector type: call it before count.
+            second = last(facts)
+            known = known_specializations(Corset, Base)
+            @test rules(second) == found
+            @test isempty(added_specializations(known, Corset, Base))
         end
     end
     @testset "cost linear in function size" begin
