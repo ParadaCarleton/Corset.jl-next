@@ -351,10 +351,13 @@ end
 const Filling = @NamedTuple{target::String, assignment::SyntaxNode, loop::SyntaxNode}
 
 """
-Statements that bind local to container `node` and fill it: `for` loop must be first statement after assignment, in same
-block, that names local. `nothing` for other use.
+Statements that bind local to container `node` and fill it.
+Loop must be first statement in same block that names local after assignment.
+Intervening statements must allow the initializer to move past them.
 """
-function filling(node::SyntaxNode)::Union{Nothing,Filling}
+function filling(
+    file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String}
+)::Union{Nothing,Filling}
     assignment = parent_of(node)
     kind_name(assignment) == "=" || return nothing
     target, block = identifier_name(first(children_of(assignment))), parent_of(assignment)
@@ -364,7 +367,13 @@ function filling(node::SyntaxNode)::Union{Nothing,Filling}
     reader = findnext(
         statement -> target in Fills.names_in([statement]), statements, start + 1
     )
-    (isnothing(reader) || kind_name(statements[reader]) != "for") && return nothing
+    if isnothing(reader) || kind_name(statements[reader]) != "for"
+        return nothing
+    end
+    between = @view statements[(start + 1):(reader - 1)]
+    if Fills.jumps(file, between, bound)
+        return nothing
+    end
     return (target=target, assignment=assignment, loop=statements[reader])
 end
 
@@ -445,7 +454,7 @@ function fill_edits(
     stated::Union{Nothing,SyntaxNode},
     world::UInt,
 )::Rewrite.Type
-    found = filling(node)
+    found = filling(file, node, index.bound)
     isnothing(found) && return Rewrite.Refused()
     (; target, assignment, loop) = found
     fill = Fills.fill_of(file, loop, target, index.bound, stated)

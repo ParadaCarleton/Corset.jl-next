@@ -566,6 +566,28 @@ end
         "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end
 
+@testset "abstract-element keeps an initializer before a jump over the fill" begin
+    rule = Corset.Rules.AbstractElement
+    body = """
+    function tally(xs, skip)
+        out = Real[]
+        if skip
+            @goto done
+        end
+        for x in xs
+            if x > 0
+                push!(out, x)
+            end
+        end
+        @label done
+        return length(out)
+    end
+    """
+    file = Corset.Syntax.parse_file("element-fill.jl", body, Role.package)
+    initializer = only(Corset.Facts.forms(file, "ref"))
+    @test isnothing(rule.filling(file, initializer, Set{String}()))
+end
+
 @testset "abstract-element preserves the value of a final fill loop" begin
     rule = Corset.Rules.AbstractElement
     file = Corset.Syntax.parse_file(
