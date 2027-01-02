@@ -1145,6 +1145,22 @@ function fill_indexes(facts::FactSet)::Dict{String,Fills.FileIndex}
 end
 
 """
+`fix` with edits of `asserted` (`assertion_edits`) for container of `facts`, when container escapes: other package
+methods can assert its old type.
+"""
+function asserting_fix(
+    fix::Fix,
+    facts::AbstractVector{<:ElementValues},
+    asserted::AbstractDict{<:Type,<:AbstractVector{<:Edit}},
+)::Fix
+    if isempty(fix.edits) || !any(fact -> fact.escapes, facts)
+        return fix
+    end
+    opened = get(asserted, first(facts).declared, Edit{String}[])
+    return Fix(fix.text, unique!([fix.edits; opened]), fix.tier)
+end
+
+"""
 Findings for containers that package methods build with element type that is not concrete. Fix reads element facts
 of `inference` stage.
 """
@@ -1186,15 +1202,10 @@ function findings(facts::FactSet)::Vector{PlainFinding}
         typed = construction_fix(
             scope, file, node, elements, matched, indexes, package.world
         )
-        fix = if isempty(typed.edits)
-            plain_fix(scope, file, node, elements, matched, plains, places)
-        else
-            typed
-        end
-        if !isempty(fix.edits) && any(fact -> fact.escapes, matched)
-            opened = get(asserted, first(matched).declared, Edit{String}[])
-            fix = Fix(fix.text, unique!([fix.edits; opened]), fix.tier)
-        end
+        named =
+            isempty(typed.edits) ?
+            plain_fix(scope, file, node, elements, matched, plains, places) : typed
+        fix = asserting_fix(named, matched, asserted)
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found
