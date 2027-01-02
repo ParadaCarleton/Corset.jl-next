@@ -1,0 +1,22 @@
+warning[abstract-element]: container holds `NTuple{2, Real}`, which is not concrete
+ --> src/AbstractElementTuples.jl:8:51
+  |
+8 | corners(x::Float64)::Vector{NTuple{2, Float64}} = NTuple{2, Real}[(x, 2x)]
+  |                                                   ^^^^^^^^^^^^^^^ abstract element type
+  |
+  = why: abstract storage can box elements and leave concrete types unknown on read
+  = fix: drop element type: values give concrete one   [safe]
+  = docs: corset explain abstract-element
+  = note: warn from performance group, library preset
+  = note: opt out with `# corset: allow abstract-element -- <reason>`
+
+warning[abstract-element]: container holds `Tuple{Real, Real}`, which is not concrete
+  --> src/AbstractElementTuples.jl:11:54
+   |
+11 | sides(x::Float64)::Vector{Tuple{Float64, Float64}} = Tuple{Real, Real}[(x, 2x)]
+   |                                                      ^^^^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type: values give concrete one   [safe]
+   = docs: corset explain abstract-element
+

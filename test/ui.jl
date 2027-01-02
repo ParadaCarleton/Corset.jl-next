@@ -761,6 +761,33 @@ end
     )
 end
 
+@testset "abstract-element reads member types of tuple" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set([:N, :T]), nothing)
+    for case in (
+        (text="Tuple{Real, Int}", vague=true),
+        (text="Tuple{Int, Any}", vague=false),
+        (text="Tuple{}", vague=false),
+        (text="NTuple{2, Real}", vague=true),
+        (text="NTuple{2, <:Real}", vague=true),
+        (text="NTuple{2, Int}", vague=false),
+        # Caller picks length: type is abstract for every length above zero.
+        (text="NTuple{N, Real}", vague=true),
+        (text="NTuple{N, T}", vague=false),
+        (text="NTuple{0, Real}", vague=false),
+        (text="Tuple{Int, Vararg{Real, 2}}", vague=true),
+        (text="Tuple{Vararg{Int, 2}}", vague=false),
+        # Types of values each have own type.
+        (text="Type{Real}", vague=false),
+        # Method parameter names no type that Corset knows.
+        (text="T{Real}", vague=false),
+    )
+        file = Corset.Syntax.parse_file("tuple-members.jl", case.text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        @test (case.text, rule.vague(scope, file, node)) == (case.text, case.vague)
+    end
+end
+
 @testset "abstract-element indexes constructions by file and line" begin
     rule = Corset.Rules.AbstractElement
     (; Precision, Span, children_of) = Corset.Facts
