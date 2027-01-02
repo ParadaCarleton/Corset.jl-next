@@ -125,23 +125,23 @@ function resolved_union(
     return Union{types...}
 end
 
+"""Whether `node` is literal zero, as length of `NTuple{0, T}` and `Vararg{T, 0}`: tuple then holds no such member."""
+zero_length(node::SyntaxNode)::Bool = kind_name(node) == "Integer" && iszero(node.val)
+
+"""Whether `node` names `Vararg` in `scope`."""
+names_vararg(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool =
+    !locally_bound(scope, file, node) && Facts.named_value(scope.mod, file, node) === Vararg
+
 """
-Member types that tuple type of `head` with type `parameters` names. `NTuple{N, T}` and `Vararg{T, N}` name `T` once;
-`NTuple{0, T}` is `Tuple{}`.
+Whether member `node` makes tuple type abstract in `scope`. `Vararg{T, N}` repeats member type `T`; without `N`, tuple has
+any length, so no `T` makes it concrete.
 """
-function tuple_members(
-    file::SyntaxFile, head::Type, parameters::AbstractVector{SyntaxNode}
-)::Vector{SyntaxNode}
-    if head === NTuple
-        width, member = parameters
-        empty = kind_name(width) == "Integer" && iszero(width.val)
-        return empty ? SyntaxNode[] : SyntaxNode[member]
+function vague_member(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
+    parts = kind_name(node) == "curly" ? children_of(node) : [node]
+    if !names_vararg(scope, file, first(parts))
+        return vague(scope, file, node)
     end
-    return map(parameters) do member
-        parts = children_of(member)
-        repeated = kind_name(member) == "curly" && source(file, parts[1]) == "Vararg"
-        return repeated ? parts[2] : member
-    end
+    return length(parts) < 3 || (!zero_length(parts[3]) && vague(scope, file, parts[2]))
 end
 
 """
@@ -168,9 +168,11 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
         if head <: Type
             return false
         end
-        if head === Tuple || (head === NTuple && length(parts) == 3)
-            members = tuple_members(file, head, parts[2:end])
-            return any(member -> vague(scope, file, member), members)
+        if head === Tuple
+            return any(member -> vague_member(scope, file, member), @view parts[2:end])
+        end
+        if head === NTuple && length(parts) == 3
+            return !zero_length(parts[2]) && vague(scope, file, parts[3])
         end
         if any(part -> kind_name(part) in ("<:", ">:"), parts[2:end])
             return true
