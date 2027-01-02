@@ -1,0 +1,30 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  JULIA_NUM_THREADS: "4"
+jobs:
+  bless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: CORSET_BLESS=1 julia --color=no --project=. -e 'using Pkg; Pkg.test(; test_args = ["ui.jl", "fills.jl", "elements.jl"])' 2>&1 | tee tests.log
+      - if: always()
+        run: git status --short test/ui; git diff test/ui > ui.patch; git ls-files --others --exclude-standard test/ui; wc -l ui.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-patch
+          path: ui.patch
+          retention-days: 3
