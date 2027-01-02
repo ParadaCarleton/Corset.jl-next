@@ -576,6 +576,21 @@ end
         @test opened(case.text, case.declared, case.given) == [case.expected]
     end
     @test opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}) == []
+    # Method has no annotation in source that fix could open.
+    converted = ElementValues(
+        span,
+        lists,
+        Contents.Untyped(Vector{Int}),
+        Type[],
+        Type[],
+        ResultAnnotation(lists, Type[lists]),
+        false,
+        false,
+    )
+    bare = Corset.Syntax.parse_file("opened.jl", "f() = 1", Role.package)
+    unstated = rule.Scope(Base, Set{Symbol}(), nothing)
+    edits = rule.annotation_edits(unstated, bare, [converted], [Vector{Int}], false)
+    @test isnothing(replacements(edits))
     annotation_file = Corset.Syntax.parse_file("opened.jl", "Vector{Real}", Role.package)
     root_type = only(Corset.Facts.children_of(annotation_file.tree))
     starts = UInt16[]
@@ -751,6 +766,73 @@ end
     file = Corset.Syntax.parse_file("element-fill.jl", body, Role.package)
     initializer = only(Corset.Facts.forms(file, "ref"))
     @test isnothing(rule.filling(file, initializer, Set{String}()))
+end
+
+@testset "abstract-element writes comprehension for loops that it can state" begin
+    rule = Corset.Rules.AbstractElement
+    Fills = Corset.Facts.Fills
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    positive = "for x in xs\n        x > 0 && push!(out, x)\n    end"
+    for case in (
+        (start="out = Real[]", loop=positive, text="[x for x in xs if x > 0]"),
+        (start="out = Vector{Real}()", loop=positive, text="[x for x in xs if x > 0]"),
+        (start="out = Set{Real}()", loop=positive, text="Set(x for x in xs if x > 0)"),
+        # Array that holds elements before loop.
+        (start="out = Vector{Real}(undef, 2)", loop=positive, text=nothing),
+        (start="out = Dict{Int, Real}()", loop=positive, text=nothing),
+        # `push-loop` reports loop without filter.
+        (
+            start="out = Real[]",
+            loop="for x in xs\n        push!(out, x)\n    end",
+            text=nothing,
+        ),
+        # Comprehension compiles again for each function that caller gives.
+        (
+            start="out = Real[]",
+            loop="for x in xs\n        x > 0 && push!(out, f(x))\n    end",
+            text=nothing,
+        ),
+        # Closure boxes local that code binds twice.
+        (
+            start="low = 0\n    low = 1\n    out = Real[]",
+            loop="for x in xs\n        x > low && push!(out, x)\n    end",
+            text=nothing,
+        ),
+        # First use of list is no loop.
+        (start="out = Real[]\n    push!(out, 1)", loop=positive, text=nothing),
+        (start="page.items = Real[]", loop=positive, text=nothing),
+    )
+        file = Corset.Syntax.parse_file(
+            "element-fill.jl",
+            "function tally(xs, page, f::Function)\n    $(case.start)\n    $(case.loop)\n    return length(out)\nend\n",
+            Role.package,
+        )
+        bound = Fills.bound_names([file])
+        index = Fills.FileIndex(
+            Fills.binding_positions(file),
+            Fills.deferred_names(file),
+            Fills.declared_globals(file),
+            bound,
+        )
+        assignment = last(
+            node for node in Corset.Facts.forms(file, "=") if
+            Corset.Facts.kind_name(last(Corset.Facts.children_of(node))) in ("ref", "call")
+        )
+        container = last(Corset.Facts.children_of(assignment))
+        edits = replacements(
+            rule.fill_edits(
+                scope,
+                file,
+                container,
+                startswith(case.start, "out = Set") ? Set{Real} : Vector{Real},
+                index,
+                nothing,
+                Base.get_world_counter(),
+            ),
+        )
+        expected = isnothing(case.text) ? nothing : "out = $(case.text)"
+        @test (case, isnothing(edits) ? nothing : last(edits)) == (case, expected)
+    end
 end
 
 @testset "abstract-element preserves the value of a final fill loop" begin
