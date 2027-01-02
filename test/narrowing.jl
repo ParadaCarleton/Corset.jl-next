@@ -83,6 +83,24 @@ end
     @test isnothing(Narrowing.guard(file, test_node))
 end
 
+@testset "split guard keeps parentheses around line break" begin
+    file = Corset.Syntax.parse_file(
+        "guard.jl",
+        "function broken(x, a, b)\n    (x isa Expr && !(a\n        == b)) || return nothing\n    return x\nend\n",
+        Corset.Facts.Role.package,
+    )
+    test_node = only(
+        filter(
+            node -> Corset.Facts.infix_operator(node) == "isa",
+            Corset.Facts.forms(file, "call"),
+        ),
+    )
+    @test startswith(
+        Narrowing.guard(file, test_node).split,
+        "if !(x isa Expr) || (a\n        == b)\n        return nothing\n",
+    )
+end
+
 @testset "narrowing" begin
     cases = NarrowingCases
     @testset "guard value loses type test" begin

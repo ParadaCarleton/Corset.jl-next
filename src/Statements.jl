@@ -72,11 +72,34 @@ const TIGHTEST = typemax(Int)
 """Operator whose precedence `if` condition takes: pair, assignment and anonymous function need parentheses there."""
 const CONDITION = :?
 
-"""Text of `node` without grouping parentheses around it: whole statement only. Generator keeps parentheses it needs."""
-function bare(file::SyntaxFile, node::SyntaxNode)::String
+"""Text of `node` without grouping parentheses around it."""
+function plain_text(file::SyntaxFile, node::SyntaxNode)::String
     whole = span(file, node)
-    text = file.text[whole.first_byte:thisind(file.text, whole.last_byte)]
-    return kind_name(node) == "generator" ? "($text)" : text
+    return file.text[whole.first_byte:thisind(file.text, whole.last_byte)]
+end
+
+"""
+Whether `text` is one statement outside parentheses. Parentheses let operator start line (`(a\\n- b)`); without them
+statement ends at line break, and `- b` is statement of its own.
+"""
+function stands_alone(text::String)::Bool
+    if !contains(text, '\n')
+        return true
+    end
+    stream = JS.ParseStream(text)
+    JS.parse!(stream; rule=:all)
+    return !any(JS.is_error, stream.diagnostics) &&
+           length(children_of(JS.build_tree(SyntaxNode, stream))) == 1
+end
+
+"""Whether `node` with plain `text` needs parentheses in every place: generator, or text that does not `stands_alone`."""
+enclosed(node::SyntaxNode, text::String)::Bool =
+    kind_name(node) == "generator" || !stands_alone(text)
+
+"""Text of `node` as whole statement: grouping parentheses drop unless it needs them (`enclosed`)."""
+function bare(file::SyntaxFile, node::SyntaxNode)::String
+    text = plain_text(file, node)
+    return enclosed(node, text) ? "($text)" : text
 end
 
 """
@@ -91,7 +114,7 @@ function precedence(file::SyntaxFile, node::SyntaxNode)::Int
                UInt8('(') ? TIGHTEST : 0
     kind in ("call", "dotcall") && !JS.is_infix_op_call(node) && return TIGHTEST
     operator = if kind in ("call", "dotcall")
-        bare(file, children_of(node)[2])
+        plain_text(file, children_of(node)[2])
     elseif kind == "comparison"
         "<"
     else
@@ -100,10 +123,15 @@ function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     return Base.operator_precedence(Symbol(operator))
 end
 
-"""Text of `node` as operand of `operator`; parentheses only when `node` binds looser than `operator`."""
-operand(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String =
-    precedence(file, node) >= Base.operator_precedence(operator) ? bare(file, node) :
-    "(" * bare(file, node) * ")"
+"""
+Text of `node` as operand of `operator`; parentheses only when `node` binds looser than `operator`, or needs them in
+every place (`enclosed`).
+"""
+function operand(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
+    text = plain_text(file, node)
+    looser = precedence(file, node) < Base.operator_precedence(operator)
+    return looser || enclosed(node, text) ? "($text)" : text
+end
 
 """Statement lines of branch `node`, joined at `indent`: parenthesized block gives one line per statement."""
 body_text(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
@@ -114,9 +142,10 @@ body_text(file::SyntaxFile, node::SyntaxNode, indent::String)::String =
 """Text of `!` applied to `node`, as operand of `operator`: `!` call drops its `!`; atom takes `!`; rest gets parentheses."""
 function negated(file::SyntaxFile, node::SyntaxNode, operator::Symbol)::String
     negation(node) && return operand(file, children_of(node)[2], operator)
-    text = bare(file, node)
+    text = plain_text(file, node)
     # `!` and leading `=` lex as one operator (`!==(a, b)`); `!(` opens call, so `!(a)[1]` indexes result of `!`.
     return precedence(file, node) == TIGHTEST &&
+           stands_alone(text) &&
            !startswith(text, '=') &&
            !startswith(text, '(') ? "!" * text : "!($text)"
 end
