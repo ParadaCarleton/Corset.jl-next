@@ -652,7 +652,7 @@ InferenceFacts()::InferenceFacts = InferenceFacts(
     AnnotationGuess[],
     StatefulIterate[],
     ElementValues[],
-    DataType[],
+    Type[],
 )
 
 include("Facts/effects.jl")
