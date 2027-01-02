@@ -440,12 +440,11 @@ end
     @test keyed.written == [Pair{Int,holder}]
     @test keyed.contents.type == Dict{Int,holder}
     @test !keyed.escapes
-    placed = filter(
-        found -> isa_variant(found.contents, Contents.Filled),
-        built(ElementCases.placed, Tuple{Vector{Int}}),
-    )
-    @test only(placed).written == [holder, holder]
-    @test !only(placed).escapes
+    # Element of `undef` array can stay unassigned, so writes give array no type.
+    placed = only(built(ElementCases.placed, Tuple{Vector{Int}}))
+    @test isa_variant(placed.contents, Contents.Empty)
+    @test placed.written == [holder, holder]
+    @test !placed.escapes
 end
 
 @testset "line fallback requires lone construction" begin
