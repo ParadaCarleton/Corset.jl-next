@@ -10,6 +10,7 @@ using Corset: Corset
 using Corset.Facts: FactSet, Tier, Confidence, Role, Ban, Stage
 using Corset.Config: Settings, Kind, Level
 using Moshi.Data: isa_variant
+using Moshi.Match: @match
 using Test: @test, @testset, @test_logs
 using TOML: TOML
 
@@ -247,10 +248,12 @@ fixable(found::Vector{Corset.Facts.Finding})::Bool =
     any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
 
 """
-Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
-until no fixable finding is left or `FIX_ROUNDS` pass.
+Finding count of package `name` of `rule`, findings left after fix rounds, and module file they leave: each round fixes
+copy of package, until no fixable finding is left or `FIX_ROUNDS` pass.
 """
-function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.Finding}}
+function fix_rounds(
+    rule::String, name::String
+)::@NamedTuple{initial::Int, findings::Vector{Corset.Facts.Finding}, source::String}
     entry, case = Corset.Rules.entry(Symbol(rule)), joinpath(UI, rule, name)
     return mktempdir() do directory
         findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
@@ -264,7 +267,7 @@ function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.F
                 package_facts(case, entry.fix_stage), [entry]
             )
         end
-        return initial, findings
+        return (; initial, findings, source=read(case_file(case), String))
     end
 end
 
@@ -292,7 +295,7 @@ end
 
 @testset "UI $(rule) $(name) fixes converge" for ((rule, name), task) in
                                                  zip(INFERENCE_CASES, FIX_TASKS)
-    initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.Finding}}
+    (; initial, findings) = fetch(task)
     @test !fixable(findings)
     @test length(findings) <= initial
 end
@@ -350,6 +353,8 @@ abstract type Item end
 struct Sample <: Item end
 const IntegralDict = Dict{K,V} where {K<:Integer,V}
 Base.eltype(::Type{Vector{Sample}}) = error("element query runs package code")
+"""Stands for `collect` with package method for generators."""
+gathered(::Base.Generator) = Int[]
 end
 
 @testset "abstract-element uses container parameters for write checks" begin
@@ -381,26 +386,379 @@ end
     @test AbstractElement.typed_by_values(table)
 end
 
-@testset "abstract-element preserves result annotation conversions" begin
+"""Replacement text of each edit in `rewrite`; `nothing` for refused one."""
+replacements(
+    rewrite::Corset.Rules.AbstractElement.Rewrite.Type
+)::Union{Nothing,Vector{String}} = @match rewrite begin
+    Corset.Rules.AbstractElement.Rewrite.Edits(edits) =>
+        [edit.replacement for edit in edits]
+    Corset.Rules.AbstractElement.Rewrite.Refused() => nothing
+end
+
+@testset "abstract-element opens element types of result annotation" begin
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
     span = Span("element-fix.jl", 1, 1, Precision.exact)
+    function opened(
+        text::AbstractString,
+        declared::Type,
+        given::Type;
+        returned::Type=declared,
+        chosen::Bool=false,
+    )::Union{Nothing,Vector{String}}
+        file = Corset.Syntax.parse_file("opened.jl", "f()::$text = 1", Role.package)
+        annotation = Corset.Facts.result_annotation(
+            only(Corset.Facts.children_of(file.tree))
+        )
+        fact = ElementValues(
+            span,
+            declared,
+            Contents.Untyped(given),
+            Type[],
+            Type[],
+            ResultAnnotation(declared, Type[returned]),
+            false,
+            chosen,
+        )
+        edits = rule.annotation_edits(rule.Scope(Base, Set([:T]), annotation), file, [fact])
+        return replacements(edits)
+    end
+    lists = Vector{Real}
     for case in (
-        (annotation=Vector{Real}, compatible=false),
-        (annotation=AbstractVector{<:Real}, compatible=true),
+        (text="Vector{Real}", declared=lists, given=Vector{Int}, expected="Vector{<:Real}"),
+        (
+            text="(Vector{Real})",
+            declared=lists,
+            given=Vector{Int},
+            expected="Vector{<:Real}",
+        ),
+        (
+            text="Array{Real, 1}",
+            declared=lists,
+            given=Vector{Int},
+            expected="Array{<:Real, 1}",
+        ),
+        (
+            text="Dict{Int, Real}",
+            declared=Dict{Int,Real},
+            given=Dict{Int,Int},
+            expected="Dict{Int, <:Real}",
+        ),
+        (
+            text="Union{Nothing, Vector{Real}}",
+            declared=lists,
+            given=Vector{Int},
+            expected="Union{Nothing, Vector{<:Real}}",
+        ),
+        (
+            text="Dict{<:Integer, Real}",
+            declared=Dict{<:Integer,Real},
+            given=Dict{Int,Int},
+            expected="Dict{<:Integer, <:Real}",
+        ),
+        (
+            text="Vector{Tuple{Int, Real}}",
+            declared=Vector{Tuple{Int,Real}},
+            given=Vector{Tuple{Int,Int}},
+            expected="Vector{<:Tuple{Int, Real}}",
+        ),
+        (
+            text="Vector{Vector{Real}}",
+            declared=Vector{Vector{Real}},
+            given=Vector{Vector{Int}},
+            expected="Vector{<:Vector{<:Real}}",
+        ),
+    )
+        @test opened(case.text, case.declared, case.given) == [case.expected]
+    end
+    @test opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}) == []
+    # Method has no annotation in source that fix could open.
+    converted = ElementValues(
+        span,
+        lists,
+        Contents.Untyped(Vector{Int}),
+        Type[],
+        Type[],
+        ResultAnnotation(lists, Type[lists]),
+        false,
+        false,
+    )
+    bare = Corset.Syntax.parse_file("opened.jl", "f() = 1", Role.package)
+    unstated = rule.Scope(Base, Set{Symbol}(), nothing)
+    @test isnothing(replacements(rule.annotation_edits(unstated, bare, [converted])))
+    annotation_file = Corset.Syntax.parse_file("opened.jl", "Vector{Real}", Role.package)
+    root_type = only(Corset.Facts.children_of(annotation_file.tree))
+    starts = UInt16[]
+    scope = rule.Scope(Base, Set{Symbol}(), root_type)
+    @test rule.opened_type!(starts, scope, annotation_file, root_type, true) ==
+        Vector{<:Real}
+    @test starts == [8]
+    @test isempty(opened("Vector{<:Real}", Vector{<:Real}, Vector{Int}; chosen=true))
+    @test opened("Vector{Real}", lists, Vector{Int}; chosen=true) == ["Vector{<:Real}"]
+    # Return that chosen argument types skip.
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Any, chosen=true))
+    # Local type parameter, unknown name, and other value that needs conversion keep annotation.
+    @test isnothing(opened("Vector{T}", lists, Vector{Int}))
+    @test isnothing(opened("Unknown{Real}", lists, Vector{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=UnitRange{Int}))
+    @test isnothing(opened("Vector{Real}", lists, Vector{Int}; returned=Vector{Int}))
+end
+
+@testset "abstract-element takes one write in unit with chosen argument types" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for case in (
+        (written=Type[Int], chosen=false, fills=true),
+        (written=Type[Int], chosen=true, fills=true),
+        (written=Type[Int, Int], chosen=false, fills=true),
+        (written=Type[Int, Int], chosen=true, fills=false),
     )
         fact = ElementValues(
             span,
             Vector{Real},
-            Contents.Untyped(Vector{Int}),
+            Contents.Filled(Vector{Int}),
+            case.written,
             Type[],
-            Type[],
-            ResultAnnotation(case.annotation, Type[Vector{Real}]),
+            nothing,
+            false,
+            case.chosen,
+        )
+        @test rule.filled_by_writes(fact) == case.fills
+    end
+    # Conversion that new container type passes keeps it; other conversion would copy it back.
+    for case in
+        ((target=AbstractVector{<:Real}, fills=true), (target=Vector{Real}, fills=false))
+        fact = ElementValues(
+            span,
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[case.target],
+            nothing,
             false,
             false,
         )
-        @test rule.typed_by_values(fact) == case.compatible
+        @test rule.filled_by_writes(fact) == case.fills
     end
+end
+
+@testset "abstract-element claims no proof for unseen callers" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for case in (
+        (escapes=false, chosen=false, tier=Tier.safe),
+        (escapes=false, chosen=true, tier=Tier.likely),
+        (escapes=true, chosen=false, tier=Tier.breaking),
+        (escapes=true, chosen=true, tier=Tier.breaking),
+    )
+        contents = Contents.Untyped(Vector{Int})
+        fact = ElementValues(
+            span, Vector{Real}, contents, Type[], Type[], nothing, case.escapes, case.chosen
+        )
+        @test rule.element_tier([fact]) == case.tier
+    end
+end
+
+@testset "abstract-element trusts Base methods only" begin
+    rule = Corset.Rules.AbstractElement
+    world = Base.get_world_counter()
+    (; Sample) = ElementFixCases
+    @test rule.reaches_base(Tuple{Type{Set},Base.Generator}, world)
+    @test !rule.reaches_base(Tuple{typeof(identity)}, world)
+    @test rule.collects_fill([typeof(collect), Type{Real}], world)
+    @test rule.collects_fill([Type{Set{Real}}], world)
+    @test !rule.collects_fill([typeof(ElementFixCases.gathered)], world)
+    @test !rule.reaches_base(Tuple{typeof(eltype),Type{Vector{Sample}}}, world)
+end
+
+@testset "abstract-element distinguishes fill types from literal types" begin
+    rule = Corset.Rules.AbstractElement
+    (; Contents, ElementValues, Precision, Span) = Corset.Facts
+    span = Span("element-fill.jl", 1, 1, Precision.exact)
+    for case in (
+        (contents=Contents.Filled(Vector{Int}), given=Vector{Int}, written=Vector{Int}),
+        (contents=Contents.Untyped(Vector{Int}), given=Vector{Int}, written=nothing),
+        (contents=Contents.Promoting(), given=nothing, written=nothing),
+    )
+        fact = ElementValues(
+            span, Vector{Real}, case.contents, Type[], Type[], nothing, false, false
+        )
+        @test rule.given_type(fact) === case.given
+        @test rule.written_type(fact) === case.written
+        @test rule.typed_by_values(fact) ==
+            (isnothing(case.written) && !isnothing(case.given))
+    end
+end
+
+@testset "abstract-element keeps comments inside the empty initializer" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        "out = Vector{#= stored type =# Real}() # fill below\nfor x in xs\n    push!(out, x)\nend\nlength(out)",
+        Role.package,
+    )
+    assignment, loop, _ = Corset.Facts.children_of(file.tree)
+    edits = rule.moved_assignment(
+        file, assignment, loop, SubString("out = [x for x in xs]")
+    )
+    @test last(replacements(edits)) ==
+        "#= stored type =#\n# fill below\nout = [x for x in xs]"
+end
+
+@testset "abstract-element keeps code sharing the fill loop's line" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        """
+        function tally(xs)
+            out = Real[] # Keep positives.
+            limit = next_limit(); for x in xs
+                if x > limit
+                    push!(out, x)
+                end
+            end
+            return length(out)
+        end
+        """,
+        Role.package,
+    )
+    initializer = only(Corset.Facts.forms(file, "ref"))
+    filling = rule.filling(file, initializer, Set{String}())
+    (; assignment, loop) = something(filling)
+    @test isnothing(
+        replacements(
+            rule.moved_assignment(
+                file, assignment, loop, "out = [x for x in xs if x > limit]"
+            ),
+        ),
+    )
+end
+
+@testset "abstract-element keeps an initializer before a jump over the fill" begin
+    rule = Corset.Rules.AbstractElement
+    body = """
+    function tally(xs, skip)
+        out = Real[]
+        if skip
+            @goto done
+        end
+        for x in xs
+            if x > 0
+                push!(out, x)
+            end
+        end
+        @label done
+        return length(out)
+    end
+    """
+    file = Corset.Syntax.parse_file("element-fill.jl", body, Role.package)
+    initializer = only(Corset.Facts.forms(file, "ref"))
+    @test isnothing(rule.filling(file, initializer, Set{String}()))
+end
+
+@testset "abstract-element writes comprehension for loops that it can state" begin
+    rule = Corset.Rules.AbstractElement
+    Fills = Corset.Facts.Fills
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    positive = "for x in xs\n        x > 0 && push!(out, x)\n    end"
+    for case in (
+        (start="out = Real[]", loop=positive, text="Real[x for x in xs if x > 0]"),
+        (start="out = Vector{Real}()", loop=positive, text="Real[x for x in xs if x > 0]"),
+        (
+            start="out = Set{Real}()",
+            loop=positive,
+            text="Set{Real}(x for x in xs if x > 0)",
+        ),
+        # Array that holds elements before loop.
+        (start="out = Vector{Real}(undef, 2)", loop=positive, text=nothing),
+        (start="out = Dict{Int, Real}()", loop=positive, text=nothing),
+        # `push-loop` reports loop without filter.
+        (
+            start="out = Real[]",
+            loop="for x in xs\n        push!(out, x)\n    end",
+            text=nothing,
+        ),
+        # Comprehension compiles again for each function that caller gives.
+        (
+            start="out = Real[]",
+            loop="for x in xs\n        x > 0 && push!(out, f(x))\n    end",
+            text=nothing,
+        ),
+        # Closure boxes local that code binds twice.
+        (
+            start="low = 0\n    low = 1\n    out = Real[]",
+            loop="for x in xs\n        x > low && push!(out, x)\n    end",
+            text=nothing,
+        ),
+        # First use of list is no loop.
+        (start="out = Real[]\n    push!(out, 1)", loop=positive, text=nothing),
+        (start="page.items = Real[]", loop=positive, text=nothing),
+    )
+        file = Corset.Syntax.parse_file(
+            "element-fill.jl",
+            "function tally(xs, page, f::Function)\n    $(case.start)\n    $(case.loop)\n    return length(out)\nend\n",
+            Role.package,
+        )
+        bound = Fills.bound_names([file])
+        index = Fills.FileIndex(
+            Fills.binding_positions(file),
+            Fills.deferred_names(file),
+            Fills.declared_globals(file),
+            bound,
+        )
+        assignment = last(
+            node for node in Corset.Facts.forms(file, "=") if
+            Corset.Facts.kind_name(last(Corset.Facts.children_of(node))) in ("ref", "call")
+        )
+        container = last(Corset.Facts.children_of(assignment))
+        element = last(
+            filter(
+                node -> Corset.Facts.identifier_name(node) == "Real",
+                Corset.Facts.leaves(file, "Identifier"),
+            ),
+        )
+        edits = replacements(
+            rule.fill_edits(
+                scope,
+                file,
+                container,
+                element,
+                startswith(case.start, "out = Set") ? Set{Real} : Vector{Real},
+                index,
+                Base.get_world_counter(),
+            ),
+        )
+        expected = isnothing(case.text) ? nothing : "out = $(case.text)"
+        @test (case, isnothing(edits) ? nothing : last(edits)) == (case, expected)
+    end
+end
+
+@testset "abstract-element preserves the value of a final fill loop" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        """
+        function tally(xs)
+            out = Real[]
+            for x in xs
+                if x > 0
+                    push!(out, x)
+                end
+            end
+        end
+        """,
+        Role.package,
+    )
+    definition = only(Corset.Facts.forms(file, "function"))
+    body = last(Corset.Facts.children_of(definition))
+    assignment, loop = Corset.Facts.children_of(body)
+    @test isnothing(
+        replacements(
+            rule.moved_assignment(file, assignment, loop, "out = [x for x in xs if x > 0]")
+        ),
+    )
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
@@ -410,7 +768,7 @@ end
         "element-fix.jl", "Real[1]; Real[2]\nReal[3]\n", Role.package
     )
     other = Corset.Syntax.parse_file("other-element-fix.jl", "Real[4]\n", Role.package)
-    scope = rule.Scope(Base, Set{Symbol}())
+    scope = rule.Scope(Base, Set{Symbol}(), nothing)
     line = Span(file.path, first(file.starts), first(file.starts), Precision.line)
     next = Span(file.path, file.starts[2], file.starts[2], Precision.line)
     elsewhere = Span(other.path, first(other.starts), first(other.starts), Precision.line)
@@ -456,7 +814,7 @@ end
 
 @testset "abstract-element edits preserve constructor identity" begin
     rule = Corset.Rules.AbstractElement
-    scope = rule.Scope(ElementFixCases, Set{Symbol}())
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     file = Corset.Syntax.parse_file(
         "elements.jl",
         "IntegralDict{Int, Real}(pairs)\nDict{Int, Real}(pairs)\nVector{Real}(items)",
@@ -467,6 +825,131 @@ end
     @test isnothing(rule.drop_edit(scope, file, alias, Dict{Int,Real}))
     @test rule.drop_edit(scope, file, table, Dict{Int,Real}).replacement == "Dict"
     @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
+end
+
+@testset "abstract-element converts values to element type that other callers need" begin
+    rule = Corset.Rules.AbstractElement
+    scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
+    for case in (
+        (
+            text="Real[item / 2 for item in items]",
+            declared=Vector{Real},
+            expected=["", "convert(Real, item / 2)::Real"],
+        ),
+        (
+            text="Real[(item, 1)[1] for item in items]",
+            declared=Vector{Real},
+            expected=["", "convert(Real, (item, 1)[1])::Real"],
+        ),
+        (
+            text="Set{Real}(item for item in items)",
+            declared=Set{Real},
+            expected=["Set", "convert(Real, item)::Real"],
+        ),
+        (
+            text="Real[item, -item]",
+            declared=Vector{Real},
+            expected=["", "convert(Real, item)::Real", "convert(Real, -item)::Real"],
+        ),
+        (text="Real[items...]", declared=Vector{Real}, expected=nothing),
+        (text="Vector{Real}(items)", declared=Vector{Real}, expected=nothing),
+        (text="IntegralDict{Int, Real}(items)", declared=Dict{Int,Real}, expected=nothing),
+    )
+        file = Corset.Syntax.parse_file("elements.jl", case.text, Role.package)
+        node = only(Corset.Facts.children_of(file.tree))
+        head = first(Corset.Facts.children_of(node))
+        stated =
+            Corset.Facts.kind_name(head) == "curly" ? last(Corset.Facts.children_of(head)) :
+            head
+        @test replacements(rule.drop_edits(scope, file, node, case.declared, stated)) ==
+            case.expected
+        # Method binds name `convert`: call would reach other function.
+        shadowed = rule.Scope(ElementFixCases, Set([:convert]), nothing)
+        @test isnothing(
+            replacements(rule.drop_edits(shadowed, file, node, case.declared, stated))
+        )
+    end
+    (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
+    annotation = ResultAnnotation(Vector{Real}, Type[Vector{Real}])
+    for case in (
+        (result=nothing, escapes=false, chosen=true, needs=false),
+        (result=nothing, escapes=true, chosen=true, needs=true),
+        (result=annotation, escapes=false, chosen=true, needs=true),
+        (result=annotation, escapes=true, chosen=false, needs=false),
+    )
+        fact = ElementValues(
+            Span("element-bound.jl", 1, 1, Precision.exact),
+            Vector{Real},
+            Contents.Filled(Vector{Int}),
+            Type[Int],
+            Type[],
+            case.result,
+            case.escapes,
+            case.chosen,
+        )
+        @test rule.needs_bound([fact]) == case.needs
+    end
+    @test rule.bound_holds(Vector{Real})
+    @test rule.bound_holds(Set{Union{Nothing,AbstractString}})
+    @test !rule.bound_holds(Vector{Ref})
+    @test !rule.bound_holds(Dict{Int,Real})
+end
+
+"""Module that source `text` defines, as callers load it."""
+function loaded_module(text::String)::Module
+    holder = Module(:Holder)
+    Base.include_string(holder, text)
+    name = Symbol(match(r"^module (\w+)"m, text)[1])
+    return Base.invokelatest(getglobal, holder, name)
+end
+
+"""
+Calls of fixture functions whose loop or comprehension fix rewrites: empty input, input that filter drops, other input.
+"""
+const ELEMENT_CALLS = [
+    (:scores, [(Float64[],), ([0.5, 2.0],)]),
+    (:positives, [(Int[],), ([-1, 0],), ([3, -1, 4],)]),
+    (:tally, [(Int[],), ([-1, 0],), ([3, -1, 4],)]),
+    (:halves_above, [(Int[],), ([1, 2],), ([8, 3, 2, 6],)]),
+    (:labels, [(Int[],), ([-1],), ([12, -1, 3],)]),
+    (:names_of, [(Pair{String,Int}[],), (["a" => 0],), (["a" => 1, "b" => 2, "a" => 3],)]),
+    (:reset, [(Vector{Int}[],), ([[-1], Int[]],), ([[1, 2], [-1, 3]],)]),
+    (:thirds, [(Int[],), ([1, 2],), ([1, 6, 9],)]),
+    (:running, [(Vector{Int}[],), ([Int[]],), ([[1, 2, 3], [4]],)]),
+    (:column_of, [(Tuple{Int,String}[],), ([(2, "")],), ([(2, "a"), (3, "")],)]),
+    (:negated, [(Real[],), (Real[-1],), (Real[2, 0.5],), (Int[],), ([1, 2],)]),
+    (:weights, [(Real[],), (Int[],), ([-1],), ([2, 1],), ([2.0, 1.0],), (Real[2.0, 3],)]),
+    (:halves_over, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+    (:halves_of, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+    (:halves_in, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+]
+
+"""Result of fixture function, with type of each element: `1` and `1.0` differ."""
+described(result::Union{AbstractVector,AbstractSet})::Any =
+    (sort!(collect(Any, result); by=string), sort!([string(typeof(x)) for x in result]))
+described(result::Union{Integer,AbstractString})::Any = result
+
+@testset "abstract-element fix keeps values of its containers" begin
+    source = read(
+        joinpath(UI, "abstract-element", "positive", "src", "AbstractElementPositive.jl"),
+        String,
+    )
+    before = loaded_module(source)
+    once = loaded_module(
+        read(joinpath(UI, "abstract-element", "positive.fixed.jl"), String)
+    )
+    task = FIX_TASKS[findfirst(==(("abstract-element", "positive")), INFERENCE_CASES)]
+    settled = loaded_module(fetch(task).source)
+    for (name, calls) in ELEMENT_CALLS, arguments in calls, fixed in (once, settled)
+        expected, found = (
+            Base.invokelatest(Base.invokelatest(getglobal, mod, name), arguments...) for
+            mod in (before, fixed)
+        )
+        @test (name, arguments, described(found)) == (name, arguments, described(expected))
+        if found isa AbstractVector
+            @test eltype(found) <: eltype(expected)
+        end
+    end
 end
 
 @testset "overspecified-type checks siblings without signature edits" begin

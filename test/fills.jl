@@ -25,6 +25,8 @@ const FITTING = [
     # Known macros give value only: literal `r"a"` is macro call too.
     "for x in xs\n    occursin(r\"[1-3]\", string(x)) && continue\n    push!(out, @view(xs[1:1]))\nend" => "@view(xs[1:1]) for x in xs if !occursin(r\"[1-3]\", string(x))",
     "for x in xs\n    x = x + 1\n    x > 2 || continue\n    push!(out, x)\nend" => "x for x in xs for x in (x + 1,) if x > 2",
+    # Loop variable of inner loop is new name, so assignment to it starts from value of that loop.
+    "for x in xs\n    for x in 1:x\n        x = x + 1\n        x > 2 || continue\n        push!(out, x)\n    end\nend" => "x for x in xs for x in 1:x for x in (x + 1,) if x > 2",
 ]
 
 """Loops that do other work than fill `out`, or whose comprehension would lose element type."""
@@ -50,6 +52,10 @@ const OTHER = [
     # Assignment changes local of function around loop.
     "for x in xs\n    last_seen = x\n    push!(out, last_seen)\nend",
     "for x in xs\n    getx = () -> x\n    x = x + 1\n    isodd(x) || continue\n    push!(out, getx())\nend",
+    # Inner loop keeps value of outer name between its iterations; comprehension would start each one anew.
+    "for x in xs\n    total = 0\n    for y in 1:x\n        total = total + y\n        push!(out, total)\n    end\nend",
+    "for x in xs\n    for y in 1:x\n        x = x + y\n        x > 2 || continue\n        push!(out, x)\n    end\nend",
+    "for x in xs\n    low, high = 0, x\n    for y in 1:x\n        low = low + y\n        push!(out, (low, high))\n    end\nend",
     # Three nested bindings: inference gives up on element type.
     "for x in xs\n    a = half(x)\n    isnothing(a) && continue\n    b = half(a)\n    isnothing(b) && continue\n    c = half(b)\n    isnothing(c) && continue\n    push!(out, c)\nend",
 ]
@@ -90,6 +96,7 @@ end
         @test fill.text == text
         @test fill.stepwise == (count(" for ", " " * text) > 1 || contains(text, " if "))
         @test run_loop("out = [$(fill.text)]") == run_loop(loop)
+        @test run_loop("out = Any[$(fill.text)]") == run_loop(loop)
     end
     for loop in OTHER
         @test isnothing(fill_text(loop))
@@ -113,7 +120,7 @@ end"""
             "",
             "        # below",
             "        # Both ends.",
-            "        begin",
+            "        let",
             "            low = y - 1",
             "            high = y + 1",
             "            (low, #= inner =# high)",
@@ -129,6 +136,7 @@ end"""
     )
     @test fill.bound == Set(["x", "y", "low", "high"])
     @test run_loop("out = [$(fill.text)]") ==
+        run_loop("out = Any[$(fill.text)]") ==
         run_loop(loop) ==
         [(0, 2), (1, 3), (2, 4), (3, 5)]
 end
@@ -180,6 +188,20 @@ end
     fill = fill_of(file, only(forms(file, "for")), SubString("out"), Set{String}())
     @test fill.text == "x for x in xs"
     @test Corset.Facts.Fills.text_at(file, UInt16(1):UInt16(8)) == "function"
+end
+
+@testset "value converts to stated element type" begin
+    # Prefix operator: `-x::Real` asserts `x` alone.
+    for (value, expected) in (
+        "x / 3" => "convert(Real, x / 3)::Real",
+        "-x" => "convert(Real, -x)::Real",
+        "(x, 1)" => "convert(Real, (x, 1))::Real",
+    )
+        file = Corset.Syntax.parse_file("value.jl", "$value; Real", Role.package)
+        block = only(Corset.Facts.children_of(file.tree))
+        node, type = Corset.Facts.children_of(block)
+        @test Corset.Facts.Fills.converted(file, node, type) == expected
+    end
 end
 
 @testset "names that package binds take no Base meaning" begin

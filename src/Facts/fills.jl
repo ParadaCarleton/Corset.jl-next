@@ -611,6 +611,25 @@ function bound_around(file::SyntaxFile, loop::SyntaxNode, names::AbstractSet{Str
     end
 end
 
+"""
+Whether inner loop of `steps` assigns name that outer loop or its body binds: `total = total + x`. Loop keeps that value
+for its next iteration; clause of comprehension starts each iteration from outer value.
+"""
+function carries_value(steps::AbstractVector{Step.Type})::Bool
+    loops, depths = Int[isa_variant(step, Step.Loop) for step in steps], Dict{String,Int}()
+    for (step, depth) in zip(steps, cumsum(loops))
+        names = bound_by(step)
+        if !isa_variant(step, Step.Loop) &&
+            any(name -> get(depths, name, depth) < depth, names)
+            return true
+        end
+        for name in names
+            depths[name] = depth
+        end
+    end
+    return false
+end
+
 """Clause of comprehension: `for` or `if` part, and steps it states."""
 const Clause = @NamedTuple{text::String, steps::Vector{Step.Type}}
 
@@ -633,6 +652,12 @@ function element(file::SyntaxFile, node::SyntaxNode)::String
     kind_name(node) == "tuple" && return tuple_text(file, node)
     return kind_name(node) == "juxtapose" ? source(file, node) : operand(file, node, :(=>))
 end
+
+"""
+Text of value `node` as container of `type` stores it: `convert(Real, x / 3)::Real`. Assertion gives inference type that
+`convert` can hide from it.
+"""
+converted(file::SyntaxFile, node::SyntaxNode, type::SyntaxNode)::String = "convert($(element(file, type)), $(element(file, node)))::$(operand(file, type, :(::)))"
 
 """
 `for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`.
@@ -811,8 +836,10 @@ end
 
 """
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
-`continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
-`nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
+`continue` guards of body become clauses. Bindings after last guard stay statements, in `let` block that gives value:
+`begin` inside `T[…]` names first index.
+`nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`), or inner loop
+assigns name that outer loop binds (`carries_value`).
 `bound` holds names that package binds (`bound_names`).
 """
 function fill_of(
@@ -820,11 +847,17 @@ function fill_of(
 )::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target, bound)
-    isnothing(pushed) && return nothing
+    if isnothing(pushed)
+        return nothing
+    end
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
-    (jumps(file, nodes, bound) || target in names_in(nodes)) && return nothing
+    if jumps(file, nodes, bound) || target in names_in(nodes)
+        return nothing
+    end
     # Guards state their tests with `!` of Base.
-    "!" in bound && return nothing
+    if "!" in bound
+        return nothing
+    end
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps
@@ -834,33 +867,43 @@ function fill_of(
             append!(expressions, read_nodes(step))
         end
     end
-    any(
+    assigns = any(
         node ->
             kind_name(node) in ("=", "op=", "local", "global", "const") &&
             !passes_keyword(file, node),
         (inner for expression in expressions for inner in descendants(expression)),
-    ) && return nothing
-    # `for outer i in xs` assigns local of code around loop.
-    any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes))) &&
+    )
+    if assigns
         return nothing
+    end
+    # `for outer i in xs` assigns local of code around loop.
+    if any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes)))
+        return nothing
+    end
     assigned, introduced = Set{String}(), Set{String}()
     for step in steps
         names = bound_by(step)
         union!(introduced, names)
         isa_variant(step, Step.Binding) && union!(assigned, names)
     end
-    (target in introduced || bound_around(file, loop, assigned)) && return nothing
+    if target in introduced || carries_value(steps) || bound_around(file, loop, assigned)
+        return nothing
+    end
     # Moving assignment to a later generator can rebind a name instead of updating its captured local.
     if !isempty(assigned)
         deferred = SyntaxNode[
             inner for node in nodes for
             inner in descendants(node) if kind_name(inner) in DEFERRED
         ]
-        isdisjoint(assigned, names_in(deferred)) || return nothing
+        if !isdisjoint(assigned, names_in(deferred))
+            return nothing
+        end
     end
     settled = something(findlast(step -> !isa_variant(step, Step.Binding), steps))
     parts, rest = clauses(file, @view(steps[1:settled])), @view(steps[(settled + 1):end])
-    count(part -> startswith(part.text, "for "), parts) - 1 <= NESTED || return nothing
+    if count(part -> startswith(part.text, "for "), parts) - 1 > NESTED
+        return nothing
+    end
     start = span(file, loop).first_byte
     indent =
         match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
@@ -869,7 +912,7 @@ function fill_of(
     if !isempty(rest)
         deeper = "\n" * indent * "        "
         lines = [[text_at(file, step.extent) for step in rest]; value]
-        value = "begin" * deeper * join(lines, deeper) * "\n" * indent * "    end"
+        value = "let" * deeper * join(lines, deeper) * "\n" * indent * "    end"
     end
     return Fill(
         layout(value, parts, comments, String(indent)), nodes, introduced, length(parts) > 1
