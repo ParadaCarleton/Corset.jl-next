@@ -8,5 +8,8 @@ using Test: @test, @testset
     lines = readlines(pipeline(probe; stderr))
     # The fixture must invalidate native inference before it can check preservation of Corset's native results.
     @test parse(Int, last(lines)) > 0
-    @test isempty(lines[1:(end - 1)])
+    stale = lines[1:(end - 1)]
+    # Failed test cuts long vector short: print each method, and compare count.
+    foreach(method -> println(stderr, "invalidated: ", method), stale)
+    @test length(stale) == 0
 end
