@@ -326,6 +326,11 @@ forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
 # Lists that start empty: type of container comes from writes.
+function partially_initialized(x::Integer)
+    out = Vector{Real}(undef, 2)
+    out[1] = x
+    return isassigned(out, 2)
+end
 filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
 filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
 filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
@@ -835,6 +840,10 @@ end
 end
 
 @testset "writes of empty container give its type" begin
+    partial = only(built(ElementCases.partially_initialized, Tuple{Int}))
+    @test isa_variant(partial.contents, Contents.Empty)
+    @test partial.written == [Int]
+    @test !ElementCases.partially_initialized(1)
     summed = only(built(ElementCases.filled_sum, Tuple{Int}))
     @test isa_variant(summed.contents, Contents.Filled)
     @test summed.contents.type == Vector{Int}

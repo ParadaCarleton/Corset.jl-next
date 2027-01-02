@@ -176,9 +176,10 @@ function constructions!(
             edges, code, parameters, index, uses, narrowed, own
         )
         contents = construction.contents
-        filled_type =
-            isa_variant(contents, Contents.Empty) ?
-            written_container(construction.declared, written) : nothing
+        starts_empty =
+            isa_variant(contents, Contents.Empty) &&
+            (length(call.args) == 1 || argument_type(code, call.args[2], parameters) !== UndefInitializer)
+        filled_type = starts_empty ? written_container(construction.declared, written) : nothing
         if !isnothing(filled_type)
             # Writes give type of container, so uses need second look at that type.
             (; written, converted, result, escapes, overloaded) = writes!(
