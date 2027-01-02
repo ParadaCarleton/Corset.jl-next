@@ -99,6 +99,18 @@ warning[overspecified-type]: `Union{Int32, Float64}` rejects callers `Real` acce
    = fix: replace with `Real`   [likely]
    = docs: corset explain overspecified-type
 
+warning[overspecified-type]: `NTuple{2, Float64}` rejects callers `Tuple{Real, Real}` accepts
+  --> src/OverspecifiedTypePositive.jl:21:16
+   |
+21 | weighted(pair::NTuple{2, Float64}; weight::Float32 = 1.0f0) = weight * sum(pair) / 2
+   |                ^^^^^^^^^^^^^^^^^^ narrower than code needs
+   |                          ------- names specific type
+   |                                            ------- fix widens this callee annotation too
+   |
+   = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+   = fix: replace with `Tuple{Real, Real}`, and widen callee annotations calls need   [likely]
+   = docs: corset explain overspecified-type
+
 warning[overspecified-type]: `Float32` rejects callers `Real` accepts
   --> src/OverspecifiedTypePositive.jl:21:44
    |
@@ -1009,6 +1021,18 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     = fix: replace with `AbstractString`   [likely]
     = docs: corset explain overspecified-type
 
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:263:15
+    |
+263 | framed(bytes::Vector{UInt8}; width::Int = 1) = (IOBuffer(bytes), width)
+    |               ^^^^^^^^^^^^^ narrower than code needs
+    |               ------ names specific type
+    |                                     --- fix widens this callee annotation too
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`, and widen callee annotations calls need   [likely]
+    = docs: corset explain overspecified-type
+
 warning[overspecified-type]: `Int` rejects callers `Integer` accepts
    --> src/OverspecifiedTypePositive.jl:263:37
     |
@@ -1160,5 +1184,85 @@ warning[overspecified-type]: `String` rejects callers `AbstractString` accepts
     |
     = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
     = fix: replace with `AbstractString` after checking `applicable` calls and `MethodError` catches: widening changes what they do   [manual]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:335:16
+    |
+335 | buffers(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+    |                ^^^^^^^^^^^^^ narrower than code needs
+    |                ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Int` rejects callers `Integer` accepts
+   --> src/OverspecifiedTypePositive.jl:340:23
+    |
+340 | labeled_counts(count::Int, labels) = map(label -> labeled_count(label, count), labels)
+    |                       ^^^ narrower than code needs
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `Integer`   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:343:46
+    |
+343 | labeled_buffer(label::AbstractString, bytes::Vector{UInt8}) = (label, IOBuffer(bytes))
+    |                                              ^^^^^^^^^^^^^ narrower than code needs
+    |                                              ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:345:24
+    |
+343 | labeled_buffer(label::AbstractString, bytes::Vector{UInt8}) = (label, IOBuffer(bytes))
+    |                                              ------------- fix widens this callee annotation too
+344 | """Buffer per label through package function that takes `Vector{UInt8}`: both fixes widen together."""
+345 | labeled_buffers(bytes::Vector{UInt8}, labels) = map(label -> labeled_buffer(label, bytes), labels)
+    |                        ^^^^^^^^^^^^^ narrower than code needs
+    |                        ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`, and widen callee annotations calls need   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:348:19
+    |
+348 | relay_both(bytes::Vector{UInt8}, items::AbstractVector{<:Integer}) = (relay(bytes), relay(items))
+    |                   ^^^^^^^^^^^^^ narrower than code needs
+    |                   ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Union{Vector{UInt8}, Vector{Int}}` rejects callers `Union{AbstractVector{Int}, AbstractVector{UInt8}}` accepts
+   --> src/OverspecifiedTypePositive.jl:351:22
+    |
+351 | stream_either(items::Union{Vector{UInt8}, Vector{Int}}) = (IOBuffer(items), true)
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ narrower than code needs
+    |                            ------ names specific type
+    |                                           ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `Union{AbstractVector{Int}, AbstractVector{UInt8}}`   [likely]
+    = docs: corset explain overspecified-type
+
+warning[overspecified-type]: `Vector{UInt8}` rejects callers `AbstractVector{UInt8}` accepts
+   --> src/OverspecifiedTypePositive.jl:358:18
+    |
+358 | open_pair(bytes::Vector{UInt8}) = (opened(bytes), true)
+    |                  ^^^^^^^^^^^^^ narrower than code needs
+    |                  ------ names specific type
+    |
+    = why: Julia compiles method for each concrete argument type, so wider annotation runs as fast
+    = fix: replace with `AbstractVector{UInt8}`   [likely]
     = docs: corset explain overspecified-type
 

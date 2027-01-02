@@ -2,7 +2,7 @@
 
 using ConcreteStructs: @concrete
 """
-Method and argument tuple type (`signature`, callee type first) whose body `call_gaps!` infers. Static parameters bind
+Method and argument tuple type (`signature`, callee type first) whose body `body_gaps!` infers. Static parameters bind
 where `signature` meets `planned`: method signature, or wider one that fix plans (`body_frame`).
 """
 struct BodyKey
@@ -40,6 +40,7 @@ const AbstractCallGap = NamedTuple{
 """
 Package call at `statement`: `key` identifies the callee body and `result` holds the inferred type.
 `returned` marks calls whose result goes directly to `return`. `full` means every argument type finds one method.
+Closure that `statement` builds counts as callee too, never `full`: nothing tells its argument types (`closure_bodies`).
 """
 const CalleeCall = @NamedTuple{
     key::BodyKey, statement::Int, result::Any, returned::Bool, full::Bool
@@ -50,14 +51,21 @@ const AbstractCalleeCall = NamedTuple{
     (:key, :statement, :result, :returned, :full),<:Tuple{BodyKey,Integer,Any,Bool,Bool}
 }
 
+"""Call at `statement` that finds one method for each of its argument types `call` (callee type first)."""
+const MatchedCall = @NamedTuple{statement::Int, call::Type}
+
+"""Wide form of `MatchedCall` for argument annotations."""
+const AbstractMatchedCall = NamedTuple{(:statement, :call),<:Tuple{Integer,Type}}
+
 """
-One inferred body: statement count, calls without method (`CallGap`), and calls of package callees (`CalleeCall`).
-`result` is type body returns. `invokes`: body calls `invoke`, whose type selector inference does not check against
-arguments.
+One inferred body: statement count, calls without method (`CallGap`), calls with one (`MatchedCall`), and calls of package
+callees (`CalleeCall`). `result` is type body returns. `invokes`: body calls `invoke`, whose type selector inference does
+not check against arguments.
 """
 const BodyGaps = @NamedTuple{
     length::Int,
     gaps::Vector{CallGap},
+    matched::Vector{MatchedCall},
     callees::Vector{CalleeCall},
     result::Any,
     invokes::Bool,
@@ -65,59 +73,22 @@ const BodyGaps = @NamedTuple{
 
 """Wide form of `BodyGaps` for argument annotations."""
 const AbstractBodyGaps = NamedTuple{
-    (:length, :gaps, :callees, :result, :invokes),
+    (:length, :gaps, :matched, :callees, :result, :invokes),
     <:Tuple{
         Integer,
         AbstractVector{<:AbstractCallGap},
+        AbstractVector{<:AbstractMatchedCall},
         AbstractVector{<:AbstractCalleeCall},
         Any,
         Bool,
     },
 }
 
-"""Bodies caller already has: walk of `call_gaps!` skips none."""
-const NO_BODIES = Dict{BodyKey,BodyGaps}()
-
-"""Memo of inferred bodies (`body_gaps!`) in package `world`; walk follows callees of package `modules`."""
+"""Memo of inferred bodies (`body_gaps!`) in package `world`; callees are those of package `modules`."""
 @concrete struct GapCache
     world <: Integer
     modules <: AbstractSet{Module}
-    bodies <: AbstractDict{
-        BodyKey,
-        <:Union{
-            Nothing,
-            NamedTuple{
-                (:length, :gaps, :callees, :result, :invokes),
-                <:Tuple{
-                    Integer,
-                    AbstractVector{
-                        <:NamedTuple{
-                            (
-                                :method,
-                                :statement,
-                                :call,
-                                :matched,
-                                :result,
-                                :returned,
-                                :ambiguous,
-                            ),
-                            <:Tuple{
-                                Method,Integer,Type,AbstractVector{Method},Any,Bool,Bool
-                            },
-                        },
-                    },
-                    AbstractVector{
-                        <:NamedTuple{
-                            (:key, :statement, :result, :returned, :full),
-                            <:Tuple{BodyKey,Integer,Any,Bool,Bool},
-                        },
-                    },
-                    Any,
-                    Bool,
-                },
-            },
-        },
-    }
+    bodies <: AbstractDict{BodyKey,<:Union{Nothing,AbstractBodyGaps}}
 end
 
 GapCache(world::Integer, modules::AbstractVector{Module})::GapCache =
@@ -229,26 +200,68 @@ function returned_values(code::AbstractVector{Any})::BitVector
     return returned .& .!other
 end
 
-"""Calls without method (`CallGap`) in inferred `frame` of `method` body, and callees of package `modules` it reaches."""
+"""
+Bodies of closure type `built` that lowered `statement` builds in `world`; none for other statement. Base code calls closure
+(`map(f, xs)`) past reach of walk, so each method takes every argument type it declares. Captured types come from `built`.
+"""
+function closure_bodies(
+    @nospecialize(statement::Any), @nospecialize(built::Type), world::Integer
+)::Vector{BodyKey}
+    value = Meta.isexpr(statement, :(=)) ? statement.args[2] : statement
+    found = BodyKey[]
+    # `Union{}`: inference never reaches statement.
+    if !Meta.isexpr(value, :new) || built === Union{} || !(built <: Function)
+        return found
+    end
+    # Captured `DataType` splits closure type in two.
+    for closure in Base.uniontypes(built)
+        matches = Base._methods_by_ftype(Tuple{closure,Vararg{Any}}, -1, world)::Vector
+        for match in matches
+            push!(
+                found,
+                BodyKey(
+                    (match::Core.MethodMatch).method, (match::Core.MethodMatch).spec_types
+                ),
+            )
+        end
+    end
+    return found
+end
+
+"""
+Calls with and without method (`BodyGaps`) in inferred `frame` of `method` body in `world`, and callees of package
+`modules` it reaches, closures it builds included. Call with more matching methods than inference follows gives none.
+"""
 function frame_gaps(
-    frame::Core.Compiler.InferenceState, method::Method, modules::AbstractSet{Module}
+    frame::Core.Compiler.InferenceState,
+    method::Method,
+    modules::AbstractSet{Module},
+    world::Integer,
 )::BodyGaps
     gaps, callees, found = CallGap[], CalleeCall[], Core.Compiler.MethodMatchInfo[]
+    complete = MatchedCall[]
     invokes, returned = false, returned_values(frame.src.code)
     for (statement, info) in pairs(frame.stmt_info)
         invokes |=
             info isa Core.Compiler.InvokeCallInfo ||
             info isa Core.Compiler.InvokeCICallInfo ||
             invoke_call(frame.src.code[statement])
+        result = inferred_type(frame.ssavaluetypes[statement])
+        for key in closure_bodies(frame.src.code[statement], result, world)
+            push!(
+                callees,
+                (key=key, statement=statement, result=result, returned=false, full=false),
+            )
+        end
         empty!(found)
         lookups!(found, info)
-        isempty(found) && continue
-        result = inferred_type(frame.ssavaluetypes[statement])
         for lookup in found
             # Lookup that covers call can still find two methods equally specific: Julia throws there.
             ambiguous = lookup.results.ambig
             full = lookup.fullmatch && !ambiguous
-            if !full
+            if full
+                push!(complete, (statement=statement, call=lookup.atype::Type))
+            else
                 matched = Method[
                     (match::Core.MethodMatch).method for match in lookup.results.matches
                 ]
@@ -284,6 +297,7 @@ function frame_gaps(
     return (
         length=length(frame.src.code),
         gaps=gaps,
+        matched=complete,
         callees=callees,
         result=inferred_type(frame.result.result),
         invokes=invokes,
@@ -294,44 +308,41 @@ end
 function body_gaps!(cache::GapCache, key::BodyKey)::Union{Nothing,BodyGaps}
     haskey(cache.bodies, key) && return cache.bodies[key]
     frame = body_frame(key.method, key.signature, key.planned, cache.world)
-    found = isnothing(frame) ? nothing : frame_gaps(frame, key.method, cache.modules)
+    found =
+        isnothing(frame) ? nothing :
+        frame_gaps(frame, key.method, cache.modules, cache.world)
     cache.bodies[key] = found
     return found
 end
 
 """
-Answer of `call_gaps!`. `Walked`: gaps of each body that walk reached, without bodies caller knows.
-`Unframed`: inference gave no frame for one body, so gaps are unknown.
+`gap` for argument types `call` alone, in world of `cache`: methods they match, or `nothing` when one method takes each of
+them.
 """
-@data GapWalk begin
-    struct Walked
-        bodies::Dict{BodyKey,BodyGaps}
+function narrowed_gap(
+    cache::GapCache, gap::AbstractCallGap, @nospecialize(call::Type)
+)::Union{Nothing,CallGap}
+    ambiguous = Ref{Int32}(0)
+    matches = Base._methods_by_ftype(
+        call,
+        nothing,
+        -1,
+        cache.world,
+        false,
+        Ref{UInt}(typemin(UInt)),
+        Ref{UInt}(typemax(UInt)),
+        ambiguous,
+    )::Vector
+    if iszero(ambiguous[]) && any(match -> (match::Core.MethodMatch).fully_covers, matches)
+        return nothing
     end
-    Unframed()
-end
-
-"""
-Gaps (`BodyGaps`) of `method` body on `signature`, and of each package callee body it reaches, by body (`GapWalk`).
-Walk skips bodies in `known`: caller has their gaps.
-Blind spot: package closure that Base code calls (`map(f, xs)`); call with more matching methods than inference
-follows counts as covered.
-"""
-function call_gaps!(
-    cache::GapCache,
-    method::Method,
-    @nospecialize(signature::Type),
-    known::AbstractDict{BodyKey,<:AbstractBodyGaps},
-)::GapWalk.Type
-    found = Dict{BodyKey,BodyGaps}()
-    # Root body runs on signature fix plans.
-    pending = [BodyKey(method, signature, signature)]
-    while !isempty(pending)
-        key = pop!(pending)
-        (haskey(found, key) || haskey(known, key)) && continue
-        body = body_gaps!(cache, key)
-        isnothing(body) && return GapWalk.Unframed()
-        found[key] = body
-        append!(pending, BodyKey[call.key for call in body.callees])
-    end
-    return GapWalk.Walked(found)
+    return (
+        method=gap.method,
+        statement=gap.statement,
+        call=call,
+        matched=Method[(match::Core.MethodMatch).method for match in matches],
+        result=gap.result,
+        returned=gap.returned,
+        ambiguous=!iszero(ambiguous[]),
+    )
 end
