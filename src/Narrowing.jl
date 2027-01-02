@@ -429,7 +429,9 @@ function guard(file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Guard}
         term = parent_of(term)
     end
     chain = parent_of(term)
-    (isnothing(chain) || !(kind_name(chain) in ("&&", "||"))) && return nothing
+    if isnothing(chain) || !(kind_name(chain) in ("&&", "||"))
+        return nothing
+    end
     while kind_name(parent_of(chain)) == kind_name(chain)
         chain = parent_of(chain)
     end
