@@ -390,7 +390,9 @@ function moved_assignment(
     end
     whole, place = span(file, assignment), span(file, loop)
     lines = owned_lines(file, whole)
-    isnothing(lines) && return Rewrite.Refused()
+    if isnothing(lines) || isnothing(owned_lines(file, place))
+        return Rewrite.Refused()
+    end
     start = line_start(file, place.first_byte)
     indent = file.text[start:prevind(file.text, place.first_byte)]
     notes = [

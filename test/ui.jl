@@ -566,6 +566,31 @@ end
         "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end
 
+@testset "abstract-element keeps code sharing the fill loop's line" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        """
+        function tally(xs)
+            out = Real[] # Keep positives.
+            limit = next_limit(); for x in xs
+                if x > limit
+                    push!(out, x)
+                end
+            end
+            return length(out)
+        end
+        """,
+        Role.package,
+    )
+    initializer = only(Corset.Facts.forms(file, "ref"))
+    filling = rule.filling(file, initializer, Set{String}())
+    (; assignment, loop) = something(filling)
+    @test isnothing(
+        replacements(rule.moved_assignment(file, assignment, loop, "out = [x for x in xs if x > limit]"))
+    )
+end
+
 @testset "abstract-element keeps an initializer before a jump over the fill" begin
     rule = Corset.Rules.AbstractElement
     body = """
