@@ -56,8 +56,8 @@ Package method of `collect` for filtered or nested generators keeps fix `manual`
 structs stay `manual` there.
 Container of generic structs that no value types (`Item[]` as argument, early return or default) names concrete type that
 package builds: fix adds `const PlainItem = Item{String, Int}` after struct and writes `PlainItem[]`. It uses constant
-that package has already. Fix is `breaking`: list rejects `Item` with other parameters. It stays `manual` when package
-builds struct with several types, or type comes from caller.
+that package has already. Fix is `breaking`: list rejects `Item` with other parameters, which callers can build. It stays
+`manual` when package builds struct with several types, or when only callers pick type.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
