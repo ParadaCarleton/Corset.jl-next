@@ -691,12 +691,11 @@ function construction_fix(
         return manual_fix(MANUAL)
     end
     stated = bounded ? only(elements) : nothing
-    annotation = annotation_edits(scope, file, facts)
     if all(filled_by_writes, facts) && length(elements) == 1
         loop = fill_edits(
             scope, file, node, only(elements), declared, indexes[file.path], world
         )
-        return @match (loop, annotation) begin
+        return @match (loop, annotation_edits(scope, file, facts)) begin
             (Rewrite.Edits(edits), Rewrite.Edits(_)) => Fix(
                 "replace fill loop with comprehension; next fix run drops its element type if values give one",
                 edits,
@@ -709,8 +708,11 @@ function construction_fix(
         any(fact -> fact.chosen && !isempty(fact.written), facts)
         return manual_fix(MANUAL)
     end
-    container = drop_edits(scope, file, node, declared, stated)
-    return joined_fix(container, annotation, element_tier(facts))
+    return joined_fix(
+        drop_edits(scope, file, node, declared, stated),
+        annotation_edits(scope, file, facts),
+        element_tier(facts),
+    )
 end
 
 """
