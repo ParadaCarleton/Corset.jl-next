@@ -5,7 +5,7 @@ warning[abstract-element]: container holds `NTuple{2, Real}`, which is not concr
   |                                                   ^^^^^^^^^^^^^^^ abstract element type
   |
   = why: abstract storage can box elements and leave concrete types unknown on read
-  = fix: drop element type: values give concrete one   [safe]
+  = fix: drop element type: values give it   [safe]
   = docs: corset explain abstract-element
   = note: warn from performance group, library preset
   = note: opt out with `# corset: allow abstract-element -- <reason>`
@@ -17,6 +17,6 @@ warning[abstract-element]: container holds `Tuple{Real, Real}`, which is not con
    |                                                      ^^^^^^^^^^^^^^^^^ abstract element type
    |
    = why: abstract storage can box elements and leave concrete types unknown on read
-   = fix: drop element type: values give concrete one   [safe]
+   = fix: drop element type: values give it   [safe]
    = docs: corset explain abstract-element
 
