@@ -1,0 +1,28 @@
+# Throwaway runs on `scratch/*` branch. Never merge.
+name: Scratch
+on:
+  push:
+    branches: ["scratch/**"]
+defaults:
+  run:
+    shell: bash
+env:
+  JULIA_NUM_THREADS: "4"
+jobs:
+  cover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - run: julia --color=no --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), test_args = ["ui.jl", "elements.jl"])' 2>&1 | tee tests.log
+      - uses: julia-actions/julia-processcoverage@v1
+        if: always()
+        with:
+          directories: src
+      - if: always()
+        run: awk -f .github/coverage.awk lcov.info | grep -E 'src/(Elements|rules/abstract_element).jl' || echo "both files covered"
