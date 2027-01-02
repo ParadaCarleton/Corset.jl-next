@@ -92,28 +92,55 @@ function resolved_union(
 end
 
 """
+Member types that tuple type of `head` with type `parameters` names. `NTuple{N, T}` and `Vararg{T, N}` name `T` once;
+`NTuple{0, T}` is `Tuple{}`.
+"""
+function tuple_members(
+    file::SyntaxFile, head::Type, parameters::AbstractVector{SyntaxNode}
+)::Vector{SyntaxNode}
+    if head === NTuple
+        width, member = parameters
+        empty = kind_name(width) == "Integer" && iszero(width.val)
+        return empty ? SyntaxNode[] : SyntaxNode[member]
+    end
+    return map(parameters) do member
+        parts = children_of(member)
+        repeated = kind_name(member) == "curly" && source(file, parts[1]) == "Vararg"
+        return repeated ? parts[2] : member
+    end
+end
+
+"""
 Whether `node` names abstract element type in `scope`.
 Includes bare and partial parametric types, bounds and unions with abstract members.
 `Any`, `Type`, `Function`, `Exception`, type parameters and unresolved syntax pass.
 """
 function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
-    kind_name(node) in ("<:", ">:") && return true
+    if kind_name(node) in ("<:", ">:")
+        return true
+    end
     if kind_name(node) == "curly"
         parts = children_of(node)
         head = scoped_type(scope, file, parts[1])
-        isnothing(head) && return false
+        if isnothing(head)
+            return false
+        end
         if head === Union
             members = @view parts[2:end]
             type = resolved_union(scope, file, members)
             return isnothing(type) ? any(part -> vague(scope, file, part), members) :
                    !Facts.settled(type)
         end
-        head <: Type && return false
-        # `NTuple{N, T}` holds `T` alone, as `Tuple{T, T}` does.
-        if head === Tuple || (head === NTuple && length(parts) == 3)
-            return any(part -> vague(scope, file, part), parts[2:end])
+        if head <: Type
+            return false
         end
-        any(part -> kind_name(part) in ("<:", ">:"), parts[2:end]) && return true
+        if head === Tuple || (head === NTuple && length(parts) == 3)
+            members = tuple_members(file, head, parts[2:end])
+            return any(member -> vague(scope, file, member), members)
+        end
+        if any(part -> kind_name(part) in ("<:", ">:"), parts[2:end])
+            return true
+        end
         return isabstracttype(Base.unwrap_unionall(head)) ||
                free_parameters(head) > length(parts) - 1
     end
