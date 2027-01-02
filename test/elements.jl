@@ -183,8 +183,18 @@ struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
-annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
-annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
+function annotated_early(x::Integer, done::Bool)::Vector{Real}
+    if done
+        return [x]
+    end
+    return Real[x]
+end
+function annotated_by_type(x)::Vector{Real}
+    if x isa AbstractFloat
+        return 1:0
+    end
+    return Real[x]
+end
 # Each branch of returned conditional has `return` of its own.
 annotated_conditional(x)::Vector{Real} = (x isa AbstractFloat ? (1:0) : Real[x])
 # Branches of assigned conditional share one lowering temporary.
@@ -211,13 +221,20 @@ function filled_by_type(x)
 end
 function returned_by_type(x)
     out = Real[x]
-    x isa AbstractFloat && return out
+    if x isa AbstractFloat
+        return out
+    end
     return length(out)
 end
 passed_by_type(x) = tuple(Real[x], x isa AbstractFloat ? 1 : error("no float"))
 comprehended(x) = (out=Real[x for _ in 1:3]; length(out))
-annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
-annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
+function annotated_alternatives(x, done)::AbstractVector
+    if done
+        return Integer[x]
+    end
+    return Real[x]
+end
+annotated_filled(xs::AbstractVector{<:Integer})::Vector{Real} = (
     out=Real[];
     foreach(identity, xs);
     for x in xs
@@ -326,11 +343,30 @@ forwarded_total(items) = exact_total(items)
 summed(x::Int) = total(Real[x])
 exactly_summed(x::Int) = exact_total(Real[x])
 # Lists that start empty: type of container comes from writes.
+function partially_initialized(x::Integer)
+    out = Vector{Real}(undef, 2)
+    out[1] = x
+    return isassigned(out, 2)
+end
+struct FillKey end
+abstract type FillValue end
+struct FillItem <: FillValue end
+Base.setindex!(table::Dict{FillKey,FillItem}, ::FillItem, ::FillKey) = table
+function filled_dictionary()
+    out = Dict{FillKey,FillValue}()
+    push!(out, FillKey() => FillItem())
+    return length(out)
+end
+function filled_abstract_pair(key::Real, item::Real)
+    out = Dict{Real,Real}()
+    push!(out, Pair{Real,Real}(key, item))
+    return length(out)
+end
 filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
 filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
 filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
 filled_checked(x) = (out=Real[]; push!(out, x); out isa Vector{Real} ? length(out) : 0)
-filled_vaguely(xs::AbstractVector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
+filled_vaguely(xs::AbstractVector{<:Real}) = (out=Real[]; push!(out, xs[1]); length(out))
 filled_converted(x::Integer) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
 inspects(x::Int) = inspected(Real[x])
@@ -404,12 +440,11 @@ end
     @test keyed.written == [Pair{Int,holder}]
     @test keyed.contents.type == Dict{Int,holder}
     @test !keyed.escapes
-    placed = filter(
-        found -> isa_variant(found.contents, Contents.Filled),
-        built(ElementCases.placed, Tuple{Vector{Int}}),
-    )
-    @test only(placed).written == [holder, holder]
-    @test !only(placed).escapes
+    # Element of `undef` array can stay unassigned, so writes give array no type.
+    placed = only(built(ElementCases.placed, Tuple{Vector{Int}}))
+    @test isa_variant(placed.contents, Contents.Empty)
+    @test placed.written == [holder, holder]
+    @test !placed.escapes
 end
 
 @testset "line fallback requires lone construction" begin
@@ -541,6 +576,18 @@ end
         ),
         uses.slot_users[slot],
     )
+end
+
+@testset "skipped assignment can replace a temporary even when it reads it" begin
+    code = copy(only(code_lowered(ElementCases.filled_sum, Tuple{Int})))
+    code.slotnames = [Symbol("#merged")]
+    slot = Core.SlotNumber(1)
+    code.code = Any[
+        Core.Const(slot),
+        Core.Const(Expr(:call, GlobalRef(Base, :copy), Core.SSAValue(1))),
+        Core.Const(Expr(:(=), slot, Core.SSAValue(2))),
+    ]
+    @test slot.id in Corset.Elements.skipped_uses(code).slots
 end
 
 @testset "branch that chosen argument types skip is unknown use" begin
@@ -741,9 +788,13 @@ end
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
     # Float argument reaches range that annotation converts; unit for `Int` never sees it.
-    for (chosen, returned) in ((false, [Vector{Real}]), (true, [Any, Vector{Real}]))
-        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen))
-        @test skipped.result.returned == returned
+    for case in (
+        (chosen=false, returned=[Vector{Real}]), (chosen=true, returned=[Any, Vector{Real}])
+    )
+        skipped = only(
+            built(ElementCases.annotated_by_type, Tuple{Int}; chosen=case.chosen)
+        )
+        @test skipped.result.returned == case.returned
     end
     @test Any in
         only(built(ElementCases.annotated_conditional, Tuple{Int}; chosen=true)).result.returned
@@ -831,10 +882,21 @@ end
 @testset "element fixtures accept integer and vector subtypes" begin
     @test applicable(ElementCases.filled_sum, Int16(1))
     @test applicable(ElementCases.annotated_filled, view([1], :))
+    @test applicable(ElementCases.annotated_filled, view(Int16[1], :))
     @test applicable(ElementCases.filled_vaguely, view(Real[1], :))
+    @test applicable(ElementCases.filled_vaguely, view([1.0], :))
 end
 
 @testset "writes of empty container give its type" begin
+    partial = only(built(ElementCases.partially_initialized, Tuple{Int}))
+    @test isa_variant(partial.contents, Contents.Empty)
+    @test partial.written == [Int]
+    @test !ElementCases.partially_initialized(1)
+    dictionary = only(built(ElementCases.filled_dictionary, Tuple{}))
+    @test isa_variant(dictionary.contents, Contents.Overloaded)
+    vague_pair = only(built(ElementCases.filled_abstract_pair, Tuple{Int,Int}))
+    @test vague_pair.written == [Pair{Real,Real}]
+    @test isa_variant(vague_pair.contents, Contents.Empty)
     summed = only(built(ElementCases.filled_sum, Tuple{Int}))
     @test isa_variant(summed.contents, Contents.Filled)
     @test summed.contents.type == Vector{Int}
@@ -848,13 +910,13 @@ end
     @test isa_variant(checked.contents, Contents.Empty)
     @test Set(checked.written) == Set([Int, Any])
     # Two types, abstract type, and value that `push!` converts give no container type.
-    for (f, types, written) in (
-        (ElementCases.filled_twice, Tuple{Int}, [Int, Float64]),
-        (ElementCases.filled_vaguely, Tuple{Vector{Real}}, [Real]),
-        (ElementCases.filled_converted, Tuple{Int}, [Int]),
+    for case in (
+        (method=ElementCases.filled_twice, arguments=Tuple{Int}, written=[Int, Float64]),
+        (method=ElementCases.filled_vaguely, arguments=Tuple{Vector{Real}}, written=[Real]),
+        (method=ElementCases.filled_converted, arguments=Tuple{Int}, written=[Int]),
     )
-        open = only(built(f, types))
+        open = only(built(case.method, case.arguments))
         @test isa_variant(open.contents, Contents.Empty)
-        @test open.written == written
+        @test open.written == case.written
     end
 end
