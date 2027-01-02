@@ -370,11 +370,15 @@ end
 
 """
 Edits that replace `loop` with `statement` and delete the original assignment's lines.
-Move comments on those lines above the replacement. `Refused` when other code shares those lines.
+Move comments on those lines above the replacement.
+`Refused` when other code shares those lines or the loop's result is used.
 """
 function moved_assignment(
     file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
 )::Rewrite.Type
+    if !discarded(loop)
+        return Rewrite.Refused()
+    end
     whole, place = span(file, assignment), span(file, loop)
     lines = owned_lines(file, whole)
     isnothing(lines) && return Rewrite.Refused()

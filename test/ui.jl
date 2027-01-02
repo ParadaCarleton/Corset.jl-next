@@ -557,13 +557,37 @@ end
     rule = Corset.Rules.AbstractElement
     file = Corset.Syntax.parse_file(
         "element-fill.jl",
-        "out = Vector{#= stored type =# Real}() # fill below\nfor x in xs\n    push!(out, x)\nend",
+        "out = Vector{#= stored type =# Real}() # fill below\nfor x in xs\n    push!(out, x)\nend\nlength(out)",
         Role.package,
     )
-    assignment, loop = Corset.Facts.children_of(file.tree)
+    assignment, loop, _ = Corset.Facts.children_of(file.tree)
     edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
     @test last(replacements(edits)) ==
         "#= stored type =#\n# fill below\nout = [x for x in xs]"
+end
+
+@testset "abstract-element preserves the value of a final fill loop" begin
+    rule = Corset.Rules.AbstractElement
+    file = Corset.Syntax.parse_file(
+        "element-fill.jl",
+        """
+        function tally(xs)
+            out = Real[]
+            for x in xs
+                if x > 0
+                    push!(out, x)
+                end
+            end
+        end
+        """,
+        Role.package,
+    )
+    definition = only(Corset.Facts.forms(file, "function"))
+    body = last(Corset.Facts.children_of(definition))
+    assignment, loop = Corset.Facts.children_of(body)
+    @test isnothing(
+        replacements(rule.moved_assignment(file, assignment, loop, "out = [x for x in xs if x > 0]"))
+    )
 end
 
 @testset "abstract-element indexes constructions by file and line" begin
