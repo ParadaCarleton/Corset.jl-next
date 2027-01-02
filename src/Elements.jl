@@ -973,6 +973,21 @@ function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
     return check_narrowed!(trace, call)
 end
 
+"""Whether Base dictionary `push!` delegates to Base `setindex!` at both container types."""
+function dictionary_push_kept!(trace::Trace, call::Expr, narrowed::Type)::Bool
+    if length(call.args) != 3
+        return false
+    end
+    pair = argument_type(trace.code, call.args[3], trace.parameters)
+    if !(isconcretetype(pair) && pair <: Pair)
+        return false
+    end
+    key, item = pair.parameters
+    declared = argument_type(trace.code, call.args[2], trace.parameters)
+    return base_methods!(trace.edges, Tuple{typeof(setindex!),declared,item,key}) &&
+           base_methods!(trace.edges, Tuple{typeof(setindex!),narrowed,item,key})
+end
+
 """Write of `callee` into container at statement `position`; result is container."""
 function store!(
     trace::Trace, @nospecialize(callee::Any), call::Expr, position::Integer
@@ -983,7 +998,13 @@ function store!(
         written_types!(trace.edges, callee, call, trace.code, trace.parameters),
     )
     check_narrowed!(trace, call)
-    isnothing(trace.narrowed) || !variadic(callee, call) || (trace.overloaded = true)
+    narrowed = trace.narrowed
+    if !isnothing(narrowed)
+        dictionary_push = callee === push! && narrowed <: AbstractDict
+        if variadic(callee, call) || (dictionary_push && !dictionary_push_kept!(trace, call, narrowed))
+            trace.overloaded = true
+        end
+    end
     return result!(trace, position)
 end
 
