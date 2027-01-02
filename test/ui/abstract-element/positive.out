@@ -357,7 +357,7 @@ warning[abstract-element]: container holds `Integer`, which is not concrete
     |             ^^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
-    = fix: replace fill loop with comprehension; next fix run drops its element type if values give one   [safe]
+    = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Sample`, which is not concrete
