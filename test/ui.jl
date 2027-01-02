@@ -249,24 +249,23 @@ fixable(found::AbstractVector{<:Corset.Facts.Finding})::Bool =
     any(finding -> is_ok_and(fix -> fix.tier != Tier.manual, finding.fix), found)
 
 """
-Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
-until no fixable finding is left or `FIX_ROUNDS` pass.
+Finding count of package `name` of `rule`, and findings left after fix rounds of `rules`: each round fixes copy of
+package, until no fixable finding is left or `FIX_ROUNDS` pass.
 """
 function fix_rounds(
-    rule::String, name::String
+    rule::String, name::String, rules::AbstractVector{Symbol}
 )::Tuple{Int,Vector{Corset.Facts.PlainFinding}}
-    entry, case = Corset.Rules.entry(Symbol(rule)), joinpath(UI, rule, name)
+    entries, case = Corset.Rules.entry.(rules), joinpath(UI, rule, name)
+    stage = maximum(entry -> entry.fix_stage, entries)
     return mktempdir() do directory
-        findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
+        findings = Corset.Engine.run_rules(package_facts(case, stage), entries)
         initial, rounds = length(findings), 0
         while fixable(findings) && rounds < FIX_ROUNDS
             case, rounds = fixed_package(
                 case, Corset.Fixes.applicable_edits(findings, Tier.breaking), directory
             ),
             rounds + 1
-            findings = Corset.Engine.run_rules(
-                package_facts(case, entry.fix_stage), [entry]
-            )
+            findings = Corset.Engine.run_rules(package_facts(case, stage), entries)
         end
         return initial, findings
     end
@@ -274,8 +273,18 @@ end
 
 """Task of `fix_rounds` for each case of `INFERENCE_CASES`, in order. Tasks start now, beside case tasks."""
 const FIX_TASKS = [
-    Threads.@spawn(fix_rounds(rule, name)) for (rule, name) in INFERENCE_CASES
+    Threads.@spawn(fix_rounds(rule, name, [Symbol(rule)])) for
+    (rule, name) in INFERENCE_CASES
 ]
+
+"""Task of `fix_rounds` with rule that opens arguments: list of `Ticket` waits for argument with its exact type."""
+const ARGUMENT_TASK = Threads.@spawn(
+    fix_rounds(
+        "abstract-element",
+        "generic",
+        [Symbol("abstract-element"), Symbol("overspecified-type")],
+    )
+)
 
 """Rules that report struct fields: both carry one struct fix, so fixed package must pass both."""
 const FIELD_RULES = [Symbol("concrete-field"), Symbol("vague-field")]
@@ -337,6 +346,17 @@ end
     initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.PlainFinding}}
     @test !fixable(findings)
     @test length(findings) <= initial
+end
+
+@testset "list takes constant once argument with its exact type opens" begin
+    findings = last(fetch(ARGUMENT_TASK)::Tuple{Int,Vector{Corset.Facts.PlainFinding}})
+    held = [
+        finding.message for
+        finding in findings if finding.rule == Symbol("abstract-element")
+    ]
+    @test !any(contains("`Ticket`"), held)
+    # Test for exact list type stays, so this list does too.
+    @test any(contains("`Stamp`"), held)
 end
 
 @testset "UI $(rule) $(name) fixes in one pass" for ((rule, name), task) in
