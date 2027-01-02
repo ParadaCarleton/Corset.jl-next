@@ -63,8 +63,8 @@ Construction in package unit of container whose element type is not `settled` (`
 `span` locates construction: exact where syntax node spells it, else `line` for construction alone on its line in unit.
 `declared` is container type construction names (`Vector{Real}` for `Real[]`). `contents` describes values when built.
 `written` holds types that writes of unit store; `Any` stands for use that can write unseen (unknown call, closure).
-`converted` holds target types of `convert` calls on it, `result` annotation apart. `escapes` marks use that sees container beyond known reads
-and writes: return, array-valued read, or unknown use.
+`converted` holds target types of `convert` calls on it. `result` holds the result annotation separately.
+`escapes` marks use beyond known reads and writes: return, array-valued read, or unknown use.
 `chosen`: unit signature is narrower than method signature. Other callers can give other values and writes.
 Units of one method can disagree, so each unit keeps own fact.
 """
