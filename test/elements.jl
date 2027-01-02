@@ -557,6 +557,18 @@ end
     )
 end
 
+@testset "skipped assignment can replace a temporary even when it reads it" begin
+    code = copy(only(code_lowered(ElementCases.filled_sum, Tuple{Int})))
+    code.slotnames = [Symbol("#merged")]
+    slot = Core.SlotNumber(1)
+    code.code = Any[
+        Core.Const(slot),
+        Core.Const(Expr(:call, GlobalRef(Base, :copy), Core.SSAValue(1))),
+        Core.Const(Expr(:(=), slot, Core.SSAValue(2))),
+    ]
+    @test slot.id in Corset.Elements.skipped_uses(code).slots
+end
+
 @testset "branch that chosen argument types skip is unknown use" begin
     for f in (
         ElementCases.reassigned_by_type,

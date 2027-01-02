@@ -20,6 +20,8 @@ using ..Widening:
     call_result!,
     reads!,
     temporary,
+    unwrapped,
+    calls,
     MATCHES
 
 const CC = Core.Compiler
@@ -399,23 +401,30 @@ function statement_reads!(
     return nothing
 end
 
-"""Whether unreached assignment of `value` to `slot` stores conversion of value that `slot` holds already, as result annotation does."""
-function reads_itself(
-    code::Core.CodeInfo, slot::Core.SlotNumber, @nospecialize(value::Any)
+"""Whether `assertion` stores a lowered declared conversion of `slot` back into itself."""
+function reconverts_slot(
+    code::Core.CodeInfo, slot::Core.SlotNumber, @nospecialize(assertion::Any)
 )::Bool
-    values, slots = Int[], Int[]
-    statement_reads!(values, slots, value, BitSet())
-    slot.id in slots && return true
-    return any(values) do id
-        inner = code.code[id]
-        reads_itself(code, slot, inner isa Core.Const ? inner.val : inner)
+    if !calls(assertion, GlobalRef(Core, :typeassert)) || length(assertion.args) != 3
+        return false
     end
+    converted = assertion.args[2]
+    if !(converted isa Core.SSAValue)
+        return false
+    end
+    conversion = unwrapped(code.code[converted.id])
+    if !calls(conversion, GlobalRef(Base, :convert)) || length(conversion.args) != 3
+        return false
+    end
+    source = conversion.args[3]
+    return source === slot ||
+           (source isa Core.SSAValue && unwrapped(code.code[source.id]) === slot)
 end
 
 """
 Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`. Variable counts when statement
 reads or assigns it. Lowering temporary counts when statement assigns it other value (`c ? 1:0 : Real[x]`): conversion of
-result annotation is out of reach for value that has its type (`reads_itself`).
+result annotation is out of reach for value that has its type (`reconverts_slot`).
 """
 function skipped_uses(code::Core.CodeInfo)::SkippedUses
     values, slots, lengths, assigned = Int[], Int[], BitSet(), BitSet()
@@ -424,7 +433,7 @@ function skipped_uses(code::Core.CodeInfo)::SkippedUses
         skipped = statement.val
         if Meta.isexpr(skipped, :(=)) && skipped.args[1] isa Core.SlotNumber
             slot = skipped.args[1]
-            (temporary(code, slot) && reads_itself(code, slot, skipped.args[2])) ||
+            (temporary(code, slot) && reconverts_slot(code, slot, skipped.args[2])) ||
                 push!(assigned, slot.id)
         end
         statement_reads!(values, slots, skipped, lengths)
@@ -652,29 +661,14 @@ Result annotation can lower to `slot = Core.typeassert(convert(T, slot), T)`.
 `slot` has two assignments, including `bound`. Return `nothing` when other assignment is no such conversion.
 """
 function reconverted(
-    code::Core.CodeInfo,
-    parameters::AbstractVector{CC.VarState},
-    slot::Core.SlotNumber,
-    bound::Integer,
-    assignments::SlotAssignments,
+    code::Core.CodeInfo, slot::Core.SlotNumber, bound::Integer, assignments::SlotAssignments
 )::Union{Nothing,Int}
-    assignments.count == 2 || return nothing
+    if assignments.count != 2
+        return nothing
+    end
     position = bound == assignments.first ? assignments.last : assignments.first
-    assert = statement_call(code.code[position])
-    (
-        !isnothing(assert) &&
-        length(assert.args) == 3 &&
-        constant(assert.args[1], code, parameters) === Core.typeassert &&
-        assert.args[2] isa Core.SSAValue
-    ) || return nothing
-    conversion = statement_call(code.code[assert.args[2].id])
-    (
-        !isnothing(conversion) &&
-        length(conversion.args) == 3 &&
-        constant(conversion.args[1], code, parameters) === convert
-    ) || return nothing
-    source = conversion.args[3]
-    return source isa Core.SSAValue && code.code[source.id] == slot ? position : nothing
+    assignment = code.code[position]
+    return reconverts_slot(code, slot, assignment.args[2]) ? position : nothing
 end
 
 """
@@ -726,7 +720,7 @@ function returned_types(
         assignments = uses.assignments[slot.id]
         (
             assignments.count == 1 ||
-            !isnothing(reconverted(code, parameters, slot, position, assignments))
+            !isnothing(reconverted(code, slot, position, assignments))
         ) && push!(found, argument_type(code, bound, parameters))
     end
     return found
@@ -802,7 +796,7 @@ function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
     end
     last =
-        short ? reconverted(trace.code, trace.parameters, slot, position, assignments) :
+        short ? reconverted(trace.code, slot, position, assignments) :
         nothing
     isnothing(last) && return lose!(trace)
     return follow!(trace, slot, trace.kept, last)
