@@ -564,7 +564,7 @@ end
         Role.package,
     )
     assignment, loop, _ = Corset.Facts.children_of(file.tree)
-    edits = rule.moved_assignment(file, assignment, loop, "out = [x for x in xs]")
+    edits = rule.moved_assignment(file, assignment, loop, SubString("out = [x for x in xs]"))
     @test last(replacements(edits)) ==
         "#= stored type =#\n# fill below\nout = [x for x in xs]"
 end

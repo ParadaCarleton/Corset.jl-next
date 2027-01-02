@@ -410,7 +410,7 @@ Move comments on those lines above the replacement.
 `Refused` when other code shares those lines or the loop's result is used.
 """
 function moved_assignment(
-    file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::String
+    file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::AbstractString
 )::Rewrite.Type
     if !discarded(loop)
         return Rewrite.Refused()
