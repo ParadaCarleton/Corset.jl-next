@@ -94,9 +94,13 @@ const ARGUMENTS = String[
     name for argument in ARGS for name in get(GROUPS, argument, [argument])
 ]
 const PICKED = filter(!startswith("-"), ARGUMENTS)
-isempty(setdiff(PICKED, FILES)) || error(
-    "unknown test files $(setdiff(PICKED, FILES)); choose from $(FILES) or group $(join(keys(GROUPS), ", "))",
-)
+let unknown = setdiff(PICKED, FILES)
+    if !isempty(unknown)
+        error(
+            "unknown test files $unknown; choose from $FILES or group $(join(keys(GROUPS), ", "))",
+        )
+    end
+end
 
 """
 Files that get own worker with several threads: `ui.jl` runs cases as tasks; `cli.jl` relaunches Corset, whose child
