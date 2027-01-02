@@ -3986,17 +3986,29 @@ function parsed(::Type{T}, name::String)::T where {T<:Enum}
 end
 arity(xs::Vararg{Int,N}) where {N} = N == 0 ? 0 : "nonempty"
 tagged(::Val{Tag}, name::String) where {Tag} = (Tag, name)
+each(bytes::Vector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+convert_each(type::DataType, items) = map(item -> convert(type, item), items)
+end
+
+"""Bodies that `signature` call of method `f` reaches, with gaps of each, inferred through `cache`."""
+function walked(
+    cache::Corset.Facts.GapCache, f::Function, signature::Type
+)::Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}
+    bodies = Dict{Corset.Facts.BodyKey,Corset.Facts.BodyGaps}()
+    pending = [Corset.Facts.BodyKey(only(Base.methods(f)), signature, signature)]
+    while !isempty(pending)
+        key = pop!(pending)
+        haskey(bodies, key) && continue
+        bodies[key] = something(Corset.Facts.body_gaps!(cache, key))
+        append!(pending, [call.key for call in bodies[key].callees])
+    end
+    return bodies
 end
 
 @testset "call gaps of widened body" begin
     cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
-    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} = [
-        gap for body in values(
-            Corset.Facts.call_gaps!(
-                cache, only(Base.methods(f)), signature, Corset.Facts.NO_BODIES
-            ).bodies,
-        ) for gap in body.gaps
-    ]
+    gaps(f::Function, signature::Type)::Vector{Facts.CallGap} =
+        [gap for body in values(walked(cache, f, signature)) for gap in body.gaps]
     @test isempty(gaps(GapCases.reader, Tuple{typeof(GapCases.reader),Vector{UInt8}}))
     # Body infers on signature wider than its own: `IOBuffer` has no method for every number vector.
     found = gaps(GapCases.reader, Tuple{typeof(GapCases.reader),AbstractVector{<:Number}})
@@ -4108,6 +4120,57 @@ end
         Tuple{Missing,AbstractString}
 end
 
+@testset "call gaps of closure that Base calls" begin
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    wide = Tuple{typeof(GapCases.each),AbstractVector{<:Number},Any}
+    found = [
+        gap for body in values(walked(cache, GapCases.each, wide)) for gap in body.gaps
+    ]
+    # Generator body sees captured argument with type that fix gives it.
+    @test Tuple{Type{IOBuffer},AbstractVector{<:Number}} == only(
+        gap.call for gap in found if gap.method !== only(Base.methods(GapCases.each))
+    )
+    # Captured `DataType` gives closure type with two members; each has body.
+    split = Tuple{typeof(GapCases.convert_each),DataType,Any}
+    method = only(Base.methods(GapCases.convert_each))
+    @test count(
+        key -> key.method !== method, keys(walked(cache, GapCases.convert_each, split))
+    ) == 2
+end
+
+@testset "fix keeps calls that found method" begin
+    rule = Corset.Rules.OverspecifiedType
+    f = typeof(GapCases.paired)
+    @test rule.widened_call(Tuple{f,Any,Int}, Tuple{f,Any,Integer})
+    # Other union split of same call, and call with other argument count.
+    @test !rule.widened_call(Tuple{f,String,Int}, Tuple{f,Int,Integer})
+    @test !rule.widened_call(Tuple{f,Any,String}, Tuple{f,Any,Union{Integer,String}})
+    @test !rule.widened_call(Tuple{f,Any}, Tuple{f,Any,Integer})
+    pair_float = only(Base.methods(GapCases.pair_float))
+    g = typeof(GapCases.pair_float)
+    wide = Tuple{g,Any,Number}
+    @test rule.kept_part(Tuple{g,Any,Int}, pair_float, wide) == Tuple{g,Float64,Number}
+    # Method of other function takes no part; call with unknown argument count has no part to compare.
+    @test rule.kept_part(Tuple{f,Any,Int}, pair_float, wide) == wide
+    @test rule.kept_part(Tuple{g,Vararg{Any}}, pair_float, Tuple{g,Vararg{Any}}) ==
+        Tuple{g,Vararg{Any}}
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GapCases])
+    body = something(
+        Corset.Facts.body_gaps!(
+            cache, Corset.Facts.BodyKey(pair_float, Tuple{g,Number,Integer})
+        ),
+    )
+    gap = only(body.gaps)
+    @test isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Float64,Integer}))
+    # Both methods take two integers, and neither is more specific: call has no method there.
+    @test !isnothing(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Integer,Integer}))
+    both = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,Number,Integer}))
+    @test both.ambiguous
+    none = something(Corset.Facts.narrowed_gap(cache, gap, Tuple{f,String,Integer}))
+    @test isempty(none.matched)
+    @test !none.ambiguous
+end
+
 module ReturnChains
 source(bytes::Vector{UInt8}) = bytes
 relay(bytes) = source(bytes)
@@ -4135,6 +4198,37 @@ end
     @test walk(ReturnChains.ping, wide, Int).type == wide
     @test !haskey(planned.extras, key(ReturnChains.pong, wide, Int))
     @test walk(ReturnChains.pong, wide, Int).type == wide
+end
+
+module GrowingTypes
+nest(x, count) = count == 0 ? x : nest((x,), count - 1)
+depth(x, count) = count == 0 ? 0 : depth((x,), count - 1) + 1
+spread(x, count) = count == 0 ? 0 : sum(y -> spread((x, y), count - 1), 1:2)
+nested(x::Int, count) = (nest(x, count), 1)
+deep(x::Int, count) = (depth(x, count), 1)
+spreading(x::Int, count) = (spread(x, count), 1)
+@generated failing(x::Int, count) = error("generator gives no code")
+end
+
+@testset "walk over calls ends when argument type grows with each call" begin
+    rule = Corset.Rules.OverspecifiedType
+    cache = Corset.Facts.GapCache(Base.get_world_counter(), [GrowingTypes])
+    function kept(f::Function)::Union{Nothing,Bool}
+        method = only(Base.methods(f))
+        edits = [rule.ArgumentEdit(1:1, Integer)]
+        planned = rule.Planned((
+            IdDict{Method,Vector{rule.ArgumentEdit}}(method => edits),
+            Dict{Corset.Facts.BodyKey,Any}(),
+        ))
+        return rule.calls_kept!(cache, method, edits, planned, Base.IdSet{Method}())
+    end
+    # Type that `nest` returns has no end, so caller that uses it cannot widen.
+    @test kept(GrowingTypes.nested) === false
+    # Recursive call, direct or in closure that Base calls: Corset cannot check each body, so fix is manual.
+    @test isnothing(kept(GrowingTypes.deep))
+    @test isnothing(kept(GrowingTypes.spreading))
+    # Generator that throws gives inference no body to compare.
+    @test isnothing(kept(GrowingTypes.failing))
 end
 
 @testset "widened type opens abstract parameters" begin

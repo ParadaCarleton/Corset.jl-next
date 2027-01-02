@@ -947,7 +947,8 @@ Assignment pasted as call argument reads as keyword: `f((x = 1))` means `f(; x =
 """
 function source(file::SyntaxFile, node::JuliaSyntax.AbstractSyntaxNode)::String
     bytes = get(() -> trimmed_bytes(file.text, node), file.groups, node)
-    return file.text[first(bytes):thisind(file.text, last(bytes))]
+    # Assertion: package that adds `convert` to `String` invalidates implicit conversion at return.
+    return String(file.text[first(bytes):thisind(file.text, last(bytes))])::String
 end
 
 """Span of name of macro call `node` as written; `MacroName` leaf starts after its `@`, string macro name (`raw`) has none."""
@@ -1093,8 +1094,12 @@ call_arguments(node::SyntaxNode)::Vector{SyntaxNode} =
 """Type annotation nodes of argument `node` of signature call, through default value, splat and keyword group."""
 function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
     kind = kind_name(node)
-    kind == "parameters" &&
-        return reduce(vcat, map(argument_annotations, children_of(node)); init=SyntaxNode[])
+    if kind == "parameters"
+        # Typed list: package that adds `convert` to array type invalidates `reduce(vcat, …)`.
+        return SyntaxNode[
+            found for child in children_of(node) for found in argument_annotations(child)
+        ]
+    end
     kind in ("=", "kw", "...") && return argument_annotations(children_of(node)[1])
     return kind == "::" ? [children_of(node)[end]] : SyntaxNode[]
 end

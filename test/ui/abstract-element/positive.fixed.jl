@@ -148,19 +148,25 @@ end
 
 """Annotation opens inside union."""
 function sixths(values::Vector{Int})::Union{Nothing, Dict{Int, <:Real}}
-    isempty(values) && return nothing
+    if isempty(values)
+        return nothing
+    end
     return Dict(value => value / 6 for value in values)
 end
 
 """Two lists cross one annotation: both fixes open it once."""
 function chosen(values::Vector{Int}, halve::Bool)::Vector{<:Real}
-    halve && return [value / 2 for value in values]
+    if halve
+        return [value / 2 for value in values]
+    end
     return [2value for value in values]
 end
 
 """Early return needs conversion that annotation makes: fix stays manual."""
 function counted(values::Vector{Int})::Vector{Real}
-    isempty(values) && return 1:0
+    if isempty(values)
+        return 1:0
+    end
     return Real[value / 5 for value in values]
 end
 

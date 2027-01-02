@@ -231,9 +231,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:159:22
+   --> src/AbstractElementPositive.jl:161:22
     |
-159 |     return Dict{Int, Real}(value => value / 6 for value in values)
+161 |     return Dict{Int, Real}(value => value / 6 for value in values)
     |                      ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -241,19 +241,19 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:164:21
+   --> src/AbstractElementPositive.jl:167:16
     |
-164 |     halve && return Real[value / 2 for value in values]
-    |                     ^^^^ abstract element type
+167 |         return Real[value / 2 for value in values]
+    |                ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
     = fix: drop element type and open result annotation: values give element type   [breaking]
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:165:12
+   --> src/AbstractElementPositive.jl:169:12
     |
-165 |     return Real[2value for value in values]
+169 |     return Real[2value for value in values]
     |            ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -261,9 +261,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:171:12
+   --> src/AbstractElementPositive.jl:177:12
     |
-171 |     return Real[value / 5 for value in values]
+177 |     return Real[value / 5 for value in values]
     |            ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -271,9 +271,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:178:37
+   --> src/AbstractElementPositive.jl:184:37
     |
-178 | named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
+184 | named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
     |                                     ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -281,9 +281,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:182:13
+   --> src/AbstractElementPositive.jl:188:13
     |
-182 |     found = Real[]
+188 |     found = Real[]
     |             ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -291,9 +291,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:191:59
+   --> src/AbstractElementPositive.jl:197:59
     |
-191 | halves_of(values::AbstractVector{<:Real})::Vector{Real} = Real[value / 2 for value in values if value > 1]
+197 | halves_of(values::AbstractVector{<:Real})::Vector{Real} = Real[value / 2 for value in values if value > 1]
     |                                                           ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -301,9 +301,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:194:60
+   --> src/AbstractElementPositive.jl:200:60
     |
-194 | halves_in(values::AbstractVector{<:Real})::Set{Real} = Set{Real}(value / 2 for value in values if value > 1)
+200 | halves_in(values::AbstractVector{<:Real})::Set{Real} = Set{Real}(value / 2 for value in values if value > 1)
     |                                                            ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -311,9 +311,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Real`, which is not concrete
-   --> src/AbstractElementPositive.jl:197:72
+   --> src/AbstractElementPositive.jl:203:72
     |
-197 | halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+203 | halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
     |                                                                        ^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
@@ -321,9 +321,9 @@ warning[abstract-element]: container holds `Real`, which is not concrete
     = docs: corset explain abstract-element
 
 warning[abstract-element]: container holds `Sample`, which is not concrete
-   --> src/AbstractElementPositive.jl:205:59
+   --> src/AbstractElementPositive.jl:211:59
     |
-205 | samples(values::AbstractVector{<:Real})::Vector{Sample} = Sample[Sample(value) for value in values]
+211 | samples(values::AbstractVector{<:Real})::Vector{Sample} = Sample[Sample(value) for value in values]
     |                                                           ^^^^^^ abstract element type
     |
     = why: abstract storage can box elements and leave concrete types unknown on read
