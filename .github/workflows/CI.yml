@@ -62,11 +62,16 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
-      - uses: actions/download-artifact@v4
+      - name: Download parallel coverage counters
+        uses: actions/download-artifact@v4
         with:
-          pattern: counters-1.13-*
+          name: counters-1.13-parallel
           path: src
-          merge-multiple: true
+      - name: Download serial coverage counters
+        uses: actions/download-artifact@v4
+        with:
+          name: counters-1.13-serial
+          path: src
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: src
