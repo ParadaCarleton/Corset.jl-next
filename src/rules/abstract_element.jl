@@ -134,9 +134,11 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     return !isnothing(type) && !Facts.settled(type)
 end
 
-"""Whether each method that call with `signature` can reach in `world` belongs to Base."""
-reaches_base(signature::Type, world::UInt)::Bool =
-    all(method -> method.module === Base, matching_methods(signature, world))
+"""Whether call with `signature` reaches at least one method in `world` and all matches belong to Base."""
+function reaches_base(@nospecialize(signature::Type), world::UInt)::Bool
+    methods = matching_methods(signature, world)
+    return !isempty(methods) && all(method -> method.module === Base, methods)
+end
 
 """Whether `node` names literal element type and applicable indexing methods belong to Base."""
 function literal_type(

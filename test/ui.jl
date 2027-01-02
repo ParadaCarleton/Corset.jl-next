@@ -532,6 +532,7 @@ end
     world = Base.get_world_counter()
     (; Sample) = ElementFixCases
     @test rule.reaches_base(Tuple{Type{Set},Base.Generator}, world)
+    @test !rule.reaches_base(Tuple{typeof(identity)}, world)
     @test !rule.reaches_base(Tuple{typeof(eltype),Type{Vector{Sample}}}, world)
 end
 
