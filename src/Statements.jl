@@ -80,17 +80,19 @@ function bare(file::SyntaxFile, node::SyntaxNode)::String
 end
 
 """
-Precedence of `node` as operand, from `Base.operator_precedence` for infix operators.
-Atoms, parenthesized macro calls and prefix or postfix calls bind tightest.
-Blocks, tuples and unknown kinds bind loosest.
-Standalone operator names also bind loosest, so rewrites preserve parentheses in `!(*)` and `(*) && x`.
+Precedence of `node` as operand, from `Base.operator_precedence`. Atom, macro call `@m(x)` and prefix or postfix call
+bind tightest. Block, tuple and other unknown kinds bind loosest, so they keep parentheses.
+Operator that stands as name (`*`, `.+`) binds loosest too: `!*` and `* && x` do not parse.
 """
 function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     kind = kind_name(node)
-    if JS.is_leaf(node) && (JS.is_operator(node) || (kind == "Identifier" && Base.isoperator(node.val::Symbol)))
-        return 0
-    end
-    if kind == "." && length(children_of(node)) == 1
+    named =
+        JS.is_leaf(node) && (
+            JS.is_operator(node) ||
+            (kind == "Identifier" && Base.isoperator(node.val::Symbol))
+        )
+    # `.+` as name is `.` node with one child; `a.b` has two.
+    if named || (kind == "." && length(children_of(node)) == 1)
         return 0
     end
     if kind in ATOMS
