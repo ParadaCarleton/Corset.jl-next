@@ -129,7 +129,8 @@ prefix `r`. `nothing` outside analyzed files; location away from name throws.
 function location_span(
     location::AbstractString, name::AbstractString, files::ImportFiles
 )::Union{Nothing,Span}
-    path, line, column = rsplit(location, ':'; limit=3)
+    # Concrete text: parts of abstract string make each `parse` invalidate with packages that add number types.
+    path, line, column = rsplit(String(location)::String, ':'; limit=3)
     file = get(files.files, path, nothing)
     isnothing(file) && return nothing
     start = nextind(
