@@ -440,6 +440,14 @@ function safe_rules()::Vector{Symbol}
     return sort!(unique(safe))
 end
 
+@testset "operand precedence leaves literal spellings out of symbol table" begin
+    spelling = "8517360428106447061"
+    file = Corset.Syntax.parse_file(PROGRAM, spelling, Role.package)
+    literal = only(Corset.Facts.leaves(file, "Integer"))
+    @test Corset.Facts.precedence(file, literal) == Corset.Facts.TIGHTEST
+    @test ccall(:jl_symbol_lookup, Ptr{Cvoid}, (Cstring,), spelling) == C_NULL
+end
+
 @testset "operator that stands as name keeps parentheses in rewritten condition" begin
     for (test, condition) in ("((*) && x)" => "!(*) || !x", "(!(*) && x)" => "(*) || !x")
         fixed = fixed_once(

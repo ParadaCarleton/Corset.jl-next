@@ -86,7 +86,7 @@ as name: `!*` and `* && x` do not parse.
 """
 function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     kind = kind_name(node)
-    if isempty(children_of(node)) && Base.isoperator(Symbol(bare(file, node)))
+    if JS.is_leaf(node) && (JS.is_operator(node) || (kind == "Identifier" && Base.isoperator(node.val::Symbol)))
         return 0
     end
     kind in ATOMS && return TIGHTEST
