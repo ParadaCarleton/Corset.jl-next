@@ -1,7 +1,7 @@
 using Test: @test, @testset
 using Corset: Corset
 using Corset.Facts: Facts, Role
-using Corset.Inference: PlainSearch, built_types, plain_type!
+using Corset.Inference: PlainSearch, built_types, plain_type!, plain_union!
 using Corset.Signatures: TUPLE_LENGTH
 using Corset.StandIns: ArrayStandIn, IntStandIn
 
@@ -37,8 +37,8 @@ end
 """Name of struct `type`."""
 struct_name(type::Type)::Core.TypeName = Base.unwrap_unionall(type).name
 
-"""Concrete type of `type` when package code builds `built` types of `PlainCases` structs."""
-function plain(type::Type, built::Type...)::Union{Nothing,DataType}
+"""Search of plain types when package code builds `built` types of `PlainCases` structs."""
+function plain_search(built::Type...)::PlainSearch
     search = PlainSearch(
         IdDict{Core.TypeName,Vector{Type}}(
             struct_name(getglobal(PlainCases, name)) => Type[] for
@@ -51,6 +51,12 @@ function plain(type::Type, built::Type...)::Union{Nothing,DataType}
     for item in built
         push!(search.built[struct_name(item)], item)
     end
+    return search
+end
+
+"""Concrete type of `type` when package code builds `built` types of `PlainCases` structs."""
+function plain(type::Type, built::Type...)::Union{Nothing,DataType}
+    search = plain_search(built...)
     found = plain_type!(search, struct_name(type))
     # Second search of same struct reads memo.
     @test plain_type!(search, struct_name(type)) === found
@@ -196,6 +202,37 @@ end
             ),
         )
     end
+end
+
+@testset "struct with few types takes union of them" begin
+    (; Leaf, Branch, Ring) = PlainCases
+    few(type::Type, built::Type...)::Union{Nothing,Union} =
+        plain_union!(plain_search(built...), struct_name(type))
+    @test few(Ring, Ring{Int}, Ring{Float64}) === Union{Ring{Int},Ring{Float64}}
+    @test few(Ring, Ring{Int}, Ring{Float64}, Ring{Bool}) ===
+        Union{Ring{Int},Ring{Float64},Ring{Bool}}
+    # Inference widens union of four types.
+    @test isnothing(few(Ring, Ring{Int}, Ring{Float64}, Ring{Bool}, Ring{Char}))
+    @test isnothing(few(Ring, Ring{Int}))
+    @test isnothing(few(Ring))
+    # Callers choose third type.
+    @test few(Leaf, Leaf{String}, Leaf{SubString{String}}, Leaf{AbstractString}) ===
+        Union{Leaf{String},Leaf{SubString{String}}}
+    # Parameters of one call stay together.
+    leaves = Vector{Leaf{String}}
+    @test few(Branch, Branch{leaves,Int}, Branch{leaves,UInt8}, Leaf{String}) ===
+        Union{Branch{leaves,Int},Branch{leaves,UInt8}}
+    # Open type can be one that no call shows.
+    @test few(Ring, Ring{Int}, Ring{Float64}, Ring{R} where {R<:Integer}) ===
+        Union{Ring{Int},Ring{Float64}}
+    @test isnothing(few(Ring, Ring{Int}, Ring{Float64}, Ring{R} where {R<:Leaf}))
+    # Open list waits for its own fix.
+    @test isnothing(few(Ring, Ring{Int}, Ring{Float64}, Ring{Vector{Leaf}}, Leaf{String}))
+    # Fix of optional field gives struct one type.
+    @test isnothing(few(Ring, Ring{Nothing}, Ring{Int}))
+    # Interpolated text of unknown value is plain string.
+    annotated = Base.AnnotatedString{String}
+    @test isnothing(few(Leaf, Leaf{String}, Leaf{annotated}))
 end
 
 @testset "container takes plain types for its open parameters" begin
