@@ -34,8 +34,8 @@ Fix stays `manual` if opening would remove conversion from another return or inf
 Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
 Fill loop is exception: comprehension takes types that each caller gives.
-Replace fill loop of empty container with a comprehension (`Facts.Fills`).
-Every write must store one concrete type. This loop builds such a list.
+Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`). Every write
+must store one concrete type. Loop before fix:
 ```julia
 out = Real[]
 for x in xs
@@ -46,12 +46,13 @@ for x in xs
     push!(out, y)
 end
 ```
-Write the comprehension in place of the loop.
+Comprehension after fix:
 ```julia
 out = [y for x in xs for y in (f(x),) if !isnothing(y)]
 ```
 Returned list asserts its element type when other callers can pass abstract element types: `[(x / 3)::Real for x in xs]`.
-Without assertion, empty list is `Any[]`. Returned `Dict` and list of generic structs stay `manual` there.
+Without assertion, empty list is `Any[]`. Value of other caller that needs `convert` to reach element type fails assertion.
+Package method of `collect` for filtered or nested generators keeps fix `manual`. Returned `Dict` and list of generic structs stay `manual` there.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
 module AbstractElement
@@ -147,7 +148,7 @@ function vague(scope::Scope, file::SyntaxFile, node::SyntaxNode)::Bool
     return !isnothing(type) && !Facts.settled(type)
 end
 
-"""Whether call with `signature` reaches at least one method in `world` and all matches belong to Base."""
+"""Whether call with `signature` reaches method in `world`, and each one it can reach belongs to Base."""
 function reaches_base(@nospecialize(signature::Type), world::UInt)::Bool
     methods = matching_methods(signature, world)
     return !isempty(methods) && all(method -> method.module === Base, methods)
@@ -374,9 +375,8 @@ end
 const Filling = @NamedTuple{target::String, assignment::SyntaxNode, loop::SyntaxNode}
 
 """
-Statements that bind local to container `node` and fill it.
-Loop must be first statement in same block that names local after assignment.
-Intervening statements must allow the initializer to move past them.
+Statements that bind local to container `node` and fill it: `for` loop must be first statement after assignment, in same
+block, that names local. `nothing` for other use, and when statement between them can jump: fix moves assignment to loop.
 """
 function filling(
     file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String}
@@ -405,9 +405,8 @@ function filling(
 end
 
 """
-Edits that replace `loop` with `statement` and delete the original assignment's lines.
-Move comments on those lines above the replacement.
-`Refused` when other code shares those lines or the loop's result is used.
+Edits that replace `loop` with `statement` and delete lines of `assignment`. Comments on those lines move above statement.
+`Refused` when other code shares lines of either, or when code uses value of loop.
 """
 function moved_assignment(
     file::SyntaxFile, assignment::SyntaxNode, loop::SyntaxNode, statement::AbstractString
@@ -428,10 +427,17 @@ function moved_assignment(
     return Rewrite.Edits([line_deletion(file, lines), Edit(place, join(notes) * statement)])
 end
 
+"""Iterators that comprehension of fill loop collects: filtered generator, or nested `for` clauses."""
+const FILL_ITERATORS = Union{Base.Generator{<:Iterators.Filter},Iterators.Flatten}
+
+"""Whether calls of `callee` type on `FILL_ITERATORS` reach methods of Base alone in `world`."""
+collects_fill(@nospecialize(callee::Type), world::UInt)::Bool =
+    reaches_base(Tuple{callee,FILL_ITERATORS}, world)
+
 """
 Text of container that `fill` states in place of empty container `node`: comprehension for `Vector`, generator call for
-`Set`. `nothing` for other container, for constructor with arguments (`Vector{T}(undef, n)` holds `n` elements), and for
-`Set` when package method takes generator.
+`Set`. `nothing` for other container, for constructor with arguments (`Vector{T}(undef, n)` holds `n` elements), and
+when package method takes generator (`collects_fill`).
 """
 function filled_text(
     scope::Scope,
@@ -441,7 +447,7 @@ function filled_text(
     fill::Fills.Fill,
     world::UInt,
 )::Union{Nothing,String}
-    comprehension = "[$(fill.text)]"
+    comprehension = collects_fill(typeof(collect), world) ? "[$(fill.text)]" : nothing
     if kind_name(node) == "ref"
         return comprehension
     end
@@ -456,7 +462,7 @@ function filled_text(
     if constructor !== Set
         return nothing
     end
-    return declared <: Set && reaches_base(Tuple{Type{Set},Base.Generator}, world) ?
+    return declared <: Set && collects_fill(Type{Set}, world) ?
            "$(source(file, head))($(fill.text))" : nothing
 end
 
