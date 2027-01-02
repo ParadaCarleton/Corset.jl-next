@@ -638,8 +638,8 @@ end
 
 """Add `types` of definition `owner` to `found`, each with type parameters of `owner` it reads. `seen` holds added types."""
 function add_types!(
-    found::AbstractVector{Type},
-    seen::Base.IdSet{Type},
+    found::AbstractVector{<:Type},
+    seen::Base.IdSet{<:Type},
     types::Core.SimpleVector,
     @nospecialize(owner::Type),
 )::Nothing
