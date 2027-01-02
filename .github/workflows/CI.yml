@@ -41,16 +41,12 @@ jobs:
         if: always()
         run: |
           { echo '```'; sed 's/\x1b\[[0-9;]*m//g' tests.log | grep '│'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      # Counter file name ends with process id (`Facts.jl.4242.cov`): job number before it keeps equal ids of two jobs apart.
-      - name: Put job number in names of line counters
-        run: |
-          find src -name '*.jl.*.cov' | while read -r file; do
-            mv "$file" "$(sed -E 's/[0-9]+\.cov$/${{ strategy.job-index }}&/' <<< "$file")"
-          done
+      - name: Stage coverage counters
+        run: python3 .github/coverage_counters.py src coverage-counters ${{ strategy.job-index }}
       - uses: actions/upload-artifact@v4
         with:
           name: counters-${{ matrix.version }}-${{ matrix.group }}
-          path: src/**/*.cov
+          path: coverage-counters/**/*.cov
           if-no-files-found: error
           retention-days: 3
   coverage:
@@ -61,6 +57,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Check coverage counter staging
+        run: python3 -m unittest discover -s .github -p test_coverage_counters.py
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
