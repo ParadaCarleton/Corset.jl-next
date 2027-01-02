@@ -85,10 +85,22 @@ isempty(BARE) || error(
     "temp directory without dot prefix in $(BARE): use `mktempdir(@__DIR__; prefix = \".jl_\")`",
 )
 
-# Arguments pick files (`julia --project=test test/runtests.jl names.jl lifecycle.jl`); flags such as `--jobs=N` go to runner.
-const PICKED = filter(!startswith("-"), ARGS)
-isempty(setdiff(PICKED, FILES)) ||
-    error("unknown test files $(setdiff(PICKED, FILES)); choose from $(FILES)")
+"""Names of file groups that arguments can pick. CI runs each group in own job."""
+const GROUPS = Dict("parallel" => setdiff(FILES, SERIAL), "serial" => SERIAL)
+
+# Arguments pick files or groups (`julia --project=test test/runtests.jl names.jl lifecycle.jl`, `runtests.jl serial`);
+# flags such as `--jobs=N` go to runner.
+const ARGUMENTS = String[
+    name for argument in ARGS for name in get(GROUPS, argument, [argument])
+]
+const PICKED = filter(!startswith("-"), ARGUMENTS)
+let unknown = setdiff(PICKED, FILES)
+    if !isempty(unknown)
+        error(
+            "unknown test files $unknown; choose from $FILES or group $(join(keys(GROUPS), ", "))",
+        )
+    end
+end
 
 """
 Files that get own worker with several threads: `ui.jl` runs cases as tasks; `cli.jl` relaunches Corset, whose child
@@ -110,7 +122,7 @@ file_worker(name::String)::Union{Nothing,ParallelTestRunner.PTRWorker} =
 println("test threads of $(join(THREADED, " and ")) workers: $FILE_THREADS each")
 ParallelTestRunner.runtests(
     Corset,
-    ARGS;
+    ARGUMENTS;
     testsuite=SUITE,
     serial=SERIAL,
     serial_position=:after,

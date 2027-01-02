@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
   test:
-    name: Corset - Julia ${{ matrix.version }}
+    name: Corset - Julia ${{ matrix.version }} (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Inference stage infers waves on every thread; relaunched process keeps this count.
@@ -25,6 +25,8 @@ jobs:
       matrix:
         # Corset supports latest Julia release only; prerelease compiler internals differ (`bb_vartables`).
         version: ["1.13"]
+        # Groups of `test/runtests.jl`: `serial` files run alone, so they wait for no other file here.
+        group: [parallel, serial]
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -34,16 +36,52 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       # Track `src` only: coverage counters in test fixtures void compiler `effect_free` proofs that rule tests check.
       # Runner table gives allocations and worker peak RSS per file; `peak.py` adds largest process, Corset children too.
-      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`)' 2>&1 | tee tests.log
+      - run: python3 .github/peak.py tests julia --color=yes --project=. -e 'using Pkg; Pkg.test(; coverage = "@" * joinpath(pwd(), "src"), julia_args = `--check-bounds=yes`, test_args = ["${{ matrix.group }}"])' 2>&1 | tee tests.log
       - name: Memory of each test file
         if: always()
         run: |
           { echo '```'; sed 's/\x1b\[[0-9;]*m//g' tests.log | grep '│'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage coverage counters
+        run: python3 .github/coverage_counters.py src coverage-counters ${{ strategy.job-index }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: counters-${{ matrix.version }}-${{ matrix.group }}
+          path: coverage-counters/**/*.cov
+          if-no-files-found: error
+          retention-days: 3
+  coverage:
+    name: line coverage
+    # Keep the combined test and coverage check red when a shard fails.
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require both test shards to pass
+        if: needs.test.result != 'success'
+        run: |
+          echo "Test shards did not pass" >&2
+          exit 1
+      - uses: actions/checkout@v4
+      - name: Check coverage counter staging
+        run: python3 -m unittest discover -s .github -p test_coverage_counters.py
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - name: Download parallel coverage counters
+        uses: actions/download-artifact@v4
+        with:
+          name: counters-1.13-parallel
+          path: src
+      - name: Download serial coverage counters
+        uses: actions/download-artifact@v4
+        with:
+          name: counters-1.13-serial
+          path: src
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: src
       - name: Require 100% line coverage
-        if: matrix.version == '1.13'
         # Plain awk reads lcov.info; apt install of lcov failed on mirror outages.
         run: |
           # Checker rejects empty report and uncovered line, and merges records of same line.
