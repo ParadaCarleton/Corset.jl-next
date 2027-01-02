@@ -789,9 +789,12 @@ end
     @test early.result.type == Vector{Real}
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
     # Float argument reaches range that annotation converts; unit for `Int` never sees it.
-    for (chosen, returned) in ((false, [Vector{Real}]), (true, [Any, Vector{Real}]))
-        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen))
-        @test skipped.result.returned == returned
+    for case in (
+        (chosen=false, returned=[Vector{Real}]),
+        (chosen=true, returned=[Any, Vector{Real}]),
+    )
+        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen=case.chosen))
+        @test skipped.result.returned == case.returned
     end
     @test Any in
         only(built(ElementCases.annotated_conditional, Tuple{Int}; chosen=true)).result.returned
@@ -905,13 +908,13 @@ end
     @test isa_variant(checked.contents, Contents.Empty)
     @test Set(checked.written) == Set([Int, Any])
     # Two types, abstract type, and value that `push!` converts give no container type.
-    for (f, types, written) in (
-        (ElementCases.filled_twice, Tuple{Int}, [Int, Float64]),
-        (ElementCases.filled_vaguely, Tuple{Vector{Real}}, [Real]),
-        (ElementCases.filled_converted, Tuple{Int}, [Int]),
+    for case in (
+        (method=ElementCases.filled_twice, arguments=Tuple{Int}, written=[Int, Float64]),
+        (method=ElementCases.filled_vaguely, arguments=Tuple{Vector{Real}}, written=[Real]),
+        (method=ElementCases.filled_converted, arguments=Tuple{Int}, written=[Int]),
     )
-        open = only(built(f, types))
+        open = only(built(case.method, case.arguments))
         @test isa_variant(open.contents, Contents.Empty)
-        @test open.written == written
+        @test open.written == case.written
     end
 end

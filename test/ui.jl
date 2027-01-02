@@ -385,18 +385,21 @@ end
     rule = Corset.Rules.AbstractElement
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
     span = Span("element-fix.jl", 1, 1, Precision.exact)
-    for (annotation, compatible) in ((Vector{Real}, false), (AbstractVector{<:Real}, true))
+    for case in (
+        (annotation=Vector{Real}, compatible=false),
+        (annotation=AbstractVector{<:Real}, compatible=true),
+    )
         fact = ElementValues(
             span,
             Vector{Real},
             Contents.Untyped(Vector{Int}),
             Type[],
             Type[],
-            ResultAnnotation(annotation, Type[Vector{Real}]),
+            ResultAnnotation(case.annotation, Type[Vector{Real}]),
             false,
             false,
         )
-        @test rule.typed_by_values(fact) == compatible
+        @test rule.typed_by_values(fact) == case.compatible
     end
 end
 
