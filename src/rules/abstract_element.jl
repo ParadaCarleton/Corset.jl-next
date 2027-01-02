@@ -54,6 +54,8 @@ out = [y for x in xs for y in (f(x),) if !isnothing(y)]
 ```
 Returned list converts its values when other callers can pass other element types:
 `[convert(Real, x / 3)::Real for x in xs]`. Without assertion, empty list is `Any[]`.
+Fix stays `manual` while package code takes old container type only: argument `scores::Vector{Real}`, field, assertion or
+`isa` test. Open that type first (`Vector{<:Real}`).
 Package method of `collect` for filtered or nested generators keeps fix `manual`. Returned `Dict` and list of generic structs stay `manual` there.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
@@ -635,6 +637,69 @@ function annotation_edits(
 end
 
 """
+Types that package code needs its values to have: argument types of methods, field types of structs, and types that method
+bodies assert or test (`x::T`, `x isa T`).
+"""
+function needed_types(
+    package::PackageFacts,
+    scopes::IdDict{SyntaxNode,Scope},
+    files::AbstractVector{SyntaxFile},
+)::Vector{Type}
+    found = Base.IdSet{Type}()
+    signatures = [
+        [site.method.sig for site in [package.methods; package.keyword_bodies]]
+        [
+            Base.rewrap_unionall(
+                Tuple{fieldtypes(Base.unwrap_unionall(site.type))...}, site.type
+            ) for site in package.structs
+        ]
+    ]
+    for signature in signatures, place in Facts.tuple_parameters(signature)
+        push!(found, Base.rewrap_unionall(Base.unwrapva(place), signature))
+    end
+    for file in files, kind in ("::", "call"), node in forms(file, kind)
+        owner = enclosing_definition(scopes, node)
+        # Signature gives argument types above. Its result annotation converts container, so value still fits.
+        if isnothing(owner) || owner.child === first(children_of(owner.definition))
+            continue
+        end
+        stated = kind == "::" || call_head(node) == "isa"
+        if stated && length(children_of(node)) >= 2
+            type = last(children_of(node))
+            needed = opened_type!(Int[], scopes[owner.definition], file, type, false)
+            if !isnothing(needed)
+                push!(found, needed)
+            end
+        end
+    end
+    return collect(Type, found)
+end
+
+"""
+Container type that fix gives `fact`. Unit with chosen argument types shows one of them: other callers can give each
+element type below declared one.
+"""
+function narrowed_type(fact::ElementValues)::Union{Nothing,Type}
+    if !fact.chosen
+        return given_type(fact)
+    end
+    parameters = fact.declared.parameters
+    held = Facts.HELD[fact.declared.name]
+    variables = [TypeVar(:T, parameters[position]) for position in 1:held]
+    return foldr(
+        UnionAll,
+        variables;
+        init=fact.declared.name.wrapper{variables...,parameters[(held + 1):end]...},
+    )
+end
+
+"""Whether package code takes declared container of `fact` and rejects container that fix gives (`needed_types`)."""
+function needs_declared(fact::ElementValues, needed::AbstractVector{<:Type})::Bool
+    narrowed = narrowed_type(fact)
+    return any(type -> fact.declared <: type && !(narrowed <: type), needed)
+end
+
+"""
 Tier of fix that narrows container of `facts`: `breaking` when container escapes, since callers see it. `likely` when
 other callers can give argument types that no unit shows: package method for their narrowed type can take over.
 """
@@ -672,6 +737,7 @@ Loop that fills empty container becomes comprehension of same type first (`fill_
 Inference of that comprehension then tells next fix run whether element type can drop. `indexes` holds index of each file
 with such loop.
 Values convert to written type in `elements` when other callers need it (`needs_bound`).
+Fix stays `manual` when package code needs declared type (`needed`).
 """
 function construction_fix(
     scope::Scope,
@@ -680,6 +746,7 @@ function construction_fix(
     elements::AbstractVector{SyntaxNode},
     facts::AbstractVector{ElementValues},
     indexes::AbstractDict{String,Fills.FileIndex},
+    needed::AbstractVector{<:Type},
     world::UInt,
 )::Fix
     if isempty(facts) || !allequal(fact.declared for fact in facts)
@@ -691,7 +758,19 @@ function construction_fix(
         return manual_fix(MANUAL)
     end
     stated = bounded ? only(elements) : nothing
-    if all(filled_by_writes, facts) && length(elements) == 1
+    fills = all(filled_by_writes, facts) && length(elements) == 1
+    drops =
+        all(typed_by_values, facts) &&
+        !any(fact -> fact.chosen && !isempty(fact.written), facts)
+    if !(fills || drops)
+        return manual_fix(MANUAL)
+    end
+    if any(fact -> needs_declared(fact, needed), facts)
+        return manual_fix(
+            "drop element type after package code that takes `$declared` takes each element type: `<:` opens annotation",
+        )
+    end
+    if fills
         loop = fill_edits(
             scope, file, node, only(elements), declared, indexes[file.path], world
         )
@@ -703,10 +782,6 @@ function construction_fix(
             )
             _ => manual_fix(MANUAL)
         end
-    end
-    if !all(typed_by_values, facts) ||
-        any(fact -> fact.chosen && !isempty(fact.written), facts)
-        return manual_fix(MANUAL)
     end
     return joined_fix(
         drop_edits(scope, file, node, declared, stated),
@@ -853,6 +928,7 @@ function findings(facts::FactSet)::Vector{Finding}
     end
     lines = line_counts(constructions)
     by_span, indexes, found = facts_by_span(facts.inference), fill_indexes(facts), Finding[]
+    needed = isempty(constructions) ? Type[] : needed_types(package, scopes, facts.files)
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),
@@ -861,7 +937,9 @@ function findings(facts::FactSet)::Vector{Finding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, elements, matched, indexes, package.world)
+        fix = construction_fix(
+            scope, file, node, elements, matched, indexes, needed, package.world
+        )
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found

@@ -182,6 +182,7 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.
 - Every value that method returns must pass written and opened annotation without conversion. Early return of `1:0` or `[1]` keeps fix `manual`.
 - Annotation through alias (`::Reals`) spells no element type, so fix stays `manual`.
+- Package code can need declared container type: argument `scores::Vector{Real}`, struct field, assertion or `isa` test. Fix stays `manual` while such type rejects new container. Chosen unit tests container of each element type below declared one.
 - Fix, empty with writes that no loop below fits (planned): `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
 - Loop that fills empty container (`Filled`) becomes comprehension of same type (`Facts.Fills`): `Real[v for …]`, `Set{Real}(v for …)`. This fix is `safe`, since container keeps its type and its conversions.
 - Next fix run infers that comprehension and drops its element type as above. Comprehension can infer wider type than loop: closure reads no constants. Element type then stays, and finding stays `manual`.
