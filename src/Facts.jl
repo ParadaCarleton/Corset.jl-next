@@ -50,6 +50,7 @@ export SyntaxFile,
     Disruption,
     HardArray,
     ElementValues,
+    ResultAnnotation,
     Contents,
     NarrowingLoss,
     AnnotationGuess,
@@ -140,6 +141,7 @@ export definition_name,
     callee_node,
     call_arguments,
     argument_annotations,
+    result_annotation,
     resolve_type,
     struct_fields,
     include_calls,
@@ -889,6 +891,16 @@ const NO_CHILDREN = ReadOnlyVector(SyntaxNode[])
 """Children of `node`, read-only and without copy; empty for leaf."""
 children_of(node::SyntaxNode)::ReadOnlyVector{SyntaxNode,Vector{SyntaxNode}} =
     JS.is_leaf(node) ? NO_CHILDREN : ReadOnlyVector(JS.children(node))
+
+"""Result annotation node of method definition `definition`: `T` of `f(x)::T`, under `where`; `nothing` when absent."""
+function result_annotation(definition::SyntaxNode)::Union{Nothing,SyntaxNode}
+    head = children_of(definition)[1]
+    while kind_name(head) == "where" && length(children_of(head)) == 2
+        head = children_of(head)[1]
+    end
+    return kind_name(head) == "::" && length(children_of(head)) == 2 ?
+           children_of(head)[2] : nothing
+end
 
 """
 Name node of definition `node` (function, macro, struct, module): strips `where`, result type, arguments, type parameters,
