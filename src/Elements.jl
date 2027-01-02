@@ -1011,10 +1011,10 @@ end
 
 """Whether Base dictionary `push!` delegates to Base `setindex!` at both container types."""
 function dictionary_push_kept!(trace::Trace, call::Expr, narrowed::Type)::Bool
-    if length(call.args) != 3
-        return false
-    end
-    pair = argument_type(trace.code, call.args[3], trace.parameters)
+    # `push!` of no pair writes none: `Union{}` is no concrete type.
+    pair =
+        length(call.args) == 3 ? argument_type(trace.code, call.args[3], trace.parameters) :
+        Union{}
     if !(isconcretetype(pair) && pair <: Pair)
         return false
     end
@@ -1118,10 +1118,7 @@ function use!(trace::Trace, position::Integer)::Nothing
         !(call.args[2] in trace.kept)
         target = target_type(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
-        if isnothing(target)
-            return lose!(trace)
-        end
-        if !(before isa Core.Const)
+        if isnothing(target) || !(before isa Core.Const)
             return lose!(trace)
         end
         after = trace.narrowed

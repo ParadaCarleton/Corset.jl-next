@@ -471,11 +471,8 @@ function filled_text(
     if constructor === Vector
         return comprehension
     end
-    if constructor !== Set
-        return nothing
-    end
-    return declared <: Set && collects_fill(Type{Set}, world) ?
-           "$(source(file, head))($(fill.text))" : nothing
+    generates = constructor === Set && declared <: Set && collects_fill(Type{Set}, world)
+    return generates ? "$(source(file, head))($(fill.text))" : nothing
 end
 
 """Container type that writes in unit of `fact` give; `nothing` for other contents."""
@@ -515,17 +512,12 @@ function fill_edits(
     end
     (; target, assignment, loop) = found
     fill = Fills.fill_of(file, loop, target, index.bound, stated)
-    if isnothing(fill)
-        return Rewrite.Refused()
-    end
-    if !fill.stepwise
+    if isnothing(fill) || !fill.stepwise
         return Rewrite.Refused()
     end
     captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
-    if Fills.captures_per_value(loop, captured, index.bound)
-        return Rewrite.Refused()
-    end
-    if !isnothing(Fills.hazard(file, index, target, loop, captured))
+    if Fills.captures_per_value(loop, captured, index.bound) ||
+        !isnothing(Fills.hazard(file, index, target, loop, captured))
         return Rewrite.Refused()
     end
     text = filled_text(scope, file, node, declared, fill, world)
