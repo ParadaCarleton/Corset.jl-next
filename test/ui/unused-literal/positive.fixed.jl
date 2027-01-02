@@ -62,3 +62,6 @@ setup(); 0; teardown()
 -1
 
 finish()
+
+"Step number $(count(isodd, 1:3))."
+step_number() = 2

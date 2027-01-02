@@ -162,7 +162,10 @@ function statement(value::Any)::Any
     return Expr(:if, test, branches...)
 end
 
-"""Definition from a literal docstring statement. Preserve interpolated docs and other expressions."""
+"""
+Definition that `expression` documents, when its docstring is literal; else `expression`. Docstring that interpolates
+runs code after definition, so it counts.
+"""
 function without_literal_docstring(expression::Any)::Any
     if (
         Meta.isexpr(expression, :macrocall, 4) &&
@@ -175,7 +178,8 @@ function without_literal_docstring(expression::Any)::Any
 end
 
 """
-`expression` without line numbers, literal docstrings, discarded strings, and final `return` of method body.
+`expression` without line numbers, literal docstrings, dropped string statements, and `return` on last statement of
+method body.
 Julia drops value of string statement unless it is last of block whose value counts; module, loop and `finally` bodies
 drop every value.
 Statement whose value Julia drops (`dropped`) takes `if` form (`statement`). File value is last top-level statement.
@@ -464,13 +468,15 @@ end
     @test same("while f()\n\"a\"\nend\n", "while f()\nend\n") &&
         same("try\nf()\nfinally\n\"a\"\nend\n", "try\nf()\nfinally\nend\n")
     @test !same("f() = \"a\"\n", "f() = nothing\n") && !same("\"a\"\n", "")
-    # Attached documentation evaluates interpolation after the documented assignment.
-    detached_doc = "history = Int[]\nrevision = 0\n" *
-                   "\"\$(push!(history, revision))\"\n\nrevision = 1\n"
+    # Attached docstring interpolates after definition, detached one before it, so fix is `likely`.
+    detached_doc =
+        "history = Int[]\nrevision = 0\n" *
+        "\"\$(push!(history, revision))\"\n\nrevision = 1\n"
     attached_doc = replace(detached_doc, "\n\n" => "\n")
     @test !same(detached_doc, attached_doc)
     @test !same("\"\$a\"\nb = c\n", "b = c\n")
     @test fixed_once(detached_doc, Tier.safe) == detached_doc
+    @test fixed_once(detached_doc, Tier.likely) == attached_doc
     @test same("\"a\"\nb = c\n", "b = c\n")
     # Block whose value module drops drops its last string too.
     @test same(
