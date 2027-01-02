@@ -35,6 +35,7 @@ Condition stored in variable (`ok = a || b`) loses narrowing.
 Fix writes `if` block with `||` chain of negated terms. Guard must be own statement with unused value.
 Exit must leave block: `return`, `continue`, `break`, `throw`, `error` or `rethrow`.
 Fix is `manual` for other guards, and for guard with comment inside.
+Fix adds and removes `!`. In Base, `!` gives `Bool` for `Bool` alone; fix is `likely` when loaded package adds method.
 """
 module LostNarrowing
 
@@ -45,6 +46,8 @@ const NAME = Symbol("lost-narrowing")
 """Findings for each type test whose narrowing guard chain drops."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
+    # Package method can give `Bool` for `!flag` of its own type: branch on `flag` itself throws there.
+    plain_negation = Facts.reaches_base(Tuple{typeof(!),Any}, facts.package.world)
     return map(inference.narrowings) do lost
         fix =
             isnothing(lost.split) ?
@@ -54,7 +57,7 @@ function findings(facts::FactSet)::Vector{Finding}
             Fix(
                 "write guard as `if` block that branches on each term",
                 [Edit(lost.guard, lost.split)],
-                Tier.safe,
+                plain_negation ? Tier.safe : Tier.likely,
             )
         return Finding(
             NAME,

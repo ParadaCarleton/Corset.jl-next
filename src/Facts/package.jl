@@ -106,6 +106,13 @@ function matching_methods(@nospecialize(signature::Type), world::UInt)::Vector{M
     return Method[(match::Core.MethodMatch).method for match in matches]
 end
 
+"""Whether call with `signature` reaches method in `world`, and each one it can reach belongs to Base."""
+function reaches_base(@nospecialize(signature::Type), world::UInt)::Bool
+    methods = matching_methods(signature, world)
+    return !isempty(methods) &&
+           all(method -> Base.moduleroot(method.module) === Base, methods)
+end
+
 """Method that `invoke` with tuple type `signature` (callee type first) runs in `world`, as `which` gives."""
 invoked_method(@nospecialize(signature::Type), world::UInt)::Method =
     Base._which(signature; world).method
