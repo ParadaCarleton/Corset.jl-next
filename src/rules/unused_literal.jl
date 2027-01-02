@@ -27,6 +27,8 @@ Rule skips code inside macro arguments, since macro may give literal meaning.
 Last top-level statement of file passes, since `include` returns its value.
 Struct body passes: string there documents field.
 Fix turns string into comment; it deletes other literals at `likely`, since comment above may describe them.
+Fix that joins docstring and definition is `likely` when docstring interpolates: Julia runs interpolation after
+definition once docstring is attached, and before it while docstring is detached.
 """
 module UnusedLiteral
 
@@ -53,8 +55,8 @@ end
 in_macro(node::SyntaxNode)::Bool =
     any(ancestor -> kind_name(ancestor) == "macrocall", ancestors(node))
 
-"""Fix for detached docstring with `gap` bytes before definition: join when gap is blank, else manual."""
-function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
+"""Fix for detached docstring with `gap` bytes before definition: join at `tier` when gap is blank, else manual."""
+function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer}, tier::Tier.T)::Fix
     notes, bytes = comments_in(file, gap), codeunits(file.text)
     any(byte -> bytes[byte] == UInt8(';') && !any(note -> byte in note, notes), gap) &&
         return manual_fix(
@@ -68,7 +70,7 @@ function join_fix(file::SyntaxFile, gap::UnitRange{<:Integer})::Fix
     return Fix(
         "delete blank lines between docstring and definition",
         [Edit(Span(file.path, first(gap), last(gap), Precision.exact), "\n" * indent)],
-        Tier.safe,
+        tier,
     )
 end
 
@@ -76,8 +78,12 @@ end
 function detached(
     file::SyntaxFile, node::SyntaxNode, next::SyntaxNode
 )::Union{Nothing,Finding}
-    (kind_name(node) == "string" && defines(next) && takes_docstring(file, next)) ||
+    if !(kind_name(node) == "string" && defines(next) && takes_docstring(file, next))
         return nothing
+    end
+    gap = (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)
+    # Attached docstring interpolates after definition, detached one before it.
+    tier = literal(node) ? Tier.safe : Tier.likely
     return finding(
         NAME,
         file,
@@ -87,9 +93,7 @@ function detached(
         message="docstring is detached from definition",
         label="string dropped",
         why="blank line, comment or `;` ends docstring; Julia drops string, so help shows nothing",
-        fix=join_fix(
-            file, (span(file, node).last_byte + 1):(span(file, next).first_byte - 1)
-        ),
+        fix=join_fix(file, gap, tier),
         causes=[Label(span(file, next), "definition without docstring")],
     )
 end

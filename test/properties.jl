@@ -163,17 +163,35 @@ function statement(value::Any)::Any
 end
 
 """
-`expression` without line numbers, docstrings, dropped string statements, and `return` on last statement of method body.
+Definition that `expression` documents, when its docstring is literal; else `expression`. Docstring that interpolates
+runs code after definition, so it counts.
+"""
+function without_literal_docstring(expression::Any)::Any
+    if (
+        Meta.isexpr(expression, :macrocall, 4) &&
+        expression.args[1] == GlobalRef(Core, Symbol("@doc")) &&
+        is_string(expression.args[3])
+    )
+        return expression.args[4]
+    end
+    return expression
+end
+
+"""
+`expression` without line numbers, literal docstrings, dropped string statements, and `return` on last statement of
+method body.
 Julia drops value of string statement unless it is last of block whose value counts; module, loop and `finally` bodies
 drop every value.
 Statement whose value Julia drops (`dropped`) takes `if` form (`statement`). File value is last top-level statement.
 """
 function normalized(expression::Any, dropped::Bool=false)::Any
-    expression isa Expr || return expression
-    expression.head === :macrocall &&
-        expression.args[1] == GlobalRef(Core, Symbol("@doc")) &&
-        return normalized(expression.args[end], dropped)
+    if !(expression isa Expr)
+        return expression
+    end
     kept = Any[argument for argument in expression.args if !(argument isa LineNumberNode)]
+    if expression.head in (:block, :toplevel)
+        map!(without_literal_docstring, kept, kept)
+    end
     arguments = Any[
         normalized(argument, flag) for (argument, flag) in
         zip(kept, dropped_arguments(expression.head, length(kept), dropped))
@@ -450,6 +468,16 @@ end
     @test same("while f()\n\"a\"\nend\n", "while f()\nend\n") &&
         same("try\nf()\nfinally\n\"a\"\nend\n", "try\nf()\nfinally\nend\n")
     @test !same("f() = \"a\"\n", "f() = nothing\n") && !same("\"a\"\n", "")
+    # Attached docstring interpolates after definition, detached one before it, so fix is `likely`.
+    detached_doc =
+        "history = Int[]\nrevision = 0\n" *
+        "\"\$(push!(history, revision))\"\n\nrevision = 1\n"
+    attached_doc = replace(detached_doc, "\n\n" => "\n")
+    @test !same(detached_doc, attached_doc)
+    @test !same("\"\$a\"\nb = c\n", "b = c\n")
+    @test fixed_once(detached_doc, Tier.safe) == detached_doc
+    @test fixed_once(detached_doc, Tier.likely) == attached_doc
+    @test same("\"a\"\nb = c\n", "b = c\n")
     # Block whose value module drops drops its last string too.
     @test same(
         "module M\nbegin\nf()\n\"a\"\nend\nend\n", "module M\nbegin\nf()\nend\nend\n"
