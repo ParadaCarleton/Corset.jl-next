@@ -89,6 +89,9 @@ function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     if JS.is_leaf(node) && (JS.is_operator(node) || (kind == "Identifier" && Base.isoperator(node.val::Symbol)))
         return 0
     end
+    if kind == "." && length(children_of(node)) == 1
+        return 0
+    end
     kind in ATOMS && return TIGHTEST
     kind == "macrocall" &&
         return get(codeunits(file.text), macro_span(file, node).last_byte + 1, 0x00) ==

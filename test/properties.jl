@@ -449,9 +449,14 @@ end
 end
 
 @testset "operator that stands as name keeps parentheses in rewritten condition" begin
-    for (test, condition) in ("((*) && x)" => "!(*) || !x", "(!(*) && x)" => "(*) || !x")
+    for (guard, condition) in (
+        "((*) && x)" => "!(*) || !x",
+        "(!(*) && x)" => "(*) || !x",
+        "((.+) && x)" => "!(.+) || !x",
+        "(!(.+) && x)" => "(.+) || !x",
+    )
         fixed = fixed_once(
-            "function f(x)\n    $test || return nothing\n    return x\nend\n", Tier.safe
+            "function f(x)\n    $guard || return nothing\n    return x\nend\n", Tier.safe
         )
         @test contains(fixed, "if $condition\n")
         @test parses(fixed)
