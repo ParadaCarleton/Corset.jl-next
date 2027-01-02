@@ -54,6 +54,8 @@ out = [y for x in xs for y in (f(x),) if !isnothing(y)]
 ```
 Returned list converts its values when other callers can pass other element types:
 `[convert(Real, x / 3)::Real for x in xs]`. Without assertion, empty list is `Any[]`.
+Fix stays `manual` while package code takes old container type only: argument `scores::Vector{Real}`, field, assertion or
+`isa` test. Open that type first (`Vector{<:Real}`).
 Package method of `collect` for filtered or nested generators keeps fix `manual`. Returned `Dict` and list of generic structs stay `manual` there.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
 """
@@ -634,6 +636,84 @@ function annotation_edits(
     return Rewrite.Edits([Edit(place, join(pieces, "<:"))])
 end
 
+"""Add `types` of definition `owner` to `found`, each with type parameters of `owner` it reads. `seen` holds added types."""
+function add_types!(
+    found::AbstractVector{<:Type},
+    seen::Base.IdSet{<:Type},
+    types::Core.SimpleVector,
+    @nospecialize(owner::Type),
+)::Nothing
+    for type in types
+        full = Base.rewrap_unionall(Base.unwrapva(type), owner)::Type
+        if !(full in seen)
+            push!(seen, full)
+            push!(found, full)
+        end
+    end
+    return nothing
+end
+
+"""
+Types that package code needs its values to have: argument types of methods, field types of structs, and types that method
+bodies assert or test (`x::T`, `x isa T`).
+"""
+function needed_types(
+    package::PackageFacts,
+    scopes::IdDict{SyntaxNode,Scope},
+    files::AbstractVector{SyntaxFile},
+)::Vector{Type}
+    found, seen = Type[], Base.IdSet{Type}()
+    for sites in (package.methods, package.keyword_bodies), site in sites
+        signature = site.method.sig::Type
+        add_types!(found, seen, Facts.tuple_parameters(signature), signature)
+    end
+    for site in package.structs
+        body = Base.unwrap_unionall(site.type)::DataType
+        fields = Base.datatype_fieldtypes(body)::Core.SimpleVector
+        add_types!(found, seen, fields, site.type)
+    end
+    for file in files, kind in ("::", "call"), node in forms(file, kind)
+        owner = enclosing_definition(scopes, node)
+        # Signature gives argument types above. Its result annotation converts container, so value still fits.
+        if isnothing(owner) || owner.child === first(children_of(owner.definition))
+            continue
+        end
+        stated = kind == "::" || call_head(node) == "isa"
+        if stated && length(children_of(node)) >= 2
+            type = last(children_of(node))
+            needed = opened_type!(Int[], scopes[owner.definition], file, type, false)
+            if !isnothing(needed)
+                push!(found, needed)
+            end
+        end
+    end
+    return found
+end
+
+"""
+Container type that fix gives `fact` of `declared` type. Unit with chosen argument types shows one of them: other callers
+can give each element type below declared one.
+"""
+function narrowed_type(fact::ElementValues, declared::DataType)::Union{Nothing,Type}
+    if !fact.chosen
+        return given_type(fact)
+    end
+    held = Facts.HELD[declared.name]
+    variables = TypeVar[TypeVar(:T, declared.parameters[position]) for position in 1:held]
+    return foldr(
+        UnionAll,
+        variables;
+        init=declared.name.wrapper{variables...,declared.parameters[(held + 1):end]...},
+    )
+end
+
+"""Whether package code takes declared container of `fact` and rejects container that fix gives (`needed_types`)."""
+function needs_declared(fact::ElementValues, needed::AbstractVector{<:Type})::Bool
+    declared = fact.declared::DataType
+    narrowed = narrowed_type(fact, declared)
+    return any(type -> declared <: type && !(narrowed <: type), needed)
+end
+
 """
 Tier of fix that narrows container of `facts`: `breaking` when container escapes, since callers see it. `likely` when
 other callers can give argument types that no unit shows: package method for their narrowed type can take over.
@@ -672,6 +752,7 @@ Loop that fills empty container becomes comprehension of same type first (`fill_
 Inference of that comprehension then tells next fix run whether element type can drop. `indexes` holds index of each file
 with such loop.
 Values convert to written type in `elements` when other callers need it (`needs_bound`).
+Fix stays `manual` when package code needs declared type (`needed`).
 """
 function construction_fix(
     scope::Scope,
@@ -680,6 +761,7 @@ function construction_fix(
     elements::AbstractVector{SyntaxNode},
     facts::AbstractVector{ElementValues},
     indexes::AbstractDict{String,Fills.FileIndex},
+    needed::AbstractVector{<:Type},
     world::UInt,
 )::Fix
     if isempty(facts) || !allequal(fact.declared for fact in facts)
@@ -691,7 +773,19 @@ function construction_fix(
         return manual_fix(MANUAL)
     end
     stated = bounded ? only(elements) : nothing
-    if all(filled_by_writes, facts) && length(elements) == 1
+    fills = all(filled_by_writes, facts) && length(elements) == 1
+    drops =
+        all(typed_by_values, facts) &&
+        !any(fact -> fact.chosen && !isempty(fact.written), facts)
+    if !(fills || drops)
+        return manual_fix(MANUAL)
+    end
+    if any(fact -> needs_declared(fact, needed), facts)
+        return manual_fix(
+            "package code takes `$declared` only: add `<:` before its element type there, then drop it here",
+        )
+    end
+    if fills
         loop = fill_edits(
             scope, file, node, only(elements), declared, indexes[file.path], world
         )
@@ -703,10 +797,6 @@ function construction_fix(
             )
             _ => manual_fix(MANUAL)
         end
-    end
-    if !all(typed_by_values, facts) ||
-        any(fact -> fact.chosen && !isempty(fact.written), facts)
-        return manual_fix(MANUAL)
     end
     return joined_fix(
         drop_edits(scope, file, node, declared, stated),
@@ -853,6 +943,7 @@ function findings(facts::FactSet)::Vector{Finding}
     end
     lines = line_counts(constructions)
     by_span, indexes, found = facts_by_span(facts.inference), fill_indexes(facts), Finding[]
+    needed = isempty(constructions) ? Type[] : needed_types(package, scopes, facts.files)
     for (; file, node, line, scope, elements) in constructions
         matched = construction_facts(
             span(file, node),
@@ -861,7 +952,9 @@ function findings(facts::FactSet)::Vector{Finding}
             by_span,
             lines[line] == 1,
         )
-        fix = construction_fix(scope, file, node, elements, matched, indexes, package.world)
+        fix = construction_fix(
+            scope, file, node, elements, matched, indexes, needed, package.world
+        )
         append!(found, [element_finding(file, element, fix) for element in elements])
     end
     return found
