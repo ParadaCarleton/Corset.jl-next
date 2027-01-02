@@ -92,11 +92,16 @@ function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     if kind == "." && length(children_of(node)) == 1
         return 0
     end
-    kind in ATOMS && return TIGHTEST
-    kind == "macrocall" &&
+    if kind in ATOMS
+        return TIGHTEST
+    end
+    if kind == "macrocall"
         return get(codeunits(file.text), macro_span(file, node).last_byte + 1, 0x00) ==
                UInt8('(') ? TIGHTEST : 0
-    kind in ("call", "dotcall") && !JS.is_infix_op_call(node) && return TIGHTEST
+    end
+    if kind in ("call", "dotcall") && !JS.is_infix_op_call(node)
+        return TIGHTEST
+    end
     operator = if kind in ("call", "dotcall")
         bare(file, children_of(node)[2])
     elseif kind == "comparison"
