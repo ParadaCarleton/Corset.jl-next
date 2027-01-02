@@ -340,6 +340,11 @@ function filled_dictionary()
     push!(out, FillKey() => FillItem())
     return length(out)
 end
+function filled_abstract_pair(key::Real, item::Real)
+    out = Dict{Real,Real}()
+    push!(out, Pair{Real,Real}(key, item))
+    return length(out)
+end
 filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
 filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
 filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
@@ -867,6 +872,9 @@ end
     @test !ElementCases.partially_initialized(1)
     dictionary = only(built(ElementCases.filled_dictionary, Tuple{}))
     @test isa_variant(dictionary.contents, Contents.Overloaded)
+    vague_pair = only(built(ElementCases.filled_abstract_pair, Tuple{Int,Int}))
+    @test vague_pair.written == [Pair{Real,Real}]
+    @test isa_variant(vague_pair.contents, Contents.Empty)
     summed = only(built(ElementCases.filled_sum, Tuple{Int}))
     @test isa_variant(summed.contents, Contents.Filled)
     @test summed.contents.type == Vector{Int}

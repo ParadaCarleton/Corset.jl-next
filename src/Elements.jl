@@ -129,8 +129,13 @@ function written_container(
     held = Facts.HELD[declared.name]
     (isconcretetype(stored) && (held == 1 || stored <: Pair)) || return nothing
     parts = held == 1 ? Core.svec(stored) : stored.parameters
-    all(position -> parts[position] <: declared.parameters[position], 1:held) ||
+    if !all(
+        position ->
+            isconcretetype(parts[position]) && parts[position] <: declared.parameters[position],
+        1:held,
+    )
         return nothing
+    end
     return declared.name.wrapper{parts...,declared.parameters[(held + 1):end]...}
 end
 
