@@ -237,11 +237,11 @@ function negated(values::AbstractVector{<:Real})::Vector{Real}
 end
 
 """List converts integer weights of some callers."""
-function weights(table::AbstractDict{String, <:Real})::Vector{AbstractFloat}
+function weights(values::AbstractVector{<:Real})::Vector{AbstractFloat}
     found = AbstractFloat[]
-    for (_, weight) in table
-        weight > 0 || continue
-        push!(found, weight)
+    for value in values
+        value > 0 || continue
+        push!(found, value)
     end
     return found
 end

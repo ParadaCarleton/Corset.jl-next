@@ -837,7 +837,8 @@ end
 
 """
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
-`continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
+`continue` guards of body become clauses. Bindings after last guard stay statements, in `let` block that gives value:
+`begin` inside `T[…]` names first index.
 `nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`), or inner loop
 assigns name that outer loop binds (`carries_value`).
 `bound` holds names that package binds (`bound_names`).
@@ -912,7 +913,7 @@ function fill_of(
     if !isempty(rest)
         deeper = "\n" * indent * "        "
         lines = [[text_at(file, step.extent) for step in rest]; value]
-        value = "begin" * deeper * join(lines, deeper) * "\n" * indent * "    end"
+        value = "let" * deeper * join(lines, deeper) * "\n" * indent * "    end"
     end
     return Fill(
         layout(value, parts, comments, String(indent)), nodes, introduced, length(parts) > 1

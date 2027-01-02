@@ -96,6 +96,7 @@ end
         @test fill.text == text
         @test fill.stepwise == (count(" for ", " " * text) > 1 || contains(text, " if "))
         @test run_loop("out = [$(fill.text)]") == run_loop(loop)
+        @test run_loop("out = Any[$(fill.text)]") == run_loop(loop)
     end
     for loop in OTHER
         @test isnothing(fill_text(loop))
@@ -119,7 +120,7 @@ end"""
             "",
             "        # below",
             "        # Both ends.",
-            "        begin",
+            "        let",
             "            low = y - 1",
             "            high = y + 1",
             "            (low, #= inner =# high)",
@@ -135,6 +136,7 @@ end"""
     )
     @test fill.bound == Set(["x", "y", "low", "high"])
     @test run_loop("out = [$(fill.text)]") ==
+        run_loop("out = Any[$(fill.text)]") ==
         run_loop(loop) ==
         [(0, 2), (1, 3), (2, 4), (3, 5)]
 end
