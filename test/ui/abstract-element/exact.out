@@ -1,0 +1,62 @@
+warning[abstract-element]: container holds `Real`, which is not concrete
+ --> src/AbstractElementExact.jl:8:46
+  |
+8 | tripled(values::Vector{Int})::Vector{Real} = Real[3value for value in values]
+  |                                              ^^^^ abstract element type
+  |
+  = why: abstract storage can box elements and leave concrete types unknown on read
+  = fix: package code takes `Vector{Real}` only: add `<:` before its element type there, then drop it here   [manual]
+  = docs: corset explain abstract-element
+  = note: warn from performance group, library preset
+  = note: opt out with `# corset: allow abstract-element -- <reason>`
+
+warning[abstract-element]: container holds `AbstractString`, which is not concrete
+  --> src/AbstractElementExact.jl:14:59
+   |
+14 | initials(names::Vector{String})::Vector{AbstractString} = AbstractString[first(name, 1) for name in names]
+   |                                                           ^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: package code takes `Vector{AbstractString}` only: add `<:` before its element type there, then drop it here   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementExact.jl:20:48
+   |
+20 | flags(values::Vector{Int})::Set{Integer} = Set{Integer}(value for value in values if value > 0)
+   |                                                ^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: package code takes `Set{Integer}` only: add `<:` before its element type there, then drop it here   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Number`, which is not concrete
+  --> src/AbstractElementExact.jl:31:50
+   |
+31 | basket(prices::Vector{Float64})::Basket = Basket(Number[price for price in prices])
+   |                                                  ^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: name concrete element type, or type parameter of method; write `Any` where elements share no type   [manual]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementExact.jl:34:68
+   |
+34 | sizes(names::Vector{String})::Dict{String, Integer} = Dict{String, Integer}(name => length(name) for name in names)
+   |                                                                    ^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type and open result annotation: values give element type   [breaking]
+   = docs: corset explain abstract-element
+
+warning[abstract-element]: container holds `Integer`, which is not concrete
+  --> src/AbstractElementExact.jl:40:62
+   |
+40 | tally(values::AbstractVector{<:Integer})::Set{Integer} = Set{Integer}(value for value in values if value > 0)
+   |                                                              ^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: package code takes `Set{Integer}` only: add `<:` before its element type there, then drop it here   [manual]
+   = docs: corset explain abstract-element
+

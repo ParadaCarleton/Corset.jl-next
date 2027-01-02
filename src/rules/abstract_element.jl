@@ -767,7 +767,7 @@ function construction_fix(
     end
     if any(fact -> needs_declared(fact, needed), facts)
         return manual_fix(
-            "drop element type after package code that takes `$declared` takes each element type: `<:` opens annotation",
+            "package code takes `$declared` only: add `<:` before its element type there, then drop it here",
         )
     end
     if fills
