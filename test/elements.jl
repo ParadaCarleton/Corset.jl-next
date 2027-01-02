@@ -234,7 +234,7 @@ function annotated_alternatives(x, done)::AbstractVector
     end
     return Real[x]
 end
-annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
+annotated_filled(xs::AbstractVector{<:Integer})::Vector{Real} = (
     out=Real[];
     foreach(identity, xs);
     for x in xs
@@ -366,7 +366,7 @@ filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
 filled_exactly(x::Integer) = (out=Real[]; push!(out, x); exact_total(out))
 filled_twice(x::Integer) = (out=Real[]; push!(out, x); push!(out, 0.5); length(out))
 filled_checked(x) = (out=Real[]; push!(out, x); out isa Vector{Real} ? length(out) : 0)
-filled_vaguely(xs::AbstractVector{Real}) = (out=Real[]; push!(out, xs[1]); length(out))
+filled_vaguely(xs::AbstractVector{<:Real}) = (out=Real[]; push!(out, xs[1]); length(out))
 filled_converted(x::Integer) = (out=AbstractFloat[]; push!(out, x); length(out))
 inspected(items) = eltype(items) === Int ? 1 : 0
 inspects(x::Int) = inspected(Real[x])
@@ -882,7 +882,9 @@ end
 @testset "element fixtures accept integer and vector subtypes" begin
     @test applicable(ElementCases.filled_sum, Int16(1))
     @test applicable(ElementCases.annotated_filled, view([1], :))
+    @test applicable(ElementCases.annotated_filled, view(Int16[1], :))
     @test applicable(ElementCases.filled_vaguely, view(Real[1], :))
+    @test applicable(ElementCases.filled_vaguely, view([1.0], :))
 end
 
 @testset "writes of empty container give its type" begin
