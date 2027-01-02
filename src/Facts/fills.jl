@@ -616,12 +616,11 @@ Whether inner loop of `steps` assigns name that outer loop or its body binds: `t
 for its next iteration; clause of comprehension starts each iteration from outer value.
 """
 function carries_value(steps::AbstractVector{Step.Type})::Bool
-    depth, depths = 0, Dict{String,Int}()
-    for step in steps
+    loops, depths = Int[isa_variant(step, Step.Loop) for step in steps], Dict{String,Int}()
+    for (step, depth) in zip(steps, cumsum(loops))
         names = bound_by(step)
-        if isa_variant(step, Step.Loop)
-            depth += 1
-        elseif any(name -> get(depths, name, depth) < depth, names)
+        if !isa_variant(step, Step.Loop) &&
+            any(name -> get(depths, name, depth) < depth, names)
             return true
         end
         for name in names

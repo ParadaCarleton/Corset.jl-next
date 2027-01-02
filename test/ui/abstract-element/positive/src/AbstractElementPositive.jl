@@ -236,7 +236,7 @@ function negated(values::AbstractVector{<:Real})::Vector{Real}
     return found
 end
 
-"""List converts whole floats of some callers."""
+"""List converts value of caller that Corset chooses, so values give it no type: fix stays manual."""
 function weights(values::AbstractVector{<:Real})::Vector{Integer}
     found = Integer[]
     for value in values
