@@ -29,11 +29,12 @@ end
 ```
 
 ## Limitations
-Rule sees methods inference reaches, and reports where typed code proves loss: test is not constant, and read after
-guard has wider type. Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing; condition stored
-in variable (`ok = a || b`) loses it. Fix writes guard as `if` block with `||` chain of negated terms, when guard is own
-statement, its value goes unused, its exit leaves block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and
-no comment sits inside; else fix is `manual`.
+Rule sees methods inference reaches. Typed code proves loss when test is not constant and read after guard has wider type.
+Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing.
+Condition stored in variable (`ok = a || b`) loses narrowing.
+Fix writes an `if` block with a `||` chain of negated terms.
+Guard must be own statement with unused value. Exit must leave block: `return`, `continue`, `break`, `throw`, `error`, or `rethrow`.
+Fix is `manual` when guard contains a comment or fails one of these conditions.
 """
 module LostNarrowing
 

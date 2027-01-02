@@ -407,9 +407,9 @@ function losses(
 end
 
 """
-Guard around type test: `term` holds test and its negations, `chain` of `&&` or `||` holds term, `statement` branches on
-chain value (chain itself when no guard form matches), and `split` is guard text as `if` block that branches on each term,
-or `nothing`.
+Guard around type test. `term` holds test and its negations. `chain` holds term in an `&&` or `||` expression.
+`statement` branches on chain value. Without matching guard form, `statement` is chain itself.
+`split` holds replacement `if` text when available.
 """
 struct Guard
     term::SyntaxNode
