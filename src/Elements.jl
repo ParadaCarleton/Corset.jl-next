@@ -134,7 +134,8 @@ function written_container(
     parts = held == 1 ? Core.svec(stored) : stored.parameters
     if !all(
         position ->
-            isconcretetype(parts[position]) && parts[position] <: declared.parameters[position],
+            isconcretetype(parts[position]) &&
+            parts[position] <: declared.parameters[position],
         1:held,
     )
         return nothing
@@ -187,9 +188,12 @@ function constructions!(
         )
         contents = construction.contents
         starts_empty =
-            isa_variant(contents, Contents.Empty) &&
-            (length(call.args) == 1 || argument_type(code, call.args[2], parameters) !== UndefInitializer)
-        filled_type = starts_empty ? written_container(construction.declared, written) : nothing
+            isa_variant(contents, Contents.Empty) && (
+                length(call.args) == 1 ||
+                argument_type(code, call.args[2], parameters) !== UndefInitializer
+            )
+        filled_type =
+            starts_empty ? written_container(construction.declared, written) : nothing
         if !isnothing(filled_type)
             # Writes give type of container, so uses need second look at that type.
             (; written, converted, result, escapes, overloaded) = writes!(
@@ -409,7 +413,7 @@ function statement_reads!(
     return nothing
 end
 
-"""Whether `assertion` stores a lowered declared conversion of `slot` back into itself."""
+"""Whether `assertion` converts value of `slot` to declared type: `Core.typeassert(Base.convert(T, slot), T)` of lowering."""
 function reconverts_slot(
     code::Core.CodeInfo, slot::Core.SlotNumber, @nospecialize(assertion::Any)
 )::Bool
@@ -431,9 +435,9 @@ end
 
 """
 Uses in unreached statements of `code`. Inference wraps such statements in `Core.Const`.
-Record each source variable the statement reads or assigns.
-Record assignments to lowering temporaries, such as a branch of `c ? (1:0) : Real[x]`.
-Skip the lowered conversion of a temporary to its own declared type (`reconverts_slot`).
+Variable counts when statement reads or assigns it.
+Lowering temporary counts when statement assigns it, as branch of `c ? (1:0) : Real[x]` does.
+Conversion of temporary to declared type (`reconverts_slot`) is out of reach for value that has that type already.
 """
 function skipped_uses(code::Core.CodeInfo)::SkippedUses
     values, slots, lengths, assigned = Int[], Int[], BitSet(), BitSet()
@@ -700,8 +704,8 @@ function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber
 end
 
 """
-Whether at least one value-returning statement in `code` is unreached.
-Ignore synthetic returns at the end of paths that never return.
+Whether inference reached no `return` of some value in `code`.
+Lowering ends path that never returns with `return nothing`, which returns no value.
 """
 skips_return(code::Core.CodeInfo)::Bool = any(code.code) do statement
     statement isa Core.Const &&
@@ -1016,7 +1020,8 @@ function store!(
     narrowed = trace.narrowed
     if !isnothing(narrowed)
         dictionary_push = callee === push! && narrowed <: AbstractDict
-        if variadic(callee, call) || (dictionary_push && !dictionary_push_kept!(trace, call, narrowed))
+        if variadic(callee, call) ||
+            (dictionary_push && !dictionary_push_kept!(trace, call, narrowed))
             trace.overloaded = true
         end
     end
@@ -1066,8 +1071,8 @@ function use!(trace::Trace, position::Integer)::Nothing
     call = statement_call(statement)
     if isnothing(call)
         if Meta.isexpr(statement, :(=)) &&
-           tracked(trace, statement.args[2]) &&
-           statement.args[1] isa Core.SlotNumber
+            tracked(trace, statement.args[2]) &&
+            statement.args[1] isa Core.SlotNumber
             return bound!(trace, statement.args[1], position)
         end
         # Field store or closure can take writes this scan does not see.
@@ -1121,10 +1126,12 @@ function use!(trace::Trace, position::Integer)::Nothing
         predicate_first =
             callee === filter! || (callee === unique! && length(operands) == 2)
         destination = first + Int(predicate_first)
-        if !(destination <= length(call.args) &&
-             tracked(trace, call.args[destination]) &&
-             count(operand -> tracked(trace, operand), operands) == 1 &&
-             base_call!(trace, call))
+        if !(
+            destination <= length(call.args) &&
+            tracked(trace, call.args[destination]) &&
+            count(operand -> tracked(trace, operand), operands) == 1 &&
+            base_call!(trace, call)
+        )
             return lose!(trace)
         end
         check_narrowed!(trace, call)

@@ -790,10 +790,11 @@ end
     @test Set(early.result.returned) == Set([Vector{Int}, Vector{Real}])
     # Float argument reaches range that annotation converts; unit for `Int` never sees it.
     for case in (
-        (chosen=false, returned=[Vector{Real}]),
-        (chosen=true, returned=[Any, Vector{Real}]),
+        (chosen=false, returned=[Vector{Real}]), (chosen=true, returned=[Any, Vector{Real}])
     )
-        skipped = only(built(ElementCases.annotated_by_type, Tuple{Int}; chosen=case.chosen))
+        skipped = only(
+            built(ElementCases.annotated_by_type, Tuple{Int}; chosen=case.chosen)
+        )
         @test skipped.result.returned == case.returned
     end
     @test Any in
