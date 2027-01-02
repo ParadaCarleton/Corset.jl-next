@@ -777,6 +777,12 @@ end
         (text="NTuple{0, Real}", vague=false),
         (text="Tuple{Int, Vararg{Real, 2}}", vague=true),
         (text="Tuple{Vararg{Int, 2}}", vague=false),
+        (text="Tuple{Vararg{Real, 0}}", vague=false),
+        (text="Tuple{Vararg{Int, N}}", vague=false),
+        (text="Tuple{Base.Vararg{Real, 2}}", vague=true),
+        # Tuple of any length is abstract, whatever its members are.
+        (text="Tuple{Vararg{Int}}", vague=true),
+        (text="Tuple{Int, Vararg}", vague=true),
         # Types of values each have own type.
         (text="Type{Real}", vague=false),
         # Method parameter names no type that Corset knows.

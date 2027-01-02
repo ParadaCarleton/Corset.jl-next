@@ -20,3 +20,13 @@ warning[abstract-element]: container holds `Tuple{Real, Real}`, which is not con
    = fix: drop element type: values give it   [safe]
    = docs: corset explain abstract-element
 
+warning[abstract-element]: container holds `Tuple{Vararg{Float64}}`, which is not concrete
+  --> src/AbstractElementTuples.jl:14:54
+   |
+14 | spans(x::Float64)::Vector{Tuple{Float64, Float64}} = Tuple{Vararg{Float64}}[(x, 2x)]
+   |                                                      ^^^^^^^^^^^^^^^^^^^^^^ abstract element type
+   |
+   = why: abstract storage can box elements and leave concrete types unknown on read
+   = fix: drop element type: values give it   [safe]
+   = docs: corset explain abstract-element
+

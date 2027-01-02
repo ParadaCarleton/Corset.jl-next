@@ -953,16 +953,25 @@ function argument_annotations(node::SyntaxNode)::Vector{SyntaxNode}
     return kind == "::" ? [children_of(node)[end]] : SyntaxNode[]
 end
 
-"""Type name `node` (identifier or dotted name) of `file` refers to from `mod`; `nothing` for other syntax or value."""
-function resolve_type(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Type}
-    kind_name(node) in ("Identifier", ".") || return nothing
+"""Value that name `node` (`x`, `Module.x`) has in `mod`; `nothing` when it has none, or `node` is other syntax."""
+function named_value(mod::Module, file::SyntaxFile, node::SyntaxNode)::Any
+    if !(kind_name(node) in ("Identifier", "."))
+        return nothing
+    end
     value = mod
     for part in split(source(file, node), '.')
-        value isa Module || return nothing
-        isdefined(value, Symbol(part)) || return nothing
+        if !(value isa Module) || !isdefined(value, Symbol(part))
+            return nothing
+        end
         value = getglobal(value, Symbol(part))
     end
-    return value isa Type ? value : nothing
+    return value
+end
+
+"""Type name `node` (identifier or dotted name) of `file` refers to from `mod`; `nothing` for other syntax or value."""
+function resolve_type(mod::Module, file::SyntaxFile, node::SyntaxNode)::Union{Nothing,Type}
+    found = named_value(mod, file, node)
+    return found isa Type ? found : nothing
 end
 
 """Span of function name at method `site`; whole line when site has no definition node."""
