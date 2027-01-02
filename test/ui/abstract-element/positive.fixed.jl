@@ -3,7 +3,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally, Sample, halves_over, halves_of, halves_in, halves_by, samples
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally, Sample, halves_over, halves_of, halves_in, halves_by, samples, running, column_of, negated, weights
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{<:Real} = [result for result in results]
@@ -68,7 +68,7 @@ end
 function halves_above(values::Vector{Int})::Int
     limit = 1
     # halves
-    kept = [
+    kept = Real[
         half
         for value in values
         # Odd value has no half.
@@ -80,8 +80,8 @@ end
 
 """Labels of positive values, which callers receive."""
 function labels(values::Vector{Int})
-    out = [
-        begin
+    out = AbstractString[
+        let
             text = string(value)
             size = length(text)
             "$text ($size)"
@@ -94,7 +94,7 @@ end
 
 """Count of distinct names."""
 function names_of(pairs::Vector{Pair{String, Int}})::Int
-    found = Set(name for (name, count) in pairs if count > 0)
+    found = Set{AbstractString}(name for (name, count) in pairs if count > 0)
     return length(found)
 end
 
@@ -134,15 +134,15 @@ end
 function reset(groups::Vector{Vector{Int}})::Int
     total = 0
     for group in groups
-        kept = [value for value in group if value > 0]
+        kept = Integer[value for value in group if value > 0]
         total += length(kept)
     end
     return total
 end
 
 """Loop fills returned list: result annotation opens together with it."""
-function thirds(values::Vector{Int})::Vector{<:Real}
-    found = [value / 3 for value in values if value > 3]
+function thirds(values::Vector{Int})::Vector{Real}
+    found = Real[value / 3 for value in values if value > 3]
     return found
 end
 
@@ -177,19 +177,51 @@ const Reals = Vector{Real}
 named(values::Vector{Int})::Reals = Real[value / 7 for value in values]
 
 """Halves of values above one: value asserts element type, so empty list keeps it for every caller."""
-function halves_over(values::AbstractVector{<:Real})::Vector{<:Real}
-    found = [(value / 2)::Real for value in values if value > 1]
+function halves_over(values::AbstractVector{<:Real})::Vector{Real}
+    found = Real[value / 2 for value in values if value > 1]
     return found
 end
 
 """Value of comprehension asserts element type too."""
-halves_of(values::AbstractVector{<:Real})::Vector{<:Real} = [(value / 2)::Real for value in values if value > 1]
+halves_of(values::AbstractVector{<:Real})::Vector{<:Real} = [convert(Real, value / 2)::Real for value in values if value > 1]
 
 """Value of generator asserts element type too."""
-halves_in(values::AbstractVector{<:Real})::Set{<:Real} = Set((value / 2)::Real for value in values if value > 1)
+halves_in(values::AbstractVector{<:Real})::Set{<:Real} = Set(convert(Real, value / 2)::Real for value in values if value > 1)
 
 """Empty dict of pairs that inference cannot type is `Dict{Any, Any}`: fix stays manual."""
 halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+
+"""Running totals: inner loop keeps `total` between iterations, which clauses cannot state, so fix stays manual."""
+function running(rows::Vector{Vector{Int}})::Vector{Real}
+    found = Real[]
+    for row in rows
+        total = 0
+        for x in row
+            total = total + x
+            push!(found, total)
+        end
+    end
+    return found
+end
+
+"""Comprehension reads `column` from closure, which hides its constant: first fix keeps type, and second stays manual."""
+function column_of(rows::Vector{Tuple{Int, String}})::Vector{Real}
+    column = 1
+    found = Real[row[column] for row in rows if !isempty(row[2])]
+    return found
+end
+
+"""Value starts with prefix operator."""
+function negated(values::AbstractVector{<:Real})::Vector{Real}
+    found = Real[-value for value in values if value > 0]
+    return found
+end
+
+"""List converts whole floats of some callers."""
+function weights(values::AbstractVector{<:Real})::Vector{Integer}
+    found = Integer[value for value in values if value > 0]
+    return found
+end
 
 """Generic struct."""
 struct Sample{T}

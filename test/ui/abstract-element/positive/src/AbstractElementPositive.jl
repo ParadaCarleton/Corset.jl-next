@@ -236,9 +236,9 @@ function negated(values::AbstractVector{<:Real})::Vector{Real}
     return found
 end
 
-"""List converts integer weights of some callers."""
-function weights(values::AbstractVector{<:Real})::Vector{AbstractFloat}
-    found = AbstractFloat[]
+"""List converts whole floats of some callers."""
+function weights(values::AbstractVector{<:Real})::Vector{Integer}
+    found = Integer[]
     for value in values
         value > 0 || continue
         push!(found, value)

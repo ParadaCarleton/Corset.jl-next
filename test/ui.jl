@@ -918,7 +918,7 @@ const ELEMENT_CALLS = [
     (:running, [(Vector{Int}[],), ([Int[]],), ([[1, 2, 3], [4]],)]),
     (:column_of, [(Tuple{Int,String}[],), ([(2, "")],), ([(2, "a"), (3, "")],)]),
     (:negated, [(Real[],), (Real[-1],), (Real[2, 0.5],), (Int[],), ([1, 2],)]),
-    (:weights, [(Real[],), (Int[],), ([-1],), ([2, 1],), (Real[0.5, 2],)]),
+    (:weights, [(Real[],), (Int[],), ([-1],), ([2, 1],), ([2.0, 1.0],), (Real[2.0, 3],)]),
     (:halves_over, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
     (:halves_of, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
     (:halves_in, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
