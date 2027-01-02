@@ -80,9 +80,10 @@ function bare(file::SyntaxFile, node::SyntaxNode)::String
 end
 
 """
-Precedence of `node` as operand, from `Base.operator_precedence`: atom, macro call `@m(x)` and prefix or postfix call
-bind tightest; block, tuple and other unknown kinds bind loosest, so they keep parentheses. So does operator that stands
-as name: `!*` and `* && x` do not parse.
+Precedence of `node` as operand, from `Base.operator_precedence` for infix operators.
+Atoms, parenthesized macro calls and prefix or postfix calls bind tightest.
+Blocks, tuples and unknown kinds bind loosest.
+Standalone operator names also bind loosest, so rewrites preserve parentheses in `!(*)` and `(*) && x`.
 """
 function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     kind = kind_name(node)
