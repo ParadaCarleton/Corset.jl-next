@@ -19,7 +19,7 @@ total(counts::AbstractDict{<:AbstractString, <:Integer}) = sum(values(counts))
 middle(low::Integer, high::Real) = (low + high) / 2
 
 """Half sum of pair, times weight."""
-weighted(pair::NTuple{2, Float64}; weight::Real = 1.0f0) = weight * sum(pair) / 2
+weighted(pair::Tuple{Real, Real}; weight::Real = 1.0f0) = weight * sum(pair) / 2
 
 """Whether value is present."""
 present(value::Union{Nothing, Real}) = value !== nothing
@@ -271,7 +271,7 @@ greeted(name::AbstractString) = greeting(name)
 greeting(name::AbstractString) = "hello " * name
 
 """Framed bytes; keyword body holds `IOBuffer` call, so fix keeps `UInt8`."""
-framed(bytes::Vector{UInt8}; width::Integer = 1) = (IOBuffer(bytes), width)
+framed(bytes::AbstractVector{UInt8}; width::Integer = 1) = (IOBuffer(bytes), width)
 
 """Buffer of keyword bytes; keyword body passes them to `IOBuffer`, so fix keeps `UInt8`."""
 keyed_buffer(; bytes::AbstractVector{UInt8} = UInt8[]) = IOBuffer(bytes)
@@ -345,5 +345,31 @@ size_or_zero(value) = try
 catch
     0
 end
+
+"""Buffer per label; generator body calls `IOBuffer`, which takes byte vectors alone, so fix keeps `UInt8`."""
+buffers(bytes::AbstractVector{UInt8}, labels) = Tuple((label, IOBuffer(bytes)) for label in labels)
+
+"""Label beside count."""
+labeled_count(label::AbstractString, count::Integer) = (label, count)
+"""Count per label; labels have unknown type, yet each text that found method still finds one, so fix widens."""
+labeled_counts(count::Integer, labels) = map(label -> labeled_count(label, count), labels)
+
+"""Label beside buffer."""
+labeled_buffer(label::AbstractString, bytes::AbstractVector{UInt8}) = (label, IOBuffer(bytes))
+"""Buffer per label through package function that takes `Vector{UInt8}`: both fixes widen together."""
+labeled_buffers(bytes::AbstractVector{UInt8}, labels) = map(label -> labeled_buffer(label, bytes), labels)
+
+"""Streams over bytes and integers; second call can lack method already, first keeps it, so fix keeps `UInt8`."""
+relay_both(bytes::AbstractVector{UInt8}, items::AbstractVector{<:Integer}) = (relay(bytes), relay(items))
+
+"""Stream over bytes or integers; integers lacked method before fix, bytes keep it, so fix keeps both parameters."""
+stream_either(items::Union{AbstractVector{Int}, AbstractVector{UInt8}}) = (IOBuffer(items), true)
+
+"""Size of bytes."""
+opened(bytes::Vector{UInt8}) = length(bytes)
+"""Stream over other vector."""
+opened(bytes::AbstractVector) = IOBuffer(bytes)
+"""Opened bytes; wider argument reaches second method of `opened`, whose body takes byte vectors alone."""
+open_pair(bytes::AbstractVector{UInt8}) = (opened(bytes), true)
 
 end
