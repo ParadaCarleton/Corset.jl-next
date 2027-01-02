@@ -481,6 +481,25 @@ end
     end
 end
 
+@testset "line break inside parentheses survives rewrite" begin
+    # Without parentheses, statement ends at line break: `- b` alone is statement that does nothing.
+    for (statement, kept) in (
+        "(p && !(a\n        == b)) || return nothing" => "if !p || (a\n        == b)\n        return nothing",
+        "(p && (a\n        == b)) || return nothing" => "if !p || !(a\n        == b)\n        return nothing",
+        "p && (total[] = a\n        - b)" => "if p\n        (total[] = a\n        - b)\n    end",
+        # Trailing operator continues line: no parentheses needed.
+        "p && (total[] = a -\n        b)" => "if p\n        total[] = a -\n        b\n    end",
+        "(p && f(a,\n        b)) || return nothing" => "if !p || !f(a,\n        b)\n        return nothing",
+    )
+        fixed = fixed_once(
+            "function g(p, a, b, total, f)\n    $statement\n    return total\nend\n",
+            Tier.safe,
+        )
+        @test contains(fixed, kept)
+        @test parses(fixed)
+    end
+end
+
 @testset "fix properties" begin
     @test count(fixable, STATEMENTS) >= 6 && count(fixable, EXPRESSIONS) >= 2
     @test safe_rules() == sort!([EQUIVALENT; BUG_FIXES; REWRITES])

@@ -21,18 +21,21 @@ end
 ## Alternative
 ```julia
 function head_args(x)
-    x isa Expr || return nothing
-    x.head === :call || return nothing
+    if !(x isa Expr) || !(x.head === :call)
+        return nothing
+    end
     return x.args
 end
 ```
 
 ## Limitations
-Rule sees methods inference reaches, and reports where typed code proves loss: test is not constant, and read after
-guard has wider type. Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing; condition stored
-in variable (`ok = a || b`) loses it. Fix splits guard, one guard per term, when guard is own statement, its value goes
-unused, its exit leaves block (`return`, `continue`, `break`, `throw`, `error`, `rethrow`), and no comment sits inside;
-else fix is `manual`.
+Rule sees methods inference reaches. Typed code proves loss when test is not constant and read after guard has wider type.
+Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing.
+Condition stored in variable (`ok = a || b`) loses narrowing.
+Fix writes `if` block with `||` chain of negated terms. Guard must be own statement with unused value.
+Exit must leave block: `return`, `continue`, `break`, `throw`, `error` or `rethrow`.
+Fix is `manual` for other guards, and for guard with comment inside.
+Fix adds and removes `!`. In Base, `!` gives `Bool` for `Bool` alone; fix is `likely` when loaded package adds method.
 """
 module LostNarrowing
 
@@ -43,6 +46,8 @@ const NAME = Symbol("lost-narrowing")
 """Findings for each type test whose narrowing guard chain drops."""
 function findings(facts::FactSet)::Vector{Finding}
     inference = facts.inference
+    # Package method can give `Bool` for `!flag` of its own type: branch on `flag` itself throws there.
+    plain_negation = Facts.reaches_base(Tuple{typeof(!),Any}, facts.package.world)
     return map(inference.narrowings) do lost
         fix =
             isnothing(lost.split) ?
@@ -50,7 +55,9 @@ function findings(facts::FactSet)::Vector{Finding}
                 "move type test of `$(lost.variable)` to guard of its own, before chain"
             ) :
             Fix(
-                "split guard, one guard per term", [Edit(lost.guard, lost.split)], Tier.safe
+                "write guard as `if` block that branches on each term",
+                [Edit(lost.guard, lost.split)],
+                plain_negation ? Tier.safe : Tier.likely,
             )
         return Finding(
             NAME,

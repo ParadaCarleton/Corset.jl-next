@@ -2244,6 +2244,12 @@ end
     )
     # Lookup in world past latest finds nothing: fails loud.
     @test_throws ErrorException Facts.matching_methods(signature, typemax(UInt))
+    world = Base.get_world_counter()
+    # Worker can hold `!` method of other test file: `iseven` has none.
+    @test Facts.reaches_base(Tuple{typeof(iseven),Int}, world)
+    # Package method, and call without method.
+    @test !Facts.reaches_base(Tuple{typeof(Facts.reaches_base),Type,UInt}, world)
+    @test !Facts.reaches_base(Tuple{typeof(iseven)}, world)
     @test Facts.binding_owner(WorldCases, :Point) === WorldCases &&
         Facts.binding_owner(WorldCases, :println) === Base &&
         isnothing(Facts.binding_owner(WorldCases, :absent))
