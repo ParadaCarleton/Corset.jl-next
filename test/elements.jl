@@ -183,8 +183,18 @@ struct Sample <: Item end
 Base.vect(::Sample...) = Sample[]
 listed(sample::Sample) = Item[sample]
 annotated(x::Int)::Vector{Integer} = Integer[x]
-annotated_early(x::Integer, done::Bool)::Vector{Real} = (done && return [x]; Real[x])
-annotated_by_type(x)::Vector{Real} = (x isa AbstractFloat && return 1:0; Real[x])
+function annotated_early(x::Integer, done::Bool)::Vector{Real}
+    if done
+        return [x]
+    end
+    return Real[x]
+end
+function annotated_by_type(x)::Vector{Real}
+    if x isa AbstractFloat
+        return 1:0
+    end
+    return Real[x]
+end
 # Each branch of returned conditional has `return` of its own.
 annotated_conditional(x)::Vector{Real} = (x isa AbstractFloat ? (1:0) : Real[x])
 # Branches of assigned conditional share one lowering temporary.
@@ -211,12 +221,19 @@ function filled_by_type(x)
 end
 function returned_by_type(x)
     out = Real[x]
-    x isa AbstractFloat && return out
+    if x isa AbstractFloat
+        return out
+    end
     return length(out)
 end
 passed_by_type(x) = tuple(Real[x], x isa AbstractFloat ? 1 : error("no float"))
 comprehended(x) = (out=Real[x for _ in 1:3]; length(out))
-annotated_alternatives(x, done)::AbstractVector = (done && return Integer[x]; Real[x])
+function annotated_alternatives(x, done)::AbstractVector
+    if done
+        return Integer[x]
+    end
+    return Real[x]
+end
 annotated_filled(xs::AbstractVector{Int})::Vector{Real} = (
     out=Real[];
     foreach(identity, xs);

@@ -123,11 +123,14 @@ Type that container of `declared` type takes when it holds only what writes stor
 function written_container(
     declared::Type, written::AbstractVector{<:Type}
 )::Union{Nothing,DataType}
-    declared isa DataType || return nothing
-    (!isempty(written) && allequal(written)) || return nothing
+    if !(declared isa DataType) || isempty(written) || !allequal(written)
+        return nothing
+    end
     stored = first(written)
     held = Facts.HELD[declared.name]
-    (isconcretetype(stored) && (held == 1 || stored <: Pair)) || return nothing
+    if !isconcretetype(stored) || (held != 1 && !(stored <: Pair))
+        return nothing
+    end
     parts = held == 1 ? Core.svec(stored) : stored.parameters
     if !all(
         position ->
@@ -686,7 +689,9 @@ function takes_result(code::Core.CodeInfo, uses::UseIndex, slot::Core.SlotNumber
         code.code[read] === slot || continue
         for user in uses.value_users[read]
             reader = code.code[user]
-            Meta.isexpr(reader, :(=)) && return false
+            if Meta.isexpr(reader, :(=))
+                return false
+            end
             returned |= reader isa Core.ReturnNode
         end
     end
@@ -795,15 +800,17 @@ conversion (`reconverted`). Other slot can hold other value, and slot that unrea
 have other uses: container is lost.
 """
 function bound!(trace::Trace, slot::Core.SlotNumber, position::Integer)::Nothing
-    slot.id in trace.uses.skipped.slots && return lose!(trace)
+    if slot.id in trace.uses.skipped.slots
+        return lose!(trace)
+    end
     assignments, short = trace.uses.assignments[slot.id], temporary(trace.code, slot)
     if assignments.count == 1
         return follow!(trace, slot, short ? trace.kept : Set{Core.SSAValue}())
     end
-    last =
-        short ? reconverted(trace.code, slot, position, assignments) :
-        nothing
-    isnothing(last) && return lose!(trace)
+    last = short ? reconverted(trace.code, slot, position, assignments) : nothing
+    if isnothing(last)
+        return lose!(trace)
+    end
     return follow!(trace, slot, trace.kept, last)
 end
 
@@ -818,10 +825,14 @@ function result!(trace::Trace, position::Integer)::Nothing
         comprehension =
             !isnothing(call) &&
             constant(call.args[1], trace.code, trace.parameters) === Base._array_for
-        comprehension || return lose!(trace)
+        if !comprehension
+            return lose!(trace)
+        end
     end
-    Meta.isexpr(statement, :(=)) && return statement.args[1] isa Core.SlotNumber ?
-           bound!(trace, statement.args[1], position) : lose!(trace)
+    if Meta.isexpr(statement, :(=))
+        return statement.args[1] isa Core.SlotNumber ?
+               bound!(trace, statement.args[1], position) : lose!(trace)
+    end
     push!(trace.held, Core.SSAValue(position))
     await!(trace, trace.uses.value_users[position])
     return nothing
@@ -967,7 +978,9 @@ function conversion!(trace::Trace, call::Expr, position::Integer)::Nothing
     fixed || (trace.escapes = true)
     # Fix can turn copy into alias: result that code keeps can write into container.
     only_returned!(trace, position, fixed ? nothing : trace.narrowed) || lose!(trace)
-    isnothing(trace.narrowed) && return nothing
+    if isnothing(trace.narrowed)
+        return nothing
+    end
     base_call!(trace, call) || (trace.overloaded = true)
     return check_narrowed!(trace, call)
 end
@@ -991,7 +1004,9 @@ end
 function store!(
     trace::Trace, @nospecialize(callee::Any), call::Expr, position::Integer
 )::Nothing
-    base_call!(trace, call) || return lose!(trace)
+    if !base_call!(trace, call)
+        return lose!(trace)
+    end
     append!(
         trace.written,
         written_types!(trace.edges, callee, call, trace.code, trace.parameters),
@@ -1049,12 +1064,15 @@ function use!(trace::Trace, position::Integer)::Nothing
     statement = code.code[position]
     call = statement_call(statement)
     if isnothing(call)
-        Meta.isexpr(statement, :(=)) &&
-            tracked(trace, statement.args[2]) &&
-            statement.args[1] isa Core.SlotNumber &&
+        if Meta.isexpr(statement, :(=)) &&
+           tracked(trace, statement.args[2]) &&
+           statement.args[1] isa Core.SlotNumber
             return bound!(trace, statement.args[1], position)
+        end
         # Field store or closure can take writes this scan does not see.
-        statement isa Core.ReturnNode || return lose!(trace)
+        if !(statement isa Core.ReturnNode)
+            return lose!(trace)
+        end
         # Annotation test already decided escape of value that leaves through declared conversion.
         trace.annotated && statement.val in trace.kept || (trace.escapes = true)
         return nothing
@@ -1075,12 +1093,18 @@ function use!(trace::Trace, position::Integer)::Nothing
         !(call.args[2] in trace.kept)
         target = target_type(call.args[3], code, parameters)
         before = code.ssavaluetypes[position]
-        isnothing(target) && return lose!(trace)
-        before isa Core.Const || return lose!(trace)
+        if isnothing(target)
+            return lose!(trace)
+        end
+        if !(before isa Core.Const)
+            return lose!(trace)
+        end
         after = trace.narrowed
         stable =
             before.val === true ? after <: target : typeintersect(after, target) === Union{}
-        stable || return lose!(trace)
+        if !stable
+            return lose!(trace)
+        end
     elseif callee === convert &&
         length(call.args) == 3 &&
         tracked(trace, call.args[3]) &&
@@ -1096,17 +1120,21 @@ function use!(trace::Trace, position::Integer)::Nothing
         predicate_first =
             callee === filter! || (callee === unique! && length(operands) == 2)
         destination = first + Int(predicate_first)
-        destination <= length(call.args) &&
-        tracked(trace, call.args[destination]) &&
-        count(operand -> tracked(trace, operand), operands) == 1 || return lose!(trace)
-        base_call!(trace, call) || return lose!(trace)
+        if !(destination <= length(call.args) &&
+             tracked(trace, call.args[destination]) &&
+             count(operand -> tracked(trace, operand), operands) == 1 &&
+             base_call!(trace, call))
+            return lose!(trace)
+        end
         check_narrowed!(trace, call)
         result!(trace, position)
     elseif callee in TAKERS &&
         first == 2 &&
         tracked(trace, call.args[2]) &&
         !any(operand -> tracked(trace, operand), @view(call.args[3:end]))
-        base_call!(trace, call) || return lose!(trace)
+        if !base_call!(trace, call)
+            return lose!(trace)
+        end
         check_narrowed!(trace, call)
     elseif callee in READERS && first == 2
         read!(trace, callee, call, position)
