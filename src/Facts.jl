@@ -960,7 +960,7 @@ function named_value(mod::Module, file::SyntaxFile, node::SyntaxNode)::Any
     end
     value = mod
     for part in split(source(file, node), '.')
-        if !(value isa Module && isdefined(value, Symbol(part)))
+        if !(value isa Module) || !isdefined(value, Symbol(part))
             return nothing
         end
         value = getglobal(value, Symbol(part))
