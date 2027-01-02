@@ -6,6 +6,12 @@ using Corset.Narrowing: Narrowing, Flow, losses, meet, Outcome, Proven, same
 module NarrowingCases
 guarded(x) = ((x isa Expr && x.head === :call) || return nothing; x.args)
 split_guard(x) = (x isa Expr || return nothing; x.head === :call || return nothing; x.args)
+function block_guard(x)
+    if !(x isa Expr) || !(x.head === :call)
+        return nothing
+    end
+    return x.args
+end
 function looped(items::Vector{Any})
     total = 0
     for item in items
@@ -62,6 +68,39 @@ function scanned(f::Function, arguments::Type...)::Vector{Tuple{Symbol,Type,Type
     ]
 end
 
+@testset "guard lookup outside a chain" begin
+    file = Corset.Syntax.parse_file(
+        "guard.jl",
+        "function standalone(x)\n    return x isa Expr\nend\n",
+        Corset.Facts.Role.package,
+    )
+    test_node = only(
+        filter(
+            node -> Corset.Facts.infix_operator(node) == "isa",
+            Corset.Facts.forms(file, "call"),
+        ),
+    )
+    @test isnothing(Narrowing.guard(file, test_node))
+end
+
+@testset "split guard keeps parentheses around line break" begin
+    file = Corset.Syntax.parse_file(
+        "guard.jl",
+        "function broken(x, a, b)\n    (x isa Expr && !(a\n        == b)) || return nothing\n    return x\nend\n",
+        Corset.Facts.Role.package,
+    )
+    test_node = only(
+        filter(
+            node -> Corset.Facts.infix_operator(node) == "isa",
+            Corset.Facts.forms(file, "call"),
+        ),
+    )
+    @test startswith(
+        Narrowing.guard(file, test_node).split,
+        "if !(x isa Expr) || (a\n        == b)\n        return nothing\n",
+    )
+end
+
 @testset "narrowing" begin
     cases = NarrowingCases
     @testset "guard value loses type test" begin
@@ -76,6 +115,8 @@ end
     end
     @testset "narrowing inference keeps" begin
         @test isempty(scanned(cases.split_guard, Any))
+        # Form that fix writes.
+        @test isempty(scanned(cases.block_guard, Any))
         @test isempty(scanned(cases.guarded, Expr))
         # Handler runs after assignment in `try` body, so test before `try` proves nothing there.
         @test isempty(scanned(cases.retried, Any, Any))
