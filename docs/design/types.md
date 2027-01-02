@@ -176,16 +176,19 @@ Helps unannotated package reach full annotations. `annotation` fixer guesses typ
 - Rule matches facts at exact span of construction node and at line span of its line. Line facts count only for node alone on its line, with matching container type name. Else fix stays `manual`.
 - Constructor fix edits callee whose parameter count equals held count (`Dict{K, V}`, `Vector{T}`); `Array{T, 1}(xs)` stays `manual`.
 - Fix, values present: drop element type when `Untyped` type is concrete, holds written parameters as subtypes, and each write stores its element type.
-- Tier `safe` without escape, or `likely` when unit has chosen argument types: package method for type that other callers give can take over. Tier `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
+- Tier `safe` without escape, or `likely` when unit has chosen argument types: package method for type that other callers give can take over, and value that container converted keeps its own type. Tier `breaking` with escape (return, array-valued read): callers see narrowed element type and can no longer store other types.
 - Write in unit with chosen argument types (stand-ins) keeps fix `manual`: other callers can write values that narrowed type rejects (`InexactError`).
 - `convert` of container to type that new type does not subtype keeps fix `manual`: it would copy container back.
 - Result annotation `::Vector{Real}` would convert container back too. Same fix opens it: `::Vector{<:Real}`, tier `breaking`.
 - Every value that method returns must pass written and opened annotation without conversion. Early return of `1:0` or `[1]` keeps fix `manual`.
 - Annotation through alias (`::Reals`) spells no element type, so fix stays `manual`.
 - Fix, empty with writes that no loop below fits (planned): `Vector{Base.promote_op(f, eltype(xs))}()` when pushed value reads loop variable and names bound before construction.
-- Loop that fills empty container (`Filled`) becomes comprehension (`Facts.Fills`), whose values give element type. `Set` takes generator: `Set(v for …)`. Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.
+- Loop that fills empty container (`Filled`) becomes comprehension of same type (`Facts.Fills`): `Real[v for …]`, `Set{Real}(v for …)`. This fix is `safe`, since container keeps its type and its conversions.
+- Next fix run infers that comprehension and drops its element type as above. Comprehension can infer wider type than loop: closure reads no constants. Element type then stays, and finding stays `manual`.
+- Comprehension takes types that each caller gives, so chosen unit keeps automatic fix when container has one write.
+- Loop whose inner loop assigns name that outer loop binds (`total = total + x`) stays `manual`: clause starts each iteration from outer value.
 - Rewrite needs loop to be first statement after assignment, in same block, that names container. Hazards of `push-loop` keep it `manual`.
-- Returned list in unit with chosen argument types: value asserts written type, `[(x / 3)::Real for x in xs]`. Other callers can pass `Vector{Real}`; inference then gives `Any`, and empty list would be `Any[]`.
+- Returned list in unit with chosen argument types: value converts to written type, `[convert(Real, x / 3)::Real for x in xs]`. Other callers can pass value that container converted. They can pass `Vector{Real}` too; inference then gives `Any`, and empty list would be `Any[]` without assertion.
 - Assertion types empty container only when `promote_typejoin_union` keeps it in written type. Generic struct without its parameters widens to `Any`, and empty `Dict` is `Dict{Any, Any}`: both stay `manual`.
 - Other sites stay `manual`: `Promoting`, union or abstract `Untyped` type, write of other type, empty without writes, fill loop that does other work.
 

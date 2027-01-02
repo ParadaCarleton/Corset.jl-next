@@ -248,10 +248,12 @@ fixable(found::Vector{Corset.Facts.Finding})::Bool =
     any(finding -> !isnothing(finding.fix) && finding.fix.tier != Tier.manual, found)
 
 """
-Finding count of package `name` of `rule`, and findings left after fix rounds: each round fixes copy of package,
-until no fixable finding is left or `FIX_ROUNDS` pass.
+Finding count of package `name` of `rule`, findings left after fix rounds, and module file they leave: each round fixes
+copy of package, until no fixable finding is left or `FIX_ROUNDS` pass.
 """
-function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.Finding}}
+function fix_rounds(
+    rule::String, name::String
+)::@NamedTuple{initial::Int, findings::Vector{Corset.Facts.Finding}, source::String}
     entry, case = Corset.Rules.entry(Symbol(rule)), joinpath(UI, rule, name)
     return mktempdir() do directory
         findings = Corset.Engine.run_rules(package_facts(case, entry.fix_stage), [entry])
@@ -265,7 +267,7 @@ function fix_rounds(rule::String, name::String)::Tuple{Int,Vector{Corset.Facts.F
                 package_facts(case, entry.fix_stage), [entry]
             )
         end
-        return initial, findings
+        return (; initial, findings, source=read(case_file(case), String))
     end
 end
 
@@ -293,7 +295,7 @@ end
 
 @testset "UI $(rule) $(name) fixes converge" for ((rule, name), task) in
                                                  zip(INFERENCE_CASES, FIX_TASKS)
-    initial, findings = fetch(task)::Tuple{Int,Vector{Corset.Facts.Finding}}
+    (; initial, findings) = fetch(task)
     @test !fixable(findings)
     @test length(findings) <= initial
 end
@@ -565,8 +567,9 @@ end
     (; Sample) = ElementFixCases
     @test rule.reaches_base(Tuple{Type{Set},Base.Generator}, world)
     @test !rule.reaches_base(Tuple{typeof(identity)}, world)
-    @test rule.collects_fill(typeof(collect), world) && rule.collects_fill(Type{Set}, world)
-    @test !rule.collects_fill(typeof(ElementFixCases.gathered), world)
+    @test rule.collects_fill([typeof(collect), Type{Real}], world)
+    @test rule.collects_fill([Type{Set{Real}}], world)
+    @test !rule.collects_fill([typeof(ElementFixCases.gathered)], world)
     @test !rule.reaches_base(Tuple{typeof(eltype),Type{Vector{Sample}}}, world)
 end
 
@@ -661,9 +664,13 @@ end
     scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     positive = "for x in xs\n        x > 0 && push!(out, x)\n    end"
     for case in (
-        (start="out = Real[]", loop=positive, text="[x for x in xs if x > 0]"),
-        (start="out = Vector{Real}()", loop=positive, text="[x for x in xs if x > 0]"),
-        (start="out = Set{Real}()", loop=positive, text="Set(x for x in xs if x > 0)"),
+        (start="out = Real[]", loop=positive, text="Real[x for x in xs if x > 0]"),
+        (start="out = Vector{Real}()", loop=positive, text="Real[x for x in xs if x > 0]"),
+        (
+            start="out = Set{Real}()",
+            loop=positive,
+            text="Set{Real}(x for x in xs if x > 0)",
+        ),
         # Array that holds elements before loop.
         (start="out = Vector{Real}(undef, 2)", loop=positive, text=nothing),
         (start="out = Dict{Int, Real}()", loop=positive, text=nothing),
@@ -706,14 +713,20 @@ end
             Corset.Facts.kind_name(last(Corset.Facts.children_of(node))) in ("ref", "call")
         )
         container = last(Corset.Facts.children_of(assignment))
+        element = last(
+            filter(
+                node -> Corset.Facts.identifier_name(node) == "Real",
+                Corset.Facts.leaves(file, "Identifier"),
+            ),
+        )
         edits = replacements(
             rule.fill_edits(
                 scope,
                 file,
                 container,
+                element,
                 startswith(case.start, "out = Set") ? Set{Real} : Vector{Real},
                 index,
-                nothing,
                 Base.get_world_counter(),
             ),
         )
@@ -814,26 +827,30 @@ end
     @test rule.drop_edit(scope, file, vector, Vector{Real}).replacement == "Vector"
 end
 
-@testset "abstract-element states element type where list can come out empty" begin
+@testset "abstract-element converts values to element type that other callers need" begin
     rule = Corset.Rules.AbstractElement
     scope = rule.Scope(ElementFixCases, Set{Symbol}(), nothing)
     for case in (
         (
             text="Real[item / 2 for item in items]",
             declared=Vector{Real},
-            expected=["", "(item / 2)::Real"],
+            expected=["", "convert(Real, item / 2)::Real"],
         ),
         (
             text="Real[(item, 1)[1] for item in items]",
             declared=Vector{Real},
-            expected=["", "(item, 1)[1]::Real"],
+            expected=["", "convert(Real, (item, 1)[1])::Real"],
         ),
         (
             text="Set{Real}(item for item in items)",
             declared=Set{Real},
-            expected=["Set", "item::Real"],
+            expected=["Set", "convert(Real, item)::Real"],
         ),
-        (text="Real[item, 2item]", declared=Vector{Real}, expected=[""]),
+        (
+            text="Real[item, -item]",
+            declared=Vector{Real},
+            expected=["", "convert(Real, item)::Real", "convert(Real, -item)::Real"],
+        ),
         (text="Real[items...]", declared=Vector{Real}, expected=nothing),
         (text="Vector{Real}(items)", declared=Vector{Real}, expected=nothing),
         (text="IntegralDict{Int, Real}(items)", declared=Dict{Int,Real}, expected=nothing),
@@ -846,6 +863,11 @@ end
             head
         @test replacements(rule.drop_edits(scope, file, node, case.declared, stated)) ==
             case.expected
+        # Method binds name `convert`: call would reach other function.
+        shadowed = rule.Scope(ElementFixCases, Set([:convert]), nothing)
+        @test isnothing(
+            replacements(rule.drop_edits(shadowed, file, node, case.declared, stated))
+        )
     end
     (; Contents, ElementValues, Precision, ResultAnnotation, Span) = Corset.Facts
     annotation = ResultAnnotation(Vector{Real}, Type[Vector{Real}])
@@ -873,19 +895,69 @@ end
     @test !rule.bound_holds(Dict{Int,Real})
 end
 
-"""Fixed source of `abstract-element` cases, as callers load it."""
-const FixedElements = Module(:FixedElements)
-Base.include(FixedElements, joinpath(UI, "abstract-element", "positive.fixed.jl"))
+"""Module that source `text` defines, as callers load it."""
+function loaded_module(text::String)::Module
+    holder = Module(:Holder)
+    Base.include_string(holder, text)
+    name = Symbol(match(r"^module (\w+)"m, text)[1])
+    return Base.invokelatest(getglobal, holder, name)
+end
 
-@testset "abstract-element fix keeps element type of list that comes out empty" begin
-    (; halves_over, halves_of, halves_in) = FixedElements.AbstractElementPositive
-    for halves in (halves_over, halves_of, halves_in), values in (Real[], Real[0.5], Int[])
-        found = halves(values)
-        @test isempty(found)
-        @test eltype(found) <: Real
+"""
+Calls of fixture functions whose loop or comprehension fix rewrites: empty input, input that filter drops, other input.
+"""
+const ELEMENT_CALLS = [
+    (:scores, [(Float64[],), ([0.5, 2.0],)]),
+    (:positives, [(Int[],), ([-1, 0],), ([3, -1, 4],)]),
+    (:tally, [(Int[],), ([-1, 0],), ([3, -1, 4],)]),
+    (:halves_above, [(Int[],), ([1, 2],), ([8, 3, 2, 6],)]),
+    (:labels, [(Int[],), ([-1],), ([12, -1, 3],)]),
+    (:names_of, [(Pair{String,Int}[],), (["a" => 0],), (["a" => 1, "b" => 2, "a" => 3],)]),
+    (:reset, [(Vector{Int}[],), ([[-1], Int[]],), ([[1, 2], [-1, 3]],)]),
+    (:thirds, [(Int[],), ([1, 2],), ([1, 6, 9],)]),
+    (:running, [(Vector{Int}[],), ([Int[]],), ([[1, 2, 3], [4]],)]),
+    (:column_of, [(Tuple{Int,String}[],), ([(2, "")],), ([(2, "a"), (3, "")],)]),
+    (:negated, [(Real[],), (Real[-1],), (Real[2, 0.5],), (Int[],), ([1, 2],)]),
+    (
+        :weights,
+        [
+            (Dict{String,Real}(),),
+            (Dict("a" => -1),),
+            (Dict("a" => 2),),
+            (Dict{String,Real}("a" => 0.5),),
+        ],
+    ),
+    (:halves_over, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+    (:halves_of, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+    (:halves_in, [(Real[],), (Real[0.5],), (Int[],), (Real[4, 2.5],), ([4, 1],)]),
+]
+
+"""Result of fixture function, with type of each element: `1` and `1.0` differ."""
+described(result::Union{AbstractVector,AbstractSet})::Any =
+    (sort!(collect(Any, result); by=string), sort!([string(typeof(x)) for x in result]))
+described(result::Union{Integer,AbstractString})::Any = result
+
+@testset "abstract-element fix keeps values of its containers" begin
+    source = read(
+        joinpath(UI, "abstract-element", "positive", "src", "AbstractElementPositive.jl"),
+        String,
+    )
+    before = loaded_module(source)
+    once = loaded_module(
+        read(joinpath(UI, "abstract-element", "positive.fixed.jl"), String)
+    )
+    task = FIX_TASKS[findfirst(==(("abstract-element", "positive")), INFERENCE_CASES)]
+    settled = loaded_module(fetch(task).source)
+    for (name, calls) in ELEMENT_CALLS, arguments in calls, fixed in (once, settled)
+        expected, found = (
+            Base.invokelatest(Base.invokelatest(getglobal, mod, name), arguments...) for
+            mod in (before, fixed)
+        )
+        @test (name, arguments, described(found)) == (name, arguments, described(expected))
+        if found isa AbstractVector
+            @test eltype(found) <: eltype(expected)
+        end
     end
-    @test halves_over(Real[4, 2.5]) == halves_of(Real[4, 2.5]) == [2.0, 1.25]
-    @test halves_in(Real[4, 2.5]) == Set([2.0, 1.25])
 end
 
 @testset "overspecified-type checks siblings without signature edits" begin

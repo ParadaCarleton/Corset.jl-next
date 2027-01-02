@@ -611,6 +611,26 @@ function bound_around(file::SyntaxFile, loop::SyntaxNode, names::AbstractSet{Str
     end
 end
 
+"""
+Whether inner loop of `steps` assigns name that outer loop or its body binds: `total = total + x`. Loop keeps that value
+for its next iteration; clause of comprehension starts each iteration from outer value.
+"""
+function carries_value(steps::AbstractVector{Step.Type})::Bool
+    depth, depths = 0, Dict{String,Int}()
+    for step in steps
+        names = bound_by(step)
+        if isa_variant(step, Step.Loop)
+            depth += 1
+        elseif any(name -> get(depths, name, depth) < depth, names)
+            return true
+        end
+        for name in names
+            depths[name] = depth
+        end
+    end
+    return false
+end
+
 """Clause of comprehension: `for` or `if` part, and steps it states."""
 const Clause = @NamedTuple{text::String, steps::Vector{Step.Type}}
 
@@ -634,11 +654,11 @@ function element(file::SyntaxFile, node::SyntaxNode)::String
     return kind_name(node) == "juxtapose" ? source(file, node) : operand(file, node, :(=>))
 end
 
-"""Text of value `node` with assertion of `type`: `(x / 3)::Real`."""
-function asserted(file::SyntaxFile, node::SyntaxNode, type::SyntaxNode)::String
-    text = kind_name(node) == "tuple" ? tuple_text(file, node) : operand(file, node, :(::))
-    return "$text::$(operand(file, type, :(::)))"
-end
+"""
+Text of value `node` as container of `type` stores it: `convert(Real, x / 3)::Real`. Assertion gives inference type that
+`convert` can hide from it.
+"""
+converted(file::SyntaxFile, node::SyntaxNode, type::SyntaxNode)::String = "convert($(element(file, type)), $(element(file, node)))::$(operand(file, type, :(::)))"
 
 """
 `for` clauses of consecutive `bindings`: `y = f(x)` gives `for y in (f(x),)`.
@@ -818,15 +838,12 @@ end
 """
 Fill that `for` statement `loop` of `file` states, when it only builds values for `target`; else `nothing`. Bindings and
 `continue` guards of body become clauses. Bindings after last guard stay statements, in `begin` block that gives value.
-`nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`).
-`bound` holds names that package binds (`bound_names`). `stated` is element type that value asserts, if any.
+`nothing` too when clauses nest past `NESTED`, or loop assigns local of code around it (`bound_around`), or inner loop
+assigns name that outer loop binds (`carries_value`).
+`bound` holds names that package binds (`bound_names`).
 """
 function fill_of(
-    file::SyntaxFile,
-    loop::SyntaxNode,
-    target::AbstractString,
-    bound::AbstractSet{String},
-    stated::Union{Nothing,SyntaxNode},
+    file::SyntaxFile, loop::SyntaxNode, target::AbstractString, bound::AbstractSet{String}
 )::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target, bound)
@@ -869,7 +886,7 @@ function fill_of(
         union!(introduced, names)
         isa_variant(step, Step.Binding) && union!(assigned, names)
     end
-    if target in introduced || bound_around(file, loop, assigned)
+    if target in introduced || carries_value(steps) || bound_around(file, loop, assigned)
         return nothing
     end
     # Moving assignment to a later generator can rebind a name instead of updating its captured local.
@@ -891,11 +908,7 @@ function fill_of(
     indent =
         match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
     comments = part_comments(file, loop, nodes, parts, rest, pushed.extent)
-    value = if isnothing(stated)
-        element(file, pushed.node)
-    else
-        asserted(file, pushed.node, stated)
-    end
+    value = element(file, pushed.node)
     if !isempty(rest)
         deeper = "\n" * indent * "        "
         lines = [[text_at(file, step.extent) for step in rest]; value]

@@ -2,7 +2,7 @@
 """Package that builds containers of abstract element types."""
 module AbstractElementPositive
 
-export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally, Sample, halves_over, halves_of, halves_in, halves_by, samples
+export scores, groups, counts, buffer, grid, bounded, maybe, pair, positives, halves, extended, exposed, mixed, halves_above, labels, names_of, assorted, logged, watched, reset, thirds, sixths, chosen, counted, named, tally, Sample, halves_over, halves_of, halves_in, halves_by, samples, running, column_of, negated, weights
 
 """Scores of `results` as `Real`."""
 scores(results::Vector{Float64})::Vector{Real} = Real[result for result in results]
@@ -201,6 +201,50 @@ halves_in(values::AbstractVector{<:Real})::Set{Real} = Set{Real}(value / 2 for v
 
 """Empty dict of pairs that inference cannot type is `Dict{Any, Any}`: fix stays manual."""
 halves_by(values::AbstractVector{<:Real})::Dict{Int, Real} = Dict{Int, Real}(place => value / 2 for (place, value) in enumerate(values))
+
+"""Running totals: inner loop keeps `total` between iterations, which clauses cannot state, so fix stays manual."""
+function running(rows::Vector{Vector{Int}})::Vector{Real}
+    found = Real[]
+    for row in rows
+        total = 0
+        for x in row
+            total = total + x
+            push!(found, total)
+        end
+    end
+    return found
+end
+
+"""Comprehension reads `column` from closure, which hides its constant: first fix keeps type, and second stays manual."""
+function column_of(rows::Vector{Tuple{Int, String}})::Vector{Real}
+    column = 1
+    found = Real[]
+    for row in rows
+        isempty(row[2]) && continue
+        push!(found, row[column])
+    end
+    return found
+end
+
+"""Value starts with prefix operator."""
+function negated(values::AbstractVector{<:Real})::Vector{Real}
+    found = Real[]
+    for value in values
+        value > 0 || continue
+        push!(found, -value)
+    end
+    return found
+end
+
+"""List converts integer weights of some callers."""
+function weights(table::AbstractDict{String, <:Real})::Vector{AbstractFloat}
+    found = AbstractFloat[]
+    for (_, weight) in table
+        weight > 0 || continue
+        push!(found, weight)
+    end
+    return found
+end
 
 """Generic struct."""
 struct Sample{T}
