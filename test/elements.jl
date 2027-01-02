@@ -101,6 +101,15 @@ function overloaded_read()
     table = Dict{Int,Holder}()
     return haskey(table, MutationKey())
 end
+function Base.pop!(table::Dict{Int,Holder}, ::MutationKey)
+    table[1] = Holder(0.5)
+    return table[1]
+end
+function overloaded_take()
+    table = Dict{Int,Holder}()
+    pop!(table, MutationKey())
+    return length(table)
+end
 function curried_membership()
     out = Holder[Holder(1)]
     return in(out)
@@ -164,6 +173,8 @@ checked_abstract(x::Int) = Real[x] isa AbstractVector{<:Real}
 converted_abstract(x::Int) = convert(AbstractVector{<:Real}, Real[x])
 annotated_abstract(x::Int)::AbstractVector{<:Real} = Real[x]
 unknown_target(x::Int, type::Type) = convert(type, Real[x])
+converted_empty() = convert(AbstractVector{Real}, Real[])
+unknown_check(x::Int, type::Type) = (out=Real[x]; out isa type)
 # No construction: element type settled, or bare constructor names none.
 concrete(xs) = Int[x for x in xs]
 owned(xs) = Any[x for x in xs]
@@ -365,6 +376,11 @@ end
 function filled_abstract_pair(key::Real, item::Real)
     out = Dict{Real,Real}()
     push!(out, Pair{Real,Real}(key, item))
+    return length(out)
+end
+function pushed_pair(x::Int, pair::Pair{Int})
+    out = Dict{Int,Real}(1 => x)
+    push!(out, pair)
     return length(out)
 end
 filled_sum(x::Integer) = (out=Real[]; push!(out, x); total(out))
@@ -627,6 +643,7 @@ end
 
 @testset "reader overload may write into its argument" begin
     @test only(built(ElementCases.overloaded_read, Tuple{})).escapes
+    @test only(built(ElementCases.overloaded_take, Tuple{})).written == [Any]
 end
 
 @testset "membership can capture or pass container to equality" begin
@@ -757,6 +774,25 @@ end
     @test bounded.result.type == AbstractVector{<:Real}
     @test bounded.escapes
     @test only(built(ElementCases.unknown_target, Tuple{Int,Type})).converted == [Any]
+    # Nothing writes this list, so scan has no narrowed type to check conversion at.
+    empty_list = only(built(ElementCases.converted_empty, Tuple{}))
+    @test empty_list.converted == [AbstractVector{Real}]
+    @test empty_list.escapes
+    @test isempty(empty_list.written)
+    # Check against type that caller gives can change after fix.
+    @test only(built(ElementCases.unknown_check, Tuple{Int,Type})).written == [Any]
+end
+
+@testset "only conversion that lowering adds keeps container in its temporary" begin
+    (; reconverted, reconverts_slot) = Corset.Elements
+    code = only(code_lowered(identity, Tuple{Int}))
+    slot = Core.SlotNumber(2)
+    asserted(operand::Any)::Expr = Expr(:call, GlobalRef(Core, :typeassert), operand, Int)
+    @test !reconverts_slot(code, slot, slot)
+    @test !reconverts_slot(code, slot, asserted(slot))
+    # First statement returns slot: it is no conversion.
+    @test !reconverts_slot(code, slot, asserted(Core.SSAValue(1)))
+    @test isnothing(reconverted(code, slot, 1, (count=3, first=1, last=3)))
 end
 
 @testset "conversion that package overloads on narrowed type gives overloaded contents" begin
@@ -925,6 +961,9 @@ end
     @test !ElementCases.partially_initialized(1)
     dictionary = only(built(ElementCases.filled_dictionary, Tuple{}))
     @test isa_variant(dictionary.contents, Contents.Overloaded)
+    # Pair of unknown value type can reach other `setindex!` method after fix.
+    pushed = only(built(ElementCases.pushed_pair, Tuple{Int,Pair{Int}}))
+    @test isa_variant(pushed.contents, Contents.Overloaded)
     vague_pair = only(built(ElementCases.filled_abstract_pair, Tuple{Int,Int}))
     @test vague_pair.written == [Pair{Real,Real}]
     @test isa_variant(vague_pair.contents, Contents.Empty)
