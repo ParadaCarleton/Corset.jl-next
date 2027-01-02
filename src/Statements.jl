@@ -80,16 +80,31 @@ function bare(file::SyntaxFile, node::SyntaxNode)::String
 end
 
 """
-Precedence of `node` as operand, from `Base.operator_precedence`: atom, macro call `@m(x)` and prefix or postfix call
-bind tightest; block, tuple and other unknown kinds bind loosest, so they keep parentheses.
+Precedence of `node` as operand, from `Base.operator_precedence`. Atom, macro call `@m(x)` and prefix or postfix call
+bind tightest. Block, tuple and other unknown kinds bind loosest, so they keep parentheses.
+Operator that stands as name (`*`, `.+`) binds loosest too: `!*` and `* && x` do not parse.
 """
 function precedence(file::SyntaxFile, node::SyntaxNode)::Int
     kind = kind_name(node)
-    kind in ATOMS && return TIGHTEST
-    kind == "macrocall" &&
+    named =
+        JS.is_leaf(node) && (
+            JS.is_operator(node) ||
+            (kind == "Identifier" && Base.isoperator(node.val::Symbol))
+        )
+    # `.+` as name is `.` node with one child; `a.b` has two.
+    if named || (kind == "." && length(children_of(node)) == 1)
+        return 0
+    end
+    if kind in ATOMS
+        return TIGHTEST
+    end
+    if kind == "macrocall"
         return get(codeunits(file.text), macro_span(file, node).last_byte + 1, 0x00) ==
                UInt8('(') ? TIGHTEST : 0
-    kind in ("call", "dotcall") && !JS.is_infix_op_call(node) && return TIGHTEST
+    end
+    if kind in ("call", "dotcall") && !JS.is_infix_op_call(node)
+        return TIGHTEST
+    end
     operator = if kind in ("call", "dotcall")
         bare(file, children_of(node)[2])
     elseif kind == "comparison"
