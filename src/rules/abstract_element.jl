@@ -34,9 +34,22 @@ Fix stays `manual` if opening would remove conversion from another return or inf
 Calls to functions with `!` names or closures can write unseen and keep fix `manual`.
 Writes in method whose argument types Corset chose (stand-ins) keep fix `manual`: other callers can write other types.
 Fill loop is exception: comprehension takes types that each caller gives.
-Loop that fills empty container becomes comprehension, whose values give element type (`Facts.Fills`):
-`out = Real[]; for x in xs; y = f(x); isnothing(y) && continue; push!(out, y); end` becomes
-`out = [y for x in xs for y in (f(x),) if !isnothing(y)]`. Every write must store one concrete type.
+Replace fill loop of empty container with a comprehension (`Facts.Fills`).
+Every write must store one concrete type. This loop builds such a list.
+```julia
+out = Real[]
+for x in xs
+    y = f(x)
+    if isnothing(y)
+        continue
+    end
+    push!(out, y)
+end
+```
+Write the comprehension in place of the loop.
+```julia
+out = [y for x in xs for y in (f(x),) if !isnothing(y)]
+```
 Returned list asserts its element type when other callers can pass abstract element types: `[(x / 3)::Real for x in xs]`.
 Without assertion, empty list is `Any[]`. Returned `Dict` and list of generic structs stay `manual` there.
 Loop with other work or several writes, literal of mixed value types, constructor that package overloads and other sites stay `manual`.
