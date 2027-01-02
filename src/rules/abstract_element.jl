@@ -317,7 +317,9 @@ Whether assertion of `declared` element type on each value types empty container
 its parameters to `Any`, and gives `Dict{Any, Any}` for pairs without concrete type.
 """
 function bound_holds(declared::DataType)::Bool
-    Facts.HELD[declared.name] == 1 || return false
+    if Facts.HELD[declared.name] != 1
+        return false
+    end
     element = first(declared.parameters)
     return Base.promote_typejoin_union(element) <: element
 end
@@ -334,15 +336,21 @@ function drop_edits(
     stated::Union{Nothing,SyntaxNode},
 )::Rewrite.Type
     dropped = drop_edit(scope, file, node, declared)
-    isnothing(dropped) && return Rewrite.Refused()
-    isnothing(stated) && return Rewrite.Edits([dropped])
+    if isnothing(dropped)
+        return Rewrite.Refused()
+    end
+    if isnothing(stated)
+        return Rewrite.Edits([dropped])
+    end
     parts = kind_name(node) == "call" ? call_arguments(node) : children_of(node)[2:end]
     if kind_name(node) == "ref"
         splat = any(part -> kind_name(part) == "...", parts)
         return splat ? Rewrite.Refused() : Rewrite.Edits([dropped])
     end
     source_node = only(parts)
-    kind_name(source_node) == "generator" || return Rewrite.Refused()
+    if kind_name(source_node) != "generator"
+        return Rewrite.Refused()
+    end
     element = first(children_of(source_node))
     return Rewrite.Edits([
         dropped, Edit(span(file, element), Fills.asserted(file, element, stated))
@@ -361,9 +369,13 @@ function filling(
     file::SyntaxFile, node::SyntaxNode, bound::AbstractSet{String}
 )::Union{Nothing,Filling}
     assignment = parent_of(node)
-    kind_name(assignment) == "=" || return nothing
+    if kind_name(assignment) != "="
+        return nothing
+    end
     target, block = identifier_name(first(children_of(assignment))), parent_of(assignment)
-    (isnothing(target) || kind_name(block) != "block") && return nothing
+    if isnothing(target) || kind_name(block) != "block"
+        return nothing
+    end
     statements = children_of(block)
     start = something(findfirst(statement -> statement === assignment, statements))
     reader = findnext(
@@ -417,12 +429,20 @@ function filled_text(
     world::UInt,
 )::Union{Nothing,String}
     comprehension = "[$(fill.text)]"
-    kind_name(node) == "ref" && return comprehension
-    kind_name(node) == "call" && isempty(call_arguments(node)) || return nothing
+    if kind_name(node) == "ref"
+        return comprehension
+    end
+    if kind_name(node) != "call" || !isempty(call_arguments(node))
+        return nothing
+    end
     head = first(children_of(callee_node(node)))
     constructor = scoped_type(scope, file, head)
-    constructor === Vector && return comprehension
-    constructor === Set || return nothing
+    if constructor === Vector
+        return comprehension
+    end
+    if constructor !== Set
+        return nothing
+    end
     return declared <: Set && reaches_base(Tuple{Type{Set},Base.Generator}, world) ?
            "$(source(file, head))($(fill.text))" : nothing
 end
@@ -459,16 +479,28 @@ function fill_edits(
     world::UInt,
 )::Rewrite.Type
     found = filling(file, node, index.bound)
-    isnothing(found) && return Rewrite.Refused()
+    if isnothing(found)
+        return Rewrite.Refused()
+    end
     (; target, assignment, loop) = found
     fill = Fills.fill_of(file, loop, target, index.bound, stated)
-    isnothing(fill) && return Rewrite.Refused()
-    fill.stepwise || return Rewrite.Refused()
+    if isnothing(fill)
+        return Rewrite.Refused()
+    end
+    if !fill.stepwise
+        return Rewrite.Refused()
+    end
     captured = setdiff(Fills.names_in(fill.nodes), fill.bound)
-    Fills.captures_per_value(loop, captured, index.bound) && return Rewrite.Refused()
-    isnothing(Fills.hazard(file, index, target, loop, captured)) || return Rewrite.Refused()
+    if Fills.captures_per_value(loop, captured, index.bound)
+        return Rewrite.Refused()
+    end
+    if !isnothing(Fills.hazard(file, index, target, loop, captured))
+        return Rewrite.Refused()
+    end
     text = filled_text(scope, file, node, declared, fill, world)
-    isnothing(text) && return Rewrite.Refused()
+    if isnothing(text)
+        return Rewrite.Refused()
+    end
     return moved_assignment(file, assignment, loop, "$target = $text")
 end
 
@@ -490,10 +522,14 @@ function opened_type!(
     node::SyntaxNode,
     opens::Bool,
 )::Union{Nothing,Type}
-    kind_name(node) == "curly" || return scoped_type(scope, file, node)
+    if kind_name(node) != "curly"
+        return scoped_type(scope, file, node)
+    end
     head, parts... = children_of(node)
     constructor = scoped_type(scope, file, head)
-    isnothing(constructor) && return nothing
+    if isnothing(constructor)
+        return nothing
+    end
     if constructor === Union
         members = [opened_type!(starts, scope, file, part, opens) for part in parts]
         return any(isnothing, members) ? nothing : Union{members...}
@@ -508,7 +544,9 @@ function opened_type!(
         bounded = kind_name(part) == "<:"
         named = bounded ? only(children_of(part)) : part
         held = opened_type!(starts, scope, file, named, container)
-        isnothing(held) && return nothing
+        if isnothing(held)
+            return nothing
+        end
         if bounded || (container && !Facts.settled(held))
             bounded || push!(starts, span(file, part).first_byte)
             held = TypeVar(:T, held)
@@ -528,19 +566,27 @@ function annotation_edits(
     scope::Scope, file::SyntaxFile, facts::AbstractVector{ElementValues}
 )::Rewrite.Type
     returned = [fact for fact in facts if !isnothing(fact.result)]
-    all(fact -> given_type(fact) <: fact.result.type, returned) &&
+    if all(fact -> given_type(fact) <: fact.result.type, returned)
         return Rewrite.Edits(Edit[])
+    end
     annotation, starts = scope.result, Int[]
-    isnothing(annotation) && return Rewrite.Refused()
+    if isnothing(annotation)
+        return Rewrite.Refused()
+    end
     opened = opened_type!(starts, scope, file, annotation, true)
-    isnothing(opened) && return Rewrite.Refused()
-    all(
+    if isnothing(opened)
+        return Rewrite.Refused()
+    end
+    passes = all(
         fact ->
             given_type(fact) <: opened &&
             !isempty(fact.result.returned) &&
             all(type -> type <: fact.result.type && type <: opened, fact.result.returned),
         returned,
-    ) || return Rewrite.Refused()
+    )
+    if !passes
+        return Rewrite.Refused()
+    end
     place = span(file, annotation)
     text = file.text[place.first_byte:thisind(file.text, place.last_byte)]
     pieces, start = String[], 1
@@ -558,7 +604,9 @@ Tier of fix that narrows container of `facts`: `breaking` when container escapes
 other callers can give argument types that no unit shows: package method for their narrowed type can take over.
 """
 function element_tier(facts::AbstractVector{ElementValues})::Tier.T
-    any(fact -> fact.escapes, facts) && return Tier.breaking
+    if any(fact -> fact.escapes, facts)
+        return Tier.breaking
+    end
     return any(fact -> fact.chosen, facts) ? Tier.likely : Tier.safe
 end
 
@@ -599,8 +647,9 @@ function construction_fix(
     indexes::AbstractDict{String,Fills.FileIndex},
     world::UInt,
 )::Fix
-    (isempty(facts) || !allequal(fact.declared for fact in facts)) &&
+    if isempty(facts) || !allequal(fact.declared for fact in facts)
         return manual_fix(MANUAL)
+    end
     declared = first(facts).declared::DataType
     bounded = needs_bound(facts)
     if bounded && !bound_holds(declared)
@@ -722,7 +771,9 @@ function fill_indexes(facts::FactSet)::Dict{String,Fills.FileIndex}
         fact.span.file for
         fact in facts.inference.element_values if !isnothing(written_type(fact))
     )
-    isempty(paths) && return Dict{String,Fills.FileIndex}()
+    if isempty(paths)
+        return Dict{String,Fills.FileIndex}()
+    end
     bound = Fills.bound_names(facts.files)
     return Dict(
         file.path => Fills.FileIndex(

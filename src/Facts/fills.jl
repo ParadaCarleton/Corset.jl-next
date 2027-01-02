@@ -830,11 +830,17 @@ function fill_of(
 )::Union{Nothing,Fill}
     steps = Step.Type[]
     pushed = loop_steps!(steps, file, loop, target, bound)
-    isnothing(pushed) && return nothing
+    if isnothing(pushed)
+        return nothing
+    end
     nodes = SyntaxNode[reduce(vcat, map(read_nodes, steps)); pushed.node]
-    (jumps(file, nodes, bound) || target in names_in(nodes)) && return nothing
+    if jumps(file, nodes, bound) || target in names_in(nodes)
+        return nothing
+    end
     # Guards state their tests with `!` of Base.
-    "!" in bound && return nothing
+    if "!" in bound
+        return nothing
+    end
     # A filter and its value can run in different scopes. Extra bindings can change which local they see.
     expressions = SyntaxNode[pushed.node]
     for step in steps
@@ -844,33 +850,43 @@ function fill_of(
             append!(expressions, read_nodes(step))
         end
     end
-    any(
+    assigns = any(
         node ->
             kind_name(node) in ("=", "op=", "local", "global", "const") &&
             !passes_keyword(file, node),
         (inner for expression in expressions for inner in descendants(expression)),
-    ) && return nothing
-    # `for outer i in xs` assigns local of code around loop.
-    any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes))) &&
+    )
+    if assigns
         return nothing
+    end
+    # `for outer i in xs` assigns local of code around loop.
+    if any(node -> kind_name(node) == "outer", reduce(vcat, map(descendants, nodes)))
+        return nothing
+    end
     assigned, introduced = Set{String}(), Set{String}()
     for step in steps
         names = bound_by(step)
         union!(introduced, names)
         isa_variant(step, Step.Binding) && union!(assigned, names)
     end
-    (target in introduced || bound_around(file, loop, assigned)) && return nothing
+    if target in introduced || bound_around(file, loop, assigned)
+        return nothing
+    end
     # Moving assignment to a later generator can rebind a name instead of updating its captured local.
     if !isempty(assigned)
         deferred = SyntaxNode[
             inner for node in nodes for
             inner in descendants(node) if kind_name(inner) in DEFERRED
         ]
-        isdisjoint(assigned, names_in(deferred)) || return nothing
+        if !isdisjoint(assigned, names_in(deferred))
+            return nothing
+        end
     end
     settled = something(findlast(step -> !isa_variant(step, Step.Binding), steps))
     parts, rest = clauses(file, @view(steps[1:settled])), @view(steps[(settled + 1):end])
-    count(part -> startswith(part.text, "for "), parts) - 1 <= NESTED || return nothing
+    if count(part -> startswith(part.text, "for "), parts) - 1 > NESTED
+        return nothing
+    end
     start = span(file, loop).first_byte
     indent =
         match(r"^\s*", file.text[line_start(file, start):prevind(file.text, start)]).match
