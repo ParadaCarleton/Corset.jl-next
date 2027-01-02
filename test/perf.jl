@@ -157,9 +157,10 @@ end
                 # `names` in running function misses bindings `include` adds later; newest world sees them.
                 return () -> Base.invokelatest(Corset.Package.package_facts, [mod], files)
             end
-            first(facts)()
+            warm, measured = facts
+            warm()
             known = known_specializations(Corset, Base)
-            last(facts)()
+            measured()
             @test isempty(added_specializations(known, Corset, Base))
         end
     end
@@ -189,9 +190,10 @@ end
                     )
                 end
             end
-            first(stages)()
+            warm, measured = stages
+            warm()
             known = known_specializations(Corset, Base)
-            last(stages)()
+            measured()
             @test isempty(added_specializations(known, Corset, Base))
         end
     end
@@ -329,8 +331,10 @@ end
             ])
             found = rules(first(facts))
             @test Symbol("bang-convention") in found
+            # `last` is Base code that compiles for this vector type: call it before count.
+            second = last(facts)
             known = known_specializations(Corset, Base)
-            @test rules(last(facts)) == found
+            @test rules(second) == found
             @test isempty(added_specializations(known, Corset, Base))
         end
     end
