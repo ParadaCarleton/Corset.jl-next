@@ -70,10 +70,15 @@ end
 
 @testset "guard lookup outside a chain" begin
     file = Corset.Syntax.parse_file(
-        "guard.jl", "function standalone(x)\n    return x isa Expr\nend\n", Corset.Facts.Role.package
+        "guard.jl",
+        "function standalone(x)\n    return x isa Expr\nend\n",
+        Corset.Facts.Role.package,
     )
     test_node = only(
-        filter(node -> Corset.Facts.infix_operator(node) == "isa", Corset.Facts.forms(file, "call"))
+        filter(
+            node -> Corset.Facts.infix_operator(node) == "isa",
+            Corset.Facts.forms(file, "call"),
+        ),
     )
     @test isnothing(Narrowing.guard(file, test_node))
 end

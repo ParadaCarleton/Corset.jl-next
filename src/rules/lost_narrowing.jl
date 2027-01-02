@@ -32,9 +32,9 @@ end
 Rule sees methods inference reaches. Typed code proves loss when test is not constant and read after guard has wider type.
 Lowering branches directly on `||` chain and `if a && b`, so they keep narrowing.
 Condition stored in variable (`ok = a || b`) loses narrowing.
-Fix writes an `if` block with a `||` chain of negated terms.
-Guard must be own statement with unused value. Exit must leave block: `return`, `continue`, `break`, `throw`, `error`, or `rethrow`.
-Fix is `manual` when guard contains a comment or fails one of these conditions.
+Fix writes `if` block with `||` chain of negated terms. Guard must be own statement with unused value.
+Exit must leave block: `return`, `continue`, `break`, `throw`, `error` or `rethrow`.
+Fix is `manual` for other guards, and for guard with comment inside.
 """
 module LostNarrowing
 
